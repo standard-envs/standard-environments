@@ -519,6 +519,12 @@ describe("identifyCriteria", () => {
     expect(ids).toEqual(CASES[mode]);
   });
 
+  it("shows a grouped grader's checks under the group's score and its checks' own kind", () => {
+    const verdict = deriveVerdict({ grouped: 0.5 }, identifyCriteria(CASES.report, "team-harness"));
+    const grouped = verdict.dimensions.find(({ name }) => name === "grouped");
+    expect(grouped).toMatchObject({ score: 0.5, kind: "programmatic", passedCount: 1, totalWeight: 2, agrees: true });
+  });
+
   it.each([["codex", ["a"]], ["team-harness", ["a", "a#2"]]])("merges a %s report with its stored rows without doubling a check", (agent, ids) => {
     const check = { name: "a", value: 1, weight: 1 };
     const report = { reward: { score: 1, criteria: [check, check] } } as unknown as RewardDetails;

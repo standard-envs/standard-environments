@@ -167,6 +167,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A RewardKit 0.2 group detail, whose checks sit under `components[].detail`. */
+function isGroup(value: unknown): value is Record<string, unknown> & { components: unknown[] } {
+  return isRecord(value) && value.kind === "group" && Array.isArray(value.components);
+}
+
+/** One dimension's leaf details, as ingest's `detail_leaves` takes them: a detail, a list
+ *  of them, or a group's `components[].detail`, nested as deep as it goes. */
+function detailLeaves(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(detailLeaves);
+  if (!isGroup(value)) return [value];
+  return value.components.flatMap((component) => isRecord(component) ? detailLeaves(component.detail) : []);
+}
+
 /** A leaf detail's `criteria` list, or null when it has none. */
 function criteriaOf(leaf: unknown): unknown[] | null {
   return isRecord(leaf) && Array.isArray(leaf.criteria) ? leaf.criteria : null;
@@ -213,8 +226,13 @@ export function identifyCriteria(report: RewardDetails | null, agentName: string
   if (!report) return report;
   const keepRepeatedNames = agentName === "team-harness";
   return Object.fromEntries(Object.entries(report as Record<string, unknown>).map(([dimension, value]) => {
-    const leaves = identifyLeaves(Array.isArray(value) ? value : [value], keepRepeatedNames);
-    return [dimension, Array.isArray(value) ? leaves : leaves[0]];
+    const leaves = identifyLeaves(detailLeaves(value), keepRepeatedNames);
+    if (!isGroup(value)) return [dimension, Array.isArray(value) ? leaves : leaves[0]];
+    // One dimension, as ingest's rows rebuild it: the checks' own kind and judge, the group's score.
+    const judged = leaves.filter((leaf) => criteriaOf(leaf));
+    const first = judged[0] as RewardDimension | undefined;
+    const criteria = judged.flatMap((leaf) => criteriaOf(leaf) ?? []);
+    return [dimension, { ...value, kind: first?.kind, judge: first?.judge, criteria }];
   })) as RewardDetails;
 }
 

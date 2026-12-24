@@ -32,3 +32,10 @@
   status: pass
   method: "Read the sentence added after 'lists the name once' against verifier.ts identifyLeaves and reward_details.parse_reward_details, and ran the parser on a report of that shape: refused for one agent, a#2 and a for a team. The rest of this note was not re-read."
   details: "STA-1568 review: a later retry's id no longer gives two checks of a retained report the same id."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T20:40:24.942925Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence that replaced the components one against verifier.ts isGroup, detailLeaves and identifyCriteria and reward_details.detail_leaves. The rest of this note was not re-read."
+  details: "STA-1568 review: the page takes a dimension's leaf details as ingest does, grouped ones included."

@@ -15,13 +15,33 @@
     "retries": [
       { "score": 1.0, "kind": "llm", "criteria": [{ "name": "q1", "value": 1.0, "weight": 1.0 }] },
       { "score": 1.0, "kind": "llm", "criteria": [{ "name": "q1", "value": 1.0, "weight": 1.0 }] }
+    ],
+    "grouped": {
+      "kind": "group",
+      "score": 0.5,
+      "aggregation": "mean",
+      "components": [
+        { "name": "lint", "weight": 1.0, "detail": { "score": 1.0, "kind": "programmatic", "criteria": [{ "name": "c1", "value": 1.0, "weight": 1.0 }] } },
+        { "name": "nested", "weight": 1.0, "detail": { "kind": "group", "score": 0.0, "aggregation": "mean", "components": [
+          { "name": "tests", "weight": 1.0, "detail": { "score": 0.0, "kind": "programmatic", "criteria": [{ "name": "c1", "value": 0.0, "weight": 1.0 }] } }
+        ] } }
+      ]
+    },
+    "graders": [
+      { "kind": "group", "score": 1.0, "aggregation": "mean", "components": [
+        { "name": "a", "weight": 1.0, "detail": { "score": 1.0, "kind": "llm", "criteria": [{ "name": "g1", "value": 1.0, "weight": 1.0 }] } }
+      ] },
+      { "score": 1.0, "kind": "llm", "criteria": [{ "name": "g2", "value": 1.0, "weight": 1.0 }] }
     ]
   },
   "agent": [
     ["checks", "file_contains:a.txt"],
     ["checks", "g01"],
     ["checks", "pytest:test_it"],
-    ["retries", "q1"]
+    ["retries", "q1"],
+    ["grouped", "c1"],
+    ["graders", "g1"],
+    ["graders", "g2"]
   ],
   "team": [
     ["checks", "file_contains:a.txt"],
@@ -31,6 +51,10 @@
     ["checks", "pytest:test_it"],
     ["checks", "pytest:test_it#2"],
     ["retries", "q1"],
-    ["retries", "q1#2"]
+    ["retries", "q1#2"],
+    ["grouped", "c1"],
+    ["grouped", "c1#2"],
+    ["graders", "g1"],
+    ["graders", "g2"]
   ]
 }
