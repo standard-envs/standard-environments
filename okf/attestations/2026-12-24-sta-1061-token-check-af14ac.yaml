@@ -103,3 +103,10 @@
   status: unknown
   method: "Dependency-only: The only change behind this note is two reworded comments in services/google_callers.py. Read decision 9 on Google's keys, which still holds. The rest was not read."
   details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T03:02:55.741047Z"
+  kind: reread
+  status: pass
+  method: "Read the application, worker registration and web sign-in paragraphs of decision 3 against ge_api/main.py, ge_worker/main.py and adapters/factory.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."

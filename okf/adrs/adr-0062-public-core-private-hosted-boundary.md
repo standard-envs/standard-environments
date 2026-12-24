@@ -129,7 +129,10 @@ running product or its data.
    `ge_api.serve.main(app=...)`. A router lifespan owns its services inside the API
    lifespan. On OIDC deployments the factory receives core settings, API settings
    and the session factory. Its async context supplies an `IdentityProvider` and
-   closes before engine disposal. The API still checks durable keys first.
+   closes before engine disposal. The API still checks durable keys first. Since
+   STA-1061 slice 1.17 this repository has no provider for OIDC: without a factory the
+   API and the worker refuse to start on an OIDC deployment
+   (`build_identity_provider` in `packages/ge-core/src/ge_core/adapters/factory.py`).
    This repository has no WorkOS profile or invitation client since STA-1061 slice
    1.15, so a build that accepts invitations brings its own.
    Development keeps its header provider.
@@ -144,7 +147,7 @@ running product or its data.
 
    `ge_worker.main.main(factory=..., oidc_factory=...)` accepts the same identity
    factory for job workers and a [worker registration](../runbooks/worker-loop.md#start-and-inspect)
-   for the scopes the process serves. Omitting these arguments keeps the built-in
+   for the scopes the process serves. Omitting `factory` keeps the built-in
    registrations. `identity_startup` and `identity_recovery` on that registration
    run identity passes at the control worker's start and identity steps in the
    shared reconcile (STA-1056). `invitation_expiries` on that registration
