@@ -1011,6 +1011,8 @@ def _team_job(
             tokens_per_trial=settings.job_estimated_tokens_per_trial,
             usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
         ),
+        # Read again once stored; left unset, that read is a lazy load, which fails.
+        gateway_route=None,
         judge_estimated_usd=0.0,
         max_attempts=3,
         env=build_job_env(judge.env),
