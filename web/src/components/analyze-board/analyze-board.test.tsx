@@ -372,17 +372,28 @@ it("sets no status timer while scores are recalculated", async () => {
   expect(urls(fetchMock).filter((u) => u.includes("/status"))).toHaveLength(1);
 });
 
-/** Nothing reads this viewer's status again at the run's end (no timer), so the held notice says to reload. */
-it("tells a viewer Zero does not serve to reload once the run finishes, and sets no timer", async () => {
+/** The rows' own rebuild event reads this viewer's status again at the run's end, so the held notice asks for no reload. */
+it("tells a viewer Zero does not serve that a run is in progress, asks for no reload, and sets no timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true, run_in_progress: true });
   mount([row(A)]);
-  const notice = await screen.findByText(/A run is in progress\. These statistics are calculated once, when the run finishes/);
-  expect(notice.textContent).toContain("reload when it finishes to see them");
+  const notice = await screen.findByText(/A run is in progress/);
+  expect(notice.textContent).toBe("A run is in progress. These statistics are calculated once, when the run finishes.");
   expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
   const before = urls(fetchMock).length;
   await vi.advanceTimersByTimeAsync(120_000);
   expect(urls(fetchMock)).toHaveLength(before);
+});
+
+/** A published benchmark's shared answer is stored after the rebuild's event, with none of its own. */
+it.each([
+  [{ run_in_progress: true }, "reload when it finishes to see them."],
+  [{ scores_updating: true }, "reload to see the new statistics."],
+])("still tells a published benchmark's reader over REST to reload while %o", async (flags, advice) => {
+  serve(flags);
+  zero.shared = { grant: undefined, state: undefined };
+  render(sharedBoard(freshClient()));
+  expect((await screen.findByText(/A run is in progress|Scores are being recalculated/)).textContent).toContain(advice);
 });
 
 it("draws no board for a group still building, and asks REST for none", async () => {
@@ -1828,8 +1839,8 @@ const GRANT_STATUS = { board_id: STATUS.board_id, judge_board_id: null, computed
 /** One replicated grant row: its stored status and the board's parts. */
 const grant = (status: Record<string, unknown> = GRANT_STATUS) => ({ status, parts: [{ part: '["board"]', digest: "g1", content: stored }], judgeParts: [] });
 /** The shared Standard board under *client*, rendered again on each call so a changed replica answer shows. */
-const sharedBoard = (client: QueryClient, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SHARED) =>
-  <QueryClientProvider client={client}><AnalyzeBoard source={source} userId="reader" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+const sharedBoard = (client: QueryClient, source: Parameters<typeof AnalyzeBoard>[0]["source"] = SHARED, rows?: Parameters<typeof AnalyzeBoard>[0]["rows"]) =>
+  <QueryClientProvider client={client}><AnalyzeBoard source={source} rows={rows} userId="reader" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
 /** A fresh query client that does not retry. */
 const freshClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 /** Answer every request with *body* at *status*. */
@@ -1920,6 +1931,23 @@ it("hides a withdrawn grant at once, asks once per withdrawal, and draws a resto
   rerender(sharedBoard(client));
   expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("asks once for a shared answer withdrawn by a rebuild, though the rows show the new build while it is prepared", async () => {
+  const fetchMock = serve();
+  answer(fetchMock, { kind: "pending" });
+  zero.shared = { grant: grant(), state: undefined };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client, SHARED, { at: "old build", updating: false }));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  zero.shared = { grant: { zeroReadRevokedAt: 1 }, state: undefined };
+  rerender(sharedBoard(client, SHARED, { at: "old build", updating: false }));
+  await screen.findByText(/Building this board/);
+  await act(async () => { rerender(sharedBoard(client, SHARED, { at: "new build", updating: false })); });
+  zero.shared = { grant: grant(), state: undefined };
+  rerender(sharedBoard(client, SHARED, { at: "new build", updating: false }));
+  expect(await screen.findByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(urls(fetchMock)).toEqual([SHARED_STATUS]);
 });
 
 it("lets a delivered grant win over a status read still in flight", async () => {
@@ -2259,4 +2287,90 @@ it("keeps the first add when a second made before the redraw would pass the limi
   const boxes = [A, B].map((config) => screen.getByRole("checkbox", { name: labelFor(config) }));
   act(() => { boxes.forEach((box) => { fireEvent.click(box); }); });
   expect(written).toEqual([row(A)]);
+});
+
+/** The status one build answers, stored at *at*; the board read's fields ride along, as in `serve`. */
+const buildAt = (at: string) => ({ ...STATUS, computed_at: at, board: stored, judge: null });
+const OLD_BUILD = STATUS.computed_at, NEW_BUILD = "2026-10-23T15:00:00+00:00";
+/** The line a board drawn from the build stored at *at* shows. */
+const calculatedLine = (at: string) => `Calculated ${new Date(at).toLocaleString()}`;
+
+/** Hold every status read until the test answers it, in order; board reads answer at once. */
+function holdStatus() {
+  const held: { url: string; answer: (body: object) => Promise<void> }[] = [];
+  const fetchMock = serve();
+  /** One JSON answer. */
+  const json = (body: object) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  fetchMock.mockImplementation((input) => !String(input).includes("/status") ? Promise.resolve(json(buildAt(NEW_BUILD)))
+    : new Promise((resolve) => { held.push({ url: String(input), answer: (body) => act(async () => { resolve(json(body)); await new Promise((done) => setTimeout(done)); }) }); }));
+  return held;
+}
+
+/** A board whose rows come from the build stored at *at*. */
+const rowsAt = (client: QueryClient, at: string, groupId: string = GROUP) => <QueryClientProvider client={client}>
+  <AnalyzeBoard source={{ ...SOURCE, groupId }} rows={{ at, updating: false }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+
+it("reads the status again when its rows show a new build while the first status read still runs", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  rerender(rowsAt(client, NEW_BUILD));
+  expect(held, "READ_BESIDE_THE_FIRST").toHaveLength(1);
+  await held[0].answer({ ...buildAt(OLD_BUILD), scores_updating: true });
+  expect(held, "ASK_LOST").toHaveLength(2);
+  await held[1].answer(buildAt(NEW_BUILD));
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
+  expect(held).toHaveLength(2);
+});
+
+it("reads the status again when its parts show a new build while a new revision's first status read still runs", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  /** The board's parts at *digest*, as the replica delivers them. */
+  const partsAt = (digest: string) => [{ part: '["board"]', digest, content: stored }];
+  zero.parts = partsAt("old");
+  const { rerender } = render(boardAt(client, 1));
+  await held[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  expect(await screen.findByText(calculatedLine(OLD_BUILD))).toBeTruthy();
+  rerender(boardAt(client, 2));
+  zero.parts = partsAt("new");
+  rerender(boardAt(client, 2));
+  expect(held, "READ_BESIDE_THE_FIRST").toHaveLength(2);
+  await held[1].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  expect(held, "ASK_LOST").toHaveLength(3);
+  await held[2].answer({ ...buildAt(NEW_BUILD), replicated: true });
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(held).toHaveLength(3);
+});
+
+it("reads the status once after a running read, however many builds its rows showed meanwhile", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  rerender(rowsAt(client, "2026-10-23T14:30:00+00:00"));
+  rerender(rowsAt(client, NEW_BUILD));
+  await held[0].answer(buildAt(OLD_BUILD));
+  expect(held, "ONE_READ_FOR_BOTH_ASKS").toHaveLength(2);
+  await held[1].answer(buildAt(NEW_BUILD));
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(held).toHaveLength(2);
+});
+
+it("reads neither board again for an ask whose board the page left while its status read ran", async () => {
+  const held = holdStatus();
+  // Answers stay fresh, so only the ask could read a board again.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const other = "44444444-4444-4444-8444-444444444444";
+  const { rerender } = render(rowsAt(client, OLD_BUILD, other));
+  await held[0].answer(buildAt(OLD_BUILD));
+  rerender(rowsAt(client, OLD_BUILD));
+  await held[1].answer(buildAt(OLD_BUILD));
+  rerender(rowsAt(client, "2026-10-23T14:30:00+00:00"));
+  expect(held, "NO_READ_RUNNING").toHaveLength(3);
+  rerender(rowsAt(client, NEW_BUILD));
+  rerender(rowsAt(client, OLD_BUILD, other));
+  await held[2].answer(buildAt(NEW_BUILD));
+  expect(await screen.findByText(calculatedLine(OLD_BUILD))).toBeTruthy();
+  expect(held.map(({ url }) => url.split("group_id=")[1])).toEqual([other, GROUP, GROUP]);
 });

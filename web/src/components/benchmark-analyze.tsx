@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
-import { AnalyzeBoard, boardNotFound, refusal, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { AnalyzeBoard, boardNotFound, refusal, rowsBuild, useAnalyzeBoardStatus, type SeenBuild } from "@/components/analyze-board/analyze-board";
 import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
@@ -587,9 +587,9 @@ function rememberSelection(key: string, params: URLSearchParams) {
 }
 
 /** How often *scope*'s list lost a run group or an attempt, or Zero withdrew it. This reader may have lost it, so the board starts over at each. */
-function useRowLosses(scope: string, page: BenchmarkLeaderboardPage | undefined, withdrawnAt: number) {
+function useRowLosses(scope: string, page: BenchmarkLeaderboardPage | ModelGroupPage | undefined, withdrawnAt = 0) {
   const attempts = useMemo(/** Each listed row's attempts. */ () => new Map([...page?.items ?? [], ...page?.incomplete ?? []]
-    .map(/** One row's id and attempts. */ (row) => [row.configuration_id, row.evidence_count ?? row.evidence.length])), [page]);
+    .map(/** One row's id and attempts. */ (row) => ["model_group_id" in row ? row.model_group_id : row.configuration_id, row.evidence_count ?? row.evidence.length])), [page]);
   const [listed, setListed] = useState({ scope, attempts, losses: 0, withdrawnAt: 0 });
   // Review finding (a withdrawal and the page after it count one loss twice, so the board starts over twice) shown invalid: no board is
   // drawn while no page is listed, so it starts over once. Dropping the earlier list here would let a board drawn on a building page
@@ -669,7 +669,21 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const shownSetup = modelSummary.data?.groups.length && !modelSummary.data.unavailable ? modelSummary.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "", ...(custom && shared ? { shared } : {}) };
-  const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", undefined, undefined, modelMetrics && !!settingsId);
+  // Kept over a start-over, so a build stored while the new board's first status is still read is noticed.
+  const seenBuild = useRef<SeenBuild>(undefined);
+  // The saved model groups' rows, read once from the page every other Model groups surface reads.
+  const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
+  const modelPageKey = [...modelOwnerKey, "analyze-rows"];
+  // From the cache, as the read itself waits below for this status to allow the setup. The key names that setup: an
+  // owner keeps one per audience, edited in place.
+  // Review finding (removing a group from the setup starts the board over) shown invalid: Standard boards do the same, as the
+  // rows do not tell an edit from a lost right.
+  const modelScope = hashKey(modelPageKey);
+  // The replica's page, listed while it stands in for the first REST answer: a loss between the two counts too.
+  const [standIn, setStandIn] = useState<{ scope: string; page: ModelGroupPage }>();
+  // Review finding (a cache read does not subscribe) shown invalid: `modelPage` below observes this key, so each write renders again.
+  const modelLosses = useRowLosses(modelScope, client.getQueryData<ModelGroupPage>(modelPageKey) ?? (standIn?.scope === modelScope ? standIn.page : undefined));
+  const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", modelLosses || undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
   const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSummary.isPending));
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
@@ -677,9 +691,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
     canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus, openOnResults: true, onCreateModelGroup: grouping.createModelGroup });
   const modelBoardShown = modelMetrics && modelRows;
-  // The saved model groups' rows, read once from the page every other Model groups surface reads.
-  const modelOwnerKey = modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience);
-  const modelPageKey = [...modelOwnerKey, "analyze-rows"];
   // A summary cached by the Leaderboard tab enables this read at mount, so it too waits for the stream (ADR-0049).
   const readModelRows = useLeaderboardRestEnabled({ key: hashKey(modelPageKey), subject: liveSubject.leaderboard(source.id),
     scope: hashKey(modelPageKey), selection: settingsId, enabled: modelRows, eligible: true, hasRow: false });
@@ -695,6 +706,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const storedRefused = useQueryScopeAccessRefused(modelGroupScopes.page(modelOwnerKey));
   const modelSplit: ModelGroupPage | undefined = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: custom ? "benchmark" : "dataset", limit: Infinity },
     modelBoardShown && modelPage.isPending && !modelPage.errorUpdateCount && !storedRefused).page;
+  if (standIn?.page !== modelSplit) setStandIn(modelSplit && { scope: modelScope, page: modelSplit });
   // Subscribed with the summary, so the ready that releases the summary already covers this page.
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
@@ -713,6 +725,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // A board stored before `group_id` is matched by name through the model page, so the board draws once that page has loaded, from Zero or REST.
   const modelBoard = modelBoardShown && (modelPage.isSuccess || !!modelSplit);
   const namedPage = modelPage.data ?? modelSplit;
+  // The replica and REST spell one build's time differently, and only another build asks for the status again.
+  // Review finding (an unreadable time throws here) shown invalid: the API types it `datetime | None`, and the replica's is written by `toISOString`.
+  const modelBuild = rowsBuild({ data: namedPage && { ...namedPage, computed_at: namedPage.computed_at && new Date(namedPage.computed_at).toISOString() }, dataUpdatedAt: modelPage.dataUpdatedAt });
   const groupIds = useMemo(() => new Map((namedPage?.items ?? []).map((row) => [row.model_group_name, row.model_group_id])), [namedPage]);
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
@@ -724,8 +739,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Zero holds the whole list and REST one page of it.
   const losses = useRowLosses(JSON.stringify([source.id, standardGroup, standardPage?.partition_id, standardPage?.offset]), group.live.row?.page ?? standardPage, group.live.freshAfter);
   useEffect(/** Drop the board answers read before a loss, so no later visit draws one. */ () => {
-    if (losses) client.removeQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id), type: "inactive" });
-  }, [losses, client, identity.userId, source.id]);
+    if (losses || modelLosses) client.removeQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id), type: "inactive" });
+  }, [losses, modelLosses, client, identity.userId, source.id]);
   const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
   const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
@@ -1139,12 +1154,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
-    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
+    {/* Review finding (a dataset board drawn from Zero's `split` misses its rebuild) shown invalid: only a custom benchmark has a `split`. */}
+    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard key={`models:${modelLosses}`} seenBuild={seenBuild} source={modelSource} revision={modelLosses || undefined} rows={modelBuild} userId={identity.userId ?? ""}
       rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} standing={standing(GROUPING_ROWS.models.field, boardLineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} seenBuild={seenBuild} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} rows={custom ? undefined : rowsBuild(group.query)} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} standing={custom ? standing("compare", boardLineup) : standing("lineup", lineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
