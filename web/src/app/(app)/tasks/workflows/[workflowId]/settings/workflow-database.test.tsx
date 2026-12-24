@@ -69,10 +69,11 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY] } = 
   return made;
 }
 
-/** Mount the page inside the tab's live stream. */
+/** Mount the page inside the tab's live stream, and hand back the query client it uses. */
 function renderPage(lane?: string) {
-  const { Wrapper } = liveWrapper();
-  return render(<WorkflowSettingsView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
+  const { Wrapper, client } = liveWrapper();
+  render(<WorkflowSettingsView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
+  return client;
 }
 
 /** The page's database card, by its heading. */
@@ -140,6 +141,30 @@ it("says why a save was refused, keeping all that was typed but the password", a
   await user.click(shown.getByRole("button", { name: "Save" }));
 
   await waitFor(() => expect(shown.getByRole("alert").textContent).toBe("choose the Tailscale key that reaches this machine"));
+});
+
+it("keeps no password among the client's changes once a save has ended, refused or not", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  made.refusal = "The server refused this login. Made up.";
+  const client = renderPage();
+  /** What the client still holds of every change: what each was given and how it ended. */
+  const held = () => JSON.stringify(client.getMutationCache().getAll().map((each) => each.state));
+  const shown = await card();
+
+  await user.click(await shown.findByRole("button", { name: "Connect a database" }));
+  await fill(user, "db.example.com");
+  await user.click(shown.getByRole("button", { name: "Save" }));
+  await shown.findByRole("alert");
+  expect(held()).toContain("db.example.com");
+  expect(held()).not.toContain("made-up");
+
+  made.refusal = null;
+  await user.type(shown.getByLabelText("Password"), "made-up-again");
+  await user.click(shown.getByRole("button", { name: "Save" }));
+  await shown.findByText("Saved.");
+  expect(held()).not.toContain("made-up");
+  expect(made.writes.map((each) => (each.body as { password: string }).password)).toEqual(["made-up", "made-up-again"]);
 });
 
 it("reaches a private machine with a saved Tailscale key, shown with the day it was saved", async () => {

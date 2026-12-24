@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
-import { Fragment, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Failure } from "@/components/workflow-refinement";
@@ -18,6 +18,9 @@ import {
   type SavedDatabase,
 } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+
+/** What a save is given to work on: all of a connection but its password. */
+type Sent = Omit<DatabaseWrite, "password">;
 
 /** A saved key by its name, with the day it was saved where one was kept. */
 function keyName({ label, saved_at }: SavedTailnet): string {
@@ -73,8 +76,15 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
   // Review note: a re-read that fails is not silent. The query turns to error with its old data kept,
   // and `WorkflowDatabase` shows "Could not load the database." with Retry above this view.
   const reread = () => client.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId) });
+  /** The password of a save not yet sent: the query client keeps a mutation's argument, so it isn't in it. */
+  const unsent = useRef("");
   const save = useMutation({
-    mutationFn: (connection: DatabaseWrite) => saveWorkflowDatabase(workflowId, connection, lane),
+    /** Let go of the password as the request starts. */
+    mutationFn: (connection: Sent) => {
+      const password = unsent.current;
+      unsent.current = "";
+      return saveWorkflowDatabase(workflowId, { ...connection, password }, lane);
+    },
     /** Stays "Saving…" until the connection is read again. */
     onSuccess: async () => {
       await reread();
@@ -94,8 +104,15 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
     remove.reset();
     setStep(next);
   };
+  /** Save what the form typed, and tell it of a refusal. */
+  const send = ({ password, ...connection }: DatabaseWrite, refused: () => void) => {
+    unsent.current = password;
+    save.mutate(connection, { onError: refused });
+  };
 
-  if (step === "form") return <DatabaseForm saved={own} userId={userId} save={save} onCancel={() => go("view")} />;
+  if (step === "form") {
+    return <DatabaseForm saved={own} userId={userId} save={save} onSave={send} onCancel={() => go("view")} />;
+  }
   if (!own) {
     return (
       <>
@@ -166,10 +183,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** The fields of one connection. The password starts empty and is emptied again by a refusal. */
-function DatabaseForm({ saved, userId, save, onCancel }: {
+function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   saved: SavedDatabase | undefined;
   userId: string;
-  save: UseMutationResult<void, Error, DatabaseWrite>;
+  save: UseMutationResult<void, Error, Sent>;
+  onSave: (connection: DatabaseWrite, refused: () => void) => void;
   onCancel: () => void;
 }) {
   const [host, setHost] = useState(saved?.host ?? "");
@@ -195,7 +213,7 @@ function DatabaseForm({ saved, userId, save, onCancel }: {
       tailnet_id: tailscale ? tailnet : null,
       ca_certificate: !tailscale && certificate.trim() ? certificate : null,
     };
-    save.mutate(connection, { onError: () => setPassword("") });
+    onSave(connection, () => setPassword(""));
   }
 
   return (
