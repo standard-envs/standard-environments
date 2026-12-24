@@ -131,8 +131,8 @@ read token. An installation that does not hold that permission gets
 
 `GithubApp.pull_only_token` mints a token with `pull_requests: read` and no other
 permission asked for. The app uses it to say how a refinement round's pull request stands,
-after the read checks passed on a plain read token, and hands it to nobody
-([ADR-0086](../adrs/adr-0086-refinement-service.md)). Where GitHub gives none, the state
+after the read checks passed on a plain read token, hands it to nobody and ends both
+tokens before it answers ([ADR-0086](../adrs/adr-0086-refinement-service.md)). Where GitHub gives none, the state
 reads as not known.
 
 During set discovery, only integer schema 2 manifests containing a `[team]` table describe

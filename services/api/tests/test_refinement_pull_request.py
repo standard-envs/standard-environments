@@ -106,8 +106,11 @@ class World:
         self.record = {"round": ROUND, "state": "opened", "url": LINK}
         self.pull: dict[str, Any] = {"state": "open", "merged": False}
         self.permission = "write"
-        #: What GitHub says instead, by `METHOD path`: a status, or an error raised.
-        self.refusals: dict[str, int | type[Exception]] = {}
+        #: What GitHub says instead, by `METHOD path`: a status, an error raised, or
+        #: the body of a 200.
+        self.refusals: dict[str, int | str | type[Exception]] = {}
+        self.made: list[str] = []
+        self.ended: list[str] = []
         self.log: list[str] = []
         self.sent: list[httpx.Request] = []
         self.asked_service: list[str] = []
@@ -136,13 +139,19 @@ class World:
         self.log.append("github")
         asked = f"{request.method} {request.url.path}"
         refusal = self.refusals.get(asked)
+        if isinstance(refusal, str):
+            return httpx.Response(200, text=refusal)
         if refusal is not None and not isinstance(refusal, int):
             raise refusal("GitHub did not answer")
+        if asked == "DELETE /installation/token":
+            self.ended.append(request.headers["authorization"].removeprefix("Bearer "))
+            return httpx.Response(204)
         if asked.endswith("/access_tokens"):
             wanted = json.loads(request.content)["permissions"]
             name = ",".join(f"{key}={wanted[key]}" for key in sorted(wanted))
             if refusal is not None and "pull_requests" in wanted:
                 return httpx.Response(refusal, json={})
+            self.made.append(name)
             return httpx.Response(201, json={"token": name})
         if refusal is not None:
             return httpx.Response(refusal, json={})
@@ -165,6 +174,10 @@ class World:
             },
         }
         return httpx.Response(200, json=answers[asked])
+
+    def read_the_pull_request(self) -> list[httpx.Request]:
+        """The calls that read a pull request."""
+        return [sent for sent in self.sent if "/pulls/" in sent.url.path]
 
     async def get(self, who: Principal = OWNER) -> httpx.Response:
         """What one person's page is told."""
@@ -218,7 +231,8 @@ async def test_the_page_is_told_how_the_records_pull_request_stands(
         return
     assert (answer.status_code, answer.json()) == (200, {"state": state})
     assert world.asked_service == [f"/v1/rounds/{ROUND}"]
-    assert world.sent[-1].url.path == "/repos/Acme/Widget/pulls/7"
+    [read] = world.read_the_pull_request()
+    assert read.url.path == "/repos/Acme/Widget/pulls/7"
     assert world.log[: world.log.index("github")].count("commit") == 2
 
 
@@ -256,6 +270,9 @@ PULL = "GET /repos/Acme/Widget/pulls/7"
 @pytest.mark.parametrize(
     ("refused", "with_", "permission"),
     [
+        (PULL, "<html>try later</html>", "write"),
+        (PULL, "{}", "write"),
+        (PULL, "[]", "write"),
         (TOKENS, 422, "write"),
         (PULL, 404, "write"),
         (PULL, 500, "write"),
@@ -263,10 +280,20 @@ PULL = "GET /repos/Acme/Widget/pulls/7"
         ("GET /repositories/22", 404, "write"),
         (PULL, None, "none"),
     ],
-    ids=["not-approved", "gone", "down", "slow", "removed", "no-access"],
+    ids=[
+        "not-json",
+        "no-fields",
+        "a-list",
+        "not-approved",
+        "gone",
+        "down",
+        "slow",
+        "removed",
+        "no-access",
+    ],
 )
 async def test_github_saying_no_is_not_known_rather_than_an_error(
-    refused: str, with_: int | type[Exception] | None, permission: str
+    refused: str, with_: int | str | type[Exception] | None, permission: str
 ) -> None:
     """Break: an outage or a removed App shown as an error, or as a closed one."""
     world = World()
@@ -287,4 +314,56 @@ async def test_the_token_that_reads_it_can_read_pull_requests_and_nothing_else()
 
     await world.get()
 
-    assert world.sent[-1].headers["authorization"] == "Bearer pull_requests=read"
+    [read] = world.read_the_pull_request()
+    assert read.headers["authorization"] == "Bearer pull_requests=read"
+
+
+@pytest.mark.parametrize(
+    ("refused", "with_", "permission", "made"),
+    [
+        (PULL, None, "write", 2),
+        (PULL, 500, "write", 2),
+        (PULL, httpx.ReadTimeout, "write", 2),
+        (TOKENS, 422, "write", 1),
+        (PULL, None, "none", 1),
+    ],
+    ids=["answered", "down", "slow", "not-approved", "no-access"],
+)
+async def test_every_token_made_to_ask_is_ended_before_the_answer(
+    refused: str,
+    with_: int | type[Exception] | None,
+    permission: str,
+    made: int,
+) -> None:
+    """Break: a token of the owner's repository left alive for an hour."""
+    world = World()
+    world.permission = permission
+    if with_ is not None:
+        world.refusals[refused] = with_
+
+    await world.get()
+
+    assert len(world.made) == made
+    assert sorted(world.ended) == sorted(world.made)
+
+
+@pytest.mark.parametrize("connected", [True, False], ids=["connected", "disconnected"])
+async def test_a_name_that_has_been_two_repositories_is_not_known(
+    connected: bool,
+) -> None:
+    """Break: the pull request of the same number read in a newer repository that took
+    an earlier one's name."""
+    world = World()
+    earlier = _source(21, "acme/widget")
+    row = _round(WORKFLOW, earlier)
+    row.created_at = datetime(2026, 12, 1, tzinfo=UTC)
+    if connected:
+        world.rows.append(earlier)
+    else:
+        row.source_id = None
+    world.rows.append(row)
+
+    answer = await world.get()
+
+    assert (answer.status_code, answer.json()) == (200, {"state": "unknown"})
+    assert world.sent == []

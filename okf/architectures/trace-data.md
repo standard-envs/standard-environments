@@ -799,9 +799,10 @@ says how the pull request a round's record names stands: `open`, `merged`, `clos
 `unknown`, for the same people and with the same 404 and 503 as the other reads. The link is
 the service's record's, never the browser's, and GitHub is asked only about a repository
 that a round of this workflow worked on, while the person who connected it can still read
-it, with a token that reads pull requests and nothing else. Whatever GitHub refuses or
-leaves unanswered is `unknown`, a 200. The answer is stored nowhere and no timer asks
-again.
+it, with a token that reads pull requests and nothing else. A name that rounds of the
+workflow used for two repositories is `unknown`, as is whatever GitHub refuses, leaves
+unanswered or answers in a shape of its own, each a 200. The tokens made to ask are ended
+before the answer. The answer is stored nowhere and no timer asks again.
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 
