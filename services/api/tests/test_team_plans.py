@@ -1,7 +1,7 @@
 """Team setup reads only approved fields from the caller's versioned task manifests."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -55,6 +55,8 @@ async def stored(storage, declaration, compose=None):
 
 async def plan_tasks_without_prices(body, principal, session, storage):
     """Exercise the original planner contract with pricing isolated."""
+    # A savepoint is entered with `async with`, which a bare `AsyncMock` cannot answer.
+    session.begin_nested = MagicMock()
     services = _services(settings=SimpleNamespace(gcpbatch=BATCH))
     with patch.object(team_plans, "price_plans", AsyncMock()):
         return await team_plans.plan_tasks(
@@ -651,6 +653,7 @@ async def test_preview_prices_only_identified_gateway_models(
         }
     )
     session = AsyncMock()
+    session.begin_nested = MagicMock()
     result = await team_plans.plan_tasks(
         body,
         Principal(user_id="owner", role=Role.ADMIN),
@@ -1915,8 +1918,8 @@ async def test_preview_names_the_key_the_launch_gives_an_untouched_seat(
             "reviewer": _named(OPENAI),
         }
     assert reads == [HOME.credential_id, OPENAI.credential_id]
-    # No seat failed to read: the script seat is not asked for a key.
-    session.rollback.assert_not_awaited()
+    # One choice per runtime: two tasks share them, and the script seat makes none.
+    assert session.begin_nested.call_count == 2
     session.add.assert_not_called()
     session.commit.assert_not_awaited()
 
@@ -1980,12 +1983,25 @@ async def test_preview_answers_with_a_judge_key_that_is_not_the_callers(
     assert (_keys(plan), reads, plan.trials) == ({}, [], "1")
 
 
+async def test_preview_keeps_its_page_when_the_judge_check_cannot_be_read(
+    monkeypatch, bundle_storage
+):
+    """A read that fails before any seat costs the names, never the page."""
+    failed = AsyncMock(side_effect=RuntimeError("no database"))
+    monkeypatch.setattr(jobs_service, "select_credentials_for_job", failed)
+    [plan], reads, session = await _keyed_preview(monkeypatch, bundle_storage, LISTS)
+    assert (_keys(plan), reads, plan.trials) == ({}, [], "1")
+    session.rollback.assert_awaited()
+
+
 async def test_preview_keeps_its_page_when_one_seats_key_cannot_be_read(
     monkeypatch, bundle_storage
 ):
-    """The seats that read are still named, and the lineups are as they were."""
-    lists = {HOME: ("opus",), OPENAI: RuntimeError("stored list is unreadable")}
+    """A seat after the unreadable one is still named, and the lineups stand."""
+    lists = {HOME: RuntimeError("stored list is unreadable"), OPENAI: ("sol",)}
     [plan], _, session = await _keyed_preview(monkeypatch, bundle_storage, lists)
-    assert _keys(plan) == {"lead": _named(HOME), "worker": _named(HOME)}
+    assert _keys(plan) == {"reviewer": _named(OPENAI)}
     assert (plan.lineups, plan.trials, len(plan.members)) == ("1", "1", 4)
-    session.rollback.assert_awaited()
+    # A session rollback would expire the saved keys that later seats read.
+    session.rollback.assert_not_awaited()
+    assert session.begin_nested.call_count == 2

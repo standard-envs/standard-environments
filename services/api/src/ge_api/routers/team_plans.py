@@ -593,24 +593,28 @@ async def _seat_key(
     """One seat's key or refusal from the launch's own check, or none when the launch
     takes no saved key or the read fails."""
     try:
-        if picked:
-            # A pick's other checks need the launch's frozen releases; only choose.
-            chosen = await context._own_key(seat, launch)
-            key = chosen.get(CredentialRole.AGENT)
-            if key is None and not seat.gateway:
-                # Nothing to run it on: the launch's own check says so.
-                await _seat_binding(
-                    context.session,
-                    context.catalogs,
-                    seat,
-                    None,
-                    versions=launch.harness_versions,
+        # A savepoint: a failed read is undone without expiring the other seats' rows.
+        async with context.session.begin_nested():
+            if picked:
+                # A pick's other checks need the launch's frozen releases; only choose.
+                chosen = await context._own_key(seat, launch)
+                key = chosen.get(CredentialRole.AGENT)
+                if key is None and not seat.gateway:
+                    # Nothing to run it on: the launch's own check says so.
+                    await _seat_binding(
+                        context.session,
+                        context.catalogs,
+                        seat,
+                        None,
+                        versions=launch.harness_versions,
+                    )
+            else:
+                [admitted] = await context.admit(
+                    launch, [replace(target, seats=(seat,))]
                 )
-        else:
-            [admitted] = await context.admit(launch, [replace(target, seats=(seat,))])
-            key = await context.session.get(
-                UserCredential, admitted.seats[0].credential_id
-            )
+                key = await context.session.get(
+                    UserCredential, admitted.seats[0].credential_id
+                )
     except RunGroupRefused as exc:
         # The cause is the refusal without the seat's name, which the row shows.
         return SeatKey(refusal=str(exc.__cause__))
@@ -622,7 +626,6 @@ async def _seat_key(
         return SeatKey(refusal=str(exc))
     except Exception:  # noqa: BLE001 -- a seat's key never costs the preview
         logger.warning("could not read a team seat's key", exc_info=True)
-        await context.session.rollback()
         return None
     if key is None:
         return None
@@ -680,6 +683,8 @@ async def name_seat_keys(
                 seat.reasoning,
                 pick.model_dump_json() if pick else None,
             )
+            # Review (this can list a key live) does not hold: each team route's list is
+            # read from storage (`reads_stored_account`, or a user-listed row).
             if runtime not in keys:
                 keys[runtime] = await _seat_key(
                     context, launch, target, seat, picked=pick is not None
@@ -711,6 +716,8 @@ async def plan_tasks(
     async def finish(next_offset: int | None = None) -> TeamPreview:
         """Read prices and seat keys after storage access and finish the page."""
         await price_plans(output, body, principal, session, services, catalogs)
+        # Review (prime the admission as the launch does) does not hold: priming serves
+        # gateway and catalog picks, and the preview admits neither.
         context = TeamLaunch(
             session,
             principal,
@@ -720,7 +727,11 @@ async def plan_tasks(
             registry,
             ModelAdmission(),
         )
-        await name_seat_keys(output, sources, body, context)
+        try:
+            await name_seat_keys(output, sources, body, context)
+        except Exception:  # noqa: BLE001 -- seat keys never cost the preview
+            logger.warning("could not name a team's seat keys", exc_info=True)
+            await session.rollback()
         return TeamPreview(tasks=output, trials=str(trials), next_offset=next_offset)
 
     try:

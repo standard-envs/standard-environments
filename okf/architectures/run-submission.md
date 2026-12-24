@@ -5754,19 +5754,20 @@ credential check before reusing a route for the same harness, selected model ID
 and key provider. The request shares rate indexes across seats and judge.
 Exact matches use the first available priced row.
 Borrowed rates use the last priced row per public ID before checking uniqueness.
-After pricing, the preview fills each task's `seat_keys`: for each model seat that names
-no saved key, the id, label and provider of the caller's key the launch would choose, or
-the launch's reason for refusing the seat. It runs the launch's own code on the version's
-`task.toml`: `plan_lineups`, then `TeamLaunch.admit` on that one seat, which calls the
-hosted credential resolver. A harness pick gets `_own_key`, which chooses the key without
-checking the pick's model or release, and `_seat_binding`'s refusal when a pick off the
-gateway gets none. A page makes one
-choice for each distinct CLI, model, reasoning level and pick. The judge key is checked
-first: when it is missing, not the caller's or unusable, no seat is named. A gateway pick
-without a key names none. An unexpected error reading a choice is logged, rolls the session
-back and leaves out the seats that share it; lineups, trials, compute and rates stay as
-they were. The choice reads stored rows and lists no key live. It refuses nothing at
-launch or on the page.
+After pricing, the preview fills each task's `seat_keys`: for each model seat that names no saved
+key, the id, label and provider of the caller's key the launch would choose, or the launch's
+reason for refusing the seat. It runs the launch's own code on the version's `task.toml`:
+`plan_lineups`, then `TeamLaunch.admit` on that one seat, which calls the hosted credential
+resolver. A harness pick gets only the launch's choice of a key (`_own_key`), so `admit`'s own
+option and binding checks of the pick do not run, and `_seat_binding`'s refusal when a pick off
+the gateway gets none. A page makes one choice for each distinct CLI, model, reasoning level and
+pick. The judge key is checked first: when it is missing, not the caller's or unusable, no seat is
+named. A gateway pick without a key names none. Each choice runs in a savepoint: an unexpected
+error in one is logged and leaves out only the seats that share it. One outside the choices is
+logged, rolls the session back and keeps the names already read; lineups, trials, compute and
+rates stay as they were. The launch's checks on the run as a whole, such as the lane, are not run
+here. The choice reads stored rows and lists no key live. It refuses nothing at launch or on the
+page.
 
 The endpoint accepts named seat choices and an optional judge for the selection. Each exported experiment
 includes that judge's reviewed selectors under `[judge.env]` and its optional
