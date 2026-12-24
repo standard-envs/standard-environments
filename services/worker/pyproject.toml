@@ -9,7 +9,7 @@ dependencies = [
     # Two copies of these tables would drift within a week, and the drift would
     # surface as an ingest that silently writes nothing.
     "ge-api",
-    "sqlalchemy[asyncio]==2.0.52",
+    "sqlalchemy[asyncio]==2.0.58",
     "asyncpg==0.31.0",
     "pydantic==2.14.4",
     "pydantic-settings==2.15.0",
