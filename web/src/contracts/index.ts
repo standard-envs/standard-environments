@@ -231,6 +231,8 @@ export interface CredentialUsage {
 export interface SavedTailnet {
   readonly tailnet_id: string;
   readonly label: string;
+  /** When the key was saved; absent or null where no day was kept. */
+  readonly saved_at?: string | null;
 }
 
 export type TailnetChange =

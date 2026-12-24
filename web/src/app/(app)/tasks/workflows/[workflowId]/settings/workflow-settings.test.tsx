@@ -55,10 +55,13 @@ function service(settings: ReturnType<typeof setting>[], texts: unknown[] = []) 
     down: false,
     /** A save waits for this before it is answered. */
     held: null as Promise<void> | null,
+    /** What the app's database route answers; `connections` is null for a reader who is not the owner. */
+    database: { is_set: false, connections: [] as never[] | null },
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
     if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
+    if (path.endsWith("/database")) return new Response(JSON.stringify(made.database));
     if (init?.method === "POST") {
       made.saves.push({ path, body: JSON.parse(String(init.body)) });
       await made.held;
@@ -430,6 +433,7 @@ it("gives someone it is shared with the values and no control", async () => {
     ],
     [{ workflow: WF, lane: null, field: "notes", value: "Mind the retry." }],
   );
+  made.database.connections = null;
   renderPage();
 
   expect((await field("agent")).getByText("CLI A · model-a1 · high")).toBeInTheDocument();
