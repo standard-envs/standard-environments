@@ -101,7 +101,11 @@ def static_price_observed_at(price: ProviderPrice, now: datetime) -> datetime:
 
 
 def row_priced(
-    provider: ModelProvider, model: CatalogModel, now: datetime
+    provider: ModelProvider,
+    model: CatalogModel,
+    now: datetime,
+    *,
+    own_key: bool = False,
 ) -> CatalogModel:
     """A listed model with no current price takes the row's ``static_prices`` (460):
     observed now while its verified day is within `STATIC_PRICE_MAX_AGE`, else then."""
@@ -116,6 +120,8 @@ def row_priced(
             model.provider_model_id
         ),
         observed_at=static_price_observed_at(verified, now),
+        # On an owner's own key the row's rate counts past its window (2026-12-24).
+        lapses=not (own_key and static_price_is_expired(verified, now)),
     )
     reason = model.availability_reason
     # A current price ends the one reason that was about an old price.

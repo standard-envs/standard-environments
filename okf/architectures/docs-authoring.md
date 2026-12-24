@@ -449,6 +449,7 @@ model the launching credential's list does not hold. The Credentials guide says 
 `providers.meta.api_key`. `test_guides_describe_muse_code_s_stored_model_list` checks both.
 Since 2026-12-08 the Credentials guide says Harbor installs Muse Code at Meta's latest stable release and a launch
 cannot pin it; until then it said Harbor ran Meta's installer.
+Since 2026-12-24 the Credentials guide says which rate prices a run on a DeepSeek API key.
 The Agent section also explains choosing or typing Version, the newest-release default, the catalog check, and the campaign join's pinned version.
 When there are no live suggestions, it tells the reader to enter a cataloged release on the first card, select the same harness again after the release loads, and pin each comparison card before launch. `test_run_setup_explains_comparisons_without_live_releases` checks those instructions.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned

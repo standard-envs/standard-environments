@@ -23,7 +23,9 @@ from ge_cli_core.models.provider_upstreams import (
     CACHE_CONTROL_INJECTION_POINTS,
     PROVIDER_UPSTREAMS,
 )
+from ge_core.adapters.cheaperinference_catalog import current_price
 from ge_core.adapters.model_catalogs import ModelCatalogService, OpenRouterPriceIndex
+from ge_core.cli_listing import model_from_json, model_to_json
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -252,43 +254,49 @@ async def test_an_own_key_listing_takes_no_price_from_a_stale_openrouter_list() 
     assert [model.price for model in catalog.models] == [None]
 
 
-async def test_an_expired_static_price_takes_openrouters_fresh_price() -> None:
-    """Review (PR 1152): DeepSeek's expired row price left its listing stale, so
-    admission refused although OpenRouter, the last resort, prices the model."""
+async def test_an_own_key_keeps_the_rows_price_past_its_window() -> None:
+    """A saved key's route never swaps a hand-checked rate for another seller's
+    (2026-12-24); a model the row does not price still takes OpenRouter's."""
     now = datetime.now(UTC)
-    expired = ModelPrice(
+    checked = (now - timedelta(days=31)).date()
+    old = ModelPrice(
         input_usd_per_token=Decimal("0.00000027"),
         output_usd_per_token=Decimal("0.0000011"),
         observed_at=now - timedelta(days=31),
     )
-    fresh = ModelPrice(
-        input_usd_per_token=Decimal("0.0000003"),
-        output_usd_per_token=Decimal("0.0000012"),
+    other_seller = ModelPrice(
+        input_usd_per_token=Decimal("0.000000756"),
+        output_usd_per_token=Decimal("0.000001586"),
         observed_at=now,
-    )
-    listed = replace(
-        _model("deepseek-flash", "deepseek", expired),
-        availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
     )
     row = MODEL_PROVIDERS["deepseek"]
     row = replace(
         row,
         static_prices=tuple(
-            replace(price, verified_on=(now - timedelta(days=31)).date())
-            for price in row.static_prices
+            replace(price, verified_on=checked) for price in row.static_prices
         ),
     )
+    ids = ("deepseek-flash", "deepseek-v4-pro", "deepseek-unrowed")
     service = ModelCatalogService(
         {
             "deepseek": _Listing(
                 CredentialProvider.DEEPSEEK,
-                (listed,),
+                tuple(
+                    replace(
+                        _model(model_id, "deepseek", old),
+                        availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+                    )
+                    for model_id in ids
+                ),
                 freshness=CatalogFreshness.STALE,
                 reason=CatalogUnavailableReason.CACHE_EXPIRED,
             ),
             "openrouter": _Listing(
                 CredentialProvider.OPENROUTER,
-                (_model("deepseek/deepseek-flash", "openrouter", fresh),),
+                tuple(
+                    _model(f"deepseek/{model_id}", "openrouter", other_seller)
+                    for model_id in ids
+                ),
             ),
         },
         {**MODEL_PROVIDERS, "deepseek": row},
@@ -299,8 +307,55 @@ async def test_an_expired_static_price_takes_openrouters_fresh_price() -> None:
     )
 
     assert catalog.freshness is CatalogFreshness.FRESH and catalog.reason is None
-    (model,) = catalog.models
-    assert model.price == fresh and model.availability_reason is None
+    assert all(model.available for model in catalog.models)
+    checked_at = datetime(checked.year, checked.month, checked.day, tzinfo=UTC)
+    got = {
+        model.provider_model_id: (
+            price.input_usd_per_token,
+            price.output_usd_per_token,
+            price.observed_at,
+        )
+        for model in catalog.models
+        if (price := current_price(model.price)) is not None
+    }
+    assert got == {
+        **{
+            p.slug: (
+                p.input_usd_per_million / 1_000_000,
+                p.output_usd_per_million / 1_000_000,
+                checked_at,
+            )
+            for p in row.static_prices
+        },
+        "deepseek-unrowed": (
+            other_seller.input_usd_per_token,
+            other_seller.output_usd_per_token,
+            now,
+        ),
+    }
+
+
+def test_the_kept_rate_is_dropped_when_the_list_is_saved() -> None:
+    """Only the key owner's own pricing keeps an old row rate: a stored list never
+    carries that to a later reader, a platform launch included."""
+    row = MODEL_PROVIDERS["deepseek"]
+    checked = (datetime.now(UTC) - timedelta(days=31)).date()
+    row = replace(
+        row,
+        static_prices=tuple(
+            replace(price, verified_on=checked) for price in row.static_prices
+        ),
+    )
+    service = ModelCatalogService({}, {**MODEL_PROVIDERS, "deepseek": row})
+
+    kept = service.own_key_priced(
+        "deepseek", _model("deepseek-flash", "deepseek"), None
+    )
+    saved = model_from_json(model_to_json(kept))
+
+    assert current_price(kept.price) is not None
+    assert saved.price is not None and saved.price.observed_at.date() == checked
+    assert current_price(saved.price) is None
 
 
 async def test_own_key_pricing_follows_the_services_own_provider_rows() -> None:

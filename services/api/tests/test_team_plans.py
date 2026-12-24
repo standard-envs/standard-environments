@@ -872,8 +872,11 @@ async def test_saved_api_key_uses_its_owned_gateway_price(monkeypatch):
     assert plan.pricing.seats[1].input_usd_per_million is None
 
 
+@pytest.mark.parametrize("checked_days_ago", [0, 31])
 @pytest.mark.parametrize("broken", [None, "query", "entry"])
-async def test_saved_key_seats_price_as_their_launch_does(monkeypatch, broken):
+async def test_saved_key_seats_price_as_their_launch_does(
+    monkeypatch, broken, checked_days_ago
+):
     """A seat takes the row's or its own provider's price, never another seller's,
     and a saved list that cannot be read leaves the preview standing."""
     from dataclasses import replace
@@ -896,12 +899,13 @@ async def test_saved_key_seats_price_as_their_launch_does(monkeypatch, broken):
     )
 
     now = datetime.now(UTC)
-    # Re-dated to today, so the row stays current however old this test gets.
+    # Re-dated from today: inside the row's window, then past it, which changes nothing.
+    checked = (now - timedelta(days=checked_days_ago)).date()
     deepseek = MODEL_PROVIDERS["deepseek"]
     deepseek = replace(
         deepseek,
         static_prices=tuple(
-            replace(price, verified_on=now.date()) for price in deepseek.static_prices
+            replace(price, verified_on=checked) for price in deepseek.static_prices
         ),
     )
     rows = deepseek.static_prices_by_slug
@@ -1079,6 +1083,8 @@ async def test_saved_key_seats_price_as_their_launch_does(monkeypatch, broken):
         Decimal(plan.pricing.judge.input_usd_per_million)
         == rows["deepseek-flash"].input_usd_per_million
     )
+    if checked_days_ago:
+        assert {seat.observed_at.date() for seat in plan.pricing.seats[:2]} == {checked}
     # One read serves every key, and none is read per seat.
     session.scalars.assert_awaited_once()
     session.get.assert_not_awaited()

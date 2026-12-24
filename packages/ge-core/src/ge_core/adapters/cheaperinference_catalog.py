@@ -71,8 +71,10 @@ def cheaperinference_price_is_fresh(
 
 
 def current_price(price: ModelPrice | None) -> ModelPrice | None:
-    """*price* while under `PRICE_MAX_AGE` old, else None."""
-    if price is None or not cheaperinference_price_is_fresh(price.observed_at):
+    """*price* while under `PRICE_MAX_AGE` old or if it never lapses, else None."""
+    if price is None:
+        return None
+    if price.lapses and not cheaperinference_price_is_fresh(price.observed_at):
         return None
     return price
 

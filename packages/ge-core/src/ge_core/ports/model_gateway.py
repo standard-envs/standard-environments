@@ -138,6 +138,8 @@ class ModelPrice:
     token_unit: Literal["token"] = "token"
     request_unit: Literal["request"] = "request"
     image_unit: Literal["image"] = "image"
+    #: False on an old row rate the key's owner pays: it stays current (2026-12-24).
+    lapses: bool = True
 
     def __post_init__(self) -> None:
         if self.observed_at.tzinfo is None or self.observed_at.utcoffset() is None:

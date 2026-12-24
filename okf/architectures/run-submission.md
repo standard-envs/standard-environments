@@ -5733,13 +5733,14 @@ provider and catalog model ID. An OpenRouter key takes the stored OpenRouter
 snapshot's rate for that ID. Any other saved key is priced by
 `ModelCatalogService.own_key_priced`, the rule own-key admission prices a launch
 with: the price in the key's stored list while it is under 24 hours old
-(`PRICE_MAX_AGE`), else the provider row's `static_prices`, else the OpenRouter
-snapshot's rate for a unique match in the row's public namespace. A rate still
-24 hours old or older after that, and a model the list marks unavailable, are
-unpriced. A model the stored list lacks, or a list that is missing or cannot be
-read, counts as listed with no price, so only the row and OpenRouter can price
-it, and the CheaperInference and Gradiated rows have neither. Admission lists the
-key live, so its listed price can differ from the stored one.
+(`PRICE_MAX_AGE`), else the provider row's `static_prices` however old, else the
+OpenRouter snapshot's rate for a unique match in the row's public namespace. Any
+other rate still 24 hours old or older after that, and a model the list marks
+unavailable, are unpriced. A model the stored list lacks, or a list that is
+missing or cannot be read, counts as listed with no price, so only the row and
+OpenRouter can price it, and the CheaperInference and Gradiated rows have
+neither. Admission lists the key live, so its listed price can differ from the
+stored one.
 Unknown, authored-only, scripted and OAuth seats count as unpriced.
 The team preview also leaves seats and judges unpriced when the model names
 the `self-hosted/` namespace or ends in a reserved self-hosted alias, even
