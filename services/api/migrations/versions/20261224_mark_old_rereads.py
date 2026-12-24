@@ -12,6 +12,8 @@ depends_on: str | Sequence[str] | None = None
 
 #: Re-reads began at 02:03Z on 24 Dec (#4597) and carried the mark from 07:07Z, so a
 #: job over before the first time ended no run with a row queued before the second.
+#: Review (mark only `queued_by_insert` rows) does not hold: a re-read updates its saved
+#: row, so its queue row says false. Any other change marked here is still scored.
 MARK = """
 UPDATE score_refresh_queue SET drain_only = true WHERE queue_id IN (
     SELECT q.queue_id
@@ -26,7 +28,10 @@ UPDATE score_refresh_queue SET drain_only = true WHERE queue_id IN (
 
 #: The asks `reader_change_score_refresh_queue_update` wrote for those rows. No reader
 #: reads `drain_only`, so routing them would rebuild every benchmark for nothing.
-FORGET = "DELETE FROM reader_change_asks WHERE xmin = pg_current_xact_id()::xid"
+FORGET = """
+DELETE FROM reader_change_asks
+WHERE source = 'score_refresh_queue' AND xmin = pg_current_xact_id()::xid
+"""
 
 
 def upgrade() -> None:

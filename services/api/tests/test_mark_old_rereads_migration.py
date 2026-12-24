@@ -83,6 +83,33 @@ def test_the_mark_skips_rows_a_drain_holds(migration: ModuleType) -> None:
     assert [table.name for table in lock.expressions] == ["q"]
 
 
+@pytest.mark.parametrize(
+    ("source", "written_by", "dropped"),
+    [
+        ("score_refresh_queue", 7, True),
+        ("score_refresh_queue", 6, False),
+        ("tasks", 7, False),
+    ],
+    ids=["its-own", "another-session", "an-earlier-revision-in-its-transaction"],
+)
+def test_only_the_marks_own_asks_are_dropped(
+    migration: ModuleType, source: str, written_by: int, dropped: bool
+) -> None:
+    """Any other ask is a change some reader has yet to see. The migration runs here
+    as transaction 7."""
+
+    def running(node: exp.Expression) -> exp.Expression:
+        """The running transaction's id, which only Postgres knows, as 7."""
+        mine = isinstance(node, exp.Cast) and node.this.name == "pg_current_xact_id"
+        return exp.Literal.number(7) if mine else node
+
+    delete = sqlglot.parse_one(migration.FORGET, read="postgres").transform(running)
+    asks = {"reader_change_asks": [{"source": source, "xmin": written_by}]}
+    picked = exp.select("source").from_("reader_change_asks")
+    picked.set("where", delete.args.get("where"))
+    assert bool(execute(picked, tables=asks).rows) is dropped
+
+
 def test_its_own_asks_are_dropped_after_the_mark(migration: ModuleType) -> None:
     """The mark's trigger writes the asks, so a drop before it would leave them all."""
     with patch.object(migration, "op", MagicMock()) as op:
