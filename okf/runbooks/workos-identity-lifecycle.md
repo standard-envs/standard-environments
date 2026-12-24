@@ -117,7 +117,9 @@ into `remote-lane-reconcile` (below); the People page, in a build that has it, m
 deletion sync stale after three missed intervals. After the deletions, each startup or manual pass also fills a missing email or name on
 every account that can still sign in (`DatabasePrincipalRepository.recover_missing_profiles`).
 It uses the sign-in lookup, cooldown and write rules, so an account does not have to sign in
-again to be filled. A failed pass logs `identity sync pass failed` at ERROR and exits 1, which
+again to be filled. The pass asks the repository's `ProfileSource`, which here is
+`WorkOSUsers`: a lookup that raises `ProfileUnavailable` releases that account's claim,
+the other accounts are still filled, and the pass then fails with the first error. A failed pass logs `identity sync pass failed` at ERROR and exits 1, which
 the production error alert emails (2026-10-18, `okf/runbooks/main-vm.md` Alerts); lag alone
 has no alert. Initial backfill
 completeness and full WorkOS state-API repair after an event-history gap remain release

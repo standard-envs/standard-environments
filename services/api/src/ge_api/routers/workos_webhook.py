@@ -123,7 +123,7 @@ async def _refresh_user_profile(hint: _Hint) -> int:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid user event") from None
     repository = DatabasePrincipalRepository(
         hint.sessions,
-        workos_users=WorkOSUsers(hint.api_key, hint.provider, transport=hint.transport),
+        profiles=WorkOSUsers(hint.api_key, hint.provider, transport=hint.transport),
     )
     outcome = await repository.refresh_existing_profile(hint.provider, event.data.id)
     if outcome is ProfileRefreshOutcome.STALE_EMAIL:

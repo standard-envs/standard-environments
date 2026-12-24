@@ -93,7 +93,7 @@ async def sync_identities(
     deleted = await lifecycle.drain(feed.fetch)
     revoked = await lifecycle.drain_revocations(feed.fetch_revocations)
     repository = DatabasePrincipalRepository(
-        sessions, workos_users=WorkOSUsers(api_key, provider)
+        sessions, profiles=WorkOSUsers(api_key, provider)
     )
     profile_error: WorkOSUnavailable | None = None
     filled = 0

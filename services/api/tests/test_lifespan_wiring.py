@@ -494,7 +494,7 @@ async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
         assert isinstance(identity._delegate, OidcIdentity)
         repository = identity._delegate._repository
         assert isinstance(repository, DatabasePrincipalRepository)
-        recovery = repository._workos_users
+        recovery = repository._profiles
         if api_key is None:
             assert recovery is None
         else:

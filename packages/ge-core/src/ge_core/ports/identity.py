@@ -30,6 +30,10 @@ class IdentityUnavailable(Exception):
     """Identity verification cannot decide while a dependency is unavailable."""
 
 
+class ProfileUnavailable(Exception):
+    """The sign-in provider gave no usable answer to a profile lookup."""
+
+
 class Role(StrEnum):
     """The SPEC 6.2 identities, plus `dev`: a friend the owner lets operate GE.
 
@@ -151,6 +155,41 @@ class PrincipalRepository(Protocol):
         ...
 
     async def principal_for(self, user_id: str) -> Principal | None: ...
+
+
+class SignInProfile(Protocol):
+    """The name and email a sign-in provider holds for one of its subjects."""
+
+    @property
+    def first_name(self) -> str | None:
+        """The given name, or None when the provider has no valid one."""
+        ...
+
+    @property
+    def last_name(self) -> str | None:
+        """The family name, or None when the provider has no valid one."""
+        ...
+
+    @property
+    def verified_email(self) -> str | None:
+        """The email in the form accounts store, or None unless it is verified."""
+        ...
+
+
+class ProfileSource(Protocol):
+    """Looks up profiles at the one sign-in provider it serves."""
+
+    @property
+    def provider(self) -> str:
+        """The provider name its subjects are stored under in `identities`."""
+        ...
+
+    async def get(
+        self, provider: str, subject: str, *, raise_on_error: bool = False
+    ) -> SignInProfile | None:
+        """The profile, or None when there is none. A failed lookup is also None, or
+        raises `ProfileUnavailable` with *raise_on_error*."""
+        ...
 
 
 @runtime_checkable

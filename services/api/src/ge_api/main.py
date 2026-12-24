@@ -284,7 +284,7 @@ async def _ports_lifespan(
             )
         else:
             principal_repository = DatabasePrincipalRepository(
-                app.state.sessionmaker, workos_users=app.state.workos_users
+                app.state.sessionmaker, profiles=app.state.workos_users
             )
     app.state.services = build_services(
         core_settings,

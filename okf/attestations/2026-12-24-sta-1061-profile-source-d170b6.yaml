@@ -1,0 +1,105 @@
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:15.172347Z"
+  kind: reread
+  status: pass
+  method: "Read the registration paragraph (create_app, oidc_factory) and the new profile source paragraph against ports/identity.py, services/identity.py's constructor and main.py's lifespan. The ownership table and the rest of the note were not re-read."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:17.081123Z"
+  kind: reread
+  status: pass
+  method: "Read the fill pass paragraph, the user.updated paragraph and the scheduled reconcile paragraph against services/identity.py (recover_missing_profiles, refresh_existing_profile), identity_sync.py and routers/workos_webhook.py. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:19.027525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, profile lookup, profile recovery and services/identity.py, and read each passage found: the stream re-check, the lookup's place before the session check, the webhook reads, first sign-in's organization, the threat model's profile recovery sentence and the runbook's email paragraph. Each still holds. The rest was not read."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:19.027525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, profile lookup, profile recovery and services/identity.py, and read each passage found: the stream re-check, the lookup's place before the session check, the webhook reads, first sign-in's organization, the threat model's profile recovery sentence and the runbook's email paragraph. Each still holds. The rest was not read."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:19.027525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, profile lookup, profile recovery and services/identity.py, and read each passage found: the stream re-check, the lookup's place before the session check, the webhook reads, first sign-in's organization, the threat model's profile recovery sentence and the runbook's email paragraph. Each still holds. The rest was not read."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:19.027525Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, profile lookup, profile recovery and services/identity.py, and read each passage found: the stream re-check, the lookup's place before the session check, the webhook reads, first sign-in's organization, the threat model's profile recovery sentence and the runbook's email paragraph. Each still holds. The rest was not read."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/adrs/adr-0051-open-self-signup.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T00:57:21.003296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
+  details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."

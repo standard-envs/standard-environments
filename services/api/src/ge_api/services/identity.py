@@ -29,8 +29,6 @@ from ge_api.services.account_profile import (
     write_account_profile,
 )
 from ge_api.services.identity_lifecycle import identity_lock, lock_user_identities
-from ge_api.services.workos_http import WorkOSUnavailable
-from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import (
     PERSONAL_ORGANIZATION_NAME,
@@ -38,12 +36,15 @@ from ge_core.ports.identity import (
     OrganizationKind,
     OrganizationRole,
     Principal,
+    ProfileSource,
+    ProfileUnavailable,
     Role,
+    SignInProfile,
 )
 
 
 class ProfileRefreshOutcome(StrEnum):
-    """Result of refreshing an existing account's profile from WorkOS."""
+    """Result of refreshing an existing account's profile from its provider."""
 
     SKIPPED = "skipped"
     APPLIED = "applied"
@@ -229,7 +230,7 @@ async def read_principals(
     }
 
 
-#: The account fields a WorkOS lookup fills; one empty or missing makes the account due.
+#: The account fields a profile lookup fills; one empty or missing makes it due.
 PROFILE_FIELDS = ("email", "first_name", "last_name")
 
 
@@ -270,7 +271,7 @@ async def claim_profile_lookup(
     *,
     session_revoked: sa.Exists | None = None,
 ) -> bool | None:
-    """Claim the WorkOS lookup. Return None for revocation or False for no claim."""
+    """Claim the profile lookup. Return None for revocation or False for no claim."""
     statement = (
         sa.update(Identity)
         .where(
@@ -290,7 +291,7 @@ async def claim_profile_lookup(
 async def apply_workos_profile(
     session: AsyncSession,
     user_id: str,
-    profile: WorkOSUser,
+    profile: SignInProfile,
     *,
     token_email: str | None,
     lookup_email: str | None,
@@ -371,11 +372,13 @@ class DatabasePrincipalRepository:
         self,
         sessions: async_sessionmaker[AsyncSession],
         *,
-        workos_users: WorkOSUsers | None = None,
+        profiles: ProfileSource | None = None,
+        workos_users: ProfileSource | None = None,
     ) -> None:
-        """Keep account storage and optional authoritative WorkOS profile recovery."""
+        """Keep account storage and the optional source that fills missing profiles.
+        `workos_users` is the older name of `profiles`, which some builds still pass."""
         self._sessions = sessions
-        self._workos_users = workos_users
+        self._profiles = profiles if profiles is not None else workos_users
 
     async def resolve(
         self,
@@ -433,7 +436,7 @@ class DatabasePrincipalRepository:
                 if await _guarded_identity_update(session, statement, revoked) is None:
                     return None
             lookup_due = (
-                self._workos_users is not None
+                self._profiles is not None
                 and profile_missing(user, signed_email=email)
                 and await claim_profile_lookup(
                     session,
@@ -448,8 +451,8 @@ class DatabasePrincipalRepository:
             if principal is not None and not lookup_due:
                 return principal
         profile = (
-            await self._workos_users.get(provider, subject)
-            if lookup_due and self._workos_users
+            await self._profiles.get(provider, subject)
+            if lookup_due and self._profiles
             else None
         )
         if profile is not None:
@@ -473,13 +476,13 @@ class DatabasePrincipalRepository:
             )
 
     async def recover_missing_profiles(self) -> int:
-        """Fill missing email and names from WorkOS for accounts that send no requests.
+        """Fill missing emails and names for accounts that send no requests.
 
         The identity sync runs this, so an account need not sign in again to be filled.
         """
-        if self._workos_users is None:
+        if self._profiles is None:
             return 0
-        provider = self._workos_users.provider
+        provider = self._profiles.provider
         identity = aliased(Identity)
         async with self._sessions() as session:
             subjects = list(
@@ -495,7 +498,7 @@ class DatabasePrincipalRepository:
                 )
             )
         recovered = 0
-        failure: WorkOSUnavailable | None = None
+        failure: ProfileUnavailable | None = None
         for subject in subjects:
             claimed_at = datetime.now(UTC)
             async with self._sessions() as session, session.begin():
@@ -512,10 +515,10 @@ class DatabasePrincipalRepository:
             # identities and 0 due, each asked at most once per 5-minute cooldown
             # with a 2 s deadline, so the pass cannot hold up deletion polling.
             try:
-                profile = await self._workos_users.get(
+                profile = await self._profiles.get(
                     provider, subject, raise_on_error=True
                 )
-            except WorkOSUnavailable as exc:
+            except ProfileUnavailable as exc:
                 async with self._sessions() as session, session.begin():
                     await session.execute(
                         sa.update(Identity)
@@ -548,8 +551,8 @@ class DatabasePrincipalRepository:
     async def refresh_existing_profile(
         self, provider: str, subject: str
     ) -> ProfileRefreshOutcome:
-        """Refresh an existing active mapping from WorkOS; never create or resurrect."""
-        if self._workos_users is None:
+        """Refresh an active mapping from its provider; never create or resurrect."""
+        if self._profiles is None:
             return ProfileRefreshOutcome.SKIPPED
         async with self._sessions() as session:
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
@@ -559,7 +562,7 @@ class DatabasePrincipalRepository:
             if stored is None:
                 return ProfileRefreshOutcome.SKIPPED
             user_id, lookup_email = stored.user_id, stored.email
-        profile = await self._workos_users.get(provider, subject, raise_on_error=True)
+        profile = await self._profiles.get(provider, subject, raise_on_error=True)
         if profile is None:
             return ProfileRefreshOutcome.SKIPPED
         async with self._sessions() as session, session.begin():
