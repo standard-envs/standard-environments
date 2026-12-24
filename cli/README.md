@@ -325,6 +325,10 @@ it must match the address the key in use already has, or sending stops. A blank 
 address counts as unset. `se workflow status` names the variables it used and never prints the
 key.
 
+The key has your account's access, not only this workflow's, and commands the agent runs can
+read it from the environment, as they can from a saved file. Make a key for that machine alone,
+with an expiry, and revoke it under Settings > API keys when the machine is gone.
+
 Claude Code then needs only its plugin. For Codex, Antigravity, Pi and Grok, run
 `se workflow connect <workflow-id> --cli <cli>` once to add the hooks. With the key and
 address set it asks for no login and no key, checks the key at `SE_WORKFLOW_URL` and does

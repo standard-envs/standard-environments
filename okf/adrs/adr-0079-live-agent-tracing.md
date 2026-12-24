@@ -124,6 +124,9 @@ and trace-to-skill without slowing the single-process API.
    address; without the address the client sends nothing. The address without the key
    sends no other key there: it must equal the address of the key in use, or the client
    sends nothing. There is no variable for `agent_id`, since `SE_WORKFLOW_SEAT` sets it.
+   That key has its owner's account access, and commands the agent runs can read it from the
+   environment, as they can from a saved file. The guide says to make one for that machine
+   alone, with an expiry, and to revoke it when the machine is gone.
    Hooks detach immediately, coalesce changes within a second, and run no
    background daemon or polling loop. A Claude Code reply with tool calls goes out once
    its `PostToolBatch` hook has listed those calls and the session file has their results;

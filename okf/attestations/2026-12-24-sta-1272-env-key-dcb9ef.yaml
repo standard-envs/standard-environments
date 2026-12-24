@@ -54,3 +54,10 @@
   status: pass
   method: "After the rebase onto 3b5b2c335, read the environment-key paragraph and the --session-start paragraph against Settings.has_key, session_start_output and launch_hook. Other sections not reread."
   details: "The session-start instruction uses the same key check, so a machine set up with variables only is told too."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T02:43:33.004808Z"
+  kind: reread
+  status: pass
+  method: "Read the SE_WORKFLOW_KEY paragraph against ApiKeyRepository.authenticate, which never reads workflow_id, and the Expires after field in web/src/components/workflow-keys.tsx. Other sections not reread."
+  details: "Says that the environment's key has its owner's account access and that the agent's commands can read it."
