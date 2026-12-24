@@ -16,7 +16,7 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     CustomBenchmark,
     LeaderboardModelSettings,
-    PublicAnalyzeAsk,
+    PublicAnalyzeAccess,
     PublicAnalyzeBoard,
     PublicAnalyzeInput,
     PublicAnalyzeState,
@@ -408,6 +408,8 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
         "judge left out",
         "figures moved",
         "access moved",
+        "first number",
+        "no number yet",
         "already served",
         "replaced judge",
         "denied",
@@ -415,6 +417,7 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
         "waiting after a loss",
         "not live",
         "new input",
+        "new input, access moved",
         "pruned input",
         "failure",
     ],
@@ -430,7 +433,9 @@ async def test_drain_never_publishes_over_a_new_generation(
 
     now = datetime.now(UTC)
     main, judge, source, new, obsolete = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
-    group_id, access = uuid4(), uuid4()
+    group_id = uuid4()
+    access = None if case in {"first number", "no number yet"} else 3
+    lost = case in {"access moved", "first number", "new input, access moved"}
     answer = PublicAnalyzeBoard(
         board_id=main,
         judge_board_id=None if case == "judge left out" else judge,
@@ -482,6 +487,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         if isinstance(statement, sa.TextClause):
             assert "REPEATABLE READ" in str(statement)
             return []
+        assert "LEFT OUTER JOIN public_analyze_access" in str(statement)
         return [(main, 7, access, watched)]
 
     async def write(statement, *args):
@@ -492,11 +498,12 @@ async def test_drain_never_publishes_over_a_new_generation(
                 return []
             assert events[-1] == "locked"
             if "public_analyze_asks" in str(statement):
+                # An ask from before the numbers has none and still needs its answer.
+                assert "LEFT OUTER JOIN public_analyze_access" in str(statement)
                 if case == "already served":
                     return []
-                moved = case in {"figures moved", "access moved"}
-                now_access = uuid4() if case == "access moved" else access
-                return [(main, 8 if moved else 7, now_access)]
+                moved = lost or case == "figures moved"
+                return [(main, 8 if moved else 7, 4 if lost else access)]
             if "FROM public_analyze_states" in str(statement):
                 assert "FROM public_analyze_boards" in str(statement)
                 assert "public_analyze_states.waiting" in str(statement)
@@ -541,7 +548,7 @@ async def test_drain_never_publishes_over_a_new_generation(
     publish.execute.side_effect = write
     monkeypatch.setattr(board_keys, "public_answers", answers)
     deps = {source, main, judge}
-    if case == "new input":
+    if case.startswith("new input"):
         deps.add(new)
     live_inputs = {} if case == "not live" else {main: deps}
     # The watching step finds nothing new, so an unwatched input came in after it.
@@ -564,11 +571,23 @@ async def test_drain_never_publishes_over_a_new_generation(
             SimpleNamespace(info=lambda *line, kept=kept: kept.append(line)),
         )
     await board_keys.drain_public_asks(factory)
-    restored = case in {"publish", "judge left out", "pruned input", "figures moved"}
+    restored = case in {
+        "publish",
+        "judge left out",
+        "pruned input",
+        "figures moved",
+        "no number yet",
+    }
     assert lines == ([("public Analyze grants added boards=%d", 1)] if restored else [])
     ((text, ms, *counts),) = passes
-    assert text == "public Analyze pass ms=%d stored=%d dropped=%d" and 0 <= ms < 1000
-    assert counts == [restored or case == "still granted", case == "access moved"]
+    assert text == "public Analyze pass ms=%d stored=%d dropped=%d put_off=%d"
+    assert 0 <= ms < 1000
+    put_off = case.startswith("new input")
+    assert counts == [
+        restored or case == "still granted",
+        lost and not put_off,
+        put_off,
+    ]
     ops = [(op, table) for op, table, _, _ in writes]
     if case == "new input":
         assert events == ["watch", "read", "write", "locked"]
@@ -586,6 +605,8 @@ async def test_drain_never_publishes_over_a_new_generation(
             table in {"public_analyze_boards", "public_analyze_states"}
             for _, table in ops
         )
+    elif case == "new input, access moved":
+        assert events == ["watch", "read", "write", "locked"] and not ops
     elif case == "not live":
         assert events == ["watch", "read", "write", "locked"]
         assert ("delete", "public_analyze_inputs") in ops
@@ -600,7 +621,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         assert ops[-1] == ("delete", "public_analyze_asks")
     else:
         assert events == ["watch", "read", "compute", "write", "locked"]
-        if case in {"access moved", "already served", "replaced judge"}:
+        if lost or case in {"already served", "replaced judge"}:
             assert not ops
         elif case == "figures moved":
             # The newer ask stays, and with it every watch a slower worker relies on.
@@ -935,13 +956,7 @@ def _installed(monkeypatch: pytest.MonkeyPatch, step: str = "") -> dict[str, str
 
     ran: list[str] = []
     monkeypatch.setattr(op, "execute", ran.append)
-    for name in (
-        "create_table",
-        "create_index",
-        "drop_table",
-        "add_column",
-        "drop_column",
-    ):
+    for name in ("create_table", "create_index", "drop_table"):
         monkeypatch.setattr(op, name, MagicMock())
     versions = Path(__file__).parents[1] / "migrations/versions"
     for path in sorted(versions.glob("*.py")):
@@ -1146,25 +1161,28 @@ def test_a_kept_job_made_private_later_withdraws_through_its_run_group(
         assert turned.startswith("delta.owner_only AND EXISTS ( SELECT 1 FROM job_s")
 
 
-def test_only_a_figures_only_change_leaves_an_asks_access_alone(
+def test_only_a_figures_only_change_to_a_standing_ask_leaves_access_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Pass five gives an ask a new `access` for each withdrawal and rebuild, and for
-    each new row; only a target that is neither moves the generation alone."""
+    """Pass five moves a board's `access` for each withdrawal and rebuild, and for each
+    new ask, as a slower worker may hold an answer read for the one before it."""
     settle = " ".join(_installed(monkeypatch)["settle_public_analyze"].split())
-    asks = settle[settle.index("), moved AS (") :]
+    asks = settle[settle.index("), asked AS (") :]
+    # Bare `old` and `new` name the marker's own row inside this trigger function.
     assert asks == (
-        "), moved AS ( INSERT INTO public_analyze_asks (board_id) "
-        "SELECT board_id FROM targets WHERE withdraw OR rebuilt "
-        "ON CONFLICT (board_id) DO UPDATE "
-        "SET generation = excluded.generation, access = excluded.access ) "
-        "INSERT INTO public_analyze_asks (board_id) "
-        "SELECT board_id FROM targets WHERE NOT (withdraw OR rebuilt) "
-        "ON CONFLICT (board_id) DO UPDATE SET generation = excluded.generation; "
+        "), asked AS ( INSERT INTO public_analyze_asks (board_id) "
+        "SELECT board_id FROM targets "
+        "ON CONFLICT (board_id) DO UPDATE SET generation = excluded.generation "
+        "RETURNING WITH (OLD AS was) board_id, was.board_id IS NULL AS added ) "
+        "INSERT INTO public_analyze_access (board_id) "
+        "SELECT t.board_id FROM targets t JOIN asked a USING (board_id) "
+        "WHERE t.withdraw OR t.rebuilt OR a.added "
+        "ON CONFLICT (board_id) DO UPDATE SET access = excluded.access; "
         "RETURN NULL; END $$"
     )
-    access = PublicAnalyzeAsk.__table__.c.access
-    assert not access.nullable and access.server_default is not None
+    numbers = PublicAnalyzeAccess.__table__.c
+    assert [c.name for c in numbers] == ["board_id", "access"]
+    assert numbers.access.identity is not None and not numbers.board_id.foreign_keys
 
 
 @pytest.mark.parametrize(

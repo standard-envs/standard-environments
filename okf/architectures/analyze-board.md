@@ -3947,9 +3947,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids in a commit
     before the pass's snapshot, and asks again for one found after that, so a grant is written only
     after its watches are registered. Each pass that read an ask logs `public Analyze pass ms=<n>
-    stored=<n> dropped=<n>` (STA-1542): its time, the answers it stored, and those it threw away
-    because a loss of access or a rebuild moved the ask's `access` meanwhile. A newer score change
-    throws nothing away. Once
+    stored=<n> dropped=<n> put_off=<n>` (STA-1542): its time, the answers it stored, those it threw
+    away because a loss of access or a rebuild moved the board's `access` meanwhile, and the boards
+    it gave no answer because an id nobody watched yet had come in. A newer score change throws
+    nothing away. Trials that keep arriving within one listing of the ids still put a board off,
+    pass after pass, and its page stays on "Building this board". Once
     its write commits it logs `public Analyze grants added boards=<n>`, the boards it granted
     that held no grant when it wrote, a first grant included. The line gives no time since the
     withdrawal, which nothing stores. The

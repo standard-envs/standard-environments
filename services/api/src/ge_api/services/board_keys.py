@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardGroup,
     LeaderboardModelSettings,
+    PublicAnalyzeAccess,
     PublicAnalyzeAsk,
     PublicAnalyzeBoard,
     PublicAnalyzeInput,
@@ -292,7 +293,7 @@ def _versions(board_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:
         sa.select(group.board_id, group.computed_at, judge.board_id, judge.computed_at)
         .join(judge, judge.benchmark_id == group.benchmark_id)
         .where(group.board_id == named),
-        # A judge stored since the answer was read moves the ask's `access`, so an
+        # A judge stored since the answer was read moves the board's `access`, so an
         # answer without one needs no other check that it is still current.
         *(
             sa.select(main.board_id, main.computed_at, sa.null(), sa.null()).where(
@@ -338,7 +339,7 @@ def _watch(pairs: Collection[tuple[UUID, UUID]]) -> sa.Insert:
 
 async def _watch_new_inputs(factory: async_sessionmaker[AsyncSession]) -> None:
     """Watch what the asked boards newly depend on before a pass reads its snapshot, so
-    finished regrades arriving during each long pass do not put every answer off."""
+    only an input that arrives after this listing starts puts a board's answer off."""
     watch = PublicAnalyzeInput
     async with factory.begin() as session:
         asked = list(await session.scalars(sa.select(PublicAnalyzeAsk.board_id)))
@@ -367,9 +368,10 @@ async def drain_public_asks(
     """Prepare answers outside the pass-five lock, then publish each one no change has
     taken away since; an ask a newer change moved stays for the next pass."""
     ask, watch, state = PublicAnalyzeAsk, PublicAnalyzeInput, PublicAnalyzeState
+    moves = PublicAnalyzeAccess
     started = perf_counter()
-    # Review finding (the inputs are listed twice a pass) shown not to matter: listing
-    # took 0.02 to 0.15 s against 0.5 to 1.6 s for the answers (scratch, 2026-12-24).
+    # Listing took 0.02 to 0.15 s on scratch but 9 to 15 s live (2026-12-24), and new
+    # trials that keep arriving within that time still put their board off each pass.
     await _watch_new_inputs(factory)
     async with factory.begin() as session:
         await session.execute(
@@ -379,15 +381,16 @@ async def drain_public_asks(
             sa.select(
                 ask.board_id,
                 ask.generation,
-                ask.access,
+                moves.access,
                 sa.func.array_agg(watch.source_id).filter(watch.source_id.is_not(None)),
             )
+            .outerjoin(moves, moves.board_id == ask.board_id)
             .outerjoin(watch, watch.board_id == ask.board_id)
-            .group_by(ask.board_id, ask.generation, ask.access)
+            .group_by(ask.board_id, ask.generation, moves.access)
         )
         seen: dict[UUID, set[UUID]] = {}
         generations: dict[UUID, int] = {}
-        accesses: dict[UUID, UUID] = {}
+        accesses: dict[UUID, int | None] = {}
         for b, generation, access, ids in snapshot:
             seen[b] = set(ids or ())
             generations[b], accesses[b] = generation, access
@@ -405,9 +408,9 @@ async def drain_public_asks(
     async with factory.begin() as writer:
         await writer.execute(sa.select(sa.func.pg_advisory_xact_lock(1034, 1)))
         rows = await writer.execute(
-            sa.select(ask.board_id, ask.generation, ask.access).where(
-                ask.board_id == sa.any_(uuid_array(seen))
-            )
+            sa.select(ask.board_id, ask.generation, moves.access)
+            .outerjoin(moves, moves.board_id == ask.board_id)
+            .where(ask.board_id == sa.any_(uuid_array(seen)))
         )
         current = {b: (generation, access) for b, generation, access in rows}
         valid = {b for b, (_, access) in current.items() if accesses[b] == access}
@@ -415,8 +418,9 @@ async def drain_public_asks(
         latest = {b for b in valid if current[b][0] == generations[b]}
         moved = current.keys() - valid
         dropped = sum(answer.board_id in moved for answer in answers)
+        put_off = len(expand)
         if not valid:
-            _log_pass(started, 0, dropped)
+            _log_pass(started, 0, dropped, put_off)
             return False, False
         versions = set(await writer.execute(_versions(valid)))
         wanted = {}
@@ -513,18 +517,19 @@ async def drain_public_asks(
             )
     if opened := wanted.keys() - kept:
         _grant_line.info("public Analyze grants added boards=%d", len(opened))
-    _log_pass(started, len(wanted), dropped)
+    _log_pass(started, len(wanted), dropped, put_off)
     return bool(valid), False
 
 
-def _log_pass(started: float, stored: int, dropped: int) -> None:
-    """Record a pass that had asks: its time, the answers it stored, and those it
-    dropped because a change since could have taken them away."""
+def _log_pass(started: float, stored: int, dropped: int, put_off: int) -> None:
+    """Record a pass that had asks: its time, the answers it stored or dropped for a
+    change that may take them away, and the boards an unwatched input put off."""
     _pass_line.info(
-        "public Analyze pass ms=%d stored=%d dropped=%d",
+        "public Analyze pass ms=%d stored=%d dropped=%d put_off=%d",
         (perf_counter() - started) * 1000,
         stored,
         dropped,
+        put_off,
     )
 
 

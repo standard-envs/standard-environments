@@ -1,10 +1,11 @@
-"""Give each public Analyze ask a second number, moved only by a change that may take
-the answer away (STA-1542, ADR-0061)."""
+"""Number each public Analyze board's changes that may take its answer away (STA-1542).
+
+Needs Postgres 18: an older server refuses `RETURNING WITH (OLD ...)` as a syntax error."""
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "c81f4a6e2d07"
+revision = "e7a2c94d1b06"
 down_revision = "5b0e71c4da92"
 branch_labels = None
 depends_on = None
@@ -15,16 +16,17 @@ _BEFORE = """    )
     SELECT board_id FROM targets
     ON CONFLICT (board_id) DO UPDATE SET generation = excluded.generation;"""
 #: Only a change recorded as neither a withdrawal nor a rebuild leaves `access` alone. A
-#: new row always takes a fresh one, so an answer read for a removed ask matches none.
-_AFTER = """    ), moved AS (
+#: new ask always moves it, so an answer read for a removed ask matches none.
+_AFTER = """    ), asked AS (
         INSERT INTO public_analyze_asks (board_id)
-        SELECT board_id FROM targets WHERE withdraw OR rebuilt
-        ON CONFLICT (board_id) DO UPDATE
-        SET generation = excluded.generation, access = excluded.access
+        SELECT board_id FROM targets
+        ON CONFLICT (board_id) DO UPDATE SET generation = excluded.generation
+        RETURNING WITH (OLD AS was) board_id, was.board_id IS NULL AS added
     )
-    INSERT INTO public_analyze_asks (board_id)
-    SELECT board_id FROM targets WHERE NOT (withdraw OR rebuilt)
-    ON CONFLICT (board_id) DO UPDATE SET generation = excluded.generation;"""
+    INSERT INTO public_analyze_access (board_id)
+    SELECT t.board_id FROM targets t JOIN asked a USING (board_id)
+    WHERE t.withdraw OR t.rebuilt OR a.added
+    ON CONFLICT (board_id) DO UPDATE SET access = excluded.access;"""
 #: Revision 5b0e71c4da92's `settle_public_analyze()`, frozen, up to those asks.
 _SETTLE = """CREATE OR REPLACE FUNCTION settle_public_analyze() RETURNS trigger
 LANGUAGE plpgsql SET jit = off AS $$
@@ -88,22 +90,18 @@ END $$"""
 
 
 def upgrade() -> None:
-    """Add the private number, then the body that moves it."""
-    op.add_column(
-        "public_analyze_asks",
-        sa.Column(
-            "access",
-            sa.Uuid,
-            nullable=False,
-            server_default=sa.text("gen_random_uuid()"),
-        ),
+    """Add the private numbers in a table of their own, then the body that moves them."""
+    op.create_table(
+        "public_analyze_access",
+        sa.Column("board_id", sa.Uuid, primary_key=True),
+        sa.Column("access", sa.BigInteger, sa.Identity(), nullable=False),
     )
-    # bounded: one function body, no rows read or written.
+    # bounded: one function body, no rows read and no existing table locked.
     op.execute(_SETTLE.replace("{asks}", _AFTER))
 
 
 def downgrade() -> None:
-    """Restore the body, then drop the number nothing moves any more."""
+    """Restore the body, then drop the numbers nothing moves any more."""
     # bounded: one function body, no rows read or written.
     op.execute(_SETTLE.replace("{asks}", _BEFORE))
-    op.drop_column("public_analyze_asks", "access")
+    op.drop_table("public_analyze_access")
