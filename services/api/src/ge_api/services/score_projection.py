@@ -1248,6 +1248,13 @@ async def project_pending(session: AsyncSession) -> None:
     starter = can_drain()
     # Before `_removes`, which counts any update to a private job as a removal.
     if starter and left_to_drain:
+        if reread := [row.queue_id for row in own if row.job_id]:
+            await session.execute(
+                sa.update(ScoreRefreshQueue)
+                .where(ScoreRefreshQueue.queue_id.in_(reread))
+                .values(drain_only=True)
+                .execution_options(synchronize_session=False)
+            )
         request_score_drain(session)
         return
     if starter and later and not await _removes(session, own):
@@ -1814,6 +1821,13 @@ QUEUE_COLUMNS = (
     ScoreRefreshQueue.job_id,
     ScoreRefreshQueue.queued_by_insert,
     ScoreRefreshQueue.drain_only,
+)
+
+
+#: A row that only re-reads a run's metrics: a trace re-read or first-token times. The
+#: access triggers' drain-only rows name no job.
+METRIC_REREAD = sa.and_(
+    ScoreRefreshQueue.drain_only, ScoreRefreshQueue.job_id.is_not(None)
 )
 
 
@@ -2400,13 +2414,42 @@ async def _waiting_families_page(
     return [(org, name) for org, name in (await session.execute(stmt)).all()]
 
 
+async def _next_family(
+    session: AsyncSession, *, retry_failed: bool, up_to: int, left: Sequence[int]
+) -> tuple[str, str] | None:
+    """The family of the oldest waiting change, else of the oldest `METRIC_REREAD` with
+    `queue_id <= up_to`; rows in *left* had their turn in this pass."""
+    # Review findings (each choice reads the whole queue; *left* grows with each failed
+    # row) do not hold as a delay: with every row failing a choice went from 3 to 5 ms
+    # at 3,300 rows and from 27 to 84 ms at 100,000 (2026-12-24, the array is hashed);
+    # a family took 38 s at the median to project, and 42 ms to fail at its first read.
+    stmt = (
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+        .where(
+            # Review finding (new changes can keep a pass from its re-reads) does not
+            # hold: the busiest hour's 247 families took 13 minutes, the busiest day's
+            # 521 fill 78% of a day at a re-read's 129 s each (2026-12-13 to 24). With
+            # *up_to* on every row, a new change would wait behind those re-reads.
+            sa.or_(sa.not_(METRIC_REREAD), ScoreRefreshQueue.queue_id <= up_to),
+            ScoreRefreshQueue.queue_id
+            != sa.all_(sa.literal(list(left), sa.ARRAY(sa.BigInteger))),
+        )
+        .order_by(METRIC_REREAD, ScoreRefreshQueue.queue_id)
+        .limit(1)
+    )
+    if not retry_failed:
+        stmt = stmt.where(ScoreRefreshQueue.failed_at.is_(None))
+    row = (await session.execute(stmt)).first()
+    return None if row is None else (row.task_org, row.task_name)
+
+
 async def _project_families(
     sessions: async_sessionmaker[AsyncSession], *, retry_failed: bool
 ) -> int:
-    """Project queued families one per commit, marking the boards each changes; each
-    family's failed rows go along with its waiting ones; returns families done."""
-    # Bound the pass to the starting queue_id high-water mark so concurrent inserts
-    # into earlier keyspace cannot starve later tenants' families in the same pass.
+    """Project queued families one per commit, people's changes before metric re-reads
+    and oldest first, marking the boards each changes; returns families done."""
+    # Bound the re-reads to the starting queue_id high-water mark so a long re-read
+    # cannot keep one pass going.
     async with sessions() as session:
         high_water = await session.scalar(
             sa.select(sa.func.max(ScoreRefreshQueue.queue_id))
@@ -2441,29 +2484,32 @@ async def _project_families(
             break
     total = 0
     failed = 0
-    cursor = None
+    # Rows that failed or that a writer held: the pass takes each row once.
+    left: list[int] = []
     while True:
-        async with sessions() as session:
-            page = await _waiting_families_page(
-                session, retry_failed=retry_failed, after=cursor, up_to=high_water
+        # Chosen again after each family, so a change queued meanwhile is next.
+        async with sessions() as session, session.begin():
+            family = await _next_family(
+                session, retry_failed=retry_failed, up_to=high_water, left=left
             )
-        if not page:
-            break
-        cursor = page[-1]
-        total += len(page)
-        for org, name in page:
-            async with sessions() as session, session.begin():
-                queued = (
-                    await session.execute(
-                        sa.select(*QUEUE_COLUMNS).where(
-                            ScoreRefreshQueue.task_org == org,
-                            ScoreRefreshQueue.task_name == name,
-                        )
+            if family is None:
+                break
+            org, name = family
+            queued = (
+                await session.execute(
+                    sa.select(*QUEUE_COLUMNS).where(
+                        ScoreRefreshQueue.task_org == org,
+                        ScoreRefreshQueue.task_name == name,
                     )
-                ).all()
-                failed += await drain(session, queued)
-        if len(page) < SWEEP_FAMILIES:
-            break
+                )
+            ).all()
+            failed += await drain(session, queued)
+            left += await session.scalars(
+                sa.select(ScoreRefreshQueue.queue_id).where(
+                    ScoreRefreshQueue.queue_id.in_([row.queue_id for row in queued])
+                )
+            )
+        total += 1
     logger.info("projected queued scores families=%d failed=%d", total - failed, failed)
     return total - failed
 
