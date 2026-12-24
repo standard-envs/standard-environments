@@ -47,3 +47,10 @@
   status: pass
   method: "Read the caller paragraph of each note (the no-terminal and no-ps sentences) against _caller, _in_own_terminal and launch_hook in cli/src/ge_cli/_entry.py. Other sections not reread."
   details: "A caller with no terminal keeps the key and address when both are set, and the ID with them. Where /bin/ps does not exist the caller is read from /proc."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1272-env-key"
+  at: "2026-12-24T02:41:34.398516Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 3b5b2c335, read the environment-key paragraph and the --session-start paragraph against Settings.has_key, session_start_output and launch_hook. Other sections not reread."
+  details: "The session-start instruction uses the same key check, so a machine set up with variables only is told too."

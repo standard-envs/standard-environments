@@ -182,7 +182,8 @@ the refusal as its last error, and `done`, `pull` and `status` report it. `conne
 same check before prompting. With both set and no `--key-stdin` it needs no login, verifies
 the key at `SE_WORKFLOW_URL` and saves no key; with `--key-stdin` it uses the login address and
 saves the submitted key. The detached worker inherits the variables, so the key is in none of
-its arguments. `Settings.has_key` is the uploader's early check for any of the three keys.
+its arguments. `Settings.has_key` is the early check for any of the three keys, shared by the uploader
+and the session-start instruction, so a machine set up with variables only is told too.
 
 `enabled: false` pauses this CLI across projects, including environment
 overrides. Project off intervals still apply. Because both edits can happen

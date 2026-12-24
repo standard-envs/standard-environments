@@ -222,7 +222,7 @@ def test_codex_shared_daemon_drops_named_run_and_still_emits_instruction(
     """Shared-daemon Codex ignores SE_WORKFLOW_RUN and therefore gets told."""
     _make_home(tmp_path, monkeypatch)
     monkeypatch.setenv("SE_WORKFLOW_RUN", "other-terminal-run")
-    monkeypatch.setattr(_entry, "_in_own_terminal", lambda server: False)
+    monkeypatch.setattr(_entry, "_in_own_terminal", lambda server: None)
     raw = json.dumps(_payload("codex", tmp_path)).encode("utf-8")
     out, seen = _run_hook("codex", raw, monkeypatch, capsys)
     assert "SE_WORKFLOW_RUN" not in os.environ
@@ -380,6 +380,28 @@ def test_inline_key_counts_only_for_the_connected_workflow(
     out, seen = _run_hook("claude-code", raw, monkeypatch, capsys)
     assert ("se workflow done --cli claude-code" in out) is told
     assert seen == [raw]
+
+
+@pytest.mark.parametrize("cli", ["claude-code", "codex", "antigravity", "pi"])
+def test_a_machine_with_only_the_variables_is_told(
+    cli: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The environment's key counts with no login, saved key or project file."""
+    _make_home(tmp_path, monkeypatch)
+    state.key_path(WORKFLOW).unlink()
+    _push.config_path().unlink()
+    Path(".se/workflow.json").unlink()
+    monkeypatch.setattr(_entry, "_in_own_terminal", lambda server: False)
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+    monkeypatch.setenv("SE_WORKFLOW_URL", "https://environment.test/api/ge")
+    monkeypatch.setenv("SE_WORKFLOW_KEY", "made-up-environment-key")
+    raw = json.dumps(_payload(cli, tmp_path)).encode("utf-8")
+    out, _ = _run_hook(cli, raw, monkeypatch, capsys)
+    assert f"se workflow done --cli {cli}" in out
+    assert "made-up-environment-key" not in out
 
 
 def test_antigravity_finds_the_project_named_in_the_event(
