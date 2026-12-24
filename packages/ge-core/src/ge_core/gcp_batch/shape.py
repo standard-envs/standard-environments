@@ -671,25 +671,16 @@ def agent_phase_need(task: DeclaredTask, *, in_place: bool, **run: Any) -> Launc
     return phase_need(cpus, memory_mib, compose, **run)
 
 
-def floored_for_unbounded(
+def raised_for_unbounded(
     need: LaunchNeed, task: DeclaredTask, configured: str
 ) -> LaunchNeed:
-    """*need* floored at the *configured* type when a sidecar lacks a limit and the need
-    would size below that type; a named type already is the floor."""
-    if not task.compose_unbounded or need.floor is not None:
+    """*need* asking at least the *configured* type's vCPUs when a sidecar lacks a
+    limit; a named type already is the floor."""
+    match = _TYPE.match(configured)
+    if not task.compose_unbounded or need.floor is not None or match is None:
         return need
-    if (picked := need.sized(configured)) is None:
-        return need
-
-    def size(name: str) -> tuple[int, int]:
-        """The vCPUs and MiB of a predefined type."""
-        match = _TYPE.match(name)
-        return int(match["vcpus"]) if match else 0, type_memory_mib(name)
-
-    # A need the configured type covers is kept: a floor would let a highmem base
-    # size it on a standard type with less memory, and a group places it apart.
-    below = any(a < b for a, b in zip(size(picked), size(configured), strict=True))
-    return replace(need, floor=configured) if below else need
+    # Not a `floor`: a run group would count a floored need and launch it differently.
+    return replace(need, cpus=max(need.cpus, int(match["vcpus"])))
 
 
 def _skipped_limit(service: str, field: str) -> None:

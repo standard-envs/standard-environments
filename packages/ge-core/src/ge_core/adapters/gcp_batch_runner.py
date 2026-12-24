@@ -126,13 +126,13 @@ from ge_core.gcp_batch.shape import (
     agent_phase_need,
     at_once_of,
     declared_task,
-    floored_for_unbounded,
     grader_boot_disk_gb,
     hosted_team_shape,
     measured_boot_disk_gb,
     parse_host_kernel_min,
     parse_kernel_version,
     phase_need,
+    raised_for_unbounded,
     run_seconds,
     sized_from_peak,
     sizes,
@@ -3551,10 +3551,10 @@ class GcpBatchRunner:
             agent_need = (
                 LaunchNeed()
                 if "agent" in gpu_phases
-                else floored_for_unbounded(
+                else raised_for_unbounded(
                     agent_phase_need(declared, in_place=in_place, **sizing),
                     declared,
-                    base,
+                    s.machine_type,
                 )
             )
         agent = phase_type(agent_need)

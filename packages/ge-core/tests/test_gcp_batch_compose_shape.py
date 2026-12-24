@@ -472,11 +472,11 @@ LIMITED = UNLIMITED + b"    cpus: 1\n    mem_limit: 1g\n"
     ],
     ids=["no limits", "no CPU limit", "no memory limit", "unreadable CPU limit"],
 )
-async def test_an_unlimited_sidecar_keeps_the_configured_type(
+async def test_an_unlimited_sidecar_gets_the_configured_types_vcpus(
     tmp_path, monkeypatch, toml, limits
 ):
-    """A sidecar missing either limit runs unbounded, so the VM is never smaller than
-    the configured type."""
+    """A sidecar missing either limit runs unbounded, so the VM never has fewer vCPUs
+    than the configured type."""
     compose = UNLIMITED + limits.encode()
     h, _ = await _launched(
         tmp_path, monkeypatch, toml, files={COMPOSE: compose}, attempts=1
@@ -499,7 +499,7 @@ async def test_an_unlimited_sidecar_keeps_the_configured_type(
     ],
     ids=["every service limited", "no Compose", "named type", "main above the type"],
 )
-async def test_the_configured_floor_leaves_other_jobs_alone(
+async def test_other_jobs_are_sized_as_before(
     tmp_path, monkeypatch, toml, compose, kwargs, machine
 ):
     """A fully limited or absent Compose, a named type and a `main` already above the
@@ -511,21 +511,22 @@ async def test_the_configured_floor_leaves_other_jobs_alone(
     assert [r.machine_type for r in h.batch.requests] == [machine]
 
 
-@pytest.mark.parametrize(
-    ("toml", "floor"),
-    [(SMALL, "e2-standard-4"), (FULL, None)],
-    ids=["moved", "not moved"],
-)
-async def test_the_kept_need_is_floored_only_where_the_type_would_move(
-    tmp_path, monkeypatch, toml, floor
+@pytest.mark.parametrize("placed", ["e2-standard-2", "e2-standard-4", "e2-standard-8"])
+async def test_a_group_counts_the_type_an_unlimited_sidecars_job_launches(
+    tmp_path, monkeypatch, placed
 ):
-    """A run group places from the kept need, so the floor rides it, and a need the
-    configured type already covers is kept as it was."""
+    """A CPU group counts the kept need and the runner sizes on the placed type, so
+    both must give the configured type's vCPUs."""
+    from ge_core.gcp_batch.machine_types import launched_on
     from ge_core.gcp_batch.testing import Harness
 
-    _serving(monkeypatch, toml, {COMPOSE: UNLIMITED})
+    _serving(monkeypatch, SMALL, {COMPOSE: UNLIMITED})
     h = Harness(tmp_path)
-    spec = h.spec()
-    spec.harbor_job_config.update(n_attempts=1)
-    need = await h.runner.launch_need(spec)
-    assert need is not None and need.floor == floor
+    preflight = h.spec()
+    placement = h.spec(machine_type=placed, placement_machine_type=placed)
+    for spec in (preflight, placement):
+        spec.harbor_job_config.update(n_attempts=1)
+    kept = await h.runner.launch_need(preflight)
+    await h.launch(placement)
+    [request] = h.batch.requests
+    assert (launched_on(kept, placed), request.machine_type) == ("e2-standard-4",) * 2

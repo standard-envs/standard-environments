@@ -251,12 +251,14 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    (`reserve`). A GPU phase is sized by its GPU shape, so no CPU family is checked for it. A missing
    limit adds nothing (`compose_demand`'s `unlimited=(0.0, 0)`). Since 2026-12-24 (STA-1561) a service
    other than `main` that lacks a readable CPU or memory limit also sets
-   `DeclaredTask.compose_unbounded`, and `shape.floored_for_unbounded` then makes the job's base type
-   (the run group's shared type, else the configured one) the agent need's floor when the launch named
-   no type and the need would size below that type in vCPUs or memory. It is a floor, not a count:
-   where `main` already needs as much, that service shares `main`'s machine. The team preview
-   (`team_plans._agent_machine`) applies the same. `team-agent` does not: its pinned environment
-   refuses a task that has `environment/docker-compose.yaml`.
+   `DeclaredTask.compose_unbounded`, and when the launch named no type, `shape.raised_for_unbounded`
+   raises the agent need's vCPUs to those of the configured type (`GcpBatchSettings.machine_type`, not a
+   run group's placed type), so the agent VM never has fewer vCPUs than the default machine's. Memory is
+   not raised: under a highmem default, a job sized on a standard type can get less memory than the
+   default. It is not a count either: where `main` already asks as many vCPUs, that service shares
+   `main`'s machine. It sets no `LaunchNeed.floor`, under which a run group counted one type and the
+   runner launched another. The team preview (`team_plans._agent_machine`) applies the same. `team-agent`
+   does not: its pinned environment refuses a task that has `environment/docker-compose.yaml`.
    A limit that cannot be read (a variable Harbor
    fills, as `cpus: ${CPUS}` in sop-bench; zero; a number too large to convert) is skipped with a warning
    naming the service and field while every other limit still counts. A file that does not parse, or that
