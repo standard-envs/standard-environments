@@ -18,8 +18,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Annotated, Any
 
 import sqlalchemy as sa
@@ -40,11 +38,10 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.local_transfer import LocalTransfer, UploadBytes, record_upload
 from ge_api.services.private_versions import follow_pushed_version
-from ge_api.services.start_sheet import stored_start_sheet
+from ge_api.services.start_sheet import stored_start_sheet, unsent_sheet
 from ge_api.services.task_reads import task_read
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import visible_to
-from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -189,15 +186,10 @@ async def unsent_start_sheet(
     _slot: UploadSlot,
 ) -> StartSheetRead:
     """Read a `.tar.gz` under an upload's own limits and path checks, and keep none
-    of it: the files live in a temporary folder until the answer is built."""
-    with ingest_refusals(), TemporaryDirectory(prefix="ge-start-sheet-") as held:
-        storage = LocalFileStorage(Path(held))
-        streamed = await store_streamed_bundle(
-            storage, _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
-        )
-        lines = await stored_start_sheet(
-            session, principal.user_id, storage, streamed.manifest.digest
-        )
+    of it: nothing is written to disk or to the bucket."""
+    with ingest_refusals():
+        body = _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
+        lines = await unsent_sheet(session, principal.user_id, body)
     return StartSheetRead(lines=lines)
 
 

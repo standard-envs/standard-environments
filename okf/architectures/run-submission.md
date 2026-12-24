@@ -2478,7 +2478,8 @@ archive just sent, on `POST /bundles` and on the upload finalize (`ingest_respon
 upload is committed before the sheet is read, and a sheet that cannot be read is one line.
 `POST /bundles/start-sheet` answers the same lines for a `.tar.gz` that is not uploaded:
 contributor role, an upload slot, the size and path checks of `store_streamed_bundle`, and
-a temporary local store that is removed with the answer. `GET /tasks/{task_id}/start-sheet`
+no write to disk or the bucket: the files are held in memory for the answer, and past
+`MAX_EXPANDED_VIEW_BYTES` of contents the answer is the one "could not be read" line. `GET /tasks/{task_id}/start-sheet`
 answers them for a stored version the caller can see (404 otherwise, 409 when no bundle
 is recorded). The key lines are the caller's own.
 

@@ -6,11 +6,14 @@ Read from its files on each request; it is stored nowhere and refuses nothing.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 import logging
 import re
 import tomllib
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from harbor.models.task.config import ArtifactConfig, TaskConfig
 from harbor.utils.env import get_required_host_vars
@@ -19,6 +22,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.schemas import StartLine
+from ge_api.services.bundle_stream import store_streamed_bundle
 from ge_api.services.credentials import (
     TaskSecretMissing,
     list_credentials,
@@ -49,9 +53,14 @@ from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES, required_host_vars
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.review import ReviewState
 from ge_core.models.task_secrets import TaskSecretProvider, provider_for_env
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.task_resources import compose_demand
-from ge_core.task_tree import TaskPath
+from ge_core.task_tree import (
+    MAX_EXPANDED_VIEW_BYTES,
+    ManifestPath,
+    ManifestTree,
+    TaskPath,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,13 +108,70 @@ async def stored_start_sheet(
         async with admission_view(storage, archive_digest) as root:
             return await start_sheet(session, user_id, root)
     except LegacyTarballBundle:
-        reason = "This version is stored as one archive, so its files cannot be read."
+        text = "This version is stored as one archive, so its files cannot be read."
+        return [_line(CONTAINERS, text)]
     except Exception as exc:
-        # The type alone: a message can quote the task's files, and nothing here may
-        # fail an upload over an advisory sheet.
-        logger.warning("start sheet failed: %s", type(exc).__name__)
-        reason = "The start sheet could not be read from these files."
-    return [StartLine(heading=CONTAINERS, text=reason)]
+        # Nothing here may fail an upload over an advisory sheet.
+        return _unread(type(exc).__name__)
+
+
+class _Held:
+    """What the upload reader stores, held in memory: never a disk or the bucket."""
+
+    def __init__(self) -> None:
+        """Nothing held yet."""
+        self.blobs: dict[str, bytes] = {}
+        self.size = 0
+
+    async def put_bytes(
+        self, data: bytes, content_type: str | None = None
+    ) -> StoredObject:
+        """Keep a file's bytes up to a view's own limit; the manifest is not needed."""
+        digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
+        if content_type is None and digest not in self.blobs:
+            self.size += len(data)
+            if self.size <= MAX_EXPANDED_VIEW_BYTES:
+                self.blobs[digest] = data
+        return StoredObject(digest=digest, size_bytes=len(data))
+
+    async def put_stream(
+        self,
+        reader: io.BufferedIOBase,
+        *,
+        size: int,
+        content_type: str | None = None,
+    ) -> StoredObject:
+        """A file past 2 MiB, which no view loads: read through, never kept."""
+        read = await asyncio.to_thread(hashlib.file_digest, reader, "sha256")
+        return StoredObject(digest=f"sha256:{read.hexdigest()}", size_bytes=size)
+
+
+async def unsent_sheet(
+    session: AsyncSession, user_id: str, body: AsyncIterator[bytes]
+) -> list[StartLine]:
+    """The sheet of a `.tar.gz` that is not uploaded, under an upload's own limits and
+    path checks; its files are held for this one answer."""
+    held = _Held()
+    sent = await store_streamed_bundle(cast(ObjectStorage, held), body)
+    if held.size > MAX_EXPANDED_VIEW_BYTES:
+        return _unread("TooLarge")
+    files = {
+        entry.path: held.blobs[entry.digest]
+        for entry in sent.entries
+        if entry.digest in held.blobs
+    }
+    try:
+        root = ManifestPath(ManifestTree(sent.entries, files), "")
+        return await start_sheet(session, user_id, root)
+    except Exception as exc:
+        return _unread(type(exc).__name__)
+
+
+def _unread(error: str) -> list[StartLine]:
+    """The one line of a sheet that failed; only the error's type is logged, since a
+    message can quote the task's files."""
+    logger.warning("start sheet failed: %s", error)
+    return [_line(CONTAINERS, "The start sheet could not be read from these files.")]
 
 
 async def start_sheet(

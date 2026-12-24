@@ -10,8 +10,6 @@ import logging
 import tarfile
 import time
 from datetime import UTC, datetime
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import httpx
@@ -563,6 +561,8 @@ def api():
 
     app.dependency_overrides[deps.get_current_user] = principal
     app.dependency_overrides[deps.get_session] = object
+    # The unsent-files route stores nothing, so any use of the bucket fails here.
+    app.dependency_overrides[deps.get_object_storage] = object
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     )
@@ -579,28 +579,19 @@ async def _post(api, data: bytes, user: str | None = "author", **headers: str):
 
 
 async def test_unsent_files_get_the_sheet_and_leave_nothing(
-    api, tmp_path, monkeypatch, caplog
+    api, tmp_path, caplog
 ) -> None:
-    """The same lines a stored copy gets, with the temporary copy gone and unlogged."""
+    """The same lines a stored copy gets, with nothing of the files in a log."""
     task = _plain(tmp_path / "task")
     (task / "environment").mkdir()
     (task / "environment/Dockerfile").write_text(f"# {MARKER}\nFROM {PINNED}\n")
+    # Past 2 MiB the upload reader streams a file instead of handing over its bytes.
+    (task / "environment/data.bin").write_text("0" * (3 * 1024 * 1024))
     files = {
         p.relative_to(task).as_posix(): p.read_text()
         for p in task.rglob("*")
         if p.is_file()
     }
-    held: list[Path] = []
-
-    class Held(TemporaryDirectory):
-        """The route's temporary folder, remembered so the test can look for it."""
-
-        def __enter__(self) -> str:
-            """Note where the files went."""
-            held.append(Path(self.name))
-            return self.name
-
-    monkeypatch.setattr(bundles, "TemporaryDirectory", Held)
     caplog.set_level(logging.DEBUG)
 
     response = await _post(api, _tar(files))
@@ -612,8 +603,20 @@ async def test_unsent_files_get_the_sheet_and_leave_nothing(
     stored = await start_sheet.stored_start_sheet(object(), "author", storage, digest)
     assert lines == [line.model_dump() for line in stored]
     assert lines[0]["text"].startswith("main: image plain-env:0.1.0")
-    assert held and not held[0].exists()
     assert MARKER not in caplog.text and "plain-env" not in caplog.text
+
+
+async def test_unsent_files_past_what_a_sheet_reads_are_one_line(
+    api, monkeypatch
+) -> None:
+    """The files are held in memory, so past a view's own limit none is read."""
+    monkeypatch.setattr(start_sheet, "MAX_EXPANDED_VIEW_BYTES", 100)
+
+    response = await _post(api, _tar({"task.toml": "", "big": "0" * 101}))
+
+    assert response.status_code == 200, response.text
+    (line,) = response.json()["lines"]
+    assert line["text"] == "The start sheet could not be read from these files."
 
 
 @pytest.mark.parametrize(

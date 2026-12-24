@@ -48,13 +48,15 @@ Agents, Images, Files for the grader and Keys.
 | Where | What it reads |
 |---|---|
 | The upload answer, on both upload paths | The files just sent |
-| `POST /bundles/start-sheet` | Files that are not uploaded; the copy lives until the answer is built |
+| `POST /bundles/start-sheet` | Files that are not uploaded, held in memory for the one answer |
 | `GET /tasks/{task_id}/start-sheet` | The stored version |
 | `se push` | The upload answer |
 | `se task validate --start-sheet` | The unsent-files route; validate sends nothing without the flag |
 
 The unsent-files route takes what an upload takes: a signed-in contributor, an upload slot,
-and the same size and path checks. `se` sends it the contents of `task.toml`, Dockerfiles
+and the same size and path checks. It writes nothing to disk or the bucket: the API's one
+writable folder is a small in-memory mount, and past a view's 64 MiB of contents
+(`MAX_EXPANDED_VIEW_BYTES`) the sheet is the one "could not be read" line. `se` sends it the contents of `task.toml`, Dockerfiles
 and Compose files, and every other file empty under its own name.
 
 A plain push sends no root `start.sh`, because Harbor's publishable files leave it out. So
