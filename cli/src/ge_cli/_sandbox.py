@@ -261,31 +261,48 @@ def build(
                     if not lines or not advanced:
                         return image
 
+            def _running_note(started_id: str | None) -> str:
+                """Return the billed-build notice for an interrupted or aborted wait."""
+                if started_id is not None:
+                    return (
+                        f"Build {_cell(started_id)} keeps running on the server and "
+                        "is billed for builder time."
+                    )
+                return (
+                    "Build interrupted while starting; if accepted, it keeps running "
+                    "on the server and is billed for builder time."
+                )
+
             try:
-                started = request(
-                    "POST",
-                    f"/sandbox-setups/{setup_id}/images",
-                    login=login,
-                    client=http,
-                    json={"revision_id": revision_id},
-                )
-                image_id = str(_field(started, "id"))
+                try:
+                    started = request(
+                        "POST",
+                        f"/sandbox-setups/{setup_id}/images",
+                        login=login,
+                        client=http,
+                        json={"revision_id": revision_id},
+                    )
+                    image_id = str(_field(started, "id"))
+                except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+                    detail = str(exc) or type(exc).__name__
+                    raise _push.PushRefused(
+                        f"{detail}; the build may be running on the server and is "
+                        "billed for builder time, run the same command again to "
+                        "follow it"
+                    ) from exc
                 typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
-                image = _wait_live(
-                    f"sandboxes:{user_id}",
-                    _read_build,
-                    login=login,
-                    client=http,
-                )
+                try:
+                    image = _wait_live(
+                        f"sandboxes:{user_id}",
+                        _read_build,
+                        login=login,
+                        client=http,
+                    )
+                except _push.PushRefused:
+                    typer.echo(_running_note(image_id), err=True)
+                    raise
             except KeyboardInterrupt:
-                note = (
-                    f"Build {_cell(image_id)} keeps running on the server and is "
-                    "billed for builder time."
-                    if image_id is not None
-                    else "Build interrupted while starting; if accepted, it keeps "
-                    "running on the server and is billed for builder time."
-                )
-                typer.echo(note, err=True)
+                typer.echo(_running_note(image_id), err=True)
                 raise typer.Exit(130) from None
     if as_json:
         typer.echo(

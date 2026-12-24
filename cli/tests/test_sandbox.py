@@ -1948,3 +1948,73 @@ def test_build_files_workspace_checks_whoami_before_post_and_notes_blank_command
     res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
     assert res.exit_code == 2
     assert server.image_calls == []
+
+
+def test_build_reports_running_billed_build_on_ambiguous_start_or_wait_refusal(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reports running paid build on ambiguous start or wait refusal, not 402."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+
+    # 1. 503 after POST /images was accepted reports build may run & re-run to follow.
+    server = _BuildServer()
+    server.image_start_error = (503, "gateway timeout")
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert len(server.image_calls) == 1
+    assert "billed for builder time" in res.stderr
+    assert "run the same command again to follow it" in res.stderr
+
+    # 2. Dropped connection during POST /images reports the same refusal.
+    server = _BuildServer()
+    server.image_start_raise = httpx.RemoteProtocolError("connection dropped")
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert "connection dropped" in res.stderr
+    assert "billed for builder time" in res.stderr
+    assert "run the same command again to follow it" in res.stderr
+
+    # 3. 200 missing 'id' (InvalidResponse) reports the same refusal.
+    server = _BuildServer()
+    server.image_start_error = (200, "not-an-id")
+    orig = server.__call__
+
+    def bad_start_json(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/images") and request.method == "POST":
+            return httpx.Response(200, json={})
+        return orig(request)
+
+    _mock_http(monkeypatch, bad_start_json)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert "billed for builder time" in res.stderr
+    assert "run the same command again to follow it" in res.stderr
+
+    # 4. 402 on POST /images keeps exit 3 without billing/running sentence.
+    server = _BuildServer()
+    server.image_start_error = (402, "no credit left")
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 3
+    assert "no credit left" in res.stderr
+    assert "billed for builder time" not in res.stderr
+    assert "follow it" not in res.stderr
+
+    # 5. Terminal refusal during _wait_live after start names the running build id.
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    server.get_setup_status = 404
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert server.image_id in res.stderr
+    assert "keeps running" in res.stderr
+    assert "billed for builder time" in res.stderr
+    assert "no such setup" in res.stderr
