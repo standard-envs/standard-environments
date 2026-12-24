@@ -6,7 +6,6 @@ listed, credential-scoped and revocation-checked identically on both.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -16,6 +15,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.session import session_turn
 from ge_api.db.tables import UserCliModels, UserCredential
 from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.credentials import (
@@ -309,14 +309,13 @@ class StoredAccountCatalogs:
     def __init__(self, session: AsyncSession) -> None:
         """Read the lists on *session*."""
         self._session = session
-        self._turn = asyncio.Lock()
 
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
         """The key's stored result, or None if the key is gone; a row stored without
         a provider takes the list's, as a live listing names it."""
-        async with self._turn:
+        async with session_turn(self._session):
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
                 return None

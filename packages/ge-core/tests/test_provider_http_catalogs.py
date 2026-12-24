@@ -12,6 +12,7 @@ import json
 from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Self
 from uuid import uuid4
 
@@ -19,7 +20,7 @@ import httpx
 import pytest
 
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS, DeliveryMode
-from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
 from ge_core.adapters.provider_http_catalogs import (
     HTTP_CATALOG_ADAPTERS,
     AnthropicModelsCatalog,
@@ -371,6 +372,57 @@ async def test_only_a_source_that_binds_a_stored_account_reads_one() -> None:
         for view in (service, bound)
     ] == [(False, False), (True, False)]
     assert bound.reads_stored_account("not-a-provider") is False
+
+
+async def test_only_a_stored_public_list_changes_its_reader() -> None:
+    """STA-1547: a request reads each stored public list its own way; a source without
+    one keeps its live read, and the app's own service keeps its reader."""
+
+    class _Row:
+        """A stored list read one way, which counts its reads."""
+
+        def __init__(self) -> None:
+            """No read yet."""
+            self.reads = 0
+
+        async def read(self) -> None:
+            """No stored snapshot."""
+            self.reads += 1
+
+    def direct(provider_id: str, stored: _Row | None) -> AnthropicModelsCatalog:
+        """*provider_id*'s adapter with the platform's key, over *stored*."""
+        return AnthropicModelsCatalog(
+            MODEL_PROVIDERS[provider_id],
+            _SecretStore("sk-operator"),
+            transport=_client(lambda request: httpx.Response(500)),
+            platform_key="sk-operator",
+            stored=stored,
+        )
+
+    app, request, asked = _Row(), _Row(), []
+    live = direct("codex", None)
+    service = ModelCatalogService(
+        {
+            "claude-code": direct("claude-code", app),
+            "openrouter": GatewayCatalogSource(
+                MODEL_PROVIDERS["openrouter"], SimpleNamespace(), app
+            ),
+            "codex": live,
+        },
+        MODEL_PROVIDERS,
+    )
+    bound = service.reading_public(
+        lambda provider: asked.append(provider.id) or request
+    )
+
+    assert sorted(asked) == ["claude-code", "openrouter"]
+    assert bound._sources["codex"] is live
+    for provider_id in asked:
+        await bound.catalog(provider_id)
+    assert (app.reads, request.reads) == (0, 2)
+    for provider_id in asked:
+        await service.catalog(provider_id)
+    assert (app.reads, request.reads) == (2, 2)
 
 
 # --- OpenAI: fixture shape cited from the lane-191 brief. --------------------

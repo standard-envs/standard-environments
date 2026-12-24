@@ -47,6 +47,14 @@ POOL_WAIT_SECONDS: Final = 30.0
 _WAKE_KEY = "ge_wake_job_dispatcher"
 _FAILED_KEY = "ge_failed_job_lines"
 _RUN_WRITE_FENCE_KEY = "ge_dataset_run_write_fence"
+_TURN_KEY = "ge_session_turn"
+
+
+def session_turn(session: AsyncSession) -> asyncio.Lock:
+    """The lock that reads started side by side on *session* take turns on, since a
+    session runs one statement at once."""
+    turn: asyncio.Lock = session.info.setdefault(_TURN_KEY, asyncio.Lock())
+    return turn
 
 
 def schedule_run_write_fence(
@@ -385,12 +393,15 @@ def _end_dropped_backends(engine: AsyncEngine) -> Callable[..., None]:
     """Listen for `invalidate` and end the backend of each connection the pool drops."""
 
     def listener(
-        _dbapi_connection: Any, record: Any, _exc: BaseException | None
+        dbapi_connection: Any, record: Any, _exc: BaseException | None
     ) -> None:
-        """Schedule the end of this connection's backend, if `connect` recorded one."""
+        """Drop our end and schedule the backend's, if `connect` recorded one."""
         backend = record.info.get(_BACKEND_KEY)
         if backend is None:
             return
+        # The pool's close would wait, without a limit, for an answer to its cancel that
+        # a backend ended here never sends, so our end is dropped first.
+        dbapi_connection.driver_connection.terminate()
         # Review finding (PR 1243, no running loop) stands as designed: for this async
         # engine SQLAlchemy fires `invalidate` only from code inside the loop (explicit
         # invalidate, pre-ping, a statement error, a failed checkin reset); garbage

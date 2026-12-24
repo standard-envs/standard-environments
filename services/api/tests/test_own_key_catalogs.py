@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -124,6 +125,54 @@ async def test_a_key_revoked_during_the_read_is_not_offered_unlisted() -> None:
     assert session.rechecks == 1
 
 
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_every_keys_list_has_ended_when_one_fails(cancelled: bool) -> None:
+    """STA-1547: the lists share the request's session, so a failure or a cancelled
+    request is raised once no key's read runs on."""
+    row = litellm_byok_provider(CredentialProvider.OPENAI)
+    assert row is not None
+    ended: list[UUID] = []
+
+    class FailingCatalogs:
+        """Fails the default key's list at once and the other's five steps later."""
+
+        providers = {row.id: row}
+
+        def reading(self, stored_account):
+            """The service binding a stored reader; this fake lists without one."""
+            return self
+
+        async def own_key_catalog(
+            self, provider_id, *, credential=None, freshness=None
+        ):
+            """Wait, then fail as a statement does."""
+            del provider_id, freshness
+            try:
+                if cancelled:
+                    await asyncio.Event().wait()
+            finally:
+                for _ in range(1 if credential.credential_id == LISTED else 5):
+                    await asyncio.sleep(0)
+                ended.append(credential.credential_id)
+            raise ConnectionError(credential.credential_id)
+
+    reading = asyncio.create_task(
+        own_key_catalogs(
+            SimpleNamespace(),
+            FailingCatalogs(),
+            [_key(UNLISTED, default=False), _key(LISTED, default=True)],
+            frozenset({LISTED, UNLISTED}),
+        )
+    )
+    if cancelled:
+        await asyncio.sleep(0.01)
+        reading.cancel()
+    with pytest.raises(asyncio.CancelledError if cancelled else ConnectionError):
+        await reading
+
+    assert ended == [LISTED, UNLISTED]
+
+
 async def test_openrouter_key_without_list_stays_on_roster_as_pending() -> None:
     """A pending account key stays offered without a live or public fetch."""
 
@@ -135,6 +184,7 @@ async def test_openrouter_key_without_list_stays_on_roster_as_pending() -> None:
     )
     service = ModelCatalogService({"openrouter": GatewayCatalogSource(row, gateway)})
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=None),
         refresh=AsyncMock(),
@@ -179,6 +229,7 @@ async def test_pending_openrouter_display_does_not_gate_saved_pick_admission() -
     )
     gateway = SimpleNamespace(list_models=AsyncMock(return_value=catalog))
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=None),
         refresh=AsyncMock(),
@@ -228,6 +279,7 @@ async def test_a_rejected_key_is_refused_rather_than_read_as_an_unreadable_list(
     )
     gateway = SimpleNamespace(list_models=AsyncMock(return_value=rejected))
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=None),
         refresh=AsyncMock(),
@@ -270,6 +322,7 @@ async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads
     )
     service = ModelCatalogService({"openrouter": GatewayCatalogSource(row, gateway)})
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(return_value=held),
         refresh=AsyncMock(),
@@ -305,6 +358,7 @@ async def test_a_stored_list_from_before_the_provider_field_names_its_provider()
         listed_with=str(LISTED),
     )
     session = SimpleNamespace(
+        info={},
         get=AsyncMock(return_value=key),
         scalar=AsyncMock(
             return_value=SimpleNamespace(

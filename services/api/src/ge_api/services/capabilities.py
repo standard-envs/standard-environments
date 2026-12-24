@@ -13,6 +13,7 @@ from typing import Literal
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.services.platform_catalogs import catalogs_on_session
 from ge_api.services.run_group_lanes import LaneStatus, lane_readiness
 from ge_api.services.sync_reads import signing_key
 from ge_api.settings import ApiSettings
@@ -190,6 +191,7 @@ async def _live_report(
     """Log live capabilities; a failure only logs."""
     try:
         async with sessionmaker() as session:
+            catalogs = catalogs_on_session(catalogs, sessionmaker, session)
             log_capabilities(await live_capabilities(services, catalogs, session))
     except Exception:  # noqa: BLE001 -- a report must never take the API down
         logger.warning("live capability report failed", exc_info=True)
