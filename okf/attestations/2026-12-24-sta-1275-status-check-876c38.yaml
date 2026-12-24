@@ -32,3 +32,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched main-vm.md for llms: line 390 describes llms.txt as the hand-written site file, which one added sentence leaves true. The rest of the runbook was not read."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1275-status-check"
+  at: "2026-12-24T03:40:00.830420Z"
+  kind: reread
+  status: pass
+  method: "Re-read adr-0079:116-121 after changing its 'changes nothing' clause, against _status, _file_hooks_state, _claude_check_hooks and page_run: se writes no file in the check, while Claude Code writes its own first-run files in a config folder never used. The rest of the ADR was not read."
+  details: "se saves nothing from status --check."

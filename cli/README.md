@@ -367,8 +367,8 @@ hook switched off in its file does not pass. The command exits 1 when the server
 check fails, when the CLI named with `--cli` is not reported installed, or,
 without `--cli`, when none of the five is. It does not check Codex's hook
 approval, Grok's folder trust, Claude Code's `disableAllHooks`, or whether the
-shell that runs hooks finds `se`. It changes nothing, and sending does not depend
-on it.
+shell that runs hooks finds `se`. `se` saves nothing from the check, and sending
+does not depend on it.
 
 `status` also prints `Run page:` with the run's name. In a shell where a CLI names
 its session, such as the agent's own commands, it is that session's run. Elsewhere
