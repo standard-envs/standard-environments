@@ -412,6 +412,9 @@ def push(
                 client, url, auth, found, workflow_id, names, seat
             )
             event = {"type": "workflow.run.ended", "version": 1} if run_ended else {}
+            # Review, invalid: "don't end the run when no batch was sent". Ending is the
+            # command (ADR-0094, decision 2), and a later `--run-ended` push sends
+            # nothing new yet must reach here. An ended run keeps the end it has.
             response = client.post(
                 f"{url}/end",
                 headers=state.workflow_headers(auth.key),
