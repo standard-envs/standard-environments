@@ -1862,6 +1862,9 @@ class JobService:
                     if route.mode == "proxy"
                     else TeamSeatBinding.direct_auth(protocol),
                 )
+            # Review finding accepted, no change (PR 4594: agents can read each other's
+            # sign-ins): a plain team's agents share one user in one container, for one
+            # task and one owner, whose sign-ins these are (ADR-0095).
             materials[seat.seat_name] = TeamSeatPayload(
                 credential=material.model_copy(deep=True),
                 binding=transport,
