@@ -1028,14 +1028,16 @@ def _print_start_sheet(
     """Print the start sheet, each missing item's fix under its line."""
     typer.echo("  Start sheet (what will start on the site, what is missing):", err=err)
     for line in _push.with_launcher(lines, task_dir):
-        # The task's own names are in these lines: keep its control codes off screen.
-        text, fix = (
-            "".join(c if c.isprintable() else " " for c in part or "")
-            for part in (line["text"], line.get("fix"))
-        )
-        typer.echo(f"    {line['heading']}: {text}", err=err)
-        if fix:
-            typer.secho(f"      fix: {fix}", fg=typer.colors.YELLOW, err=err)
+        typer.echo(f"    {line['heading']}: {_screen(line['text'])}", err=err)
+        if fix := line.get("fix"):
+            # A fix can be rows to paste, so each keeps a line of its own.
+            rows = "\n           ".join(map(_screen, fix.split("\n")))
+            typer.secho(f"      fix: {rows}", fg=typer.colors.YELLOW, err=err)
+
+
+def _screen(text: str) -> str:
+    """*text* with its control codes blanked: a task's own names are in it."""
+    return "".join(c if c.isprintable() else " " for c in text)
 
 
 def _validate_start_sheet(task_dir: Path, *, err: bool) -> None:

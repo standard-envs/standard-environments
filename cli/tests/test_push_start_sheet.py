@@ -16,12 +16,15 @@ from test_push import (  # noqa: F401
 )
 
 from ge_cli import _push
-from ge_cli.main import app
+from ge_cli.main import _print_start_sheet, app
 
 _LINES = [
     {"heading": "Containers", "text": "main: image x\u001b[2J.", "fix": None},
     {"heading": "Keys", "text": "Missing: TOKEN.", "fix": "Add one."},
 ]
+
+#: A fix to paste, as the server sends the approval rows of two images.
+_ROWS = 'Add under [metadata.ge.source_images]:\n"a" = "b\u001b[2J"\n"c" = "d"'
 
 
 def _members(data: bytes) -> dict[str, bytes]:
@@ -176,3 +179,17 @@ def test_push_prints_the_sheet_the_upload_answered(
 
     assert result.exit_code == 0, result.output
     assert "Keys: Missing: TOKEN." in result.output
+
+
+def test_a_fix_of_several_lines_is_printed_line_by_line(tmp_path: Path, capsys) -> None:
+    """Rows to paste stay on their own lines, their control codes still off screen."""
+    line = {"heading": "Images", "text": "not approved.", "fix": _ROWS}
+
+    _print_start_sheet([line], tmp_path)
+
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "    Images: not approved.",
+        "      fix: Add under [metadata.ge.source_images]:",
+        '           "a" = "b [2J"',
+        '           "c" = "d"',
+    ]

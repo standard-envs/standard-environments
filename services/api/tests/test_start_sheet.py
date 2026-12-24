@@ -436,6 +436,7 @@ async def test_compose_defaults_and_unclosed_variables_are_read_at_once(
         + "    environment:\n"
         + "      A: ${A_API_KEY:-x} ${B_API_KEY-x} ${C_API_KEY:?say} $D_API_KEY\n"
         + "      E: ${E_API_KEY:-${F_API_KEY}}\n"
+        + "      I: ${I_API_KEY:+set} ${J_API_KEY+set}\n"
         + f'      G: "{"${H_API_KEY-" * 600}"\n'
     )
 
@@ -448,7 +449,9 @@ async def test_compose_defaults_and_unclosed_variables_are_read_at_once(
         "Missing: C_API_KEY.",
         "Missing: D_API_KEY.",
     ]
-    assert lines[0].text.endswith(": A_API_KEY, B_API_KEY, E_API_KEY, H_API_KEY.")
+    assert lines[0].text.endswith(
+        ": A_API_KEY, B_API_KEY, E_API_KEY, H_API_KEY, I_API_KEY, J_API_KEY."
+    )
 
 
 async def test_a_task_toml_harbor_cannot_read_is_a_line_not_an_error(tmp_path) -> None:

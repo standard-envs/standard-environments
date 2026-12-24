@@ -64,9 +64,9 @@ KEYS = "Keys"
 
 #: Where a launcher script sits: beside the task's files, or in its stored package.
 _LAUNCHERS = ("start.sh", f"{LAUNCHER}/start.sh")
-#: A Compose interpolation (`$$` is a literal dollar; `-` or `:-` gives a default).
+#: A Compose interpolation (`$$` is a literal dollar; `-` or `+` lets it stay unset).
 #: Nothing after the name can fail, so no uploaded text makes it backtrack.
-_COMPOSE_VAR = re.compile(r"\$\$|\$(?:\{([A-Za-z_]\w*)(:?-)?[^}]*|([A-Za-z_]\w*))")
+_COMPOSE_VAR = re.compile(r"\$\$|\$(?:\{([A-Za-z_]\w*)(:?[-+])?[^}]*|([A-Za-z_]\w*))")
 
 
 @dataclass(frozen=True)
