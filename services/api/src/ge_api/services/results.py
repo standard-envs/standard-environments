@@ -225,6 +225,7 @@ from ge_api.services.trial_policy import (
     recorded_agent,
     timeout_grade_evidence,
 )
+from ge_api.services.trial_records import storable
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.harbor.reward_errors import (
     collect_reward_errors,
@@ -387,10 +388,12 @@ def _scrubbed(
 def _start_projection(
     evidence: _TrialEvidence, scrub: Callable[[str], str]
 ) -> dict[str, Any]:
-    """The recorded start as the trial's payload keeps it, credentials masked."""
+    """The recorded start as the trial's payload keeps it: credentials masked, and what
+    Postgres refuses replaced, so a container's log never costs the trial's row."""
     if evidence.start_report is None:
         return {}
-    return {START_REPORT_KEY: _scrubbed(dict(evidence.start_report), scrub)}
+    start = _scrubbed(dict(evidence.start_report), scrub)
+    return {START_REPORT_KEY: storable(start)}
 
 
 def _credential_source(declared: CredentialSource | None) -> CredentialSource:

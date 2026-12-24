@@ -687,6 +687,33 @@ async def test_a_grading_machine_alone_records_no_start(tmp_path: Path) -> None:
     assert candidate.evidence.start_report is None
 
 
+async def test_ingest_replaces_what_postgres_refuses_in_a_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """STA-1574: a NUL in a container's log, or anywhere in an uploaded part, would
+    refuse the trial's row, grade and all."""
+    trial = tmp_path / "trial-a"
+    trial.mkdir()
+    trial.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
+    log = ["before\x00after"]
+    _write_start(trial, "trial-a__env", [{"service": "world", "log": log}])
+    uploaded = {"service": "main", "na\x00me": "lone \udcff half", "log": []}
+    _write_start(trial, "uploaded", [uploaded])
+    [candidate] = results._read_trial_results(
+        tmp_path, expected_platform_job_id=None
+    ).candidates
+    assert isinstance(candidate.result, dict)
+    scrubber, _ = scrubber_for_materials(["made-up-run-key-9f2c41d7"])
+
+    stored, _ = await _capture_grade(
+        monkeypatch, candidate.result, candidate.evidence, scrub=scrubber
+    )
+
+    world, main = stored["harbor_payload"]["_ge_start"]["containers"]
+    assert world["log"] == ["before\ufffdafter"]
+    assert (main["na\ufffdme"], main["service"]) == ("lone ? half", "main")
+
+
 @pytest.mark.parametrize("machines", ["one", "two", "two-stored"])
 async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, machines: str
