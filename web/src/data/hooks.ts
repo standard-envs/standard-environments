@@ -1629,8 +1629,8 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     return live.add(cardSubjects(devUserId), heard);
   }, [live, devUserId]);
   const heldAgentModels = useCallback(
-    /** The row a pick naming this sign-in would read, when the page holds it and since its read began
-     *  no event came, no key expired, no read of the harness failed, and the stream is still up. */
+    /** The held row a pick naming this sign-in would read, if the stream is up and its read is proved
+     *  newer than the last change, expired key and failed read of the harness. A tie waits. */
     (name: string, credentialId = "", vault?: readonly Credential[]): AgentRosterEntry | undefined => {
       if (!vault || !live?.hearing(cardSubjects(devUserId))) return undefined;
       // A harness has a row for each sign-in its reads named: a failed read of one counts for all.

@@ -87,3 +87,10 @@
   status: pass
   method: "At 14:51Z, after the last edit of the note, read lines 376 to 424, which hold the passage 'A harness picked again (2026-12-24, STA-1546)', beside heldAgentModels and readCardRow in web/src/data/hooks.ts; dropRefusedRows was read shortly before the edit. The rest of the note was not re-read."
   details: "A held row counts as old once any read of its harness failed after its own read began, whichever sign-in that read named."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1546-held-pick"
+  at: "2026-12-24T15:23:08.975417Z"
+  kind: reread
+  status: pass
+  method: "At 15:22Z, after the last edit of the note, read lines 376 to 427, which hold the passage 'A harness picked again (2026-12-24, STA-1546)', beside heldAgentModels in web/src/data/hooks.ts. readCardRow was read just before the edit. The rest of the note was not re-read."
+  details: "A held row answers only when its read is proved newer than the last change, expired key and failed read of the harness; when two times are equal, the pick waits."

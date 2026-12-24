@@ -171,7 +171,30 @@ describe("heldAgentModels", () => {
     expect(listed(held(picked))).toEqual(["vendor/second"]);
   });
 
-  it("holds nothing when a read fails in the millisecond the row's own read began", async () => {
+  it("waits on a tie: a read numbered as the last change is not newer than it", async () => {
+    const numbered = vi.spyOn(api, "nextPickerReadSequence").mockReturnValue(7);
+    const { held, read } = await picker();
+    await read();
+    expect(held()).toBeUndefined();
+    numbered.mockReturnValue(8);
+    await read();
+    expect(held()).toBeDefined();
+  });
+
+  it("waits on a tie: a key that ended as the read began, or ends now", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00Z") });
+    const { held, read } = await picker();
+    /** The vault with its key ending at this time. */
+    const ending = (expiresAt: string) => [credential(OWN, "Own", { expiresAt })];
+    await read();
+    vi.setSystemTime(new Date("2026-12-24T12:05:00Z"));
+    expect(held(undefined, ending("2026-12-24T12:00:00Z"))).toBeUndefined();
+    expect(held(undefined, ending("2026-12-24T12:05:00Z"))).toBeUndefined();
+    expect(held(undefined, ending("2026-12-24T11:59:59.999Z"))).toBeDefined();
+    expect(held(undefined, ending("2026-12-24T12:05:00.001Z"))).toBeDefined();
+  });
+
+  it("waits on a tie: a read that failed in the millisecond the row's own read began", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00Z") });
     const { held, read, result } = await picker();
     await read();

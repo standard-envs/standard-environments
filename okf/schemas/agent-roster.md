@@ -383,8 +383,10 @@ replaced card's key never reached the new card (STA-1546).
 **A harness picked again (2026-12-24, STA-1546).** A pick of a harness whose row the page
 already holds shows its card at once, and the read runs behind it (`heldAgentModels` in
 `usePickerRoster`). This holds on every page with a harness box: the task and draft pages, the
-benchmark launcher, plugin settings and the team seats. The held row answers only while all of
-these are true; else the pick waits for its read, as a first pick does:
+benchmark launcher, plugin settings and the team seats. The held row answers only when its read
+is proved newer than the last change, the last expired key and the last failed read of the
+harness: when two times are equal, the pick waits. All of these must be true; else the pick waits
+for its read, as a first pick does:
 
 - The row's own read began after the last `credentials:`, `endpoints:`, `listings:` or
   `platform_models` event this box heard, and after the box started listening. Reads and events
