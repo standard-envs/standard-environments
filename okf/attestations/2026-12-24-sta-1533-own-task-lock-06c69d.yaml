@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md changed (its lock-order paragraph). Searched for lock_order, score commit, member row and run's tasks: no sentence says which member rows a score commit locks. The note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T05:28:46.207955Z"
+  kind: reread
+  status: pass
+  method: "After naming where commits still meet: read the lock-order paragraph's STA-1533 sentences against score_projection._drain and _project_and_mark, run_ends.settled_runs and publication_ranking.refresh_publication_run_counts. The rest of the note was not re-read."
+  details: "Run ends meet at the run's turn and the board owners; commits on a published benchmark meet at its publication row."

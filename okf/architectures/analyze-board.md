@@ -2836,7 +2836,9 @@ queue rows for and their fork returns, and no other family of their runs, and a 
 recounts only the family it projects. A job counts on its own task alone, and every
 change to a job queues that task, so a run's end moves no count of its other tasks.
 Before, each commit of a run locked every task of that run first, so a run's launches
-and ends waited for each other there; they can still meet at the board owners and marks.
+and ends waited for each other there. They can still meet later: run ends at their
+run's turn and the board owners, and any two on a published benchmark at its
+publication row, which each locks to recount it and holds until it commits.
 One count does depend on another task: a run holding an unapproved generated task is
 hidden whole (`unapproved_group`), and no application code approves one. The entry
 point still follows runs, a superset of what its commit locks. Since 2026-12-06 (STA-485)
