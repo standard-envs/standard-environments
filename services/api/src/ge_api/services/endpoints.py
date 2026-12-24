@@ -23,6 +23,7 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.sql.selectable import LateralFromClause
 
 from ge_api.db.background import start_beside
 from ge_api.db.base import text_array
@@ -444,7 +445,7 @@ async def _aliases_taken(session: AsyncSession, endpoint_id: UUID) -> set[str]:
     return {name for pair in rows.all() for name in pair if name}
 
 
-def _job_models() -> sa.Lateral:
+def _job_models() -> LateralFromClause:
     """The gateway entries each `JobSubmission` of a query uses: its route's model and
     judge, and every team seat's. `seat` marks a seat's, so its lanes can be counted."""
     # LATERAL, one key lookup per table and job: joined as a plain list, Postgres read

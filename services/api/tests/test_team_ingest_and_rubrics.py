@@ -958,7 +958,7 @@ OWNER_BINDING = {
     "provider": "openrouter",
     "kind": None,
     "route": "byok",
-    "protocol": "openai_responses",
+    "protocol": "responses",
     "harness": "codex",
     "version": "9.9.9",
     "model": "openrouter/inclusionai/ling-3.0-flash",
@@ -1035,7 +1035,7 @@ def _self_hosted_seat(reasoning: str | None = None, **facts: Any) -> JobTeamSeat
         "load_settings": {"cache_type_kv": "q8_0", "llama_extra_args": ["--key s3"]},
         **facts,
     }
-    binding = {**OWNER_BINDING, "provider": "self-hosted", "model": model}
+    binding = {**OWNER_BINDING, "provider": "self_hosted", "model": model}
     return _seat_row(
         "lead",
         {**binding, "self_hosted": build},

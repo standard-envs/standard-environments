@@ -2122,16 +2122,17 @@ switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` 
 writes a `plugin_run_gateway_routes` row for each seat whose binding's route is
 `byok`: a saved key the gateway serves, or no saved key at all. A seat with none
 ([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential))
-runs on the platform's own entry for the model, and never on a self-hosted one. Its
-row has a NULL credential, secret reference and catalog time. Native keys, Gemini,
-sign-ins, CLI proxies and scripts get no seat route.
+runs on the platform's own entry for the model, or on the entry of one of the
+launcher's self-hosted models, which its row names in `deployment_alias`. Its row has
+a NULL credential, secret reference and catalog time. Native keys, Gemini, sign-ins,
+CLI proxies and scripts get no seat route.
 
 `role_route_id(job_id, "seat/<seat_name>")` names the virtual key
 (`ge-job-<route_id>`) and its vault reference. The key serves the binding's real model
 name, which is what the agent's CLI sends ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)).
 A job launched for a hub, which translated the name, stored `ge-seat-<route_id>` instead,
 and its key still serves that. The name maps to the private deployment for the
-credential and upstream model, or to the platform's entry for the model when the
+credential and upstream model, or to the row's entry for the model when the
 seat has no saved key. A saved key's row stores the admitted rates, which can be unknown,
 and the submitter pays through that key. A seat with no saved key stores none: the
 worker reads its price at launch with `_resolve_team_route_pricing`.

@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:49:54.035359Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against endpoints.JOB_MODELS, JOB_MODEL_SERVED and _aliases_held, studio_admission._team_lanes and its tick, team_submission._self_hosted_record and require_retry_seats, endpoints.self_hosted_seat_refusal and run_groups.ExecutionSnapshot.seat_builds; the lanes, the wait and the retry were also run against a scratch database and two stand-in model servers. The rest of each note was not re-read."
+  details: "A hosted team's seat may use a self-hosted model (STA-1072): which rows say what a job uses, a team's lanes and wait, the binding's self_hosted record, retry and the group fingerprint."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:49:54.035359Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against endpoints.JOB_MODELS, JOB_MODEL_SERVED and _aliases_held, studio_admission._team_lanes and its tick, team_submission._self_hosted_record and require_retry_seats, endpoints.self_hosted_seat_refusal and run_groups.ExecutionSnapshot.seat_builds; the lanes, the wait and the retry were also run against a scratch database and two stand-in model servers. The rest of each note was not re-read."
+  details: "A hosted team's seat may use a self-hosted model (STA-1072): which rows say what a job uses, a team's lanes and wait, the binding's self_hosted record, retry and the group fingerprint."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:49:57.278421Z"
+  kind: reread
+  status: pass
+  method: "Read the seat-route passage against plugin_runs' seat route rows and the worker's seat key minting; a scratch run minted four keys, each scoped to its seat's own entry. The rest of the note was not re-read."
+  details: "A gateway seat's route may name the entry of a self-hosted model (STA-1072)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:50:00.478857Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against evaluation_config_lineage.self_hosted_setup and the seat rows ingest reads with it; the digest tests in test_team_ingest_and_rubrics.py pass. The rest of the note was not re-read."
+  details: "A self-hosted seat's frozen build is part of its setup's identity (STA-1072)."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:50:03.445039Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against team_submission, endpoints.self_hosted_seat_refusal, owner_key_spend.spends_owner_keys and studio_admission._team_lanes. The rest of each note was not re-read."
+  details: "Self-hosted seats: what the binding freezes, lanes, scoring, who may launch, and what a retry checks (STA-1072)."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:50:03.445039Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against team_submission, endpoints.self_hosted_seat_refusal, owner_key_spend.spends_owner_keys and studio_admission._team_lanes. The rest of each note was not re-read."
+  details: "Self-hosted seats: what the binding freezes, lanes, scoring, who may launch, and what a retry checks (STA-1072)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:50:06.578120Z"
+  kind: reread
+  status: pass
+  method: "Read the two added sentences against studio_admission._frozen_seats_refusal and JobService._seat_run. The rest of the note was not re-read."
+  details: "Studio admission checks a team's seats by their bindings, and a seat is handed its model's sampling (STA-1072)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:50:10.894011Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against custom-benchmarks-team-launch in docs_seed/custom-benchmarks.json; test_docs_seed_guides and test_docs_seed_content pass. The rest of the note was not re-read."
+  details: "The team launch paragraph covers self-hosted seats (STA-1072)."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T04:50:14.678435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for owner_key_spend, spend, self-hosted and seat, and read the owner_key_spend.py diff; the one passage found (local OIDC users need the owner role) rests on may_spend_owner_keys, which is unchanged. The body was not otherwise read."
+  details: "Named only because owner_key_spend.py and its test changed: spends_owner_keys now also takes a seat's stored model."

@@ -1506,7 +1506,10 @@ and validates each against the sampling registry (`split_sampling_kwargs`). A
 value outside its range, or a sampling kwarg on an agent that declares none,
 refuses the launch as an unsafe route. Studio admission's frozen-route check
 also fails a queued job whose route sampling no longer matches its model's,
-or whose frozen judge sampling no longer matches a self-hosted judge's.
+or whose frozen judge sampling no longer matches a self-hosted judge's. A hosted
+team has no job route, so the check reads each seat's binding instead
+(`_frozen_seats_refusal`, 2026-12-24). `_seat_run` hands a seat whose agent
+declares sampling kwargs the ones its binding froze.
 
 Since 2026-10-07 the same check fails a queued job whose route froze another KV
 cache type or other extra arguments than its Studio model holds now, a route that
