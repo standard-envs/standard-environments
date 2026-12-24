@@ -23,11 +23,11 @@ from ge_core.models.review import AuthoredRunStatus
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.runner import RunStatus
 
-#: One run: its job's status, whether a model worked a trial of it, and when it ended.
+#: One run: its job's status, whether a trial of it counts, and when it ended.
 _Run = tuple[RunStatus, bool, datetime]
 
 
-def _model_worked() -> sa.ColumnElement[bool]:
+def _by_model_or_team() -> sa.ColumnElement[bool]:
     """A trial that names its model, or a team's, whose models are on its seats."""
     return sa.or_(
         sa.func.length(sa.func.trim(Trial.model_name)) > 0,
@@ -71,7 +71,7 @@ async def _revision_runs(
                     Trial.task_digest == DraftRevisionRun.digest,
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),
-                    _model_worked(),
+                    _by_model_or_team(),
                 ),
                 _ended_at(),
             )
@@ -151,7 +151,7 @@ async def authored_task_run_status(
                     Trial.task_digest == task.digest,
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),
-                    _model_worked(),
+                    _by_model_or_team(),
                 ),
                 _ended_at(),
             ).where(
