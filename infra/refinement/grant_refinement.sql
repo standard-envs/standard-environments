@@ -24,7 +24,7 @@ BEGIN
      AND datname <> ALL (string_to_array(current_setting('t2s.left_open'), ','))
      AND has_database_privilege(service, datname, 'CONNECT');
   IF open_to IS NOT NULL THEN
-    RAISE EXCEPTION 'STOP, nothing changed: the service could also connect to: %. Close each one, or name it in left_open if that was agreed.',
+    RAISE EXCEPTION 'STOP, nothing changed: the service could also connect to: %. README.md, "Close the database, once", says which to leave open.',
       open_to;
   END IF;
 END $$;

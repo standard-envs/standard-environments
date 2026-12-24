@@ -171,7 +171,7 @@ run "each_account_holds_only_its_own_project_roles" {
       && google_project_iam_member.job_reaches_the_database_server.member == "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com"
       && google_project_iam_member.job_reaches_the_database_server.condition[0].expression == "resource.name == \"projects/general-envs-poc-20260824/instances/ge-dev-pg\" && resource.service == \"sqladmin.googleapis.com\""
     )
-    error_message = "A job's account may open the way to the service's own database server and to no other."
+    error_message = "A job's account may open the way to the server that holds the service's database and to no other."
   }
 
   assert {

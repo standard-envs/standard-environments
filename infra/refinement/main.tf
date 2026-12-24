@@ -164,7 +164,7 @@ resource "google_artifact_registry_repository" "images" {
 }
 
 # The service's account is no reader: Cloud Run's own agent pulls its image, and starting a job only names one.
-# The app's project-wide reader roles reach this repository until STA-1424, before its first image is pushed.
+# The app's project-wide reader roles reach this repository too.
 resource "google_artifact_registry_repository_iam_binding" "images" {
   for_each = {
     "roles/artifactregistry.reader" = local.members["job"]

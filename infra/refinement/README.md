@@ -19,10 +19,11 @@ and that the job hasn't ended. It then gives three things, for that job only: a 
 internal routes, a login on its owner's rows, and a storage token that creates files in the job's
 folder and reads its run's. The token can't be taken back, and lasts an hour at most.
 
-Nothing closes the login at the job's end yet (STA-1371), and no job starts before that is in. By itself
-a login can't sign in any more once the job's longest time is over, counted from when Batch says the job
-began, or from its first ask if Batch hasn't said so yet. That ends no session that is open. What ends a
-login, a session and its locks, and what doesn't, is in one table in the private repository's documents.
+The service closes the login, and ends its sessions, when it hears that the job ended. A login whose job's
+end it never hears of can't sign in any more once the job's longest time is over, counted from when Batch
+says the job began, or from its first ask if Batch hasn't said so yet. That ends no session that is open.
+What ends a login, a session and its locks, and what doesn't, is in one table in the private repository's
+documents.
 
 A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows, as
 long as it can sign in or has a session. Postgres shares its advisory locks across the database, so it
@@ -76,9 +77,20 @@ psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=refinement 
   -f infra/refinement/grant_refinement.sql
 ```
 
+The script changes who may use `refinement`, and no other database. There, only the service, its jobs'
+logins and the members of `cloudsqlsuperuser` keep a way in.
+
 It stops before changing anything if that user cannot create roles, if Terraform has not made the
-service's login, or if that login could connect to another database. It names those databases. Close
-each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
+service's login, or if that login could connect to another database. It names those databases. On
+`ge-dev-pg` they can be `postgres`, `template1`, `alert_triage` and Google's own `cloudsqladmin`. Leave
+these open: closing one takes the way in from every login that has no right of its own there, the app's
+too. Name the ones it listed and run it again, as in
+`-v left_open=postgres,template1,alert_triage,cloudsqladmin`. If it names `ge`, `temporal` or
+`temporal_visibility`, which their own scripts close, or any other, stop and ask.
+
+The service's login and each job's can then connect to the databases left open. There they can do what
+every login can: read the catalogs, which name tables and logins, and take up disk. They can't read a
+table that isn't open to everyone. This ran on a scratch Postgres only, not on Cloud SQL.
 
 It accepts three starting states only: a new database, exactly what an earlier run made, or exactly
 what its version from before jobs had logins made, with people already in it.
@@ -113,7 +125,7 @@ The script lets the service call five functions in `t2s_shared`, and no job's lo
 | `open_job(job, owner, verifier, until)` | makes one job's login, `t2s_job_<32 hex digits>`; asking again changes neither its password nor its end |
 | `shut_job(job)` | ends its sessions and takes away its password and rights; it fails after 1 s when the job gets back in meanwhile, and can be called again |
 | `drop_job(job)` | frees what its sessions still held and drops it, in a transaction of its own after `shut_job` |
-| `drop_owner(owner)` | ends the person's jobs, then removes everything they have here; it fails when another job holds it up, and can be called again. Nothing calls it yet |
+| `drop_owner(owner)` | ends the person's jobs, then removes everything they have here; it fails when another job holds it up, and can be called again; the service calls it when the app asks it to remove a person |
 
 The service switches to a person's role, which can reach no other person's schema. Its own login can
 read no table. A job's login can switch to its owner's `_rows` role and to nothing else: it can't make

@@ -318,7 +318,7 @@ and releases the image, so Terraform ignores both templates and the service's tr
 
 Only the API's account, the worker's account, the job-event push account and the jobs' account are
 granted calls to the service; the deployer can call it too, through its release role. A project editor can still get round the lists on the service, its images and its
-topic, and Google's default compute account is one until STA-1424 settles that. So the service
+topic, and Google's default compute account is one. So the service
 also checks the app's signed claim, that a job event came from the push account, and which job a
 job's VM belongs to.
 
@@ -328,8 +328,9 @@ more, one job could read every other job's data. So that account may read the im
 write logs, call the service and open the way to `ge-dev-pg` alone, where it has no user. A job's
 VM asks the service for its own run's access and gets a database login on its owner's rows, a storage
 token for its run's folder, which lasts an hour at most, and a key for the app's internal routes.
-Nothing closes the login at the job's end yet (STA-1371): until then it can sign in for as long as the
-job could have run, and a session that is open goes on ([README](../../infra/refinement/README.md)).
+The service closes the login, and ends its sessions, when it hears that the job ended. If it never hears of
+it, the login can sign in for as long as the job could have run, and a session that is open goes on
+([README](../../infra/refinement/README.md)).
 
 The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
 2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before

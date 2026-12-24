@@ -75,3 +75,17 @@
   status: pass
   method: "Read the Refinement service section's paragraph on the jobs' account against infra/refinement/README.md and the login functions in grant_refinement.sql. The rest was not re-read."
   details: "Says that a session that is open goes on after its login's end."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-24T23:05:58.535667Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section against infra/refinement/main.tf, README.md, the login functions in grant_refinement.sql and the service's code that calls them when a job ends, and the project's editor role in Google. The rest was not re-read."
+  details: "The service closes a job's login when it hears that the job ended; before, the note said nothing did. No longer says that the default compute account's editor role is about to go."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-24T23:05:59.787642Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/README.md, the login functions in grant_refinement.sql and the service's code that calls them when a job ends. The rest was not re-read."
+  details: "TB6: the service closes a job's login when it hears that the job ended; before, the row said nothing did."
