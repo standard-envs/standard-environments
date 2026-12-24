@@ -2288,3 +2288,89 @@ it("keeps the first add when a second made before the redraw would pass the limi
   act(() => { boxes.forEach((box) => { fireEvent.click(box); }); });
   expect(written).toEqual([row(A)]);
 });
+
+/** The status one build answers, stored at *at*; the board read's fields ride along, as in `serve`. */
+const buildAt = (at: string) => ({ ...STATUS, computed_at: at, board: stored, judge: null });
+const OLD_BUILD = STATUS.computed_at, NEW_BUILD = "2026-10-23T15:00:00+00:00";
+/** The line a board drawn from the build stored at *at* shows. */
+const calculatedLine = (at: string) => `Calculated ${new Date(at).toLocaleString()}`;
+
+/** Hold every status read until the test answers it, in order; board reads answer at once. */
+function holdStatus() {
+  const held: { url: string; answer: (body: object) => Promise<void> }[] = [];
+  const fetchMock = serve();
+  /** One JSON answer. */
+  const json = (body: object) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  fetchMock.mockImplementation((input) => !String(input).includes("/status") ? Promise.resolve(json(buildAt(NEW_BUILD)))
+    : new Promise((resolve) => { held.push({ url: String(input), answer: (body) => act(async () => { resolve(json(body)); await new Promise((done) => setTimeout(done)); }) }); }));
+  return held;
+}
+
+/** A board whose rows come from the build stored at *at*. */
+const rowsAt = (client: QueryClient, at: string, groupId: string = GROUP) => <QueryClientProvider client={client}>
+  <AnalyzeBoard source={{ ...SOURCE, groupId }} rows={{ at, updating: false }} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></QueryClientProvider>;
+
+it("reads the status again when its rows show a new build while the first status read still runs", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  rerender(rowsAt(client, NEW_BUILD));
+  expect(held, "READ_BESIDE_THE_FIRST").toHaveLength(1);
+  await held[0].answer({ ...buildAt(OLD_BUILD), scores_updating: true });
+  expect(held, "ASK_LOST").toHaveLength(2);
+  await held[1].answer(buildAt(NEW_BUILD));
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
+  expect(held).toHaveLength(2);
+});
+
+it("reads the status again when its parts show a new build while a new revision's first status read still runs", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  /** The board's parts at *digest*, as the replica delivers them. */
+  const partsAt = (digest: string) => [{ part: '["board"]', digest, content: stored }];
+  zero.parts = partsAt("old");
+  const { rerender } = render(boardAt(client, 1));
+  await held[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  expect(await screen.findByText(calculatedLine(OLD_BUILD))).toBeTruthy();
+  rerender(boardAt(client, 2));
+  zero.parts = partsAt("new");
+  rerender(boardAt(client, 2));
+  expect(held, "READ_BESIDE_THE_FIRST").toHaveLength(2);
+  await held[1].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  expect(held, "ASK_LOST").toHaveLength(3);
+  await held[2].answer({ ...buildAt(NEW_BUILD), replicated: true });
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(held).toHaveLength(3);
+});
+
+it("reads the status once after a running read, however many builds its rows showed meanwhile", async () => {
+  const held = holdStatus();
+  const client = freshClient();
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  rerender(rowsAt(client, "2026-10-23T14:30:00+00:00"));
+  rerender(rowsAt(client, NEW_BUILD));
+  await held[0].answer(buildAt(OLD_BUILD));
+  expect(held, "ONE_READ_FOR_BOTH_ASKS").toHaveLength(2);
+  await held[1].answer(buildAt(NEW_BUILD));
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  expect(held).toHaveLength(2);
+});
+
+it("reads neither board again for an ask whose board the page left while its status read ran", async () => {
+  const held = holdStatus();
+  // Answers stay fresh, so only the ask could read a board again.
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const other = "44444444-4444-4444-8444-444444444444";
+  const { rerender } = render(rowsAt(client, OLD_BUILD, other));
+  await held[0].answer(buildAt(OLD_BUILD));
+  rerender(rowsAt(client, OLD_BUILD));
+  await held[1].answer(buildAt(OLD_BUILD));
+  rerender(rowsAt(client, "2026-10-23T14:30:00+00:00"));
+  expect(held, "NO_READ_RUNNING").toHaveLength(3);
+  rerender(rowsAt(client, NEW_BUILD));
+  rerender(rowsAt(client, OLD_BUILD, other));
+  await held[2].answer(buildAt(NEW_BUILD));
+  expect(await screen.findByText(calculatedLine(OLD_BUILD))).toBeTruthy();
+  expect(held.map(({ url }) => url.split("group_id=")[1])).toEqual([other, GROUP, GROUP]);
+});

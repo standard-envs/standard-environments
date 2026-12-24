@@ -2215,6 +2215,12 @@ not asked for again at that event, since it is stored after it. Rows scored live
 them asks once. A Standard custom board does not use this: its rows' read time is part of its
 status key (`revision`), so it asks once per event.
 
+An ask from the parts or from the rows waits for a status read of that board already running, which
+may answer with the old build, and then reads once, however many asks waited (`refetch` in
+`useAnalyzeBoardStatus`, 2026-12-24, STA-1034). Until then an ask made during a board's first
+status read joined it, and the page kept the old figures with "Scores are being recalculated". An
+ask whose board the page has left by then reads nothing.
+
 Since 2026-12-23 (STA-1392, [ADR-0089](../adrs/adr-0089-analyze-first-view-parts.md)) the page
 draws from the first view and reads the rest later. `useZeroBoardView` returns a board's
 `["board"]`, `["tasks"]` and `["stale"]` parts, or every part when a built board has no

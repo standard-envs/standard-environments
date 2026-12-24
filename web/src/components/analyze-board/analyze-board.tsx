@@ -1,7 +1,7 @@
 "use client";
 
 import { hashKey, skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, hasTaskValues, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, withLater, type BoardRead, type BoardConfiguration, type BoardJudge, type BoardSource, type BoardStatus } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
@@ -16,7 +16,7 @@ import { scopedChart, widened, type Built, type Fit, type View } from "./chart-p
 import { EChart, type ChartHub } from "./echart";
 import { LaterLine, LaterValues } from "./later-values";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { afterCurrentQueryReads, liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
 import { useZeroBoardParts, useZeroBoardView, useZeroLaterParts, useZeroPublicAnalyze, useZeroReadClient, type ZeroPublicAnswer } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
@@ -269,9 +269,6 @@ const isRow = <Row extends object,>(answer: ZeroPublicAnswer<Row>): answer is Ro
 const observed = (answer: ZeroPublicAnswer<object>) => (answer === undefined || answer === ZERO_PENDING ? answer ?? null
   : isWithdrawal(answer) ? `withdrawn:${answer.zeroReadRevokedAt}` : "waiting" in answer ? `waiting:${answer.waiting}` : "row");
 
-/** A status refetch asked of a source other than the API, which answers by its own row. */
-const noRefetch = async () => undefined;
-
 /** *read* with the status read's ids, time, flags and this viewer's own stats, once there is one. */
 const withStatus = (read: BoardRead | undefined, ids: BoardStatus | undefined) => (read && ids
   ? { ...read, ...ids, board: { ...read.board, stats: { ...read.board.stats, ...viewerStats(ids) } } } : read);
@@ -325,12 +322,16 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   }), asks);
   // Only the answering source's data, error and refetch count, so no API answer shows or is asked for beside another.
   const pending = answering === "waiting" || (rest && !!read.data && "kind" in read.data);
+  // Only a shown key the API answers is active, so an ask outlived by its board, or made while the replica answers, reads nothing.
+  const shown = { queryKey: key, exact: true, type: "active" } as const;
   return {
     data: grant ? stored : rest && read.data && !("kind" in read.data) ? read.data : undefined,
     error: rest ? read.error : null,
     isPending: answering === "zero" || (rest && !pending && read.isPending),
     isRefetchError: rest && read.isRefetchError,
-    refetch: rest ? read.refetch : noRefetch,
+    /** Read the status again, after any read begun before this ask: joining that one would lose the build the ask is for. */
+    refetch: () => afterCurrentQueryReads(queryClient, shown, /** Asks that waited together share one read. */ () =>
+      queryClient.refetchQueries(shown, { cancelRefetch: false })),
     queryKey: key,
     // The answer is owed and being prepared; the replica's own outcome says so when it is `served`.
     pending, served,
@@ -418,7 +419,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     ? `${marked}:${documentParts(parts).map((p) => `${p.part}=${p.digest}`).sort().join("|")}` : undefined;
   const ownSeen = useRef<SeenBuild>(undefined);
   const seen = seenBuild ?? ownSeen;
-  const refetchStatus = status.refetch;
+  const refetchStatus = useEffectEvent(/** Ask for the status of the board shown now. */ () => { void status.refetch(); });
   // A rebuild that lands before the replica's first delivery moves no digest, yet the status is stale.
   const landed = !!ids?.building && Array.isArray(parts) && isBuilt(parts);
   useEffect(() => {
@@ -426,8 +427,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     const last = seen.current;
     seen.current = { key: keptKey, boardId, digest };
     // A grant's status moves with its parts, in the same row.
-    if (!grant && (landed || (last?.key === keptKey && last.boardId === boardId && last.digest !== digest))) void refetchStatus();
-  }, [seen, keptKey, boardId, digest, landed, refetchStatus, grant]);
+    if (!grant && (landed || (last?.key === keptKey && last.boardId === boardId && last.digest !== digest))) refetchStatus();
+  }, [seen, keptKey, boardId, digest, landed, grant]);
   // Over REST the rows, read again on every rebuild event, tell this board's rebuild: they name another build or stop
   // saying scores are updating. A shared answer still being prepared is stored after that event, so it is not asked for again.
   const { at: builtAt, updating = false } = rows ?? {};
@@ -442,8 +443,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     if (builtAt === undefined) return;
     const last = seenRows.current;
     seenRows.current = { key: keptKey, builtAt, updating };
-    if (overRest && last?.key === keptKey && (last.builtAt !== builtAt || (last.updating && !updating && statusUpdating))) void refetchStatus();
-  }, [keptKey, builtAt, updating, overRest, statusUpdating, refetchStatus]);
+    if (overRest && last?.key === keptKey && (last.builtAt !== builtAt || (last.updating && !updating && statusUpdating))) refetchStatus();
+  }, [keptKey, builtAt, updating, overRest, statusUpdating]);
   /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
   // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
