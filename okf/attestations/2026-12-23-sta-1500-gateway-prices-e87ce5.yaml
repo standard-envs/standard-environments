@@ -54,3 +54,17 @@
   status: pass
   method: "Read lines 197-242 (the two catalog sync jobs) against cheaperinference_sync.py, openrouter_sync.py and catalog_sync_image in variables.tf at this branch's head. The rest of the note was not re-read."
   details: "The sync keeps the row of a model whose entry it could not read; the line about waiting for the image to move is gone, since this change moves it."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T08:38:59.174579Z"
+  kind: reread
+  status: pass
+  method: "Read the CheaperInference sync paragraph against _is_another_kind, _Model and normalize_cheaperinference_catalog in cheaperinference_catalog.py, retained_aliases and apply_platform_registrations in cheaperinference_sync.py, and the 24-hour check in litellm_proxy.platform_models, in this branch's worktree. The rest of the note was not re-read."
+  details: "A CheaperInference row is skipped only when it says it is another kind of model or the gateway could not name its id; a missing, blank or mistyped type, endpoint or streaming field, or another currency, drops the row and keeps its model."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T08:39:01.996878Z"
+  kind: reread
+  status: pass
+  method: "Read the bad-row paragraph against _normalize in direct_openrouter_gateway.py and normalize_cheaperinference_catalog in this branch's worktree. The rest of the note was not re-read."
+  details: "Still true after the CheaperInference reader's rule for skipping a row changed; no text change."

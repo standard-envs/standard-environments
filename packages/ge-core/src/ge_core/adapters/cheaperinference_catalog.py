@@ -6,7 +6,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,11 +24,11 @@ class _Tolerant(BaseModel):
 
 
 class _Capabilities(_Tolerant):
-    streaming: bool = False
+    streaming: bool
 
 
 class _Pricing(_Tolerant):
-    currency: str
+    currency: Literal["USD"]
     input_per_million: str
     output_per_million: str
     cache_read_input_per_million: str | None = None
@@ -41,8 +41,8 @@ class _Model(_Tolerant):
     id: Annotated[str, Field(min_length=1, max_length=183)]
     # Catalog vendor (`Anthropic`, `Alibaba`); not the platform provider id.
     provider: str | None = None
-    type: str
-    endpoint: str
+    type: Literal["text"]
+    endpoint: Literal["/v1/chat/completions"]
     context_length: Annotated[int | None, Field(ge=1, le=100_000_000)] = None
     capabilities: _Capabilities
     pricing: _Pricing | None = None
@@ -63,7 +63,7 @@ class CheaperInferenceCatalog:
     pricing_version: str
     pricing_checked_at: str
     models: tuple[CatalogModel, ...]
-    #: Ids of the text rows left out because their schema or price failed.
+    #: Ids of the rows left out because their schema or price failed.
     dropped: tuple[str, ...] = ()
 
 
@@ -119,19 +119,27 @@ def _per_token(value: str | None) -> Decimal | None:
         raise ValueError("CheaperInference catalog price is invalid") from None
 
 
+def _is_another_kind(row: dict[str, object]) -> bool:
+    """Whether a row says it is not streamed text chat: it names another type or
+    endpoint, or no streaming. A missing, blank or mistyped field says nothing."""
+    kind, endpoint = row.get("type"), row.get("endpoint")
+    capabilities = row.get("capabilities")
+    return (
+        (isinstance(kind, str) and kind.strip().lower() not in ("", "text"))
+        or (
+            isinstance(endpoint, str)
+            and endpoint.strip() not in ("", "/v1/chat/completions")
+        )
+        or (isinstance(capabilities, dict) and capabilities.get("streaming") is False)
+    )
+
+
 def _catalog_model(
     row: dict[str, object], observed_at: datetime, *, allow_unpriced: bool
-) -> CatalogModel | None:
-    """One row as a catalog model, or None for one that is not streamed USD chat;
-    raises `ValueError` when its schema or price is unusable."""
+) -> CatalogModel:
+    """One row as a catalog model; raises `ValueError` when its schema or price is
+    unusable."""
     item = _Model.model_validate(row)
-    if (
-        item.type != "text"
-        or item.endpoint != "/v1/chat/completions"
-        or not item.capabilities.streaming
-        or (item.pricing is not None and item.pricing.currency != "USD")
-    ):
-        return None
     if item.pricing is None and not allow_unpriced:
         raise ValueError("CheaperInference catalog price is missing")
     return CatalogModel(
@@ -165,8 +173,8 @@ def _catalog_model(
 def normalize_cheaperinference_catalog(
     payload: object, *, secret: str, allow_unpriced: bool = False
 ) -> CheaperInferenceCatalog:
-    """Turn a catalog body into models and keep each row's vendor. A text row whose
-    schema or price fails is dropped alone, as OpenRouter's is."""
+    """Turn a catalog body into models and keep each row's vendor. A row that is not
+    another kind of model is listed, or dropped alone when it cannot be read."""
     if contains_secret(payload, secret):
         raise ValueError("CheaperInference catalog reflected a credential")
     try:
@@ -182,32 +190,32 @@ def normalize_cheaperinference_catalog(
     dropped: list[str] = []
     models: list[CatalogModel] = []
     for row in document.data:
-        if row.get("type", "text") != "text":
+        if _is_another_kind(row):
             continue
         model_id = row.get("id")
         if not isinstance(model_id, str):
             dropped.append("<no id>")
             continue
+        # No gateway row can hold such an id: the sync names rows by the same check.
         if not is_cheaperinference_model_id(model_id):
             continue
-        if model_id in seen:
-            raise ValueError("CheaperInference catalog contains duplicate models")
-        seen.add(model_id)
         try:
             model = _catalog_model(row, observed_at, allow_unpriced=allow_unpriced)
         except ValueError:
             dropped.append(model_id)
             continue
-        if model is not None:
-            models.append(model)
+        if model_id in seen:
+            raise ValueError("CheaperInference catalog contains duplicate models")
+        seen.add(model_id)
+        models.append(model)
     if not models:
         raise ValueError("CheaperInference catalog has no usable models")
     if dropped:
         logger.warning(
-            "CheaperInference catalog dropped %d of %d text rows it could not read "
+            "CheaperInference catalog dropped %d of %d rows it could not read "
             "or price: %s",
             len(dropped),
-            len(seen) + dropped.count("<no id>"),
+            len(models) + len(dropped),
             ", ".join(sorted(dropped)[:10]),
         )
     return CheaperInferenceCatalog(

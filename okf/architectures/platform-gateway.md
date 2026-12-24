@@ -406,13 +406,16 @@ a quote too wide for the decimal context is refused as invalid.
 `sync_cheaperinference_catalog` (`ge_core/adapters/cheaperinference_sync.py`, run
 through the `infra/litellm/sync_cheaperinference.py` shim) validates the provider
 catalog, upserts text chat models, and retires only stale rows tagged
-`ge_platform_provider=cheaperinference`. Since 2026-12-24 a text row whose schema or price
-fails is dropped alone, in the sync and in a saved key's list, and one warning names it; before,
-one such row refused the whole list. The sync keeps a dropped model's gateway row, whose price
-then expires 24 hours after its last check. A row with no price is dropped in the sync and listed
-without one for a saved key. A repeated text model id, a row that is not an object, a bad pricing
-stamp or a list with no usable model still refuses the whole body; rows of another `type` are not
-read. CheaperInference's sync and listing no
+`ge_platform_provider=cheaperinference`. Since 2026-12-24 a row is skipped only when the gateway
+could not name its id, or when it says it is another kind of model: another `type`, another
+`endpoint` or `streaming: false`. A missing, blank or mistyped field says nothing. Any other row
+whose schema or price fails, a currency other than USD included, is dropped alone, in the sync and
+in a saved key's list, and one warning names it; before, one such row refused the whole list. The
+sync keeps a dropped model's gateway row, whose price then expires 24 hours after its last check; a
+dropped row with no id names no model, so it keeps none. A row with no price is dropped in the sync
+and listed without one for a saved key. Two readable rows with one id, a row that is not an object,
+a bad pricing stamp or a list with no usable model still refuse the whole body. CheaperInference's
+sync and listing no
 longer refuse a catalog for its size: the 2 MiB, 200-model and 8192-row limits went
 on 2026-10-31. No provider catalog list has a model-count or page-count bound. The job has no success after 2026-09-22. Its logs, kept 30 days, show
 the pinned image failing on prices past 18 fractional digits until 2026-10-24, because

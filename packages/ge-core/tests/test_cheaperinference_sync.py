@@ -370,9 +370,10 @@ async def test_sync_registers_every_usable_model_of_a_live_sized_catalog() -> No
     assert [request.url.path for request in writes] == ["/model/new"] * 332
 
 
-def _bad_row(**fields: object) -> dict:
-    """The page's row `bad`, with these fields in place of the good ones."""
-    return {**_catalog_page(["bad"])["data"][0], **fields}
+def _bad_row(*without: str, **fields: object) -> dict:
+    """The page's row `bad`, less some fields and with these in place of the good."""
+    row = {**_catalog_page(["bad"])["data"][0], **fields}
+    return {name: value for name, value in row.items() if name not in without}
 
 
 @pytest.mark.parametrize(
@@ -396,8 +397,43 @@ def _bad_row(**fields: object) -> dict:
                 "output_per_million": "-1",
             }
         ),
+        _bad_row(
+            pricing={
+                "currency": "EUR",
+                "input_per_million": "0.1",
+                "output_per_million": "0.4",
+            }
+        ),
+        _bad_row("type"),
+        _bad_row(type=None),
+        _bad_row(type=7),
+        _bad_row(type=" "),
+        _bad_row(type="Text"),
+        _bad_row("endpoint"),
+        _bad_row(endpoint=None),
+        _bad_row(endpoint=""),
+        _bad_row(capabilities={}),
+        _bad_row(capabilities={"streaming": None}),
     ],
-    ids=["context", "capabilities", "unpriced", "half a price", "number", "negative"],
+    ids=[
+        "context",
+        "capabilities",
+        "unpriced",
+        "half a price",
+        "number",
+        "negative",
+        "currency",
+        "no type",
+        "null type",
+        "number type",
+        "blank type",
+        "type in capitals",
+        "no endpoint",
+        "null endpoint",
+        "blank endpoint",
+        "no streaming",
+        "null streaming",
+    ],
 )
 def test_a_row_the_reader_refuses_costs_only_itself(
     bad: dict, caplog: pytest.LogCaptureFixture
@@ -411,23 +447,36 @@ def test_a_row_the_reader_refuses_costs_only_itself(
     assert [model.provider_model_id for model in catalog.models] == ["first", "last"]
     assert catalog.dropped == ("bad",)
     assert [record.message for record in caplog.records] == [
-        "CheaperInference catalog dropped 1 of 3 text rows it could not read or "
-        "price: bad"
+        "CheaperInference catalog dropped 1 of 3 rows it could not read or price: bad"
     ]
 
 
 def test_another_kind_of_row_is_never_read() -> None:
-    """An image row with no text fields, or with a text model's id, costs nothing."""
+    """A row that names another type or endpoint, or no streaming, costs nothing,
+    with a text model's id too."""
     page = _catalog_page(["shared"])
     page["data"] += [
         {"id": "picture", "type": "image"},
         {"id": "shared", "type": "image"},
+        _bad_row(id="shared", endpoint="/v1/responses"),
+        _bad_row(capabilities={"streaming": False}),
     ]
 
     catalog = normalize_cheaperinference_catalog(page, secret="ci-secret")
 
     assert [model.provider_model_id for model in catalog.models] == ["shared"]
     assert catalog.dropped == ()
+
+
+def test_an_unreadable_row_that_repeats_an_id_costs_only_itself() -> None:
+    """The readable row of that id is listed; only two readable ones refuse the list."""
+    page = _catalog_page(["shared", "other"])
+    page["data"].append(_bad_row(id="shared", type=None))
+
+    catalog = normalize_cheaperinference_catalog(page, secret="ci-secret")
+
+    assert [model.provider_model_id for model in catalog.models] == ["shared", "other"]
+    assert catalog.dropped == ("shared",)
 
 
 @pytest.mark.parametrize(
@@ -452,15 +501,24 @@ def test_a_body_that_cannot_be_trusted_is_still_refused(
 
 
 async def test_the_sync_keeps_the_row_of_a_model_it_could_not_read() -> None:
-    """A model still in the list is not deleted for one bad row; one that left is."""
+    """A model still in the list is not deleted for one bad row; one that left, or
+    whose row now says it is another kind, is."""
     page = _catalog_page(["good"])
-    page["data"] += [_bad_row(pricing=None), {"type": "text"}]
+    page["data"] += [
+        _bad_row(pricing=None),
+        _bad_row(id="untyped", type=None),
+        _bad_row(id="picture", type="image"),
+        {"type": "text"},
+    ]
     writes: list[tuple[str, str]] = []
 
     def proxy_response(request: httpx.Request) -> httpx.Response:
-        """Hold a row for the unreadable model and one that left; note each write."""
+        """Hold a row for each unreadable model and two to delete; note each write."""
         if request.url.path == "/model/info":
-            names = ["cheaperinference/bad", "cheaperinference/left"]
+            names = [
+                f"cheaperinference/{model_id}"
+                for model_id in ("bad", "untyped", "picture", "left")
+            ]
             rows = [
                 {
                     "model_name": name,
@@ -492,8 +550,9 @@ async def test_the_sync_keeps_the_row_of_a_model_it_could_not_read() -> None:
     assert writes == [
         ("/model/new", "cheaperinference/good"),
         ("/model/delete", "cheaperinference/left"),
+        ("/model/delete", "cheaperinference/picture"),
     ]
-    assert (result.upserted, result.retired) == (1, 1)
+    assert (result.upserted, result.retired) == (1, 2)
 
 
 async def test_sync_rejects_an_empty_usable_catalog_before_gateway_writes() -> None:
