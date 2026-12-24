@@ -886,6 +886,15 @@ def _preview(*entries: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _refused(code: tuple[int, Any]) -> httpx.Response:
+    """One recorded refusal: bytes stay raw, anything else is a JSON body."""
+    status, payload = code
+    if isinstance(payload, bytes):
+        return httpx.Response(status, content=payload)
+    body = payload if isinstance(payload, dict) else {"detail": payload}
+    return httpx.Response(status, json=body)
+
+
 class _Secrets:
     """Record secret calls and answer them from a small in-memory store."""
 
@@ -907,15 +916,14 @@ class _Secrets:
         if path == "/sandbox-secrets" and request.method == "POST":
             code = self.status.get("POST")
             if code:
-                body = code[1] if isinstance(code[1], dict) else {"detail": code[1]}
-                return httpx.Response(code[0], json=body)
+                return _refused(code)
             body = json.loads(request.content)
             self.created.append(body)
             return httpx.Response(201, json=_entry(name=body["name"]))
         if path.endswith("/value") and request.method == "PUT":
             code = self.status.get("PUT")
             if code:
-                return httpx.Response(code[0], json={"detail": code[1]})
+                return _refused(code)
             body = json.loads(request.content)
             self.replaced.append((path.split("/")[2], body["value"]))
             return httpx.Response(200, json=_entry(name="x"))
@@ -1123,7 +1131,7 @@ def test_secret_second_create_and_lost_answer(
         input=SECRET_VALUE + "\n",
     )
     assert res.exit_code == 2
-    assert "LINEAR_API_KEY: sandbox secret name already in use" in res.stderr
+    assert "LINEAR_API_KEY is already in use" in res.stderr
 
     for status in (500, 503):
         store.status["POST"] = (status, f"failed on {SECRET_VALUE}")
@@ -1226,8 +1234,67 @@ def test_secret_402_exits_3(sandbox_env: Path, monkeypatch: pytest.MonkeyPatch) 
         input=SECRET_VALUE + "\n",
     )
     assert res.exit_code == 3
-    assert res.stderr.strip().endswith("HTTP 402")
+    assert "No prepaid credit left; add credit in Settings." in res.stderr
     assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
+def _disguises(value: str) -> list[str]:
+    """Spellings a server could use to hand a value back."""
+    import base64
+    from urllib.parse import quote
+
+    return [value, quote(value), base64.b64encode(value.encode()).decode(), value[::-1]]
+
+
+def test_secret_write_refusal_hides_every_spelling(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the value is sent, no status prints anything the server wrote."""
+    value = "p@ss/word"
+    spells = _disguises(value)
+    entry = _entry(
+        name="LINEAR_API_KEY", hosts=["api.linear.app"], value_format="{value}"
+    )
+    shapes = (
+        lambda text: text,
+        lambda text: {"detail": [{"msg": text}]},
+        lambda text: text.encode("utf-16"),
+    )
+    cases = (
+        (method, status, shape)
+        for method in ("POST", "PUT")
+        for status in (402, 404, 409, 422, 500)
+        for shape in shapes
+    )
+    for method, status, shape in cases:
+        preview = _preview(entry) if method == "PUT" else _preview()
+        store, _ = _secret(monkeypatch, preview)
+        store.status[method] = (status, shape(" ".join(spells)))
+        res = CliRunner().invoke(
+            app,
+            ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+            input=value + "\n",
+        )
+        assert res.exit_code == (3 if status == 402 else 2)
+        shown = res.stdout + res.stderr
+        assert not any(spell in shown for spell in spells), shown
+
+
+def test_secret_422_names_only_a_known_field(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 422 keeps `invalid <field>` for a field the server knows, else the status."""
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (422, "invalid hosts")
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=SECRET_VALUE + "\n"
+    )
+    assert "invalid hosts" in res.stderr
+    store.status["POST"] = (422, "invalid password")
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=SECRET_VALUE + "\n"
+    )
+    assert res.stderr.strip().endswith("HTTP 422")
 
 
 def test_secret_escaped_value_hidden(

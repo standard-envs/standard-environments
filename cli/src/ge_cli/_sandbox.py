@@ -618,18 +618,38 @@ def _differs(entry: dict[str, Any], *, hosts: set[str], header: str, fmt: str) -
     return " ".join(fields)
 
 
-def _shown(exc: Refused, value: str) -> str:
-    """The server's text, or the status when it repeats the value in any spelling."""
-    text = str(exc)
-    forms = (
-        value,
-        json.dumps(value)[1:-1],
-        ascii(value)[1:-1],
-        repr(value)[1:-1].replace("\\", "\\\\").replace("'", "\\'"),
-    )
-    if value and any(form and form in text for form in forms):
-        return f"HTTP {exc.status}"
-    return text
+_FIELDS = (
+    "name",
+    "kind",
+    "organization_id",
+    "hosts",
+    "header",
+    "value_format",
+    "value",
+    "secret_id",
+    "body",
+)
+
+
+def _write_refusal(exc: Refused, method: str, name: str) -> str:
+    """Our sentence for a write the server refused, never the server's words."""
+    status = exc.status
+    if status == 409 and method == "POST":
+        return f"{_cell(name)} is already in use"
+    if status == 404:
+        if method == "PUT":
+            return f"{_cell(name)} was removed; run the command again"
+        return "No such organization"
+    if status == 422 and type(exc) is Refused:
+        text = str(exc)
+        field = text.removeprefix("invalid ").removeprefix("missing ")
+        if text.startswith(("invalid ", "missing ")) and field in _FIELDS:
+            return text
+        return "HTTP 422"
+    detail = f"HTTP {status}"
+    if status >= 500:
+        detail = f"{detail}; {_LOST_ANSWER}"
+    return detail
 
 
 def _save_secret(
@@ -647,6 +667,7 @@ def _save_secret(
         org = _organization(org_name)
         params = {"organization_id": org} if org else None
         try:
+            # The route is served by the hosted service, like the other sandbox calls.
             preview = request(
                 "GET", "/sandbox-secrets", login=login, client=http, params=params
             )
@@ -690,20 +711,16 @@ def _save_secret(
         body["value"] = value
         try:
             request(method, path, login=login, client=http, json=body)
-        except httpx.TransportError as exc:
-            raise _push.PushRefused(f"{exc}; {_LOST_ANSWER}") from None
-        except InvalidResponse as exc:
-            raise _push.PushRefused(f"{_shown(exc, value)}; {_LOST_ANSWER}") from None
-        except CreditRefused as exc:
-            raise CreditRefused(_shown(exc, value), exc.status) from None
+        except httpx.TransportError:
+            raise _push.PushRefused(f"TransportError; {_LOST_ANSWER}") from None
+        except CreditRefused:
+            raise CreditRefused(
+                "No prepaid credit left; add credit in Settings.", 402
+            ) from None
         except Refused as exc:
-            detail = _shown(exc, value)
-            if method == "POST" and exc.status == 409:
-                detail = f"{_cell(name)}: {detail}"
-            elif exc.status >= 500:
+            detail = _write_refusal(exc, method, name)
+            if isinstance(exc, (ServerError, InvalidResponse)):
                 detail = f"{detail}; {_LOST_ANSWER}"
-            elif method == "PUT" and exc.status == 404:
-                detail = f"{_cell(name)} was removed; run the command again"
             raise Refused(detail, exc.status) from None
     if as_json:
         typer.echo(json.dumps({"name": name, "action": action, "organization_id": org}))
