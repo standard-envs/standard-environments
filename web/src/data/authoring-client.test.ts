@@ -937,6 +937,15 @@ it("encodes nested file paths and rejects files from a different revision", asyn
   )).rejects.toThrow("not from the loaded revision");
 });
 
+it("reads a draft whose last authored run was cancelled", async () => {
+  const draft = { ...draftWorkspaceWire().draft, author_run_status: "cancelled" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(draftWorkspaceWire({ draft }))));
+
+  const workspace = await loadDraftAuthoringWorkspace(DRAFT_ID, new AbortController().signal);
+
+  expect(workspace.authorRunStatus).toBe("cancelled");
+});
+
 it("fails closed when nested and root draft lineage describe different revisions", async () => {
   const wire = draftWorkspaceWire({
     forked_from_digest: `sha256:${"d".repeat(64)}`,
