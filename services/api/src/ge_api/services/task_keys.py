@@ -47,7 +47,7 @@ def _keys_select(named: str, *, runnable: bool = False) -> str:
     # Review finding (`bench:<id>` opens a member to its benchmark's owner, whom
     # `visible_to` asks for a share) stands as decided: access follows the benchmark
     # with no per-viewer exception, and a member is only ever its owner's own task
-    # (`test_a_benchmark_owner_who_is_not_the_author_opens_its_members`).
+    # (`test_a_task_only_shared_with_the_owner_is_refused`).
     curated, listed = TaskVisibility.BENCHMARK.value, TaskVisibility.LISTED.value
     scoped = ", ".join(f"'{value}'" for value in sorted(v.value for v in SHARE_SCOPED))
     approved = f"t.generated_origin IS DISTINCT FROM '{GENERATED_ORIGIN_UNAPPROVED}'"

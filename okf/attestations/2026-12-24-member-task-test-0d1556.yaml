@@ -1,0 +1,18 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/member-task-test"
+  at: "2026-12-24T03:25:00.813052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/task_keys.py changed, by one comment line that names a test. Searched the note for test_a_benchmark_owner, test_a_task_only_shared and test_custom_benchmark_owner_tasks: no hit. Read the create and append paragraph (POST /custom-benchmarks, tasks/append) against _owned_versions. The rest of the note was not checked."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/member-task-test"
+  at: "2026-12-24T03:25:02.887531Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed, by one clause naming the tests of the owner-only member rule. Searched campaigns.md for test_a_benchmark_owner, test_a_task_only_shared, test_custom_benchmark_owner_tasks and 'admit only the owner': no hit, only its links to zero-display-sync. The note was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/member-task-test"
+  at: "2026-12-24T03:25:05.578994Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed, by one clause naming the tests of the owner-only member rule. Searched this note for test_a_benchmark_owner, test_a_task_only_shared, test_custom_benchmark_owner_tasks and 'admit only the owner': no hit, only its source entry for zero-display-sync. The note was not read."
