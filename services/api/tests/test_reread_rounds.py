@@ -4,6 +4,7 @@ built from moved and they already store every trial it could show (STA-1537)."""
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -62,7 +63,19 @@ async def test_the_rounds_builder_reads_only_what_the_registry_names() -> None:
 
 def _row(**given: Any) -> SimpleNamespace:
     """A queued re-read of JOB, or another row by the fields *given*."""
-    return SimpleNamespace(**{"queue_id": 1, "job_id": JOB, "drain_only": True} | given)
+    return SimpleNamespace(
+        **{
+            "queue_id": 1,
+            "job_id": JOB,
+            "drain_only": True,
+            "queued_at": sp.REREADS_FLAGGED_AT,
+        }
+        | given
+    )
+
+
+#: The last moment whose rows the migration flagged by their time.
+BY_TIME = sp.REREADS_FLAGGED_AT - timedelta(microseconds=1)
 
 
 async def _marked(
@@ -121,6 +134,13 @@ async def test_a_quiet_reread_hands_its_eligible_trials_to_the_mark(
         pytest.param(
             [_row(), _row(queue_id=2, drain_only=False)], set(), {}, id="both kinds"
         ),
+        pytest.param([_row(queued_at=BY_TIME)], set(), {}, id="flagged by its time"),
+        pytest.param(
+            [_row(), _row(queue_id=2, queued_at=BY_TIME)],
+            set(),
+            {},
+            id="one of two flagged by its time",
+        ),
         pytest.param([_row()], set(), {"marks_family": True}, id="a removal"),
         pytest.param(
             [_row(job_id=None)], set(), {"marks_family": True}, id="an access row"
@@ -130,8 +150,8 @@ async def test_a_quiet_reread_hands_its_eligible_trials_to_the_mark(
 async def test_any_other_change_marks_the_rounds_as_before(
     monkeypatch, rows, moved, decided
 ) -> None:
-    """A moved outcome, one row that is no re-read, or a removal names no settled trial,
-    so every board the change reaches is marked."""
+    """A moved outcome, one row that is no proven re-read, or a removal names no settled
+    trial, so every board the change reaches is marked."""
     found = await _marked(monkeypatch, rows, moved, **decided)
     assert found and set(found) == {None}
 
@@ -204,13 +224,16 @@ async def test_a_header_is_settled_only_published_unmarked_and_storing_every_tri
     session = Mock(scalars=AsyncMock(return_value=[]))
     await analyze_stats._settled_headers(session, [uuid4()], [SHOWN])
     statement = session.scalars.await_args.args[0]
-    sql = " ".join(str(statement.compile(dialect=postgresql.dialect())).split())
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = " ".join(str(compiled).split())
     for condition in (
         "stored_dataset_rounds.dataset_id = ANY",
         "AND stored_dataset_rounds.published AND",
         "AND stored_dataset_rounds.public_rows AND",
         "AND stored_dataset_rounds.trial_ids @> ",
         "AND NOT (EXISTS (SELECT * FROM analyze_board_parts WHERE "
-        "analyze_board_parts.board_id = stored_dataset_rounds.board_id",
+        "analyze_board_parts.board_id = stored_dataset_rounds.board_id "
+        "AND analyze_board_parts.part = %(part_1)s))",
     ):
         assert condition in sql, condition
+    assert compiled.params["part_1"] == analyze_stats.MARK

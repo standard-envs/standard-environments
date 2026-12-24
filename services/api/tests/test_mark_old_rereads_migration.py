@@ -1,5 +1,6 @@
 """The 24 Dec migration marks only the trace re-reads queued without their mark."""
 
+from datetime import timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import ModuleType
@@ -9,6 +10,8 @@ import pytest
 import sqlglot
 from sqlglot import exp
 from sqlglot.executor import execute
+
+from ge_api.services.score_projection import REREADS_FLAGGED_AT
 
 PATH = Path(__file__).parents[1] / "migrations/versions/20261224_mark_old_rereads.py"
 #: An old re-read as production held it: its job over days before, no mark.
@@ -74,6 +77,13 @@ def test_only_an_old_reread_is_marked(
 ) -> None:
     """A row that may end its run, or that a person's later change queued, stays."""
     assert _marked(migration, OLD | change) is marked
+
+
+def test_the_drain_knows_which_rows_were_marked_by_their_time(migration) -> None:
+    """Its `REREADS_FLAGGED_AT` is the first moment this migration marks no row of."""
+    before = REREADS_FLAGGED_AT - timedelta(seconds=1)
+    for moment, marked in ((before, True), (REREADS_FLAGGED_AT, False)):
+        assert _marked(migration, OLD | {"queued_at": f"{moment}"[:22]}) is marked
 
 
 def test_the_mark_skips_rows_a_drain_holds(migration: ModuleType) -> None:

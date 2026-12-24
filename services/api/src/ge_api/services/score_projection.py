@@ -8,6 +8,7 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -1627,12 +1628,12 @@ async def _project_and_mark(
         )
     projected = projections.get((org, name))
     # Metric re-reads that moved no row the rounds are built from leave them alone where
-    # they store each eligible trial: an old row marked a re-read may have shown one.
+    # they store each eligible trial.
     settled = None
     if (
         projected
         and not projected.moved & ROUND_PROJECTED
-        and all(row.drain_only for row in rows)
+        and all(row.drain_only and row.queued_at >= REREADS_FLAGGED_AT for row in rows)
     ):
         settled = [t for t, row in projected.outcomes.items() if row["eligible"]]
     # The mark commits with the projection and the dequeue, so a family never leaves the
@@ -1900,8 +1901,13 @@ QUEUE_COLUMNS = (
     ScoreRefreshQueue.job_id,
     ScoreRefreshQueue.queued_by_insert,
     ScoreRefreshQueue.drain_only,
+    ScoreRefreshQueue.queued_at,
 )
 
+
+#: Re-reads flag their own rows from here on. Migration e7b30c5d92f1 flagged older rows
+#: by time alone, so one may be a changed judge, which shows in no projected row.
+REREADS_FLAGGED_AT = datetime(2026, 12, 24, 7, 7, tzinfo=UTC)
 
 #: A row that only re-reads a run's metrics: a trace re-read or first-token times. The
 #: access triggers' drain-only rows name no job.

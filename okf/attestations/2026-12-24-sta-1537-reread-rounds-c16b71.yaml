@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for drain, mark_family_boards, stored_dataset_rounds, project_family, score_projection, rounds header, dataset round, stored rounds and re-read, and read the start of each hit: none says when a dataset's rounds are marked. The rest of the body was not read."
   details: "Named because analyze-board.md changed. No text change here."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T14:27:59.599948Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph 'A drain of metric re-reads' in 'The rounds header (2026-11-23)' again after the edit, against _project_and_mark, REREADS_FLAGGED_AT, _settled_headers, ROUND_FIELDS, ROUND_EXCLUDED_PATHS and store_task_totals at this change. The rest of the note was not re-read."
+  details: "Rows migration e7b30c5d92f1 flagged by time count as ordinary rows for the rounds rule; a dataset without stored totals gets none from a re-read."

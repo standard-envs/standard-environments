@@ -644,17 +644,21 @@ published dataset (`_dataset_boards`, when the event can change a community-pool
 and a publish, which marks it `definition`; a group save does not. A marker selects the
 header and inserts it only when none exists, so it takes no lock on an existing header.
 A drain of metric re-reads (`drain_only` rows that name a job) leaves the header unmarked
-when three things hold (STA-1537, 2026-12-24): every row of the family is such a row, the
-projection wrote or deleted no row of a table in `ROUND_PROJECTED` (`trial_outcomes`; the
-rounds read no metric value), and `_settled_headers` finds the header published, unmarked and
-storing every eligible trial of those jobs. The last one is for a row that `e7b30c5d92f1`
-marked by its time and that made a private trial public, which moves no projected row. A
-marked header is marked again, because a pass still running stores its older reads only over
-a mark it saw (`_moved`). Any other row in the batch, a moved outcome or a removal marks as
+when three things hold (STA-1537, 2026-12-24): every row of the family is such a row and was
+queued at or after `REREADS_FLAGGED_AT` (07:07Z that day), the projection wrote or deleted no
+row of a table in `ROUND_PROJECTED` (`trial_outcomes`; the rounds read no metric value), and
+`_settled_headers` finds the header published, unmarked and storing every eligible trial of
+those jobs. An older row was flagged by migration `e7b30c5d92f1` for its time alone, so it may
+be a change of judge or credential source. The rounds read both from `evaluation_config`, no
+projected row shows them, and their digest leaves them out, so only the row their writer
+queues marks the rounds. A marked header is marked again, because a pass still running stores
+its older reads only over a mark it saw (`_moved`). Any other row in the batch, a moved outcome or a removal marks as
 before, and so do a re-read's group boards, judge pairing, setups and benchmark boards, which
 this rule does not touch. A re-read on a private job is still a removal (`_removes`) and marks
 every holder. `ROUND_FIELDS` lists what the rounds read besides `ROUND_PROJECTED`, and
-`test_reread_rounds.py` holds both to the builder's SQL.
+`test_reread_rounds.py` holds both to the builder's SQL. A dataset with no stored totals gets
+none from such a drain (`store_task_totals` stores a whole dataset only when it is marked); it
+is read live until the start pass stores them.
 A marking pass reads the headers of every pooled dataset in one select
 (`_dataset_header_boards`) and makes the missing ones in one insert, so the header adds
 two statements to an event's marking, or four with headers missing, however many
