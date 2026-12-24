@@ -106,6 +106,8 @@ def build_identity_provider(
             return DevHeaderIdentity(settings.identity)
         case IdentityBackend.OIDC:
             if oidc_provider is None:
+                # OIDC never started without a token check; falling back to dev
+                # headers here would accept a user id from anyone.
                 raise ValueError("OIDC requires a build that signs people in")
             if api_keys is None:
                 return oidc_provider

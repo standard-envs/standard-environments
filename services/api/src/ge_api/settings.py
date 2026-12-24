@@ -192,6 +192,8 @@ class ApiSettings(BaseSettings):
     #: Cap on the host's materialised task bundles (`Settings.bundle_root`).
     bundle_cache_max_bytes: int = Field(default=16 * 1024**3, gt=0)
     bundle_cache_max_files: int = Field(default=500_000, gt=0)
+    # A build that signs people in reads its WorkOS key, webhook secret and sync
+    # interval from its own settings class, so none of them is a field here.
     #: The Slack app's signing secret; unset, `/plugin-events/slack` answers 404.
     slack_signing_secret: SecretStr | None = Field(default=None, exclude=True)
     web_origin: str = ""

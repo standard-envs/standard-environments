@@ -184,8 +184,10 @@ Set these in the API and worker environments for the checkout:
 | `GE_ENVIRONMENT_NAME` | The intended environment name. Development headers require an explicit `local` setting. |
 
 The supported contributor setup uses shared Cloud SQL and existing identity mappings.
-Signing in does not automatically reassign the owner's dev-user rows. A missing
-provider or invalid OIDC configuration refuses startup. No backend WorkOS
+Signing in does not automatically reassign the owner's dev-user rows. This repository
+has no sign-in provider, so on its own it refuses to start under `oidc` and does not check
+the client ID or issuer. The build that signs people in checks both when it starts and
+refuses an invalid one. No backend WorkOS
 administrative API key is needed merely to verify these JWTs.
 
 The operator-only `ge-ingest gcpbatch reconcile` command constructs the Batch runner

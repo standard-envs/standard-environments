@@ -110,3 +110,10 @@
   status: pass
   method: "Read the application, worker registration and web sign-in paragraphs of decision 3 against ge_api/main.py, ge_worker/main.py and adapters/factory.py. The rest of the note was not re-read."
   details: "STA-1061 slice 1.17, sign-in part: the WorkOS token check, the local WorkOS setup helper with its task and runbook, and three unused API settings leave this repository. Under OIDC the API and worker refuse to start unless the build supplies a provider. Account storage, API keys, identity locks and every database table stay."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1061-token-check"
+  at: "2026-12-24T04:35:59.010394Z"
+  kind: reread
+  status: pass
+  method: "Read the reworded Backend configuration paragraph against adapters/factory.py, ge_core/config.py and that build's provider constructor. The other sections were read for this branch's earlier record."
+  details: "Reworded what refuses startup: this repository has no provider and checks neither the client ID nor the issuer; the build that signs people in checks both."

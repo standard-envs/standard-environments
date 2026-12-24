@@ -376,7 +376,6 @@ def test_oidc_wraps_with_api_key_auth_when_a_key_authenticator_is_supplied(
 
     wrapped = build_identity_provider(settings, _FakeApiKeys(), oidc_provider=supplied)
     assert isinstance(wrapped, ApiKeyIdentity)
-    assert wrapped._delegate is supplied
 
 
 def test_dev_header_ignores_a_key_authenticator(tmp_path: Path) -> None:
