@@ -38,9 +38,8 @@ INSTALLER_HOSTS: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class HarnessHosts:
-    """Hosts a harness reaches from the task container: install, then model calls;
-    `installers` serve the install script that a task image may also run in its build,
-    or a team's plugin at setup."""
+    """Hosts a harness reaches from the task container: install, then model calls.
+    `installers` serve an install script an image's build or a team's plugin may run."""
 
     setup: tuple[str, ...]
     inference: tuple[str, ...]
