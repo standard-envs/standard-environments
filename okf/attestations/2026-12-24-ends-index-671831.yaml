@@ -19,3 +19,10 @@
   status: pass
   method: "Read only the refinement_close paragraph after the edit, against settle_open in refinement_ends.py and close_refinement_jobs in service.py. The rest was not re-read."
   details: "refinement_close reads the jobs whose booked_at is empty."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/ends-index"
+  at: "2026-12-24T23:51:59.001875Z"
+  kind: reread
+  status: pass
+  method: "Read only the new paragraph on the refinement service, against infra/refinement/database.tf for the server. The counts are from local measurements of the service, whose code is not in this repository. The rest was not re-read."
+  details: "Adds what the refinement service takes of Cloud SQL's 400 connections."
