@@ -482,6 +482,41 @@ def test_a_session_of_a_traced_run_pushed_under_another_name_goes_whole(
     assert _texts(server, LEAD) == ["plan it", "planned", "and then", "done"]
 
 
+@pytest.mark.parametrize(
+    "lane, typed, stored",
+    [
+        ("", ["--run", "old run "], {"run": "old run"}),
+        ("team", ["--run", "old run", "--lane", " team "], {"lane": "team"}),
+        ("", ["--run", "old run", "--lane", "  "], {"run": "old run"}),
+    ],
+    ids=["run", "lane", "blank-lane"],
+)
+def test_a_name_typed_with_spaces_still_reads_what_tracing_saved(
+    saved, server, monkeypatch, lane, typed, stored
+):
+    """The server trims both names, so the logs reach the run tracing filled: what
+    was said while tracing was off must stay out of it."""
+    monkeypatch.setenv("SE_WORKFLOW_LANE", lane)
+    log = _traced_with_a_turn_off(saved, monkeypatch)
+    _turn(log, "more", "finished", 30)
+
+    result = _push_run(saved, *typed)
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, CHILD) == []  # it ran while tracing was off
+    assert _texts(server, LEAD) == ["and then", "done", "more", "finished"]
+    assert server.ends == [{"run": "old run", **stored}]
+
+
+def test_a_run_name_of_only_spaces_is_refused_before_anything_is_sent(saved, server):
+    """No run to push into: said before a log is read or a batch leaves."""
+    result = _push_run(saved, "--run", "  ")
+
+    assert result.exit_code == 1
+    assert "--run is empty" in result.output
+    assert server.sent == [] and server.ends == []
+
+
 def test_a_damaged_switch_history_stops_the_push_and_a_repaired_one_goes_on(
     saved, server, monkeypatch
 ):

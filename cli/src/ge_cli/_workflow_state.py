@@ -301,14 +301,20 @@ def marker(project: Path) -> Path:
     return home() / "off" / digest
 
 
+def trimmed(name: str | None) -> str:
+    """A run or lane name as every route reads it and the server stores it: without
+    the space around it, and empty when there is none."""
+    return (name or "").strip()
+
+
 def run_name() -> str:
     """Treat an empty run override like an unset one on both routes."""
-    return os.environ.get("SE_WORKFLOW_RUN", "").strip()
+    return trimmed(os.environ.get("SE_WORKFLOW_RUN"))
 
 
 def lane_name() -> str:
     """Strip lane overrides before selecting the default lane."""
-    return os.environ.get("SE_WORKFLOW_LANE", "").strip()
+    return trimmed(os.environ.get("SE_WORKFLOW_LANE"))
 
 
 KEY_VARIABLE, URL_VARIABLE = "SE_WORKFLOW_KEY", "SE_WORKFLOW_URL"

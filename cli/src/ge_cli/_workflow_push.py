@@ -396,8 +396,13 @@ def push(
     traced into the same run, itself or one above it: that one goes as traced."""
     from ge_cli._workflow import _single_connection
 
+    # Trimmed as tracing's are: under other names its saved history is not found, and
+    # a log goes whole into the run the server's trimming leads to.
+    run, lane = state.trimmed(run), state.trimmed(lane)
     names = {"run": run, "lane": lane} if lane else {"run": run}
     try:
+        if not run:
+            raise _push.PushRefused("--run is empty: give the run's name")
         if cli is not None and cli not in WORKFLOW_CLIS:
             raise _push.PushRefused(f"--cli is one of: {', '.join(WORKFLOW_CLIS)}")
         # The workflow, address and key `done` and `pull` would use.
