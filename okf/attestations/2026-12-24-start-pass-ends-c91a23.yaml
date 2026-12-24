@@ -1,10 +1,3 @@
-- note: "okf/runbooks/worker-loop.md"
-  by: "claude/start-pass-ends"
-  at: "2026-12-24T18:44:37.621885Z"
-  kind: reread
-  status: pass
-  method: "Read the start-pass passage (every queue row is projected once per start, through the release that changes Zero) against project_queued, _repair_stored and _project_queued, and its 2026-12-24 times and starts against the live step lines. The rest of the note was not re-read."
-  details: "The start pass repairs stored boards, counts and totals first and projects the queue second; each half retries alone."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/start-pass-ends"
   at: "2026-12-24T18:44:39.862925Z"
@@ -38,3 +31,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because zero-display-sync.md changed. Searched for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: 0 lines matched. The note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:57:28.234434Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass passage (from 'Every queue row' to 'takes them one family per commit') against project_queued, _repair_stored, _project_queued and retry_beside. The minute and the hours are from the live step lines of 2026-12-24 (repairs 53 s, _project_families 7,310 s). The rest of the note was not re-read."
+  details: "The start pass repairs stored boards, counts and totals first and projects the queue second; each half logs its failure and retries alone."

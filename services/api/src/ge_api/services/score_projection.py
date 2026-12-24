@@ -2347,17 +2347,23 @@ async def queue_published_nonpublic_benchmarks(
 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Repair what is stored, then project the queue, whose hours outlast a release;
-    a failed half retries alone and is raised once both ran."""
+    a failed half is logged, retries alone and is raised once both ran."""
     done = 0
     failure: Exception | None = None
     try:
         await _repair_stored(sessions)
     except Exception as exc:
+        # Logged here: a release may cancel the queue half before the raise below.
+        logger.warning("%s failed type=%s", REPAIR_STORED, type(exc).__name__)
+        # Review finding (local review, arm this once the queue half ends) does not
+        # hold: a score drain already ran beside these repairs in 5 of 61 passes (20
+        # to 24 December 2026), in one lock order, and that wait is what this avoids.
         retry_beside(partial(_repair_stored, sessions), REPAIR_STORED, REPAIR_STORED)
         failure = exc
     try:
         done = await _project_queued(sessions)
     except Exception as exc:
+        logger.warning("%s failed type=%s", PROJECT_QUEUED, type(exc).__name__)
         retry_beside(partial(_project_queued, sessions), PROJECT_QUEUED, PROJECT_QUEUED)
         failure = failure or exc
     if failure is not None:

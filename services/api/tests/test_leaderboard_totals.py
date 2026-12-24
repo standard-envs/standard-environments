@@ -1185,69 +1185,51 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
     )
 
 
-#: The start pass's two halves, each in the order it runs them.
-REPAIRS = (
-    "backfill_stored_inputs",
-    "mark_every_round_registry",
-    "refresh_all_publication_run_counts",
-    "refresh_all_canonical_task_counts",
-    "reconcile_publication_current_flags",
-    "backfill_dataset_headers",
-    "backfill_stored_pages",
-    "mark_untimed_pages",
-    "mark_roundless_pages",
-    "backfill_model_setups",
-    "mark_pages_missing_row_fields",
-    "backfill_board_sections",
-    "backfill_task_totals",
-    "backfill_reader_totals",
-)
-QUEUE_STEPS = (
-    "queue_stale_sentinels",
-    "queue_unstarted_receipts",
-    "queue_refusal_labels",
-    "queue_failure_classes",
-    "queue_lineage_retained",
-    "queue_missing_ttft",
-    "queue_published_nonpublic_benchmarks",
-    "_project_families",
+#: The start pass's two halves in the order it runs them, each step with its module.
+REPAIRS = {
+    "backfill_stored_inputs": "score_projection",
+    "mark_every_round_registry": "completed_rounds",
+    "refresh_all_publication_run_counts": "publication_ranking",
+    "refresh_all_canonical_task_counts": "canonical_task_counts",
+    "reconcile_publication_current_flags": "publication_ranking",
+    "backfill_dataset_headers": "analyze_stats",
+    "backfill_stored_pages": "analyze_stats",
+    "mark_untimed_pages": "analyze_stats",
+    "mark_roundless_pages": "analyze_stats",
+    "backfill_model_setups": "leaderboard_model_refresh",
+    "mark_pages_missing_row_fields": "analyze_stats",
+    "backfill_board_sections": "analyze_stats",
+    "backfill_task_totals": "leaderboard_totals",
+    "backfill_reader_totals": "benchmark_reader_totals",
+}
+QUEUE_STEPS = dict.fromkeys(
+    (
+        "queue_stale_sentinels",
+        "queue_unstarted_receipts",
+        "queue_refusal_labels",
+        "queue_failure_classes",
+        "queue_lineage_retained",
+        "queue_missing_ttft",
+        "queue_published_nonpublic_benchmarks",
+        "_project_families",
+    ),
+    "score_projection",
 )
 
 
 def _stub_start_pass(monkeypatch, **effects: Any) -> tuple[list[str], Any]:
     """Replace every start-pass step with one that notes its call, then runs its entry
     in *effects*; returns the calls and a stub session maker."""
-    from ge_api.services import (
-        benchmark_reader_totals,
-        canonical_task_counts,
-        leaderboard_model_refresh,
-        publication_ranking,
-    )
-
     order: list[str] = []
-    for name in (*REPAIRS, *QUEUE_STEPS):
+    for name, module in (REPAIRS | QUEUE_STEPS).items():
 
         async def record(*args, name=name, **kwargs):
             """Note the step's call, then do what the test asked of it."""
             order.append(name)
             return await effects[name]() if name in effects else 0
 
-        # The module the pass takes the step from: its own, else the one defining it.
-        module = next(
-            module
-            for module in (
-                score_projection,
-                completed_rounds,
-                publication_ranking,
-                canonical_task_counts,
-                analyze_stats,
-                leaderboard_model_refresh,
-                leaderboard_totals,
-                benchmark_reader_totals,
-            )
-            if hasattr(module, name)
-        )
-        monkeypatch.setattr(module, name, AsyncMock(side_effect=record))
+        step = AsyncMock(side_effect=record)
+        monkeypatch.setattr(f"ge_api.services.{module}.{name}", step)
 
     @asynccontextmanager
     async def sessions():
@@ -1255,6 +1237,23 @@ def _stub_start_pass(monkeypatch, **effects: Any) -> tuple[list[str], Any]:
         yield SimpleNamespace(commit=AsyncMock())
 
     return order, sessions
+
+
+async def _stopped_in(step: str, monkeypatch, **effects: Any) -> list[str]:
+    """The calls of a start pass a release stops while its *step* runs on."""
+    reached = asyncio.Event()
+
+    async def hang():
+        """Say the step began, then never end."""
+        reached.set()
+        await asyncio.Event().wait()
+
+    order, sessions = _stub_start_pass(monkeypatch, **{step: hang}, **effects)
+    running = asyncio.create_task(score_projection.project_queued(sessions))
+    await asyncio.wait_for(reached.wait(), 1)
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+    return order
 
 
 async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
@@ -1302,32 +1301,34 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
 @pytest.mark.parametrize("step", ["queue_failure_classes", "_project_families"])
 async def test_a_queue_step_that_never_ends_leaves_no_repair_undone(monkeypatch, step):
     """A release every hour stops a pass that outlasts it, so the repairs come first."""
-    reached = asyncio.Event()
+    order = await _stopped_in(step, monkeypatch)
+    queued = list(QUEUE_STEPS)
+    assert order == [*REPAIRS, *queued[: queued.index(step) + 1]]
 
-    async def hang():
-        """Say the step began, then never end."""
-        reached.set()
-        await asyncio.Event().wait()
 
-    order, sessions = _stub_start_pass(monkeypatch, **{step: hang})
-    running = asyncio.create_task(score_projection.project_queued(sessions))
-    await asyncio.wait_for(reached.wait(), 1)
-    running.cancel()
-    await asyncio.gather(running, return_exceptions=True)
-    assert order == [*REPAIRS, *QUEUE_STEPS[: QUEUE_STEPS.index(step) + 1]]
+async def test_a_repair_failure_is_logged_though_a_release_stops_the_queue(
+    monkeypatch, caplog
+):
+    """The stopped pass raises only its cancellation, so the log names the failure."""
+    armed = Mock()
+    monkeypatch.setattr(score_projection, "retry_beside", armed)
+    failing = AsyncMock(side_effect=OSError("mark"))
+    await _stopped_in("_project_families", monkeypatch, mark_untimed_pages=failing)
+    armed.assert_called_once()
+    assert "repair of stored boards and totals failed type=OSError" in caplog.messages
 
 
 @pytest.mark.parametrize(
-    ("failing", "retried"),
+    "failing",
     [
-        (["mark_untimed_pages"], [REPAIRS]),
-        (["queue_failure_classes"], [QUEUE_STEPS]),
-        (["mark_untimed_pages", "queue_failure_classes"], [REPAIRS, QUEUE_STEPS]),
+        ["mark_untimed_pages"],
+        ["queue_failure_classes"],
+        ["mark_untimed_pages", "queue_failure_classes"],
     ],
     ids=["repair", "queue", "both"],
 )
 async def test_a_failed_half_retries_alone_and_never_stops_the_other(
-    monkeypatch, failing, retried
+    monkeypatch, caplog, failing
 ):
     """A failure stops its own half only: the other runs whole, the first failure is
     raised after both, and each failed half's retry repeats no step of the other."""
@@ -1338,15 +1339,22 @@ async def test_a_failed_half_retries_alone_and_never_stops_the_other(
     with pytest.raises(OSError, match=failing[0]):
         await score_projection.project_queued(sessions)
 
-    def ran(half: tuple[str, ...]) -> list[str]:
-        """The steps of *half* up to its failing one, or all of them."""
+    ran: list[str] = []
+    failed: dict[str, list[str]] = {}
+    for key, half in (
+        ("repair of stored boards and totals", list(REPAIRS)),
+        ("score projection of queued changes", list(QUEUE_STEPS)),
+    ):
         stop = next((i for i, name in enumerate(half, 1) if name in failing), None)
-        return list(half[:stop])
-
-    assert order == [*ran(REPAIRS), *ran(QUEUE_STEPS)]
-    # One key would have the second failure dropped as the first one's retry.
-    assert len({key for _, _, key in armed}) == len(armed) == len(retried)
-    for (attempt, _, _), half in zip(armed, retried, strict=True):
+        ran += half[:stop]
+        if stop is not None:
+            failed[key] = half
+    assert order == ran
+    # Under one key the second failure would be dropped as the first one's retry.
+    assert [key for _, _, key in armed] == list(failed)
+    for key in failed:
+        assert f"{key} failed type=OSError" in caplog.messages
+    for attempt, _, key in armed:
         order.clear()
         await attempt()
-        assert order == list(half)
+        assert order == failed[key]
