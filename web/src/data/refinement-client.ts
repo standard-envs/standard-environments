@@ -159,7 +159,8 @@ const roundDocumentSchema = z.object({
   rounds: z.array(z.object({
     lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional(), status: z.string(), failure: noteSchema, actions: z.array(actionSchema),
     stages: z.array(stageSchema),
-    // Left out when nothing says which files of the round are kept.
+    // Left out when nothing says which files of the round are kept. Review note: the record format gives
+    // the service no null here or for `files`, and requires `stages`.
     kept: z.object({ branch: z.boolean(), patch: z.boolean() }).optional(),
   })),
   pull_requests: z.array(z.object({ state: z.string(), url: z.string().nullable(), files: z.array(z.string()).optional() })).optional(),
@@ -241,6 +242,8 @@ function roundPlanOf(payload: unknown): RoundPlan {
   const [round] = document.rounds;
   if (!round) throw new Error("The answer holds no round.");
   const [plan] = document.plans;
+  // Review note: the first is the only one. A round's document lists one pull request at most, with an
+  // address only when it was opened.
   const pull = document.pull_requests?.[0];
   return {
     lane: round.lane,

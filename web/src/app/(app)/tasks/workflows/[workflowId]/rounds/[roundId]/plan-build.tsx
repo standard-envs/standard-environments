@@ -12,7 +12,7 @@ import { ReasonLine } from "./plan-actions";
 import type { CommentPlace } from "./plan-comment";
 
 /** The one shape of address the card makes a link of; anything else a record holds stays unlinked. */
-const PULL_REQUEST = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)$/;
+const PULL_REQUEST = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/([1-9]\d*)$/;
 const STANDINGS: Readonly<Record<string, string>> = { open: "Open", merged: "Merged", closed: "Closed" };
 const NOT_KNOWN = "State not known";
 

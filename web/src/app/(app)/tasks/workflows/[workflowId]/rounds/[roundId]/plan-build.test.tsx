@@ -137,7 +137,7 @@ it("shows the build's steps, then the pull request once the round's notice says 
 });
 
 // Break: any stored string made a link, or asked about.
-it.each(["https://github.com.example.org/made-up/shop/pull/12", "javascript:alert(1)", "https://github.com/made-up/shop/issues/12"])(
+it.each(["https://github.com.example.org/made-up/shop/pull/12", "javascript:alert(1)", "https://github.com/made-up/shop/issues/12", "https://github.com/made-up/shop/pull/0"])(
   "links no address that is not a GitHub pull request: %s",
   async (url) => {
     const made = app({ pull: { state: "opened", url } });
