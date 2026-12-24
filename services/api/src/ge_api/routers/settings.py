@@ -229,8 +229,8 @@ _VALIDATION_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
 _LISTING_PROCESS_SLOTS = asyncio.Semaphore(4)
 #: And per person, whose later lists wait here, not in the process's queue: there,
 #: 13 of them kept another person's list waiting 268 ms, not 167 (same runs).
-#: Review (one person can fill the process) stands: another person's list is then the
-#: next in line, and with 3 the last of 13 lists took 447 ms, not 407.
+#: Review (one person's slow lists can fill the process) stands: no kind of key asks
+#: its provider here, and another person is next; with 3, 13 lists took 447 ms, not 407.
 _LISTINGS_PER_PERSON = 4
 _LISTING_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
     WeakValueDictionary()
