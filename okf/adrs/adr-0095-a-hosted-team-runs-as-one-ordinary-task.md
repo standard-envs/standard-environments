@@ -92,6 +92,8 @@ Only the start of the CLI differs:
 
 For the second and third row, the class finds the launch by one rule: the command that carries the agent's prompt and has its program in command position. An agent whose launch is not found is marked failed, by name, and the others go on. Two of Harbor's classes are known cases, `nemo-agent` (`nat`) and `kimi-cli`, because Harbor starts them from Python. With only a CLI and a model they run as Harbor starts them.
 
+The platform copies one fact from team-harness (`group/spec.py`, `NATIVE`): the CLIs whose own command line never runs, which are Claude, Codex, Antigravity and Gemini. It needs it to say which effort a seat launched with ([ADR-0082](adr-0082-team-credentials.md#the-effort-of-a-seat-left-on-its-tasks-default)).
+
 An agent left on the task's default gets the CLI that its plugins install, else the one in the image, else the newest that Harbor installs. A swapped agent gets the picked version, installed as Harbor does. The trial's log names the source for each agent. Agy's installer always runs, since it keeps an agy that is already there and only it places agy's login.
 
 A plugin's `setup` can read the model address and key that Harbor's class found, as `TEAM_MODEL_PROXY` and `TEAM_MODEL_PROXY_KEY`. An agent on a saved login has neither.

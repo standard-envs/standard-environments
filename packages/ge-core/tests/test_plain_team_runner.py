@@ -255,8 +255,9 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
         name: {**login, "run": support.team_seat_run(route, "sol", effort=effort)}
         for name, effort in (("refused", None), ("passed", "high"), ("silent", None))
     }
-    # Its own command fills the level in, and Harbor's class is not asked to.
-    seats["filled"] = seats["refused"]
+    # Pi runs the task's own command, which fills the level in; codex never does.
+    seats["filled"] = _entry("pi", OPENAI, PROXY, "sol")
+    seats["unread"] = seats["refused"]
     seats["named"] = {
         **login,
         "run": support.team_seat_run(
@@ -267,17 +268,20 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
     }
     levels = {"refused": "ultra", "passed": "high", "silent": None}
     members = [{"name": n, "cli": "codex", "reasoning": r} for n, r in levels.items()]
-    command = "codex -m {model} -c effort={reasoning}"
+    level = {"reasoning": "ultra", "command": "run {model} {reasoning}"}
     members += [
-        {"name": "filled", "cli": "codex", "reasoning": "ultra", "command": command},
+        {"name": "filled", "cli": "pi", **level},
+        {"name": "unread", "cli": "codex", **level},
         {"name": "named", "cli": "cursor-agent", "reasoning": "high"},
     ]
     _written(_runner(tmp_path), _spec(_roles(seats, members=members)))
     assert [r.getMessage() for r in caplog.records if "effort" in r.getMessage()] == [
         "refused: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
         "own default",
-        "filled: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
+        "filled: Harbor cannot pass effort 'ultra' to pi, so it runs at the CLI's "
         "own default unless the task's own command passes it",
+        "unread: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
+        "own default",
     ]
 
 

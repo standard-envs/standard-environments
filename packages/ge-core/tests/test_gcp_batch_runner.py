@@ -10,6 +10,7 @@ import asyncio
 import errno
 import importlib
 import json
+import threading
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import replace
@@ -634,6 +635,32 @@ async def test_submit_starts_a_regrade_directly_in_the_grader_phase(
     assert grader.model_route is None
     with pytest.raises(FileNotFoundError):
         await h.named.read(manifest_object(spec.job_id, BatchPhase.AGENT))
+
+
+@pytest.mark.parametrize("regrade", [False, True])
+async def test_submit_packs_the_secret_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, regrade: bool
+) -> None:
+    """Packing a large team's logins takes tens of milliseconds of the worker's CPU."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    if regrade:
+        path = f"{TASK_PATH_SCHEME}{'b' * 64}:{uuid4()}"
+        source = {"action": "regrade", "type": "cas", "path": path}
+        tasks = spec.harbor_job_config["tasks"]
+        config = {"tasks": tasks, "source_jobs": [source]}
+        spec = spec.model_copy(update={"harbor_job_config": config})
+    stored, threads = SecretPayload.stored, []
+
+    def packed(payload: SecretPayload) -> bytes:
+        """Note the thread that packs *payload*."""
+        threads.append(threading.current_thread())
+        return stored(payload)
+
+    monkeypatch.setattr(SecretPayload, "stored", packed)
+    await h.runner.submit(spec)
+    assert len(threads) == 1
+    assert threads[0] is not threading.current_thread()
 
 
 async def test_a_trial_level_regrade_names_its_trial_in_the_grader_manifest(

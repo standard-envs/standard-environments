@@ -145,3 +145,24 @@
   status: pass
   method: "Read lines 125-200 (tiers and the effort section) against _team_catalog_model, used_reasoning, harbor_takes_effort, name_says_effort, team_seat_run and _write_team_seats. The rest of the note was not read."
   details: "A level that ends the model's name counts as passed, Cursor's names are not given it twice, and the log line names the task's own command (2026-12-24)."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T08:16:03.067311Z"
+  kind: reread
+  status: pass
+  method: "Read lines 158-232 (the effort section to the freeze bullets) against used_reasoning, launched_reasoning, _bare_model, _frozen_runtime, _frozen_seat, _freeze_seats, _seat_key and _write_team_seats, and team-harness main's own_line and NATIVE. The rest of the note was not read."
+  details: "A level Harbor cannot take stays in the seat row when the seat's own command passes it, else leaves the row and its model's name (2026-12-24)."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T08:16:05.994285Z"
+  kind: reread
+  status: pass
+  method: "Read 'What an agent runs with' (lines 74-100) against _HEADLESS in ge_cli_core/team.py and team-harness main's group/spec.py NATIVE and harbor/given.py own_line. The rest of the note was not read."
+  details: "Names the one fact the platform copies from team-harness: the CLIs whose own command line never runs (2026-12-24)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T08:16:08.763115Z"
+  kind: reread
+  status: pass
+  method: "Read 'Team workflow preview' lines 5762-5772 against name_seat_keys and _seat_key, and 'Seat and judge credentials' lines 5893-5905 against _freeze_seats, _frozen_seat and launched_reasoning. The rest of the note was not read."
+  details: "The preview's effort is the one the seat row would store, and the row keeps a level only its own command passes (2026-12-24)."

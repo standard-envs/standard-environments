@@ -58,6 +58,7 @@ from ge_api.services.team_submission import (
     TeamLaunch,
     TeamTarget,
     TeamTargetSeat,
+    _freeze_seats,
     _seat_binding,
     plan_lineups,
 )
@@ -597,6 +598,7 @@ async def _seat_key(
     launch: JobSubmitRequest,
     target: TeamTarget,
     seat: TeamTargetSeat,
+    member: dict[str, Any],
     *,
     pick: SeatCredential | SeatTarget | None,
 ) -> SeatKey | None:
@@ -630,14 +632,13 @@ async def _seat_key(
                         lists=context.lists,
                     )
             else:
-                [admitted] = await context.admit(
-                    launch, [replace(target, seats=(seat,))]
-                )
-                [admitted_seat] = admitted.seats
+                admitted = await context.admit(launch, [replace(target, seats=(seat,))])
+                [frozen_target], _ = _freeze_seats(admitted, [{"members": [member]}])
+                [admitted_seat] = frozen_target.seats
                 key = await context.session.get(
                     UserCredential, admitted_seat.credential_id
                 )
-                effort = (admitted_seat.binding or {}).get("effort")
+                effort = admitted_seat.reasoning
     except RunGroupRefused as exc:
         # The cause is the refusal without the seat's name, which the row shows.
         return SeatKey(refusal=str(exc.__cause__))
@@ -678,7 +679,7 @@ async def name_seat_keys(
         )
     except (CredentialForbidden, CredentialNotFound, CredentialUnusable):
         return
-    keys: dict[tuple[str | None, ...], SeatKey | None] = {}
+    keys: dict[tuple[str | bool | None, ...], SeatKey | None] = {}
     for task_id, raw in sources.items():
         plan = output[task_id]
         assert plan is not None
@@ -693,13 +694,13 @@ async def name_seat_keys(
                     "env": env,
                 }
             )
-            [target], _ = await asyncio.to_thread(plan_lineups, raw, launch, {})
+            [target], [team] = await asyncio.to_thread(plan_lineups, raw, launch, {})
         except ValueError:
             # The launch refuses such a task whole, not one of its seats.
             # Review finding shown invalid: seat choices make exactly one lineup
             # (`LineupPlan`, no grid), so no task with several lineups ends here.
             continue
-        for seat in target.seats:
+        for seat, member in zip(target.seats, team["members"], strict=True):
             pick = picks.get(seat.seat_name)
             keyed = isinstance(pick, SeatTarget) and seat.credential_id
             # A script runs no model; a harness pick's key and effort are on the page.
@@ -709,6 +710,7 @@ async def name_seat_keys(
                 seat.cli,
                 seat.model,
                 seat.reasoning,
+                bool(member.get("command")),
                 pick.model_dump_json() if pick else None,
             )
             # Review (this can list a key live) does not hold: each team route's list is
@@ -718,7 +720,7 @@ async def name_seat_keys(
             # seat too; `context.lists` keeps one read per key, CLI and release.
             if runtime not in keys:
                 keys[runtime] = await _seat_key(
-                    context, launch, target, seat, pick=pick
+                    context, launch, target, seat, member, pick=pick
                 )
             if key := keys[runtime]:
                 plan.seat_keys[seat.seat_name] = key

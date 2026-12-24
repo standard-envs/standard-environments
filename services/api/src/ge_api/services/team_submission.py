@@ -97,6 +97,7 @@ from ge_cli_core.team import (
     SeatCredential,
     SeatTarget,
     command_inputs,
+    launched_reasoning,
     used_reasoning,
     workflow,
 )
@@ -761,6 +762,13 @@ class TeamLaunch:
         )
 
 
+def _bare_model(model: str, tier: str, ran: str) -> str:
+    """*model* without the *tier* its name ends in, when the rest is the model that
+    *ran*; a name listed whole stays."""
+    base = model.removesuffix(f"-{tier}")
+    return base if base.rpartition("/")[2] == ran.rpartition("/")[2] else model
+
+
 def _frozen_runtime(
     member: Mapping[str, Any], binding: Mapping[str, Any] | None
 ) -> dict[str, Any]:
@@ -777,19 +785,21 @@ def _frozen_runtime(
         named = member.get("reasoning") is not None
         return {"reasoning": used_reasoning(dict(member))} if named else {}
     if not member.get("command") or command_inputs(dict(member))[1]:
-        base = model.replace("{reasoning}", effort).removesuffix(f"-{effort}")
-        if base.rpartition("/")[2] == binding["model"].rpartition("/")[2]:
-            model = base
+        named = model.replace("{reasoning}", effort)
+        model = _bare_model(named, effort, binding["model"])
     return {"model": model, "reasoning": effort}
 
 
-def _frozen_seat(seat: TeamTargetSeat, runs: Mapping[str, Any]) -> TeamTargetSeat:
-    """*seat* saying what ran, where its member may keep a level Harbor cannot pass."""
+def _frozen_seat(seat: TeamTargetSeat, member: dict[str, Any]) -> TeamTargetSeat:
+    """*seat* saying what its frozen *member* launched with, so a retry, which has only
+    the seat, resolves as the launch did."""
     if seat.binding is None:
         return seat
-    model, effort = runs.get("model", seat.model), seat.binding["effort"]
-    if effort is None and model:
-        model = model.removesuffix("-{reasoning}")
+    effort = launched_reasoning(member, seat.binding["effort"])
+    level = member.get("reasoning") or "{reasoning}"
+    model = member["model"].replace("{reasoning}", level)
+    if effort is None:
+        model = _bare_model(model, level, seat.binding["model"])
     return replace(seat, model=model, reasoning=effort)
 
 
@@ -801,12 +811,12 @@ def _freeze_seats(
     frozen_targets, frozen_teams = [], []
     for target, team in zip(targets, teams, strict=True):
         bindings = {seat.seat_name: seat.binding for seat in target.seats}
-        runs = {
-            m["name"]: _frozen_runtime(m, bindings[m["name"]]) for m in team["members"]
-        }
-        seats = tuple(_frozen_seat(s, runs[s.seat_name]) for s in target.seats)
+        members = [
+            {**m, **_frozen_runtime(m, bindings[m["name"]])} for m in team["members"]
+        ]
+        ran = {m["name"]: m for m in members}
+        seats = tuple(_frozen_seat(s, ran[s.seat_name]) for s in target.seats)
         frozen_targets.append(replace(target, seats=seats))
-        members = [{**member, **runs[member["name"]]} for member in team["members"]]
         frozen_teams.append({**team, "members": members})
     return tuple(frozen_targets), frozen_teams
 

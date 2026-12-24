@@ -71,6 +71,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.models.platform_gateway_providers import is_platform_gateway_model
 from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.scrubber import SHAPES
+from ge_cli_core.team import launched_reasoning
 from ge_core.adapters.local_runner_waiters import (
     LocalSupervisorWaiters,
 )
@@ -1560,7 +1561,7 @@ class LocalHarborRunner:
                     written,
                     seat.run.name,
                     " unless the task's own command passes it"
-                    if members[name].get("command")
+                    if launched_reasoning(members[name], None)
                     else "",
                 )
             key, base_url = _seat_route(seat)

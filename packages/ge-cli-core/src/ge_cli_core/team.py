@@ -166,6 +166,9 @@ class Experiment(LineupChoices):
 
 _RUNTIME = ("cli", "model", "reasoning", "command", "image", "dockerfile")
 _PUBLIC = ("name", "role", "start", "cli", "model", "reasoning")
+# The CLIs that team-harness always starts headless, never on the task's own command
+# (its `group/spec.py` NATIVE).
+_HEADLESS = frozenset({"claude", "codex", "agy", "gemini", "script"})
 
 
 def _runtime(member: dict[str, Any]) -> dict[str, Any]:
@@ -192,6 +195,13 @@ def used_reasoning(member: dict[str, Any]) -> str | None:
     if member.get("command") and not (binds_effort or (binds_model and named)):
         return None
     return effort
+
+
+def launched_reasoning(member: dict[str, Any], passed: str | None) -> str | None:
+    """The effort a member's CLI starts with: the one Harbor's class *passed*, else the
+    one in its own command, for a CLI that runs it."""
+    own = member.get("command") and member["cli"] not in _HEADLESS
+    return passed or (used_reasoning(member) if own else None)
 
 
 def _profile_key(runtime: dict[str, Any]) -> str:

@@ -5774,10 +5774,10 @@ Exact matches use the first available priced row.
 Borrowed rates use the last priced row per public ID before checking uniqueness.
 After pricing, the preview fills each task's `seat_keys`: for each model seat but a harness pick that
 names its key, the id, label and provider of the caller's key the launch would use, or the launch's
-reason for refusing the seat. A seat that keeps the task's own command also gets the effort it runs at on
-that key (`effort`; none is the CLI's own default). `members` leaves out an effort the command has no place
-for (`used_reasoning`), and until a key is found the planner claims no effort for a seat whose command
-takes a model and no effort. The preview runs the launch's own code on the version's `task.toml`: `plan_lineups`,
+reason for refusing the seat. A seat that keeps the task's own command also gets the effort its row would
+store on that key (`effort`, from `_freeze_seats`; none is the CLI's own default). `members` leaves out an
+effort the command has no place for (`used_reasoning`), and until a key is found the planner claims no
+effort for a seat whose command takes a model and no effort. The preview runs the launch's own code on the version's `task.toml`: `plan_lineups`,
 then `TeamLaunch.admit` on that one seat, which calls the hosted credential resolver. A harness pick
 off the gateway gets the launch's choice of a key (`_own_key`) and then its binding check
 (`_seat_binding`) at the release the launch would freeze; `admit`'s model and option check of a pick
@@ -5909,8 +5909,10 @@ bare id stays refused, because Harbor runs that name as sent.
 Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
 the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the effort. The name is kept when the seat's
 own command has a `{model}` and no `{reasoning}`, as `agy` and `cursor-agent` commands do: there the name is the
-only place the effort is passed. The seat row says what ran, and pages show "default effort" when it has none. The
-team can still name a level Harbor cannot take, for the command that fills it in.
+only place the effort is passed. The seat row says what the seat launched with, and pages show "default effort" when
+it has none. A level Harbor cannot take stays in the row when the seat's own command passes it and its CLI runs that
+command (`launched_reasoning`). Otherwise the row drops it, from the model's name too, so a retry of the row resolves
+as the launch did. The team can still name such a level, for the command that fills it in.
 
 A catalog seat that picks the gateway and names no saved key runs as an ordinary platform gateway run does
 ([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential)). `_owner_binding` calls the same

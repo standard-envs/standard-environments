@@ -244,9 +244,6 @@ function description(member: Seat, pick?: SeatPick, key?: SeatKey, asksLevel?: b
   if (member.cli === "script") return "Fixed script";
   if (pick && "harness" in pick)
     return [pick.harness, pick.providerModelId, !asksLevel && seatEffortLabel(member.cli, pick.options?.reasoning_effort?.toString())].filter(Boolean).join(" · ");
-  // Review finding shown invalid (keep the level the task's own command passes): the launch stores
-  // the key's effort in the seat row, and Harbor's class starts the CLI at its default for a level
-  // it cannot take. Showing the author's level here would disagree with the row and the run.
   const effort = key?.id ? key.effort : member.reasoning;
   // Only the launch's check finds a level written into the model's name, so none is claimed before it.
   const unread = !key?.id && !effort && member.model_in_command && !member.reasoning_in_command;

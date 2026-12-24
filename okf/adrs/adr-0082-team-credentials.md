@@ -170,7 +170,7 @@ one, refuses such a seat.
 | an effort its own command has no place for | the level in the model's name, else none |
 | an effort its command or its model's name takes, listed or not | that effort |
 | one level in the model's name and another its command takes | the one the command takes |
-| a level Harbor's class for the CLI cannot take | the level in the model's name, else none |
+| a level Harbor's class for the CLI cannot take | the level in the model's name, else the one its own command passes, else none |
 
 A command has a place for an effort when it holds `{reasoning}`, or `{model}` and a
 model name that holds `{reasoning}` or ends in that effort (`used_reasoning`). An agent
@@ -178,13 +178,20 @@ with no command of its own keeps the effort it names. `harbor_takes_effort` asks
 Harbor's class, because a level the class refuses ends the whole trial before the CLI
 starts. The model must still be on the credential's list.
 
+team-harness starts Claude, Codex, Antigravity and Gemini through Harbor's class even
+when the task gives them a command, so a command of theirs passes no level. Every other
+CLI runs its command. `launched_reasoning` holds this rule, and the seat row, the
+preview and the runner's log line all use it.
+
 Cursor lists one name per level (`grok-4.7-high`). An effort such a name already ends in
 is not passed to Harbor again (`name_says_effort`).
 
 A seat with no effort shows "default effort". When Harbor cannot take the level, the
 runner logs one line with the agent, the level written and that the CLI's default runs.
-For an agent with a command of its own the line adds "unless the task's own command
-passes it".
+For an agent whose own command passes the level, the line adds "unless the task's own
+command passes it": on a saved login team-harness may still start Harbor's class
+([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)), and only the trial's
+log says so.
 
 ## Judge and execution boundary
 
@@ -219,8 +226,10 @@ credential and list the API reads itself. Agreed at the plan stop on
 - The launch freezes each seat's model and effort once, for the seat row and
   the team the VM runs. A tier in a model's name moves to the effort, unless
   the seat's own command takes a model and no effort. The seat row says what
-  ran. The team keeps a level that the seat's command fills in and Harbor
-  cannot take, because the command cannot be filled without one.
+  the seat launched with, and a level that was dropped leaves its model's
+  name too. A retry has only that row, so it resolves as the launch did. The
+  team keeps a level that the seat's command fills in and Harbor cannot take,
+  because the command cannot be filled without one.
 - The result is frozen on `job_seat_credentials.binding`, beside the key.
   `job_team_seats.options` feeds the public evaluation digest, so a binding
   there would have cost every team trial its evaluation identity.

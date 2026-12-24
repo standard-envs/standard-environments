@@ -2039,6 +2039,11 @@ async def test_preview_names_the_key_of_a_harness_pick_that_carries_none(
             "high",
         ),
         ('model="opus"\nreasoning="ultra"', "ultra", None),
+        (
+            'model="opus"\nreasoning="ultra"\ncommand="x {model} {reasoning}"',
+            "ultra",
+            "ultra",
+        ),
     ],
     ids=[
         "listed",
@@ -2046,6 +2051,7 @@ async def test_preview_names_the_key_of_a_harness_pick_that_carries_none(
         "none named",
         "named where the command has no place, and in the model",
         "one the harness cannot take",
+        "one the harness cannot take and the command passes",
     ],
 )
 async def test_preview_says_what_effort_the_tasks_own_command_runs_at(
@@ -2065,6 +2071,22 @@ async def test_preview_says_what_effort_the_tasks_own_command_runs_at(
     )
     assert _keys(plan) == {"lead": _named(HOME, runs_at)}
     assert [member.reasoning for member in plan.members] == [shown]
+
+
+async def test_preview_reads_two_seats_that_differ_only_in_having_a_command(
+    monkeypatch, bundle_storage
+):
+    """The command passes the level that Harbor's class drops for the seat without."""
+    monkeypatch.setattr(launch_options, "_agent_class", lambda _harness: ClaudeCode)
+    seat = 'cli="claude-code"\nmodel="opus"\nreasoning="ultra"\n'
+    team = (
+        f'[[metadata.team.members]]\nname="lead"\n{seat}'
+        f'[[metadata.team.members]]\nname="worker"\n{seat}command="x {{reasoning}}"\n'
+    )
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch, bundle_storage, {HOME: ("opus",)}, team=team.encode()
+    )
+    assert _keys(plan) == {"lead": _named(HOME), "worker": _named(HOME, "ultra")}
 
 
 async def test_preview_gives_the_launchs_reason_for_a_pick_no_saved_key_can_run(

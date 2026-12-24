@@ -1028,6 +1028,7 @@ def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
 
 
 PASSES = "codex -m {model} -c effort={reasoning}"
+PI = "pi --model {model} --thinking {reasoning}"
 
 
 @pytest.mark.parametrize(
@@ -1047,6 +1048,19 @@ PASSES = "codex -m {model} -c effort={reasoning}"
             ("sol", None),
             None,
         ),
+        (PASSES, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", None), None),
+        (None, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", None), None),
+        (PI, "sol", "bogus", *[("sol", "bogus")] * 2, None),
+        (PI, "sol-bogus", "bogus", *[("sol-bogus", "bogus")] * 2, None),
+        ("pi {model}", "sol-bogus", "bogus", *[("sol-bogus", "bogus")] * 2, None),
+        (
+            "pi {model}",
+            "sol-{reasoning}",
+            "bogus",
+            ("sol-{reasoning}", "bogus"),
+            ("sol-bogus", "bogus"),
+            None,
+        ),
     ],
     ids=[
         "unlisted",
@@ -1056,6 +1070,12 @@ PASSES = "codex -m {model} -c effort={reasoning}"
         "no place, one in the name",
         "no place, the same one in the name and unlisted",
         "not taken, filled into the name",
+        "not taken, in the name, on a CLI whose command never runs",
+        "not taken, in the name, with no command",
+        "not taken, passed by its command",
+        "not taken, in the name and passed by its command",
+        "not taken, in the name its command passes",
+        "not taken, filled into the name its command passes",
     ],
 )
 async def test_an_untouched_seat_launches_and_retries_with_the_effort_it_can_run(
@@ -1063,20 +1083,34 @@ async def test_an_untouched_seat_launches_and_retries_with_the_effort_it_can_run
     launch: Launch,
     listed: Any,
     relist: Callable[[str], None],
-    command: str,
+    command: str | None,
     model: str,
     reasoning: str,
     member: tuple[str, str | None],
     seat: tuple[str, str | None],
     granted: str | None,
 ) -> None:
-    """The seat and its grant say what ran; the member keeps a level its own command
-    fills in, though Harbor cannot pass it."""
+    """The seat says what it launched with, also a level only its own command passes,
+    and a retry of it gives the same grant."""
     listed["openai"]["sol"] = ("low", "ultra")
     head, _, tail = TEAM.decode().partition(
         'model = "sol"\ncommand = "codex -m {model}"'
     )
-    wrote = f'model = "{model}"\nreasoning = "{reasoning}"\ncommand = "{command}"'
+    wrote = f'model = "{model}"\nreasoning = "{reasoning}"\n'
+    if command is not None:
+        wrote += f'command = "{command}"'
+        if command.startswith("pi "):
+            above, _, below = head.rpartition('cli = "codex"')
+            head = f'{above}cli = "pi"{below}'
+            monkeypatch.setitem(
+                SAVED, WORKER_KEY, saved(WORKER_KEY, "openai", CredentialKind.API_PROXY)
+            )
+            names = {"sol": ("low", "ultra")}
+            monkeypatch.setattr(
+                team_submission,
+                "credential_models_catalog",
+                AsyncMock(side_effect=lambda _s, _c, key: listing(key, names)),
+            )
     monkeypatch.setattr(
         team_submission,
         "read_bundle_files",
