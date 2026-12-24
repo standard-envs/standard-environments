@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:18.035895Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, refinement_service.py, the eval page's components, the service's eval routes (STA-1452) and rest-inventory.json. The rest of each note was not re-read."
+  details: "STA-1397: an eval's page reads each round's reasons and each task's files, and takes Accept, Take or Drop."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:18.035895Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, refinement_service.py, the eval page's components, the service's eval routes (STA-1452) and rest-inventory.json. The rest of each note was not re-read."
+  details: "STA-1397: an eval's page reads each round's reasons and each task's files, and takes Accept, Take or Drop."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:18.035895Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, refinement_service.py, the eval page's components, the service's eval routes (STA-1452) and rest-inventory.json. The rest of each note was not re-read."
+  details: "STA-1397: an eval's page reads each round's reasons and each task's files, and takes Accept, Take or Drop."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:18.035895Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, refinement_service.py, the eval page's components, the service's eval routes (STA-1452) and rest-inventory.json. The rest of each note was not re-read."
+  details: "STA-1397: an eval's page reads each round's reasons and each task's files, and takes Accept, Take or Drop."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:18.035895Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, refinement_service.py, the eval page's components, the service's eval routes (STA-1452) and rest-inventory.json. The rest of each note was not re-read."
+  details: "STA-1397: an eval's page reads each round's reasons and each task's files, and takes Accept, Take or Drop."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:19.546828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the parsed OpenAPI before and after: four paths under /refinement/evals and the schema EvalDecision added, nothing removed or changed; in routers/refinement.py only eval routes and their shared press changed. The note was not re-read."
+  details: "STA-1397 adds eval routes; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:19.546828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the parsed OpenAPI before and after: four paths under /refinement/evals and the schema EvalDecision added, nothing removed or changed; in routers/refinement.py only eval routes and their shared press changed. The note was not re-read."
+  details: "STA-1397 adds eval routes; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:19.546828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the parsed OpenAPI before and after: four paths under /refinement/evals and the schema EvalDecision added, nothing removed or changed; in routers/refinement.py only eval routes and their shared press changed. The note was not re-read."
+  details: "STA-1397 adds eval routes; nothing these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:19.546828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the parsed OpenAPI before and after: four paths under /refinement/evals and the schema EvalDecision added, nothing removed or changed; in routers/refinement.py only eval routes and their shared press changed. The note was not re-read."
+  details: "STA-1397 adds eval routes; nothing these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:19.546828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the parsed OpenAPI before and after: four paths under /refinement/evals and the schema EvalDecision added, nothing removed or changed; in routers/refinement.py only eval routes and their shared press changed. The note was not re-read."
+  details: "STA-1397 adds eval routes; nothing these notes describe changed."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:19.546828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the parsed OpenAPI before and after: four paths under /refinement/evals and the schema EvalDecision added, nothing removed or changed; in routers/refinement.py only eval routes and their shared press changed. The note was not re-read."
+  details: "STA-1397 adds eval routes; nothing these notes describe changed."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-1397-decide"
+  at: "2026-12-24T05:03:21.113807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for source-code and the hint's words: it names the files as sources only and says nothing of the 'Use Raw / download' line. source-code.tsx changes only when that line shows. The note was not re-read."
+  details: "STA-1397: SourceCode takes download=false where a file has none."

@@ -39,7 +39,12 @@ and its buttons and editor (STA-1422).
 STA-1394 adds the list of evals and one eval's page. An eval belongs to no workflow, so the
 claim for it names the person looking as the owner and no workflow. Both pages read again when
 the person's `refinement_evals` notice arrives. STA-1397 draws each gate round's checks, scores
-and team run on that page, from the same read. Since STA-1401 the app also asks GitHub how a
+and team run on that page, from the same read. It also reads each round's reasons and each task's
+files, and takes the owner's Accept, Take or Drop of a task, which the service carries out. The
+app sends the decision with the repository the page showed. The service names a repository only to
+a claim that names the eval's workflow, and no record says which that is, so the app names the
+caller's own, one claim's worth at a time, until the service knows the eval's.
+Since STA-1401 the app also asks GitHub how a
 round's pull request stands, each time a page asks, with a token that reads pull requests and
 nothing else; no record or table holds the answer.
 Since STA-1403 a person also starts a refinement from one run, at
