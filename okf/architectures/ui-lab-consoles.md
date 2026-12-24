@@ -253,8 +253,7 @@ rather than becoming zero.
 `/tasks/{id}` is the one page for a published task version, for its owner and for
 anyone who can read it. Its left pane, Task definition, is one scrolling column of
 sections, with no tabs: Instruction (the instruction editor, plus task suggestions
-where they apply), Criteria (the layout's `criteria` slot), Start sheet (since STA-1574:
-what will start and what is missing, read once scrolled near),
+where they apply), Criteria (the layout's `criteria` slot),
 Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Gate
 checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
 the title, version, domain and category beside the name, a fork's "behind origin vN → vM" chip

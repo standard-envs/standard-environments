@@ -1,5 +1,5 @@
 /** The task page's sections, in the order the page scrolls through them. */
-export const TASK_SECTIONS = ["instruction", "criteria", "start", "environment", "files", "runs", "gate"] as const;
+export const TASK_SECTIONS = ["instruction", "criteria", "environment", "files", "runs", "gate"] as const;
 
 export type TaskSection = (typeof TASK_SECTIONS)[number];
 

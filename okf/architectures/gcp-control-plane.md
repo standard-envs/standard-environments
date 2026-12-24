@@ -712,7 +712,7 @@ line tags, the page and view shapes, and every fallback reason.
   Since STA-1551 the trial page, the task page, the `/tasks` sections and a workflow run page mark too. The trial
   page's content is its header, the transcript's first steps (or `No transcript yet`) and the verdict (or `Not
   graded`): later transcript chunks, the artifact list and gradings are not waited for. The task page marks on its
-  workspace read, or, opened on Start sheet (since STA-1574), Files or Runs (`?view=`, `?file=` or a linked analysis), on that section's own read.
+  workspace read, or, opened on Files or Runs (`?view=`, `?file=` or a linked analysis), on that section's own read.
   Benchmarks, Tasks and its sub-tabs, Evals and Workflows mark on their list's read; all but Drafts and Forks keep
   cached rows beside a failed refetch, so they mark, and a sub-tab whose rows are not in yet shows the default tab,
   which is what the mark times. A run page marks once the selected session's first steps are on screen, or at once

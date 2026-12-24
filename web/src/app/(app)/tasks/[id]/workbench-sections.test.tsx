@@ -34,7 +34,7 @@ const TASK: Task = {
   gatePassed: false, gateEvidence: null, provenance: "benchmark_reference", canEdit: false,
   canRun: true, archiveDigest: `sha256:${"b".repeat(64)}`, taskToml: "[environment]\ncpus = 2\n",
 };
-const SECTIONS = ["Instruction", "Criteria", "Start sheet", "Environment", "Files", "Runs", "Gate checks"];
+const SECTIONS = ["Instruction", "Criteria", "Environment", "Files", "Runs", "Gate checks"];
 
 /** IntersectionObserver stand-in that reports a section near only when the test says so. */
 class FakeObserver {
@@ -71,7 +71,6 @@ function scrollNear(section: string) {
 function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?: string; workbench?: ReactElement; arrange?: () => void } = {}) {
   vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({ task, criteria: { aggregation: "weighted_mean", criteria: [] } });
   vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
-  vi.spyOn(datasetApi, "fetchTaskStartSheet").mockResolvedValue([{ heading: "Keys", text: "No key is named.", fix: null }]);
   vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue([
     { path: "a/b.md", directory: false, sizeBytes: 12, digest: DIGEST, mode: "0644" },
   ]);
@@ -370,18 +369,6 @@ const MARK_STATES: Record<string, () => Promise<unknown>> = {
     renderTaskPage(TASK, { view: "runs" });
     await screen.findByText("No visible runs");
   },
-  "Start sheet view, sheet pending": async () => {
-    renderTaskPage(TASK, { view: "start", arrange: () => { vi.mocked(datasetApi.fetchTaskStartSheet).mockReturnValue(never); } });
-    await screen.findByText("v3");
-  },
-  "Start sheet view, sheet read failed": async () => {
-    renderTaskPage(TASK, { view: "start", arrange: () => { vi.mocked(datasetApi.fetchTaskStartSheet).mockRejectedValue(new Error("sheet unavailable")); } });
-    await screen.findByText(/sheet unavailable/);
-  },
-  "Start sheet view read": async () => {
-    renderTaskPage(TASK, { view: "start" });
-    await screen.findByText("No key is named.");
-  },
 };
 
 it("has an arrangement for every task-page row of the mark table", () => {
@@ -389,7 +376,7 @@ it("has an arrangement for every task-page row of the mark table", () => {
 });
 
 it.each(markCases("task-page"))("sends $marks page_load with $state", async ({ state, marks }) => {
-  const view = state.startsWith("Files view") ? "?view=files" : state.startsWith("Runs view") ? "?view=runs" : state.startsWith("Start sheet view") ? "?view=start" : "";
+  const view = state.startsWith("Files view") ? "?view=files" : state.startsWith("Runs view") ? "?view=runs" : "";
   visitFresh(`/tasks/${TASK_ID}${view}`);
   await MARK_STATES[state]();
   if (marks) await loadsSent(marks);

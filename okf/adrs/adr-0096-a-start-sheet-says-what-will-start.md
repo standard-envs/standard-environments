@@ -48,7 +48,7 @@ Agents, Images, Files for the grader and Keys.
 |---|---|
 | The upload answer, on both upload paths | The files just sent |
 | `POST /bundles/start-sheet` | Files that are not uploaded; the copy lives until the answer is built |
-| `GET /tasks/{task_id}/start-sheet`, shown on the task page and per imported task | The stored version |
+| `GET /tasks/{task_id}/start-sheet` | The stored version |
 | `se push` | The upload answer |
 | `se task validate --start-sheet` | The unsent-files route; validate sends nothing without the flag |
 
@@ -69,6 +69,5 @@ of its own.
 
 - The sheet does not repeat launch's GPU and kernel, model and gateway, privileged grader or
   credit checks. Launch still makes them, so a sheet with no fix is not a promise of a start.
-- After a plain push, the task page and a repo import cannot name a launcher that was never
-  uploaded.
+- A stored version's sheet cannot name a launcher that a plain push never uploaded.
 - A draft has no sheet until it is a task version.

@@ -154,6 +154,6 @@ attributed to `web/src/data/task-qa-client.ts` via `qaRequest`'s glued literal.
 
 No lint rule reads the inventory yet.
 
-STA-1574 (2026-12-24) adds `GET /tasks/{task_id}/start-sheet` (`page-read`, from
-`web/src/data/dataset-client.ts`) and `POST /bundles/start-sheet`, which a `routes` mark
-labels a read (`api-read`) because it stores nothing.
+STA-1574 (2026-12-24) adds `GET /tasks/{task_id}/start-sheet` (`api-read`, no web reader yet)
+and `POST /bundles/start-sheet`, which a `routes` mark labels a read because it stores
+nothing.
