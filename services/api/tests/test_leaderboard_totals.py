@@ -178,7 +178,9 @@ def test_each_stored_array_folds_back_into_the_column_it_was_written_from():
         sa.select(fold).compile(dialect=dialect, compile_kwargs={"literal_binds": True})
     )
     aggregates = re.findall(
-        r"(?:array|jsonb)_agg\(totals_samples\.(\w+) ORDER BY (\S+)\) AS (\w+)", written
+        r"(?:array|jsonb)_agg\(totals_root_ranked_samples\.(\w+) ORDER BY (\S+)\)"
+        r" AS (\w+)",
+        written,
     )
     unnest = re.search(r"unnest\((.*?)\) WITH ORDINALITY AS attempt\((.*?)\)", folded)
     assert unnest is not None
@@ -188,7 +190,9 @@ def test_each_stored_array_folds_back_into_the_column_it_was_written_from():
     arrays = {column.name for column in table if isinstance(column.type, sa.ARRAY)}
 
     assert {column for _, _, column in aggregates} == arrays | {"judges"}
-    assert {order for _, order, _ in aggregates} == {"totals_samples.sample_rank"}
+    assert {order for _, order, _ in aggregates} == {
+        "totals_root_ranked_samples.sample_rank"
+    }
     assert dict(zip(stored, names, strict=False)) == {
         column: source for source, _, column in aggregates if column != "judges"
     }
@@ -216,6 +220,26 @@ def test_a_root_is_kept_once_per_slot_family():
         f"totals_samples.{key}"
         for key in ("round_pool", "config_digest", "task_key", "root_trial_id")
     }
+
+
+def test_the_counts_come_from_the_grouping_that_lists_the_attempts():
+    """Attempts and successes count each root's first sample beside the arrays: joining
+    two groupings reran one of them for each row of the other (2026-12-24)."""
+    totals = leaderboard_totals.totals_select(_evidence(_rows()), STORED)
+    compiled = totals.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    first = r"totals_root_ranked_samples\.root_rank = %\((\w+)\)s"
+    solved = r"totals_root_ranked_samples\.solved IS true"
+    attempts = re.search(rf"count\(\*\) FILTER \(WHERE {first}\) AS attempts", sql)
+    successes = re.search(
+        rf"count\(\*\) FILTER \(WHERE {first} AND {solved}\) AS successes", sql
+    )
+
+    assert attempts is not None and successes is not None
+    assert compiled.params[attempts.group(1)] == 1
+    assert compiled.params[successes.group(1)] == 1
+    assert " JOIN " not in sql
+    assert sql.count("GROUP BY") == 1
 
 
 async def _stored_check() -> tuple[list[str], int]:

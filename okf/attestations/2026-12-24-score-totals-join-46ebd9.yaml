@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/score-totals-join"
+  at: "2026-12-24T03:28:49.437446Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1196-1230 (the totals table, how an attempt is kept, the fold) against totals_select, ranked_samples and stored_evidence. The rest of the note was not read."
+  details: "Says the counts come from the grouping that builds the arrays, not from a join of two groupings, names ranked_samples as the rule that picks a root's first sample, and records the join's 18.6 s of a 40.4 s production read (2026-12-24)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/score-totals-join"
+  at: "2026-12-24T03:28:52.213184Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2398-2412 and 2550-2625 (scoring in SQL, rounds, the mean, pass@k and usage) against score_samples and kept_samples in leaderboard_scoring.py. The usage passages were read but not checked against their code, and the rest of the note was not read."
+  details: "No text change: kept_samples now calls ranked_samples for its ranking and lost its name parameter; what score_samples keeps and counts is the same."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/score-totals-join"
+  at: "2026-12-24T03:28:54.959667Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched for kept_samples, totals_select, leaderboard_task_totals, leaderboard_totals and successes: no hits. The note was not re-read."
