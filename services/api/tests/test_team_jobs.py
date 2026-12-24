@@ -56,6 +56,8 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.evaluation_config import _normalize_team_seats
+from ge_core.harbor.provider_support import provider_for_harness
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -688,6 +690,76 @@ def relist(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Callable[[str], N
         stored_lists(monkeypatch, version)
 
     return move
+
+
+@pytest.fixture
+def checked(monkeypatch: pytest.MonkeyPatch, launch: Launch, listed: Any) -> Launch:
+    """A launch whose seat picks go through the real model, option and level checks."""
+    listed["openai"]["luna"] = ("low", "high")
+    launch.admission = jobs_service.ModelAdmission()
+    prime = SimpleNamespace(prime=AsyncMock(return_value=launch.admission))
+    select = AsyncMock(return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]})
+    monkeypatch.setattr(launch.admission, "select", select)
+    monkeypatch.setattr(router, "ModelAdmission", lambda: prime)
+    launch.catalogs = SimpleNamespace(provider_for_harness=provider_for_harness)
+
+    async def stored(_session: Any, _row: Any, key: Any, *, version: str) -> Any:
+        """The key's list, read by the check as the seat's own lookup reads it."""
+        return listing(key, listed[key.provider.value], version or LISTED_RELEASE)
+
+    codex = NativeAgentDefinition(
+        "codex",
+        CredentialProvider.OPENAI,
+        (LOGIN,),
+        ModelCatalogState.RUNTIME_DEFAULT,
+    )
+    for name, value in {
+        "_listed_for_admission": stored,
+        "list_credentials": AsyncMock(return_value=[]),
+        # What Harbor's roster answers; loading it takes seconds.
+        "credential_requirements_for_agents": lambda agents: [
+            (CredentialProvider.OPENAI, frozenset({LOGIN})) for _ in agents
+        ],
+        "native_agent_definitions": lambda: (codex,),
+    }.items():
+        monkeypatch.setattr(jobs_service, name, value)
+    return launch
+
+
+@pytest.mark.parametrize("model", ["luna", "openai/luna"], ids=["id", "Harbor name"])
+async def test_a_picked_model_launches_by_either_name(
+    checked: Launch, model: str
+) -> None:
+    """The page sends the id its key's list shows; the seat runs that listed row, with
+    the level picked for it."""
+    options = {"reasoning_effort": "high"}
+    pick = {**SEAT, "provider_model_id": model, "options": options}
+    await checked.submit(_body({"seats": {"lead": pick, **WORKERS}}))
+    [key] = [k for k in checked.session.of(JobSeatCredential) if k.seat_name == "lead"]
+    assert (key.credential_id, key.binding["model"]) == (SPARE_KEY, "luna")
+    assert key.binding["effort"] == "high"
+    [seat] = [s for s in checked.session.of(JobTeamSeat) if s.seat_name == "lead"]
+    assert (seat.model, seat.reasoning, seat.options) == (model, "high", options)
+
+
+@pytest.mark.parametrize("model", ["luna", "openai/luna"], ids=["id", "Harbor name"])
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        ({}, "seat 'lead': codex needs a reasoning effort for openai/luna"),
+        ({"reasoning_effort": "max"}, "seat 'lead': .*not offered for the picked"),
+    ],
+    ids=["no level", "a level the model lacks"],
+)
+async def test_a_picked_models_levels_are_checked_by_either_name(
+    checked: Launch, model: str, options: dict[str, str], message: str
+) -> None:
+    """A pick by id meets the rules a single launch of that listed model meets."""
+    pick = {**SEAT, "provider_model_id": model, "options": options}
+    with pytest.raises(HTTPException, match=message) as refused:
+        await checked.submit(_body({"seats": {"lead": pick, **WORKERS}}))
+    assert refused.value.status_code == 409
+    assert checked.session.rows == []
 
 
 async def test_the_same_launch_answers_with_its_active_job(

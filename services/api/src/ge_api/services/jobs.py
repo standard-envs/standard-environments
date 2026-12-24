@@ -3670,6 +3670,13 @@ def _model_route_row(route: ModelRoute) -> JobModelRoute:
     )
 
 
+def _listed_names(catalog: ModelCatalog, *, by_id: bool) -> set[str]:
+    """The names a launch may give *catalog*'s models: Harbor's, which it runs as sent,
+    and with *by_id* the list's own ids, for a caller that looks the row up."""
+    names = {model.harbor_model_name for model in catalog.models}
+    return names | {m.provider_model_id for m in catalog.models} if by_id else names
+
+
 async def validate_models_for_selected_credential(
     session: AsyncSession,
     *,
@@ -3680,9 +3687,10 @@ async def validate_models_for_selected_credential(
     agents: Sequence[str] = (),
     harness_versions: Mapping[str, str] | None = None,
     admission: ModelAdmission | None = None,
+    by_id: bool = False,
 ) -> dict[str, ModelCatalog]:
     """Fail closed when an explicit model cannot follow its bound credential; a stored
-    list is read at the agent's picked or frozen version. Returns served catalogs."""
+    list is read at the agent's version, by id too with *by_id*. Returns catalogs."""
     if not models:
         return {}
     admission = admission or ModelAdmission()
@@ -3692,7 +3700,7 @@ async def validate_models_for_selected_credential(
     if credential.kind is CredentialKind.API_PROXY:
         catalog = proxy_catalog(credential)
         row = proxy_provider(credential)
-        if set(models) - {model.harbor_model_name for model in catalog.models}:
+        if set(models) - _listed_names(catalog, by_id=by_id):
             raise JobSubmissionRefused("models not allowed for this API proxy")
         return {
             row.id: catalog,
@@ -3771,7 +3779,7 @@ async def validate_models_for_selected_credential(
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
                 unavailable.append(f"{row.id} catalog {served.reason.value}")
-            allowed |= {model.harbor_model_name for model in served.models}
+            allowed |= _listed_names(served, by_id=by_id)
             # Earlier runs stored agy's tier-suffixed slugs; their base still vouches.
             allowed |= {
                 name
@@ -4123,6 +4131,7 @@ class ModelAdmission:
         service: ModelCatalogService | None = None,
         agents: Sequence[str] = (),
         harness_versions: Mapping[str, str] | None = None,
+        by_id: bool = False,
     ) -> dict[str, ModelCatalog]:
         """`validate_models_for_selected_credential`, run once per distinct input."""
         key = (
@@ -4132,6 +4141,7 @@ class ModelAdmission:
             ),
             tuple(agents),
             tuple(sorted((harness_versions or {}).items())),
+            by_id,
         )
         if key not in self._served:
             self._served[key] = await validate_models_for_selected_credential(
@@ -4143,6 +4153,7 @@ class ModelAdmission:
                 agents=agents,
                 harness_versions=harness_versions,
                 admission=self,
+                by_id=by_id,
             )
         return dict(self._served[key])
 
