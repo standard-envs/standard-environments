@@ -372,17 +372,28 @@ it("sets no status timer while scores are recalculated", async () => {
   expect(urls(fetchMock).filter((u) => u.includes("/status"))).toHaveLength(1);
 });
 
-/** Nothing reads this viewer's status again at the run's end (no timer), so the held notice says to reload. */
-it("tells a viewer Zero does not serve to reload once the run finishes, and sets no timer", async () => {
+/** The rows' own rebuild event reads this viewer's status again at the run's end, so the held notice asks for no reload. */
+it("tells a viewer Zero does not serve that a run is in progress, asks for no reload, and sets no timer", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const fetchMock = serve({ scores_updating: true, run_in_progress: true });
   mount([row(A)]);
-  const notice = await screen.findByText(/A run is in progress\. These statistics are calculated once, when the run finishes/);
-  expect(notice.textContent).toContain("reload when it finishes to see them");
+  const notice = await screen.findByText(/A run is in progress/);
+  expect(notice.textContent).toBe("A run is in progress. These statistics are calculated once, when the run finishes.");
   expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
   const before = urls(fetchMock).length;
   await vi.advanceTimersByTimeAsync(120_000);
   expect(urls(fetchMock)).toHaveLength(before);
+});
+
+/** A published benchmark's shared answer is stored after the rebuild's event, with none of its own. */
+it.each([
+  [{ run_in_progress: true }, "reload when it finishes to see them."],
+  [{ scores_updating: true }, "reload to see the new statistics."],
+])("still tells a published benchmark's reader over REST to reload while %o", async (flags, advice) => {
+  serve(flags);
+  zero.shared = { grant: undefined, state: undefined };
+  render(sharedBoard(freshClient()));
+  expect((await screen.findByText(/A run is in progress|Scores are being recalculated/)).textContent).toContain(advice);
 });
 
 it("draws no board for a group still building, and asks REST for none", async () => {

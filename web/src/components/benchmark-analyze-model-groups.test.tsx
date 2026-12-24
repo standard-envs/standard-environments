@@ -1647,3 +1647,64 @@ it("opens no second draft when Analyze draws the model panel again", async () =>
   await screen.findByRole("region", { name: "Manage model groups" });
   expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
 });
+
+const BUILT = "2026-12-23T19:53:18+00:00", REBUILT = "2026-12-23T19:56:24+00:00";
+/** The line a board drawn from the build stored at *at* shows. */
+const calculated = (at: string) => `Calculated ${new Date(at).toLocaleString()}`;
+const boards = [["custom", "models"], ["dataset", "models"], ["dataset", "standard"]] as const;
+
+/** Leave *kind*'s board open on REST with live notices; `server` steers what the next rows, status and board reads answer. */
+async function leaveOpen(kind: "custom" | "dataset", grouping: "models" | "standard", status: Record<string, unknown> = {}, rows: Record<string, unknown> = {}) {
+  const server = { rows: { computed_at: BUILT, scores_updating: false, ...rows } as Record<string, unknown>, status: { computed_at: BUILT, ...status } as Record<string, unknown>, rowReads: 0 };
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve one setup or group whose rows carry the server's build. */ async (path) => {
+    if (path.endsWith("/model-groups/default")) return grouping === "models" ? { audience: "custom", settings_ids: { custom: SETUP } } : groupsResponse(path);
+    if (path.includes("/model-groups/summary")) return settings();
+    const setupRows = /\/leaderboard\/model-groups\?/.test(path);
+    if (!setupRows && !standardPage(path)) return groupsResponse(path);
+    server.rowReads += 1;
+    return { ...(setupRows ? modelPage() : groupsResponse(path) as object), ...server.rows };
+  });
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => ({ ...BOARD_STATUS, ...server.status }) as never);
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async () => ({ ...BOARD_READ, computed_at: server.status.computed_at }) as never);
+  installFakeEventSource();
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  remember(kind, grouping);
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount(kind, new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }), undefined, true);
+  // Each read waits for the stream to cover its subject, so ready is sent again as the page adds one.
+  await waitFor(async () => { await act(async () => markReady()); expect(screen.getByText(calculated(BUILT))).toBeInTheDocument(); });
+  await waitFor(() => expect(server.rowReads).toBeGreaterThan(0));
+  return server;
+}
+
+/** Deliver one rebuild notice and wait for the rows it reads again. */
+async function rebuildNotice(server: { rowReads: number }) {
+  const reads = server.rowReads;
+  await rowsNotice();
+  await waitFor(() => expect(server.rowReads).toBe(reads + 1));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
+}
+
+it.each(boards)("draws a %s %s board's new build on a page left open, and asks its status once", async (kind, grouping) => {
+  const server = await leaveOpen(kind, grouping);
+  const asked = statusSources().length;
+  await rebuildNotice(server);
+  expect(statusSources(), "ANOTHER_BOARDS_REBUILD").toHaveLength(asked);
+  server.rows = { ...server.rows, computed_at: REBUILT };
+  server.status = { computed_at: REBUILT };
+  await rebuildNotice(server);
+  expect(await screen.findByText(calculated(REBUILT))).toBeInTheDocument();
+  await rebuildNotice(server);
+  expect(statusSources(), "ONE_STATUS_PER_REBUILD").toHaveLength(asked + 1);
+});
+
+it.each(boards)("clears a %s %s board's recalculating notice when its rebuild changed no figure", async (kind, grouping) => {
+  const server = await leaveOpen(kind, grouping, { scores_updating: true }, { scores_updating: true });
+  const asked = statusSources().length;
+  expect(screen.getByText("Scores are being recalculated; this board refreshes when the new statistics are stored.")).toBeInTheDocument();
+  server.rows = { ...server.rows, scores_updating: false };
+  server.status = { computed_at: BUILT };
+  await rebuildNotice(server);
+  await waitFor(() => expect(screen.queryByText(/Scores are being recalculated/)).toBeNull());
+  expect(statusSources()).toHaveLength(asked + 1);
+});

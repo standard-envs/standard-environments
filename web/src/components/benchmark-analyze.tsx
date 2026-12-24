@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults, type AnalysisFilePanelState } from "@/components/ge-analysis-results";
-import { AnalyzeBoard, boardNotFound, refusal, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
+import { AnalyzeBoard, boardNotFound, refusal, rowsBuild, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
 import { CardChoices } from "@/components/analyze-board/card-choices";
 import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, ModelGroupControls, modelDefinitionSubject, useGroupingChoice, useModelGroupSummary } from "@/components/leaderboard-model-groups";
@@ -1139,12 +1139,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
-    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
+    <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} rows={rowsBuild(modelPage)} userId={identity.userId ?? ""}
       rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} standing={standing(GROUPING_ROWS.models.field, boardLineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} rows={custom ? undefined : rowsBuild(group.query)} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} standing={custom ? standing("compare", boardLineup) : standing("lineup", lineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>

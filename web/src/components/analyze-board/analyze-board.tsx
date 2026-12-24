@@ -312,10 +312,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   const readStatus = useLeaderboardRestEnabled({ key: hashKey(key), subject, scope,
     enabled: asks, eligible: splitPage, hasRow: false });
   const keep = keepSameBoard(queryClient, board, true);
-  // The status is read again when the replica shows a part or the mark change, never on a timer; the
-  // board itself comes from the replica, or from REST again when its calculation time moves.
-  // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
-  // (Code rule 10): that viewer's label says to reload, and only a write requests a rebuild.
+  // The status is read again when the replica shows a part or the mark change, or the page's rows show a new
+  // build, never on a timer; the board comes from the replica, or from REST again when its calculation time moves.
   const read = holdRefusal(queryClient, board, useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
@@ -342,13 +340,21 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   };
 }
 
+/** When a rows page's build was stored, or when a page scored live for this reader was read, and whether its scores are updating. */
+type RowsBuild = { at: string | number; updating: boolean };
+/** The build *read*'s rows came from, once there are any. */
+export const rowsBuild = (read: { data?: { computed_at?: string | null; scores_updating?: boolean }; dataUpdatedAt: number }): RowsBuild | undefined =>
+  read.data && { at: read.data.computed_at ?? read.dataUpdatedAt, updating: !!read.data.scores_updating };
+
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
-export function AnalyzeBoard({ source, revision, scores, splitPage, userId, selected, select, standing = () => selected, limit, rowIdOf = boardRowId, actions, attention }: {
+export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId, selected, select, standing = () => selected, limit, rowIdOf = boardRowId, actions, attention }: {
   source: BoardSource; revision?: number | string; scores?: { scores_updating?: boolean; scores_stale?: boolean }; splitPage?: boolean; userId: string;
+  /** The build this board's own rows came from, where `revision` does not already move with it. */
+  rows?: RowsBuild;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   /** The selection as it stands now: a click's `select` changes it before the page hands `selected` back. */
   standing?: () => readonly string[];
@@ -371,8 +377,8 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const ownJudgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, !grant);
   const parts = grant ? grant.parts : ownParts;
   const judgeParts = grant ? (ids?.judge_board_id ? grant.judgeParts : undefined) : ownJudgeParts;
-  // Whether the replica serves this viewer the board, so a change shows without a reload.
-  const zeroServes = status.served || (!!replica && !!ids?.replicated);
+  // Whether a rebuild shows without a reload: a shared answer read over REST is stored after its rebuild's event.
+  const refreshes = !source.shared || status.served || (!!replica && !!ids?.replicated);
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
   const keptKey = JSON.stringify(boardKey(userId, source));
@@ -412,6 +418,18 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
     // A grant's status moves with its parts, in the same row.
     if (!grant && (landed || (last?.boardId === boardId && last.digest !== digest))) void refetchStatus();
   }, [boardId, digest, landed, refetchStatus, grant]);
+  // Over REST the rows, read again on every rebuild event of the benchmark, say which one was this board's: they
+  // name another build, or stop saying scores are updating where the rebuild changed no figure.
+  const { at: builtAt, updating = false } = rows ?? {};
+  const overRest = !grant && !Array.isArray(parts);
+  const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);
+  const seenRows = useRef<{ key: string; builtAt: string | number; updating: boolean }>(undefined);
+  useEffect(() => {
+    if (builtAt === undefined) return;
+    const last = seenRows.current;
+    seenRows.current = { key: keptKey, builtAt, updating };
+    if (overRest && last?.key === keptKey && (last.builtAt !== builtAt || (last.updating && !updating && statusUpdating))) void refetchStatus();
+  }, [keptKey, builtAt, updating, overRest, statusUpdating, refetchStatus]);
   /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
   // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
@@ -540,7 +558,7 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
 
   // A rebuild that finds nothing to store removes the placeholder, and the status read then refuses.
   if (building) {
-    return <p role="status">{zeroServes ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
+    return <p role="status">{refreshes ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
   }
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
   // A refusal replaces the board; other failures keep it with a note.
@@ -604,8 +622,8 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, m.ids.length === 1 ? "run group" : "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
-    {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. These statistics are calculated once, when the run finishes{zeroServes ? "." : "; reload when it finishes to see them."}</p>}
-    {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {zeroServes ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
+    {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. These statistics are calculated once, when the run finishes{refreshes ? "." : "; reload when it finishes to see them."}</p>}
+    {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {refreshes ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
