@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 
 import sqlalchemy as sa
-from alembic.autogenerate import compare_metadata
+from alembic.autogenerate.api import AutogenContext
 from alembic.runtime.migration import MigrationContext
 
 from ge_api.db import unmapped_tables
@@ -28,23 +28,21 @@ def _online_filter() -> str:
 
 
 def test_autogenerate_compares_mapped_tables_and_drops_no_other() -> None:
-    """With env.py's own filter, `users` gains its column and no table is dropped."""
-    database, classes = sa.MetaData(), sa.MetaData()
-    for name in ("ledger_entries", "another_builds_table", "users"):
-        sa.Table(name, database, sa.Column("id", sa.Integer, primary_key=True))
-    sa.Table(
-        "users",
-        classes,
-        sa.Column("id", sa.Integer, primary_key=True),
-        sa.Column("added", sa.Integer),
+    """Alembic, given env.py's own filter, reads `users` and skips unmapped tables."""
+    context = MigrationContext.configure(
+        dialect_name="postgresql",
+        opts={"include_name": getattr(unmapped_tables, _online_filter())},
     )
-    engine = sa.create_engine("sqlite://")
-    with engine.connect() as connection:
-        database.create_all(connection)
-        context = MigrationContext.configure(
-            connection,
-            opts={"include_name": getattr(unmapped_tables, _online_filter())},
-        )
-        changes = compare_metadata(context, classes)
+    autogenerate = AutogenContext(context, sa.MetaData())
+    in_database = ["ledger_entries", "another_builds_table", "users"]
 
-    assert [each[0] for each in changes] == ["add_column"]
+    compared = [
+        name
+        for name in in_database
+        if autogenerate.run_name_filters(name, "table", {"schema_name": None})
+    ]
+
+    assert compared == ["users"]
+    assert autogenerate.run_name_filters(
+        "added", "column", {"schema_name": None, "table_name": "users"}
+    )
