@@ -18,6 +18,7 @@ from test_team_run_groups import (
 
 from ge_api.deps import get_current_user, get_harness_registry
 from ge_api.routers import team_plans
+from ge_api.schemas import RunGroupLaunchRequest
 from ge_api.services import credentials, harness_releases, task_tree, team_submission
 from ge_api.services import jobs as jobs_service
 from ge_api.services.authoring import MAX_FILE_BYTES
@@ -216,6 +217,53 @@ def test_download_replays_the_same_profiles_and_counts():
     assert replay["trials"] == 6 and replay["concurrency"] == 2
     lead = replay["targets"][1]["members"][0]
     assert (lead["cli"], lead["model"], lead["reasoning"]) == ("a", "variant", "high")
+
+
+@pytest.mark.parametrize(
+    ("choices", "expected"),
+    [
+        (
+            {"seats": {"lead": {"harness": "c", "provider_model_id": "picked"}}},
+            [[("c", "picked"), ("b", "two"), ("script", None)]],
+        ),
+        (
+            {
+                "profiles": {"alt": {"source": "lead", "model": "variant"}},
+                "axes": [{"seats": ["lead"], "choices": ["lead", "alt"]}],
+            },
+            [
+                [("a", "one"), ("b", "two"), ("script", None)],
+                [("a", "variant"), ("b", "two"), ("script", None)],
+            ],
+        ),
+    ],
+)
+async def test_submit_plans_what_the_preview_showed(bundle_storage, choices, expected):
+    """This team's preview experiment, submitted, plans the lineups and trials shown."""
+    import tomllib
+
+    from ge_cli_core.team import LineupChoices
+
+    shown = team_plans.plan_version(TEAM, LineupChoices.model_validate(choices), 3, 2)
+    experiment = tomllib.loads(shown.experiment)
+    run = RunGroupLaunchRequest.model_validate(
+        {
+            "n_attempts": experiment.pop("rounds"),
+            "max_concurrency": experiment.pop("concurrency"),
+            "team_lineup": experiment,
+            "sandbox": {"provider": "docker"},
+        }
+    )
+    task = SimpleNamespace(task_id=uuid4(), org="a", name="b")
+    ran = SimpleNamespace(archive_digest=await stored(bundle_storage, TEAM))
+    prepared = SimpleNamespace(tasks=[SimpleNamespace(task=task, ran=ran)])
+    plan = await team_submission.plan_group(bundle_storage, prepared, run, {})
+    assert [[(s.cli, s.model) for s in t.seats] for t in plan.targets] == expected
+    assert (shown.lineups, shown.trials) == (
+        str(len(plan.targets)),
+        str(len(plan.targets) * run.n_attempts),
+    )
+    assert run.n_attempts == 3 and run.max_concurrency == 2
 
 
 def test_authored_download_includes_the_trial_settings():
