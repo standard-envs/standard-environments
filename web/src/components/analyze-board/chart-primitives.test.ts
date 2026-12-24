@@ -5,7 +5,7 @@ import { SVGRenderer } from "echarts/renderers";
 import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
-import { contrast, PALETTE, RING_SHADES } from "./board-theme";
+import { contrast, PALETTE, SECTOR_HUES, SECTOR_SECOND_STEPS } from "./board-theme";
 import { chartFmt, rowFit, sectorPie, uprightFormat, type SectorAxis, type View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 
@@ -35,12 +35,12 @@ type Ring = { type: string; radius: number[]; startAngle: number; labelLayout: {
   label: { show: boolean; position: string; formatter: (p: { value: number }) => string; textBorderColor?: string; textBorderWidth?: number };
   data: { name: string; value: number; cfg?: string; itemStyle: { color: string; decal?: unknown; borderWidth?: number }; label: { show?: boolean; position?: string; color?: string } }[] };
 
-it("draws every sector of an axis as a solid slice of a ring in the board's order, in three greys that cycle", () => {
+it("draws every sector of an axis as a solid slice of a ring in the board's order: the eight hues, then their second steps", () => {
   const v = view();
   const [series] = sectorPie(v, tenSectors(), 320).opt.series as Ring[];
   expect(series.data.map((d) => d.name)).toEqual([...Array.from({ length: 10 }, (_, i) => `s${i}`), "No label"]);
-  const [a, b, c] = RING_SHADES.light;
-  expect(series.data.map((d) => d.itemStyle.color)).toEqual([a, b, c, a, b, c, a, b, c, a, T.grey]);
+  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_SECOND_STEPS.light[1], SECTOR_SECOND_STEPS.light[3], T.grey]);
+  expect(series.data[0].itemStyle.color).toBe("#2a78d6");
   expect(series.data.every((d) => d.itemStyle.decal === undefined)).toBe(true);
   // A slice is no click target, so it carries no key and no slice is outlined as a pick.
   expect(series.data.every((d) => d.cfg === undefined && d.itemStyle.borderWidth === undefined)).toBe(true);
@@ -213,19 +213,40 @@ it("names the biggest sectors of both axes whole, on a phone's ring and a 1024 p
   } finally { spy.mockRestore(); }
 });
 
-it("colours the ring in shades no model bar wears, each at 3:1 on the card, with no shade beside itself", () => {
+// Review finding (these hues are not all 3:1 on the panel, as STA-1234's greys were) does not hold: STA-1504 asks for them
+// back, a 2 px panel border parts the slices, and a printed name, share or hover card tells which is which.
+it("colours no two slices alike up to the sixteen capabilities, none in a run group's bar colour, in both themes", () => {
   const v = view();
   const dark = { ...T, panel: "#21272d", bg: "#191f23", ink: "#edf3f7" };
   for (const T2 of [T, dark]) for (let n = 2; n <= 16; n++) for (const unlabelled of [0, 3]) {
     const axis = { ...capabilities(), unlabelled, terms: capabilities().terms.slice(0, n) };
     const [series] = sectorPie({ ...v, T: T2 }, axis, 320).opt.series as Ring[];
     const colours = series.data.map((d) => d.itemStyle.color);
-    colours.forEach((c, i) => expect(c, `${n} sectors, ${unlabelled} unlabelled, slice ${i}`).not.toBe(colours[(i + 1) % colours.length]));
-    for (const c of colours.slice(0, n)) {
-      expect(PALETTE).not.toContain(c);
-      expect(contrast(c, T2.panel)).toBeGreaterThanOrEqual(3);
-    }
+    expect(new Set(colours).size, `${n} sectors, ${unlabelled} unlabelled`).toBe(colours.length);
+    for (const c of colours.slice(0, n)) expect(PALETTE).not.toContain(c);
   }
+});
+
+it("keeps the hovered or picked slice and its share their own colours, only the slice growing", async () => {
+  const built = sectorPie(view(), unnameable(), 320);
+  const div = document.createElement("div");
+  document.body.append(div);
+  const chart = echarts.init(div, null, { renderer: "svg", width: 320, height: built.h });
+  chart.setOption({ ...built.opt, animation: false });
+  /** Every drawn shape's and text's fill and every outline, each sorted, as emphasis draws its slice last. */
+  const drawn = () => {
+    const els = [...div.querySelectorAll("path, text")];
+    return { fills: els.map((el) => el.getAttribute("fill")).sort(), shapes: els.map((el) => el.getAttribute("d")).sort() };
+  };
+  const still = drawn();
+  // The pick and a hover are both ECharts' highlight, as `EChart`'s `highlight` sends it; it is drawn on the next frame.
+  chart.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: 0 });
+  await new Promise((done) => chart.on("rendered", done));
+  const lit = drawn();
+  chart.dispose();
+  div.remove();
+  expect(lit.fills).toEqual(still.fills);
+  expect(lit.shapes).not.toEqual(still.shapes);
 });
 
 it("names the hovered slice's sector in a card with its definition, tasks and share, as the original pie did", () => {

@@ -5,9 +5,21 @@ export interface Theme { ink: string; muted: string; rule: string; panel: string
 export const PALETTE = ["#3fa7d6", "#7cbf4e", "#e07a9b", "#8f7be0", "#ef9a5f", "#2fae94", "#d9a92e", "#2770a0", "#4f8a2c", "#b04e72",
   "#6553b8", "#c46d33", "#1f7f6c", "#a77d12", "#6b7f95", "#c2649a", "#5a9bd4", "#8aa33a", "#d27a5c", "#7d6ab0"];
 
-/** The ring's three neutral greys per theme, which no run group's colour is, each 3:1 or more on the panel; names tell
-    its sectors apart, so the greys only part neighbouring slices. */
-export const RING_SHADES = { light: ["#3b3f44", "#5f6368", "#878b90"], dark: ["#8b9096", "#b0b4b9", "#d5d8db"] };
+/** Eight sector hues per theme, the charting skill's reference palette in its validated order, checked against the
+    app's panels (2026-11-06); a pie slice takes the hue of its place, so neighbouring slices are validated pairs. */
+export const SECTOR_HUES = {
+  light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
+  dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
+};
+/** A second lightness step of each sector hue for slices nine to sixteen, the landing lane's bar steps: each sits ΔE 15 or
+    more (OKLab ×100) from its own hue by the dataviz validator, so the taxonomy's 16 capabilities all differ. */
+export const SECTOR_SECOND_STEPS = {
+  light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
+  dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
+};
+/** The order the second steps take slots nine to sixteen, on the app's ring and the landing's ring and bars: neighbours stay
+    ΔE 15 apart, and 8 under colour blindness, on every ring of 9 to 16 slices but 15 (none of the 40,320 orders holds all). */
+export const SECTOR_STEP_ORDER = [1, 3, 4, 5, 0, 2, 6, 7];
 
 /** The stacked cards' greys and search blue per theme, each 3:1 or more on its panel. */
 const STACK_FILLS = {

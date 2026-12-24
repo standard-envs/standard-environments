@@ -73,27 +73,23 @@ export type MoreLoader = () => Promise<MoreModule>;
 /** The page's loader: `analysis-more.ts` as its own chunk, fetched when See more first opens. */
 export const loadMoreCharts: MoreLoader = () => import("./analysis-more.ts");
 
-/** The model bars' hues, checked as neighbours in this order; the first eight bar rows take them. */
-const BAR_HUES = {
+// A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
+// to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the hue test fails on any drift.
+/** The app's sector hues (`SECTOR_HUES` in `web/src/components/analyze-board/board-theme.ts`), checked as neighbours in this
+ *  order; they colour the first eight slices and bar rows. */
+const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
-/** A second lightness step of each bar hue, for bar rows nine to sixteen: each holds 3:1 against the tile and, by the dataviz
+/** A second lightness step of each sector hue, for slices and bar rows nine to sixteen: each holds 3:1 against the tile and, by the dataviz
  *  validator, sits at least ΔE 15 (OKLab ×100) from its own hue, and 9.6 under simulated colour blindness, in each theme. */
 const SECOND_STEPS = {
   light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
   dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
-/** The order the second steps take slots nine to sixteen, so neighbouring steps stay apart. */
+/** The order the second steps take slots nine to sixteen: the app's `SECTOR_STEP_ORDER`, held equal by the tile's tests. */
 const STEP_ORDER = [1, 3, 4, 5, 0, 2, 6, 7];
-// A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
-// to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the shade test fails on any drift.
-/** The ring's three neutral greys per theme, the app's `RING_SHADES`: no model bar wears them. */
-const RING_SHADES = {
-  light: ["#3b3f44", "#5f6368", "#878b90"],
-  dark: ["#8b9096", "#b0b4b9", "#d5d8db"],
-};
-/** The bar hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
+/** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
 const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
 // The row's sizes are layout sizes that limit no data: bars past the frame scroll inside it, and the ring holds every slice.
 /** The narrowest and widest bar slot in px, the bar and the gap beside it; with no ring in the row, the widest is *alone*'s.
@@ -222,13 +218,13 @@ export function tokens(section: HTMLElement) {
   return {
     bg: token("--bg"), fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), grid: token("--grid"),
     font: token("font-family"), dark: theme === "dark",
-    hues: BAR_HUES[theme], steps: SECOND_STEPS[theme], faint: FAINT_HUES[theme], shades: RING_SHADES[theme],
+    hues: SECTOR_HUES[theme], steps: SECOND_STEPS[theme], faint: FAINT_HUES[theme],
   };
 }
 export type Tokens = ReturnType<typeof tokens>;
 
-/** The solid colour of slot *index* among sixteen: a bar hue, then a second step in `STEP_ORDER`, starting over at the
- *  seventeenth. Every bar takes it, so no chart draws a stripe and no fill repeats within sixteen. */
+/** The solid colour of slot *index* among sixteen: a sector hue, then a second step in `STEP_ORDER`, starting over at the
+ *  seventeenth. Every slice and bar takes it, so no chart draws a stripe and no fill repeats within sixteen. */
 const solid = (index: number, t: Tokens) => {
   const slot = index % (2 * t.hues.length);
   return slot < t.hues.length ? t.hues[slot] : t.steps[STEP_ORDER[slot - t.hues.length]];
@@ -250,8 +246,8 @@ const rowSlots = (rows: { model: string; harness: string; reasoning: string }[])
   .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index))
   .map(({ index }, slot) => [index, slot]));
 
-/** The fills a slot can take before they start over, as `barFill` counts them: each bar hue, then its second step. */
-const FILLS = BAR_HUES.light.length + SECOND_STEPS.light.length;
+/** The fills a slot can take before they start over, as `barFill` counts them: each sector hue, then its second step. */
+const FILLS = SECTOR_HUES.light.length + SECOND_STEPS.light.length;
 /** The colour slot of each of *rows*: the one `rowSlots` gives the same identity in *tile*, so a group keeps its tile colour; a row
  *  the tile lacks, or a further copy of an identity, takes the next slot past the tile's whose fill no row here wears yet. */
 export function slotsBeside(tile: Parameters<typeof rowSlots>[0], rows: Parameters<typeof rowSlots>[0]): Map<number, number> {
@@ -357,9 +353,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
   const data = sectors.map(/** One slice: named beside the ring where the name fits its side, else with its share on it. */ (sector, index): Slice => {
     // The pick is drawn as the slice's own outline, so it stays while another slice is hovered.
     const outline = sector.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
-    // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
-    const meets = index > 0 && index === sectors.length - 1 && index % t.shades.length === 0;
-    const color = t.shades[meets ? 1 : index % t.shades.length];
+    const color = solid(index, t);
     const name = labelOf(analysis, axis, sector.key), drawn = drawnText(name);
     const slice = { name, value: sector.tasks, key: sector.key, itemStyle: { color, ...outline } };
     const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, lines = wrap(`${drawn} ${share(sector.tasks)}`);
@@ -374,7 +368,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
     // A share on its slice takes the theme's darkest or lightest token, whichever reads better on it.
     const [darker, lighter] = t.dark ? [t.bg, t.fg] : [t.fg, t.raised];
     const ink = luminance(color) > DARK_INK_ABOVE ? darker : lighter;
-    return { ...slice, label: { show: sum > 0 && (sector.tasks / sum) * 360 >= least, color: ink }, emphasis: { label: { color: t.raised } } };
+    return { ...slice, label: { show: sum > 0 && (sector.tasks / sum) * 360 >= least, color: ink } };
   });
   return {
     animation: animate,
@@ -391,8 +385,8 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
       label: { show: true, position: "inside", fontFamily: t.font, fontSize: 11, lineHeight: 12, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
       labelLine: { show: false, length: 4, length2: 4, lineStyle: { color: t.muted } },
       itemStyle: { borderColor: t.raised, borderWidth: 2 },
-      // The slice under the pointer takes the text colour, which no grey of the ring is, as in the app.
-      emphasis: { scale: true, scaleSize: 5, itemStyle: { color: t.fg } }, data,
+      // The slice under the pointer keeps its colour and grows, as in the app; with no colour named here ECharts would lighten it.
+      emphasis: { scale: true, scaleSize: 5, itemStyle: { color: "inherit" } }, data,
     }],
   };
 }
