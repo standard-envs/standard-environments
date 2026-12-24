@@ -432,9 +432,30 @@ async def test_a_gone_owner_keeps_no_totals(monkeypatch):
     families' rows and inserts none."""
     monkeypatch.setattr(leaderboard_totals, "owner_scope", AsyncMock(return_value=None))
     session = SimpleNamespace(execute=AsyncMock())
-    await leaderboard_totals.store_owner_totals(session, STORED, {FAMILY})
+    assert not await leaderboard_totals.store_owner_totals(session, STORED, {FAMILY})
     (statement,) = session.execute.await_args.args
     assert isinstance(statement, sa.Delete) and session.execute.await_count == 1
+
+
+@pytest.mark.parametrize("deleted, inserted", [(3, 0), (0, 2)])
+async def test_a_store_says_whether_its_read_held_an_attempt(
+    scopes, monkeypatch, deleted, inserted
+):
+    """The rows a store puts in say whether the owner is stored now; the older ones it
+    takes out do not."""
+    monkeypatch.setattr(
+        leaderboard_totals, "totals_select", lambda evidence, owner: sa.select(1)
+    )
+
+    async def execute(statement):
+        """Report how many rows the statement removed or added."""
+        gone = isinstance(statement, sa.Delete)
+        return SimpleNamespace(rowcount=deleted if gone else inserted)
+
+    owner = ("dataset", uuid4(), "")
+    session = SimpleNamespace(execute=execute)
+    wrote = await leaderboard_totals.store_owner_totals(session, owner, None)
+    assert wrote is bool(inserted)
 
 
 async def test_an_owner_with_no_rows_is_stored_whole(monkeypatch):
@@ -887,7 +908,7 @@ async def test_marking_names_each_returned_owners_own_families(monkeypatch):
         return {marked_owner: [uuid4()]}
 
     kind = analyze_stats.BoardOwner(
-        "third", holdings, affected, None, (), "owner_id", "owner_id"
+        "third", holdings, affected, None, (), "owner_id", "owner_id", sa.select
     )
     monkeypatch.setattr(analyze_stats, "BOARD_OWNERS", (kind,))
     monkeypatch.setattr(

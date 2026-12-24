@@ -2014,9 +2014,11 @@ how many still fail, and how many stored leaderboard pages it backfilled: the pa
 marks each benchmark holding a board stored before pages, `backfill_stored_pages`).
 Since 2026-12-24 the pass runs in two halves. `_repair_stored` goes first: it stores missing
 board inputs, marks every dataset for the round registry, corrects publication and member
-counts, marks each board stored in an older form and stores missing totals, in about a
-minute. `_project_queued` then queues the families its checks find stale and projects the
-queue, which can take hours; a start that a release stops there has done its repairs. A half
+counts, marks each board stored in an older form and stores missing totals. That took 53 s on
+2026-12-24, 49 s of it in `backfill_task_totals`, which since then leaves out an owner with
+no attempt to store ([analyze-board](../architectures/analyze-board.md)). `_project_queued`
+then queues the families its checks find stale and projects the queue, which can take hours; a
+start that a release stops there has done its repairs. A half
 that fails logs `<half> failed type=…`, retries alone (`retry_beside`) and does not stop the
 other, so the repairs' retry can run beside the queue, as the repairs do beside the score
 drain. A repair that reads a family still waiting in the queue stores the figures a live read

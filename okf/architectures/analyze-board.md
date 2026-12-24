@@ -1361,8 +1361,9 @@ Zero does not publish the table.
 
 Each process's start pass (`score_projection._repair_stored`, after its other backfills
 and before the queue) runs
-`leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
-board tables that is unstored (`stored_owners`) is stored whole, and each creator on those
+`leaderboard_totals.backfill_task_totals`: of the owners holding a row in any of its kind's
+board tables, each unstored one (`stored_owners`) that has an attempt to store, or rows of an
+older version to replace, is stored whole, and each creator on those
 datasets missing from `stored_creators` has their creator rows replaced from their private
 families and recorded in `leaderboard_totals_creators` (`_store_gap` ->
 `_sync_unstored_creators`, even when the creator holds no private family), skipping already-synced
@@ -1372,11 +1373,22 @@ owner is done in its own commit under the owner lock the drain takes
 leaves the rest for the next start. Every published dataset has a rounds header row by then
 (`backfill_dataset_headers` runs first). A benchmark with no board row yet is skipped, and is
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
+One read per kind finds the owners with an attempt (`_storable`, `BoardOwner.attempted`; since
+2026-12-24). An owner without one keeps no totals row, so before that each start picked it
+again, read it whole and stored nothing (a start that day picked 399 owners in 49 s). Its
+first attempt makes the next start store it, unless a drain that marks its board has. `attempted` asks for
+an eligible attempt of an unpurged Harbor run: on a dataset a public one, on a published
+benchmark one in a shared run. The full read leaves out more, for example a regrade whose
+first run is outside the owner, and on a benchmark a regrade that crosses a private version, a
+run its owner may not read, a task or version that is not one of the run's slots, and every run
+once the owner's account is gone. An owner with only such attempts is still picked at each
+start and stores nothing.
 A failure is logged per owner and the pass goes on; it logs
-`leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
+`leaderboard totals backfill owners= stored= ms=`, the owners and creators it picked and how
+many of them it stored, then raises the first failure, so
 `project_queued` arms one retry of its repairs, which stores only the owners still unstored. The
 migration to these columns empties the table, which nothing read, so the first start pass
-after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
+after it refills every owner with an attempt. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
 deletes every creator row, so the next start pass stores only their private families. Its
 downgrade deletes them again, since the older start pass takes any creator with rows as
 stored and stores only rowless ones whole. STA-326's migration

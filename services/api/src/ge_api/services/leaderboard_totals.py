@@ -559,9 +559,9 @@ async def private_families(
 
 async def store_owner_totals(
     session: AsyncSession, owner: Owner, families: Collection[Family] | None
-) -> None:
-    """Rewrite *owner*'s totals of *families* in one delete and a read of its scope,
-    or of every family when it is None."""
+) -> bool:
+    """Rewrite *owner*'s totals of *families*, every family when None, in one delete and
+    a read of its scope; returns whether that read held an attempt to store."""
     kind, owner_id, creator = owner
     held = [
         LeaderboardTaskTotals.owner_kind == kind,
@@ -577,11 +577,14 @@ async def store_owner_totals(
     # names a benchmark by its run groups too, so the drain keeps every family.
     scope = await owner_scope(session, owner)
     if scope is None:
-        return
+        return False
+    wrote = False
     for totals in scope_totals(scope, owner, families):
-        await session.execute(
+        made = await session.execute(
             sa.insert(LeaderboardTaskTotals).from_select(TOTALS_COLUMNS, totals)
         )
+        wrote |= bool(made.rowcount)  # type: ignore[attr-defined]
+    return wrote
 
 
 def scope_totals(
@@ -665,7 +668,7 @@ async def store_task_totals(
         families = set(filled.get(owner[:2], ()))
         # Review finding (#3118, an empty owner is read whole each time) does not hold:
         # a whole store leaves an owner rowless only when its scope has no attempt, so
-        # that read returns nothing; telling it from unstored needs a new marker column.
+        # that read returns nothing; asking first (`_storable`) costs each drain a read.
         await store_owner_totals(session, owner, families if owner in stored else None)
         if owner[0] == "benchmark":
             rewritten[owner[1]] = owner not in stored
@@ -814,12 +817,11 @@ async def _sync_unstored_creators(
 
 async def _store_gap(session: AsyncSession, owner: Owner) -> bool:
     """Under the caller's owner lock, store *owner* whole if unstored, or replace an
-    unstored creator's private totals; returns whether anything was written."""
+    unstored creator's private totals; returns whether *owner* is now stored by it."""
     if not owner[2]:
         if await stored_owners(session, [owner]):
             return False
-        await store_owner_totals(session, owner, None)
-        return True
+        return await store_owner_totals(session, owner, None)
     if await stored_creators(session, [owner]):
         return False
     await _sync_unstored_creators(session, [owner])
@@ -868,9 +870,28 @@ async def store_new_creators(
         raise failed
 
 
+async def _storable(session: AsyncSession, owners: Collection[Owner]) -> list[Owner]:
+    """Those of the unstored *owners* with an attempt to store or older rows to replace.
+    Any other keeps no row, so each start would read it whole again."""
+    totals = LeaderboardTaskTotals
+    found: set[tuple[str, UUID]] = set()
+    for board in BOARD_OWNERS:
+        ids = sorted(owner_id for kind, owner_id, _ in owners if kind == board.kind)
+        if not ids:
+            continue
+        older = sa.select(totals.owner_id).where(
+            totals.owner_kind == board.kind,
+            totals.owner_id == sa.any_(uuid_array(ids)),
+            totals.creator == "",
+        )
+        held = await session.scalars(older.union(board.attempted(ids)))
+        found |= {(board.kind, owner_id) for owner_id in held}
+    return [owner for owner in owners if owner[:2] in found]
+
+
 async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store each unstored board owner whole and sync each unstored creator's private
-    families, each in its own commit under the drain's owner lock."""
+    """Store whole each unstored board owner with an attempt, and sync each unstored
+    creator's private families, each in its own commit under the drain's owner lock."""
     started = time.monotonic()
     # Review finding (#3118, catch a failed owner read) does not hold: `project_queued`
     # retries the pass's repairs when one raises, as for `backfill_stored_pages`'
@@ -889,7 +910,8 @@ async def backfill_task_totals(sessions: async_sessionmaker[AsyncSession]) -> in
         creators = [owner for owner in owners if owner[2]]
         stored = await stored_owners(session, own)
         synced = await stored_creators(session, creators)
-        pending = [owner for owner in own if owner not in stored]
+        unstored = [owner for owner in own if owner not in stored]
+        pending = await _storable(session, unstored)
         pending += [owner for owner in creators if owner not in synced]
     done, failed = await _sync_pending(sessions, pending, "backfill")
     logger.info(
