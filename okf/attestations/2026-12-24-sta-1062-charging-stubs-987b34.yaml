@@ -68,3 +68,10 @@
   status: pass
   method: "Read every rewritten passage against the code it names: the external_ip path, record_close and record_close_accounting, load_closed_months, admit_launch, the WorkerRegistration usage and delivery slots, the compose masking of the meter key, the ask triggers, billing_job.py and the three alerts. Passages carried over unchanged were not re-verified."
   details: "STA-1062: the notes keep what code in this repository follows. Prices, markup, settlement, credit rules, the month close and the charges pages are out of the text; nothing in the code changed."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "claude/sta-1062-charging-stubs"
+  at: "2026-12-24T06:49:12.880648Z"
+  kind: reread
+  status: pass
+  method: "Compared rules 1 and 2 with the columns 20261208_compute_charges.py creates and with running_at in db/tables/compute_usage.py."
+  details: "STA-1062: launched_at is the one time compute_charges holds, so the rule names when the machine began running and stopped."

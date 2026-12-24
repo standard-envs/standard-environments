@@ -37,11 +37,12 @@ the charge tables.
 ## Decision
 
 1. **Nobody but the platform owner is sent our cost**, the markup, a price per second, the machine,
-   its region, or when it started and stopped.
+   its region, or when the machine began running and stopped.
 2. **The rule holds per table, not per column.** Zero sends whole rows, so hiding a column on a
    page would still send it. The usage books and `compute_usage_active` hold those values and are
    never published. `compute_charge_totals` and `compute_charges`, which the migrations here
-   create, hold none of them.
+   create, hold none of them. The one time `compute_charges` holds is `launched_at`, when the
+   run's first attempt was launched.
 3. **One exception covers sandboxes** ([ADR-0090](adr-0090-sandboxes.md)). A person who may open a
    sandbox is sent its size, its hourly price running and stopped, which of the two is being
    charged and since when, when it started, stopped and ended, how long it has been stopped,
