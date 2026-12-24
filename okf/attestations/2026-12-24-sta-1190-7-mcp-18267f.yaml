@@ -1,0 +1,56 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:41:18.243532Z"
+  kind: reread
+  status: pass
+  method: "Read the new sandbox MCP paragraph and covers entries against cli/src/ge_cli/_sandbox_mcp.py, cli/src/ge_cli/_sandbox.py, cli/tests/test_sandbox_mcp.py and the hosted connection routes; ran the commands against a local stand-in. The rest of the note was not re-read."
+  details: "Adds the se sandbox mcp ls, auth, auth status and auth rm paragraph and its covered CLI and test files."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:51:36.488851Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sandbox MCP paragraph and covers entries against cli/src/ge_cli/_sandbox_mcp.py, cli/src/ge_cli/main.py, cli/src/ge_cli/_sandbox.py, cli/tests/test_sandbox_mcp.py and the hosted connection routes; ran the commands against a local stand-in. The rest of the note was not re-read."
+  details: "Adds the se sandbox mcp ls, auth, auth status and auth rm paragraph and its covered CLI and test files; says the browser opens only with a graphical display and lost creates name auth again and status."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:52:13.553728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these ADRs for main.py and typer registration references; did not re-read their unrelated sections. The main.py change only imports _sandbox_mcp and mounts mcp_app on sandbox_app."
+  details: "main.py gained one import and sandbox_app.add_typer for the sandbox mcp group."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:52:13.553728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these ADRs for main.py and typer registration references; did not re-read their unrelated sections. The main.py change only imports _sandbox_mcp and mounts mcp_app on sandbox_app."
+  details: "main.py gained one import and sandbox_app.add_typer for the sandbox mcp group."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:52:13.553728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these ADRs for main.py and typer registration references; did not re-read their unrelated sections. The main.py change only imports _sandbox_mcp and mounts mcp_app on sandbox_app."
+  details: "main.py gained one import and sandbox_app.add_typer for the sandbox mcp group."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:55:46.927969Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sandbox MCP paragraph and covers entries against cli/src/ge_cli/_sandbox_mcp.py, cli/src/ge_cli/main.py, cli/src/ge_cli/_sandbox.py, cli/tests/test_sandbox_mcp.py and the hosted connection routes; ran the commands against a local stand-in. The rest of the note was not re-read."
+  details: "Adds the se sandbox mcp ls, auth, auth status and auth rm paragraph and its covered CLI and test files; says the browser opens locally only without --json or SSH and lost creates name auth again and status."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:59:04.112860Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sandbox MCP paragraph and covers entries against cli/src/ge_cli/_sandbox_mcp.py, cli/src/ge_cli/main.py, cli/src/ge_cli/_sandbox.py, cli/tests/test_sandbox_mcp.py and the hosted connection routes; ran the commands against a local stand-in. The rest of the note was not re-read."
+  details: "Adds the se sandbox mcp ls, auth, auth status and auth rm paragraph and its covered CLI and test files; describes browser opening and status JSON not_connected."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "agent10/sta-1190-7-mcp"
+  at: "2026-12-24T16:59:05.531630Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI section and sandbox MCP context in ADR-0090 against cli/src/ge_cli/_sandbox_mcp.py and the hosted connection routes; did not re-read unrelated sections."
+  details: "Names the four se sandbox mcp commands and adds _sandbox_mcp.py as a source."

@@ -31,9 +31,11 @@ covers:
   - "packages/ge-cli-core/src/ge_cli_core/sandbox_manifest.py"
   - "packages/ge-cli-core/tests/test_sandbox_manifest.py"
   - "cli/src/ge_cli/_sandbox.py"
+  - "cli/src/ge_cli/_sandbox_mcp.py"
   - "cli/tests/test_sandbox.py"
   - "cli/src/ge_cli/_sandbox_template.py"
   - "cli/tests/test_sandbox_template.py"
+  - "cli/tests/test_sandbox_mcp.py"
   - "packages/ge-core/tests/test_github_app.py"
   - "packages/ge-core/tests/test_repo_manifest.py"
   - "services/api/src/ge_api/db/tables/repo_sources.py"
@@ -188,6 +190,8 @@ only when the command requests it. Keep secret values out of the file.
 `se sandbox secret ls` lists secrets by name with their owner, what the agent gets (a made-up value or the value itself) and their hosts, and marks provider and proxy keys that come from Credentials. It lists yours, and with `--org` the organization's beside them; no value is ever sent. `se sandbox secret rm NAME` deletes one sandbox secret of the named owner, yours or with `--org` the organization's, and never a Credentials key. A variable such as `GH_TOKEN` finds its preset unless a secret has that very name. It asks first, naming what it deletes, because running sandboxes lose it; with no terminal and no `--force` it exits 2. It says `deleted` only when the server accepts the delete; after a lost or unreadable answer it says the secret may be deleted.
 
 `se sandbox template ls`, `inspect` and `rm` work on saved setups; a template is Docker's word for one. `ls` shows the server's list of yours and your organizations', newest first, and `--org` filters it by an organization's id in the CLI, since the route has no such filter. `inspect NAME|ID` adds the current revision's main fields, the latest build's state with its error when it failed, and whether the setup is ready to launch. `rm NAME|ID` without `--org` looks in yours and your organizations', because `build` saves a member's setup in the organization, and a name both hold exits 2 with both ids. It asks first, and with no terminal and no `--force` it exits 2. The setup leaves the list and its name is free, running sandboxes stay, and webhook triggers that use it stay and do not move to a new setup of that name. It says `deleted your template` or `deleted the organization's template` only when the server accepts the delete; after a lost or unreadable answer it says the template may be deleted.
+
+`se sandbox mcp ls [SANDBOX]` lists MCP connections from `GET /sandbox-connections`: server, owner (`you` or `organization <id>`), state in the page's words (`Connecting`, `Connected`, `Sign in again`), account, approver and allowed tools (`all`, `none`, or a count); `--org` keeps only one organization's rows, `-q` prints server names, and `--json` prints the rows. With a sandbox it shows the servers the sandbox was started with and each one's connection state (`Not connected` when there is none), or says it started with no servers. `se sandbox mcp auth SERVER` matches the server against the server's registry, reuses that owner's connection or creates one, starts sign-in, prints the sign-in address once and opens a local graphical browser only for an interactive terminal sign-in without `--json`, SSH or piped output; it never waits. Without `--org` it uses the personal connection and with `--org` that organization's; the address never goes into an error or a log. A lost create answer says a row may have been created and names `auth SERVER` again and `auth status`. `se sandbox mcp auth status [SERVER]` reads the list once and never starts sign-in or lists tools. `se sandbox mcp auth rm SERVER` names the setups that use the connection, asks once (exit 2 without a terminal and without `--force`), then deletes it; running sandboxes stay, and after a lost or unreadable answer it says the connection may be deleted and names `auth status`. A 404 on the connections list reads `This server does not run sandboxes.`
 
 The TOML reader passes the decoded table to `validate_sandbox`. This shared
 check rejects NUL, lone surrogates, known credential shapes and invalid
