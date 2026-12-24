@@ -836,6 +836,29 @@ async def test_failed_readiness_recovers_after_harbor_is_installed(
     assert handle.status is RunStatus.SUCCEEDED
 
 
+async def test_the_lane_starts_harbor_with_its_usage_reports_off(
+    tmp_path: Path,
+) -> None:
+    """The Harbor the local and Batch lanes start is told not to report usage."""
+    seen = tmp_path / "telemetry"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import os, pathlib, sys
+
+args = sys.argv[1:]
+pathlib.Path(args[args.index("-c") + 1]).read_bytes()
+pathlib.Path({str(seen)!r}).write_text(repr(os.environ.get("HARBOR_TELEMETRY")))
+"""
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+
+    await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert seen.read_text() == "'0'"
+
+
 async def test_concurrent_first_submits_resolve_and_freeze_harbor_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

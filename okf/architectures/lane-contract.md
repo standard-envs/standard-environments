@@ -109,6 +109,17 @@ them, so the worker sees their spend as live and a cancel during analyze or chec
 exit code is still written, so the run ends and its analyze, check and lint lines read as not run. Any lane whose runner starts the common
 supervisor gets this, gcpbatch's VM and the docker lane's worker host alike.
 
+## Harbor's usage reports are off on every lane (2026-12-24)
+
+Harbor posts usage events to its makers unless `HARBOR_TELEMETRY` says off. Importing
+`ge_cli_core` sets it to `0` where it is unset or empty (`harbor_telemetry_env`), and processes
+started from there inherit it. The docker lane's supervisor, which the Batch VM runs too,
+imports it before it starts Harbor and the checks tail; its environment is an allowlist
+(`LocalHarborRunner._child_env`) that copies the variable from neither the worker's shell nor a
+job. `se`'s gate (`bootstrap_env`) and the team operator's `docker create` build an environment
+from nothing and add the function's value, so a non-empty value the `se` user set stays, as
+would one set on the runner for the team operator. Nothing in this repo sets one on a lane host.
+
 The full design of that lane is in [Two-VM GCP Batch](two-vm-gcp-batch.md).
 
 ## What the EC2 lane did instead

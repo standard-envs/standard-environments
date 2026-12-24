@@ -522,7 +522,10 @@ async def test_regrade_stages_the_verifier_and_pins_its_judge(
 
 
 async def _request(
-    work: Path, monkeypatch: pytest.MonkeyPatch, extra_env: dict[str, str]
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extra_env: dict[str, str],
+    created: list[tuple[str, ...]] | None = None,
 ) -> str:
     """Return the request.json that the operator container is created with."""
     spec = _spec().model_copy(update={"extra_env": extra_env})
@@ -533,6 +536,8 @@ async def _request(
         if args[0] == "create":
             private = work / f".operator-{JOB}"
             written.append((private / "inputs/request.json").read_text())
+            if created is not None:
+                created.append(args)
             return "e" * 64
         return ""
 
@@ -546,6 +551,19 @@ async def _request(
         pass
     (text,) = written
     return text
+
+
+async def test_the_operator_runs_harbor_with_its_usage_reports_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The operator's `harbor run` inherits nothing from the VM: `create` says off."""
+    monkeypatch.delenv("HARBOR_TELEMETRY", raising=False)
+    created: list[tuple[str, ...]] = []
+
+    await _request(tmp_path, monkeypatch, {}, created)
+
+    (args,) = created
+    assert "--env=HARBOR_TELEMETRY=0" in args
 
 
 @pytest.mark.parametrize("judge", ["codex", "openrouter/some-model", None])

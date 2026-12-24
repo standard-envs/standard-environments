@@ -1568,7 +1568,10 @@ payloads. These owner-only files live outside the job and task trees.
 The VM mounts their directory at `/run/ge-operator` read-only. It also
 mounts the task read-only and gives the trusted operator access to the
 Docker socket and writable `jobs` and `evidence` directories. The container
-has a read-only root, a temporary `/tmp` and Docker logging disabled.
+has a read-only root, a temporary `/tmp` and Docker logging disabled. It inherits
+nothing from the VM, so `docker create` also passes `--env=HARBOR_TELEMETRY`, `0`
+unless the runner process holds another non-empty value
+([why](lane-contract.md#harbors-usage-reports-are-off-on-every-lane-2026-12-24)).
 
 Docker creates the container with `--pull=never`. The supervisor starts
 it by ID using `docker start --attach --interactive`. The operator reads

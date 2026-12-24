@@ -521,6 +521,33 @@ def test_direct_harbor_api_refuses_detached_auto_consent() -> None:
         _harbor.harbor("run", "--yes", env={"PATH": "/trusted/bin"})
 
 
+def test_se_starts_harbor_with_its_usage_reports_off(tmp_path: Path) -> None:
+    """`se run` and the quality check hand Harbor this process's environment."""
+    seen = tmp_path / "telemetry"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        '#!/bin/sh\nprintf %s "${HARBOR_TELEMETRY-unset}" > ' + f"'{seen}'\n"
+    )
+    harbor.chmod(0o755)
+
+    subprocess.run(
+        [sys.executable, "-c", "from ge_cli import _harbor; _harbor.harbor('run')"],
+        env={"PATH": str(tmp_path)},
+        check=True,
+    )
+
+    assert seen.read_text() == "0"
+
+
+def test_the_gate_keeps_a_telemetry_value_set_on_purpose(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A user who set the variable keeps their value on the gate's Harbor too."""
+    monkeypatch.setenv("HARBOR_TELEMETRY", "1")
+
+    assert _harbor.bootstrap_env()["HARBOR_TELEMETRY"] == "1"
+
+
 def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -533,6 +560,7 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
     harbor_link = tmp_path / "harbor"
     harbor_link.symlink_to(harbor_binary)
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-must-not-cross")
+    monkeypatch.delenv("HARBOR_TELEMETRY", raising=False)
     monkeypatch.setattr(_harbor, "require", lambda *_args: str(harbor_link))
     observed: dict[str, object] = {}
 
@@ -560,7 +588,7 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
         str(jobs_dir / ".ge-launch/job.json"),
         "--yes",
     ]
-    assert observed["env"] == {"PATH": os.environ["PATH"]}
+    assert observed["env"] == {"PATH": os.environ["PATH"], "HARBOR_TELEMETRY": "0"}
     assert observed["config"] == {
         "n_attempts": 1,
         "agents": [{"name": "nop"}],
@@ -585,6 +613,7 @@ def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
     task_dir.mkdir()
     jobs_dir.mkdir()
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-must-not-cross")
+    monkeypatch.delenv("HARBOR_TELEMETRY", raising=False)
     monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
     observed: dict[str, object] = {}
 
@@ -620,7 +649,7 @@ def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(
     assert "--plugin" not in command
     assert "--plugin-state" not in command
     assert secret not in " ".join(command)
-    assert observed["env"] == {"PATH": os.environ["PATH"]}
+    assert observed["env"] == {"PATH": os.environ["PATH"], "HARBOR_TELEMETRY": "0"}
     assert observed["channel"] == {
         "env": {
             "OPENAI_API_KEY": secret,

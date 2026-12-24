@@ -393,8 +393,10 @@ async def test_r24a_hmac_key_never_leaves_its_owner_only_state_file(
         "PYTHONPATH",
         "LC_CTYPE",
         "__CF_USER_TEXT_ENCODING",
+        "HARBOR_TELEMETRY",
         *DOCKER_CLIENT_ENV_NAMES,
     }
+    assert capture["env"]["HARBOR_TELEMETRY"] == "0"
 
 
 async def test_r24a_launched_boundary_advertises_no_fault_selector(
