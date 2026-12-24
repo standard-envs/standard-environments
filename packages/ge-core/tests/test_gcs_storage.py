@@ -2741,15 +2741,17 @@ async def test_same_key_writers_keep_distinct_retry_budgets(
     """The first caller cannot impose its retry policy on another context."""
     client = FakeStorageClient()
     storage = gcs_storage(client, BUCKET)
-    client.bucket(BUCKET).failures["upload"] = [_read_timeout(), _read_timeout()]
-    entered = asyncio.Event()
-    release = asyncio.Event()
+    bucket = client.bucket(BUCKET)
+    bucket.failures["upload"] = [_read_timeout(), _read_timeout()]
+    entered = {True: asyncio.Event(), False: asyncio.Event()}
+    release = {True: asyncio.Event(), False: asyncio.Event()}
     upload = storage._upload_bytes
 
     async def blocked(*args):
-        """Let both callers request the same key before releasing either upload."""
-        entered.set()
-        await release.wait()
+        """Hold each writer's own upload until the test releases it."""
+        single = storage._single_attempt.get()
+        entered[single].set()
+        await release[single].wait()
         return await upload(*args)
 
     monkeypatch.setattr(storage, "_upload_bytes", blocked)
@@ -2763,14 +2765,20 @@ async def test_same_key_writers_keep_distinct_retry_budgets(
 
     async with asyncio.timeout(0.8):
         first = asyncio.create_task(write(registered_first))
-        await entered.wait()
+        await entered[registered_first].wait()
         second = asyncio.create_task(write(not registered_first))
-        await asyncio.sleep(0)
-        release.set()
-        one, two = await asyncio.gather(first, second, return_exceptions=True)
-    registered, ordinary = (one, two) if registered_first else (two, one)
-    assert isinstance(registered, requests.exceptions.ReadTimeout)
-    assert ordinary.digest == digest_of(b"shared")
+        await entered[not registered_first].wait()
+        registered, ordinary = (first, second) if registered_first else (second, first)
+        # The registered writer ends first: thread order must not pick who fails.
+        release[True].set()
+        # Review (local), shown invalid: a failed check below leaves the timeout block
+        # at once and is reported as itself, so no try/finally is needed.
+        with pytest.raises(requests.exceptions.ReadTimeout):
+            await registered
+        assert len(bucket.upload_calls) == 1
+        release[False].set()
+        assert (await ordinary).digest == digest_of(b"shared")
+    assert len(bucket.upload_calls) == 3
 
 
 @pytest.mark.parametrize("code", [errno.ENETUNREACH, errno.EHOSTUNREACH])
