@@ -16,7 +16,7 @@ export interface LogEntry {
 }
 
 /** `10:00:01  planner  says  …`, a date before the time or not; no time is `--:--:--`. */
-const ENTRY = /^((?:\d{4}-\d\d-\d\d\s+)?\S*(?:\d\d|--):(?:\d\d|--)\S*\s+)(\S+)/;
+const ENTRY = /^((?:\d{4}-\d\d-\d\d\s+)?(?=\S*(?:\d\d|--):(?:\d\d|--))\S+\s+)(\S+)/;
 /** Entries drawn as one unit, so a new line redraws only the last of them. */
 const ENTRIES_PER_BLOCK = 100;
 

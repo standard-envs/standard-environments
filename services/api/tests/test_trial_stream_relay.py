@@ -19,6 +19,7 @@ from trial_stream_support import (
     FINISHES,
     LOCAL_LANE,
     LOCATED,
+    REMOTE_LANE,
     STEPS,
     TRIAL,
     UNOWNED_FAILURE,
@@ -692,6 +693,28 @@ async def test_a_local_run_whose_folder_is_here_never_opens_storage(
     """A run that is still going costs no storage read on each job read."""
     job, _ = await _shipped_run(tmp_path)
     Path(str(job.output_dir)).mkdir(parents=True)
+    stored = AsyncMock()
+
+    assert await live_trial_refs(job, None, stored) == []
+    stored.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("status", "lane"),
+    [
+        (RunStatus.PENDING, LOCAL_LANE),
+        (RunStatus.RUNNING, LOCAL_LANE),
+        (RunStatus.RUNNING, REMOTE_LANE),
+        (RunStatus.FAILED, REMOTE_LANE),
+    ],
+)
+async def test_only_an_ended_local_run_is_looked_up_in_storage(
+    tmp_path: Path, status: RunStatus, lane: str
+) -> None:
+    """A run with no folder here yet, or one of a batch lane, whose bucket already
+    lists its streams, costs no storage read on each job read."""
+    job, _ = await _shipped_run(tmp_path)
+    job.status, job.environment = status, lane
     stored = AsyncMock()
 
     assert await live_trial_refs(job, None, stored) == []

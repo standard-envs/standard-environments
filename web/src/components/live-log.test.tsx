@@ -57,6 +57,12 @@ it("reads the date and time other logs open with, and takes a log with no times 
   ]);
 });
 
+// 2026-12-24 (local review): 60,000 characters of `00:` took 0.6 s to read, 300,000 took 19 s.
+it("reads one long line of times and no spaces at once", () => {
+  const line = "00:".repeat(100_000);
+  expect(logEntries(line)).toEqual([{ head: "", source: null, rest: line }]);
+}, 1000);
+
 it("shows only the log's own text, whole, however the updates cut it", () => {
   const steps = [step(1, "Say hello.", "user"), step(2, LOG.slice(0, 57)), step(3, LOG.slice(57)), step(4, "Verifier started.", "system")];
   const stream = vi.spyOn(trialStream, "streamTrial");

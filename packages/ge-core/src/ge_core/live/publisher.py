@@ -233,6 +233,7 @@ class LiveTrialPublisher:
             return previous  # the stream file only grows, so a retry cannot fit
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
+        # Read each time: the folder is a bundle named by its digest and never changes.
         live_log = read_task_live_log(task_dir)
         live_tier = LiveTier.RAW if live_log else _live_tier(agent_name)
         self._retry_trials.discard(trial)

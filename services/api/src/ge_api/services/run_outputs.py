@@ -28,6 +28,7 @@ from ge_core.layer_manifest import (
 )
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import LIVE_DIR, list_live_streams, make_stream_ref
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ LOCAL_SHIP_LANES = WORKER_LOCAL_ENVIRONMENTS
 LOCAL_SHIP_PHASE = "grader"
 #: The agent phase is the only one that publishes a live stream (414).
 LIVE_RELAY_PHASE = "agent"
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 async def live_trial_refs(
@@ -60,7 +62,7 @@ async def live_trial_refs(
     stored_output: Callable[[], Awaitable[JobOutputReference | None]] | None = None,
 ) -> list[str]:
     """445: a job's live streams, from a batch lane's bucket or a local lane's folder,
-    then its *stored_output*; what cannot be opened lists none, never a failed read."""
+    once that is shipped its *stored_output*; what cannot be opened lists none."""
     if not job.output_dir or task_reference_digest(job.output_dir) is not None:
         return []  # a stored snapshot (a CLI import) was never a live run
     try:
@@ -88,7 +90,8 @@ async def live_trial_refs(
         list_live_streams, Path(job.output_dir), job.job_id
     )
     folder = local_run_folder(job)
-    if streams or stored_output is None or folder is None or folder.is_dir():
+    shipped = job.status in _TERMINAL and job.environment in LOCAL_SHIP_LANES
+    if not shipped or stored_output is None or folder is None or folder.is_dir():
         return [meta.stream_ref for meta in streams]
     return await _stored_trial_refs(job, stored_output)
 
