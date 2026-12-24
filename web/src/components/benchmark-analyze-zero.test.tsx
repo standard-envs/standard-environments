@@ -1,4 +1,5 @@
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
+import { createHash } from "node:crypto";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -1212,11 +1213,11 @@ function firstRow(args: Parameters<typeof pageRow>[0], calculation = 1, rows = g
 }
 
 /** Open Analyze on a benchmark's first group, saved or the default, each complete page held until the test answers it. */
-function openFirstGroup(saved = false) {
+function openFirstGroup(saved = false, others: typeof groupsSummary.groups = []) {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
   const group_id = saved ? groupPage.group_id : null;
-  const summary = {...groupsSummary, groups: [{...groupsSummary.groups[0], name: "Group 1", legacy: !saved}]};
+  const summary = {...groupsSummary, groups: [{...groupsSummary.groups[0], name: "Group 1", legacy: !saved}, ...others]};
   const reads: PromiseWithResolvers<unknown>[] = [];
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
     const answer = groupsResponse(path);
@@ -1524,4 +1525,170 @@ it("draws no board from before a withdrawal when a dataset's Analyze is left and
   await waitFor(() => expect(vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length).toBeGreaterThan(asked));
   expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
   expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});
+
+type Row = typeof groupPage.items[number];
+/** Each row with the digest of its own evidence, which the server gives stored and REST rows alike. */
+const digested = (rows: Row[]) => rows.map(row => ({...row, evidence_digest: createHash("sha256").update(JSON.stringify(row.evidence)).digest("hex")}));
+/** The first row after a regrade scored one of its attempts again. */
+const regradedRows = () => [{...groupPage.items[0], evidence: groupPage.items[0].evidence.map((item, i) => i ? item : {...item, score: 0.25})}, groupPage.items[1]];
+const [XHIGH, LOW] = ["xhigh", "low"].map(effort => `gpt-6-luna · codex@0.162.1 · ${effort}`);
+
+// Review finding (these mounted-page tests are too slow for Tests rule 9) shown invalid: each took under
+// 0.25 s on 2026-12-23, and what they check is which rows and reports the page draws, not the hook's return.
+/** Open *view*'s report in SE Analyze once the first complete page answered; `rebuild` then publishes a page of *rows* and holds its complete read. */
+async function openReport(view: string, saved = false, computed_at: string | null = "2026-10-23T14:00:00+00:00", first: Record<string, unknown> = {}) {
+  const opened = openFirstGroup(saved, groupsSummary.groups.slice(1));
+  const {replica, reads} = opened;
+  /** Answer the newest held page, with the calculation time a stored page has and one scored live lacks. */
+  const answer = (change: Record<string, unknown>) => opened.answer({computed_at, ...change});
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer({items: digested(groupPage.items), ...first});
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", {name: "SE Analyze"}));
+  await waitFor(() => expect(screen.getAllByRole("button", {name: "View analysis"})).toHaveLength(2));
+  await user.click(screen.getAllByRole("button", {name: "View analysis"})[view === XHIGH ? 0 : 1]);
+  const heading = await screen.findByRole("heading", {name: view});
+  // With more rows than a page holds, a row names its jobs, for which the mocked history files no report.
+  if (!first.total) await screen.findByRole("button", {name: "Use recommendations"});
+  /** Publish the rebuilt page as Zero does: each row's count and digest, and none of its trials. */
+  const rebuild = async (rows: Row[], calculation = 2, total = rows.length) => {
+    act(() => replica.publish(args => {
+      const row = firstRow(args, calculation, 2, saved ? groupPage.group_id : null);
+      return {...row, page: {...row.page, total, items: digested(rows).map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}))}};
+    }));
+    await waitFor(() => expect(reads).toHaveLength(calculation));
+  };
+  return {...opened, answer, heading, rebuild, user};
+}
+/** The rows SE Analyze lists. */
+const modelRows = () => within(screen.getByRole("table", {name: "Model rows"})).getAllByRole("row").slice(1);
+
+it.each([["default", false], ["saved", true]])("keeps SE Analyze's rows and its open report on screen while a regrade's new page loads, on a %s group", async (_name, saved) => {
+  const {heading, rebuild, answer} = await openReport(LOW, saved);
+  const launch = within(modelRows()[1]).getByText("Analyze control").getAttribute("data-target");
+  await rebuild(regradedRows());
+  expect(modelRows()).toHaveLength(2);
+  expect(heading).toBeInTheDocument();
+  expect(screen.getByRole("button", {name: "Use recommendations"})).toBeInTheDocument();
+  expect(within(modelRows()[1]).getByText("Analyze control")).toHaveAttribute("data-target", launch);
+  // The regraded row's trials are not here yet, so it offers nothing to open or launch.
+  expect(within(modelRows()[0]).getByText("3 graded attempts · 10/10 tasks")).toBeInTheDocument();
+  expect(within(modelRows()[0]).getByText("Loading…")).toBeInTheDocument();
+  expect(within(modelRows()[0]).queryByText("Analyze control")).toBeNull();
+  expect(screen.queryByText("Loading model rows…")).toBeNull();
+  await answer({items: digested(regradedRows())});
+  await waitFor(() => expect(screen.getAllByText("Analyze control")).toHaveLength(2));
+  expect(heading).toBeInTheDocument();
+});
+
+it.each([["stored", undefined], ["scored live", null]])("takes a run group the reader lost off SE Analyze when its withdrawal arrives with the rebuild, after a page %s", async (_name, computed_at) => {
+  const {heading, rebuild} = await openReport(LOW, false, computed_at);
+  await rebuild(groupPage.items.slice(0, 1));
+  expect(heading).not.toBeInTheDocument();
+  expect(modelRows()).toHaveLength(1);
+  expect(within(modelRows()[0]).getByText("xhigh")).toBeInTheDocument();
+});
+
+it("names an unchanged row's jobs, not its whole run, once the rebuilt group no longer fits on one page", async () => {
+  const {rebuild} = await openReport(LOW);
+  const target = () => JSON.parse(within(modelRows()[1]).getByText("Analyze control").getAttribute("data-target")!);
+  expect(target().kind).toBe("run_group");
+  await rebuild(regradedRows(), 2, 51);
+  expect(target()).toEqual({kind: "jobs", jobIds: [...new Set(groupPage.items[1].evidence.map(item => item.job_id))], trialIds: groupPage.items[1].evidence.map(item => item.trial_id).sort()});
+});
+
+it("keeps naming an unchanged row's own jobs while a row of the same run is regraded", async () => {
+  // One launch of two models: its run holds both rows, so neither is the whole run.
+  const run = groupPage.items[1].evidence[0].group_id;
+  /** *rows* as attempts of that one run. */
+  const shared = (rows: Row[]) => rows.map(row => ({...row, evidence: row.evidence.map(item => ({...item, group_id: run}))}));
+  const {rebuild} = await openReport(LOW, false, undefined, {total: 2, items: digested(shared(groupPage.items))});
+  const target = () => JSON.parse(within(modelRows()[1]).getByText("Analyze control").getAttribute("data-target")!);
+  const before = target();
+  expect(before.kind).toBe("jobs");
+  await rebuild(shared(regradedRows()));
+  expect(within(modelRows()[0]).getByText("Loading…")).toBeInTheDocument();
+  expect(target()).toEqual(before);
+});
+
+it("keeps naming a row's own jobs while a group that shrinks from 51 rows to 50 loads", async () => {
+  // The first read listed two of 51 rows, so no row could claim a whole run; the 48 others may share this one's.
+  const {rebuild} = await openReport(LOW, false, undefined, {total: 51});
+  const target = () => JSON.parse(within(modelRows()[1]).getByText("Analyze control").getAttribute("data-target")!);
+  const before = target();
+  expect(before.kind).toBe("jobs");
+  await rebuild([...groupPage.items, ...Array.from({length: 48}, (_, i) => ({...groupPage.items[0], configuration_id: `next-page-${i}`}))]);
+  expect(modelRows()).toHaveLength(50);
+  expect(target()).toEqual(before);
+});
+
+it("keeps the first page's report open while the next page of a group scored live loads", async () => {
+  const {heading, reads, user} = await openReport(LOW, false, null, {total: 51});
+  await user.click(screen.getByRole("button", {name: "Next"}));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  expect(pageReads().at(-1)?.[0]).toContain("offset=50");
+  expect(heading).toBeInTheDocument();
+});
+
+it("closes the report of a row that lost an attempt, and offers no launch on it until the full page answers", async () => {
+  const {rebuild, answer} = await openReport(XHIGH);
+  const [first, second] = groupPage.items;
+  const rows = [{...first, evidence: first.evidence.slice(1)}, second];
+  await rebuild(rows);
+  expect(screen.queryByRole("button", {name: "Use recommendations"})).toBeNull();
+  expect(screen.queryByText(/No completed SE Analyze report yet/)).toBeNull();
+  expect(within(modelRows()[0]).getByText("2 graded attempts · 10/10 tasks")).toBeInTheDocument();
+  expect(within(modelRows()[0]).queryByText("Analyze control")).toBeNull();
+  await answer({items: digested(rows)});
+  expect(await screen.findByRole("button", {name: "Use recommendations"})).toBeInTheDocument();
+});
+
+it("clears SE Analyze at once when Zero withdraws its page, and keeps it clear when REST refuses", async () => {
+  const {heading, replica, reads} = await openReport(LOW);
+  act(() => replica.publish(() => undefined));
+  expect(heading).not.toBeInTheDocument();
+  expect(modelRows()).toHaveLength(0);
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => reads[1].reject(new CustomBenchmarkRequestError("Forbidden", 403)));
+  expect(await screen.findByText("Forbidden")).toBeInTheDocument();
+  expect(modelRows()).toHaveLength(0);
+});
+
+it.each([["fails", 500], ["is refused", 403]])("shows the error, and never the earlier rows again, when the rebuilt page's read %s", async (_name, status) => {
+  const {heading, rebuild, reads} = await openReport(LOW);
+  await rebuild(regradedRows());
+  await act(async () => reads[1].reject(new CustomBenchmarkRequestError("No page", status)));
+  expect(await screen.findByText("No page")).toBeInTheDocument();
+  expect(heading).not.toBeInTheDocument();
+  expect(modelRows()).toHaveLength(0);
+  await rebuild(regradedRows(), 3);
+  expect(modelRows()).toHaveLength(0);
+});
+
+it("closes an unchanged row's report that was unshared or deleted, before the rebuilt page answers", async () => {
+  const {heading, rebuild} = await openReport(LOW);
+  vi.mocked(fetchAnalyses).mockResolvedValue([]);
+  onTestFinished(() => { vi.mocked(fetchAnalyses).mockImplementation(async (target) => [{analysisId: "groupId" in target ? target.groupId : undefined, status: "ready", agent: "codex", producer: "run-analysis@0.4.0", createdAt: "2026-10-12T12:00:00Z"}] as never); });
+  await rebuild(regradedRows());
+  await waitFor(() => expect(screen.queryByRole("button", {name: "Use recommendations"})).toBeNull());
+  expect(heading).toBeInTheDocument();
+});
+
+it.each(["group", "account", "page"])("keeps none of the earlier rows in SE Analyze after a change of %s", async (change) => {
+  const {heading, replica, reads, user} = await openReport(LOW, false, undefined, change === "page" ? {total: 51} : {});
+  if (change === "group") await user.selectOptions(screen.getByLabelText("Leaderboard group"), groupsSummary.groups[1].group_id);
+  else if (change === "account") {
+    const viewer = getSnapshot();
+    onTestFinished(() => setIdentity(viewer));
+    act(() => setIdentity({...viewer, userId: "dev-other"}));
+  } else {
+    act(() => replica.publish(args => { const row = firstRow(args); return {...row, page: {...row.page, total: 51, items: Array.from({length: 51}, (_, i) => ({...row.page.items[0], configuration_id: `run-group-${i}`}))}}; }));
+    await user.click(screen.getByRole("button", {name: "Next"}));
+  }
+  await waitFor(() => expect(reads.length).toBeGreaterThan(1));
+  if (change === "page") await waitFor(() => expect(pageReads().at(-1)?.[0]).toContain("offset=50"));
+  expect(heading).not.toBeInTheDocument();
+  expect(modelRows()).toHaveLength(0);
+  expect(screen.getByText("Loading model rows…")).toBeInTheDocument();
 });

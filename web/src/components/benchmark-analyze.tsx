@@ -77,6 +77,8 @@ interface Candidate {
   children?: Candidate[];
   /** A saved model group's name, on a Model groups row. */
   groupName?: string;
+  /** The row's trials are still being read, so it has no report or launch yet. */
+  loading?: boolean;
   label: string;
   configurationLabel: string;
   groupingKey: string;
@@ -194,7 +196,7 @@ export function rowCandidates(source: { grouping: "standard"; page: BenchmarkLea
     return {
       id, launchable: false, target, trialIds: row.evidence.map((item) => item.trial_id), comparison, effort, children, ...(group ? { groupName: group.name } : {}),
       label, configurationLabel: label, groupingKey: group?.key ?? row.configuration_id, tasks: [...new Set(row.evidence.map((item) => item.task_name))],
-      completion: `${row.evidence.length} graded attempts · ${row.covered_tasks}/${row.task_count} tasks`, date: "",
+      completion: `${row.evidence_count ?? row.evidence.length} graded attempts · ${row.covered_tasks}/${row.task_count} tasks`, date: "",
       configuration: { configurationId: row.configuration_id, originalConfigurations: row.original_configurations },
     };
   });
@@ -319,7 +321,7 @@ function ModelRowSelector({ rows, groups = false, filter, launchable, viewing, o
       <thead className="sticky top-0 z-10 bg-bg"><tr><th className="pr-3">Model</th><th className="pr-3">Harness / version</th><th className="pr-3">Reasoning</th><th className="pr-3">Graded</th><th>Analysis</th></tr></thead>
       <tbody>{matching.map((row) => <tr key={row.id} aria-current={row.id === viewing ? "true" : undefined} className={`border-t border-border-soft align-top ${row.id === viewing ? "bg-elev" : ""}`}>
         {settings(row)}
-        <td className="py-2">{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
+        <td className="py-2">{row.loading ? <span className="text-muted">Loading…</span> : null}{row.target ? <AnalyzeControl target={row.target} launchable={launchable.has(row.id)} onView={() => onView?.(row.id)} onLaunched={onLaunched} picked={picks[row.id]} onPick={(analysisId) => onPick?.(row.id, analysisId)} /> : null}</td>
       </tr>)}</tbody>
     </table></FourRowScroll></div>
   </div>;
@@ -604,6 +606,27 @@ function useRowLosses(scope: string, page: BenchmarkLeaderboardPage | ModelGroup
   return listed.losses;
 }
 
+/** SE Analyze's rows while a rebuilt page's trials load: *stored*'s rows, each keeping its trials only while its evidence is the same.
+ *  A new *key* or a *failed* read forgets the last full *page*, so a row or trial this reader lost is never drawn from it. */
+function useKeptRows(key: string, page: BenchmarkLeaderboardPage | undefined, stored: BenchmarkLeaderboardPage | undefined, failed: boolean) {
+  const [last, setLast] = useState({ key, page });
+  if (last.key !== key || (failed ? last.page : page && last.page !== page)) setLast({ key, page: failed ? undefined : page });
+  return useMemo(() => {
+    if (page || !stored || !last.page) return undefined;
+    const before = new Map([...last.page.items, ...last.page.incomplete].map((row) => [row.configuration_id, row]));
+    /** *row* with its earlier trials when its digest says they are the same, else as stored. */
+    const filled = (row: BenchmarkLeaderboardRow) => row.evidence_digest && before.get(row.configuration_id)?.evidence_digest === row.evidence_digest ? { ...row, evidence: before.get(row.configuration_id)!.evidence } : row;
+    const next = { ...stored, items: stored.items.map(filled), incomplete: stored.incomplete.map(filled) };
+    const rows = [...next.items, ...next.incomplete], unread = new Set([...stored.items, ...stored.incomplete]);
+    const targets = new Map(rowCandidates({ grouping: "standard", page: last.page }).map((c) => [c.id, c.target]));
+    // While the page loads, a kept row's target may get narrower than on the last full page, never wider: rows with no trials yet may share its run.
+    return rowCandidates({ grouping: "standard", page: next }).map(/** A row still as stored has no trials to report on yet. */ (c, i): Candidate => {
+      if (unread.has(rows[i])) return { ...c, target: undefined, trialIds: undefined, children: undefined, loading: true };
+      return c.target?.kind === "run_group" ? { ...c, target: targets.get(c.id) } : c;
+    });
+  }, [page, stored, last]);
+}
+
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
 export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, canRefine = false, keepComparisonFocus = false, shared = false }: { source: BenchmarkSource; hasPrompts?: boolean; canEdit?: boolean; canRefine?: boolean; keepComparisonFocus?: boolean;
   /** The custom benchmark is published and live, so its boards may be served from one answer stored for every signed-in reader. */
@@ -763,14 +786,17 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
   // Stored rows name the lineup only: they hold no trials for Task QA or a launch.
   const lineupRows = useMemo(() => groupRows ?? (modelSplit && rowCandidates({ grouping: "models", page: modelSplit })), [groupRows, modelSplit]);
-  const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch }
+  const [refreshes, setRefreshes] = useState(0);
+  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, modelRows ? modelPage.data?.revision ?? null : null, refreshes]);
+  const keptStored = custom && workspace === "analysis" && !modelRows && !modelDeciding ? group.metricsPage : undefined;
+  const keptRows = useKeptRows(JSON.stringify([source.id, identity.role, group.offset, comparisonKey]), modelRows ? undefined : group.query.data, keptStored,
+    group.query.isError || group.pageRefused || group.summaryRefused);
+  const list = custom ? { data: groupRows ?? keptRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch }
     : { data: datasetRows, isPending: runList.isPending || roundsPending, error: runList.error ?? roundsError, refetch: /** Refresh run groups and, during REST fallback, the dataset snapshot. */ () => Promise.all([runList.refetch(), datasetRounds.refetch()]) };
   useMarkContent(!modelDeciding && (split !== undefined || modelSplit !== undefined || rowsPage !== undefined || list.data !== undefined));
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
-  const [refreshes, setRefreshes] = useState(0);
-  const comparisonKey = JSON.stringify([identity.userId, group.live.freshAfter, group.effectiveGroupId, group.partitionId, group.revision, group.selectedGroup, modelRows ? modelPage.data?.revision ?? null : null, refreshes]);
   const modelViewKey = JSON.stringify(["models", identity.userId, ownerKind, source.id, grouping.audience, modelSummary.data?.settings_id ?? null]);
   const viewKey = modelRows ? modelViewKey : comparisonKey;
   // Review finding (PR 1260, live pages keep one pagesKey) does not apply: pages accumulate only
@@ -789,7 +815,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     pages.set(rowsPage.offset, shown);
     setPaged({ key: pagesKey, shown, pages });
   }
-  const flat = custom ? [...new Map([...(paged.key === pagesKey ? paged.pages.values() : []), currentPage ? shown : []].flat().map((c) => [c.id, c] as const)).values()] : shown;
+  const flat = custom ? [...new Map([...(!keptRows && paged.key === pagesKey ? paged.pages.values() : []), currentPage ? shown : []].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const analyzeRows = custom && workspace === "analysis";
   // Metrics is the stored board on both kinds; a custom board's lineup is its group's rows.
   const boardWorkspace = workspace === "metrics";
@@ -898,8 +924,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const reportQuery = (c: Candidate) => ({
     queryKey: analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { picked: pickedFor(picked, c.id), trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey }),
     queryFn: () => report(c, client, identity.userId, pickedFor(picked, c.id)),
-    // The stored board reads no per-row report.
-    enabled: !boardWorkspace,
+    // The stored board reads no per-row report, and a row whose trials are loading has none to name yet.
+    enabled: !boardWorkspace && !c.loading,
     // A new pick keeps this run's cached report only while no matching report for the run was refused.
     placeholderData: /** Retain the latest cached report unless this run's report scope was access-refused. */ () => {
       const prefix = analyzeReportKey(identity.userId, c.target ?? c.id, workspace, { trialIds: c.trialIds?.join(","), freshAfter: group.live.freshAfter, comparisonScope: comparisonKey });
@@ -912,6 +938,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
         .findLast(/** Select latest non-refused cached report with data. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry))?.state.data as ComparisonReport | undefined;
     },
   });
+  /** Load the rows' report histories before recomputing their reports. */
+  const rereadReports = useCallback(async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }, [client, identity.userId]);
+  const keptPageId = keptRows && group.live.row?.pageId;
+  useEffect(/** Kept rows read their reports again, as rows that left the screen do on return, so an unshared or deleted one goes. */ () => { if (keptPageId) void rereadReports(); }, [keptPageId, rereadReports]);
   const chosenQueries = chosen.map(reportQuery);
   const selectionQueries = (analyzeRows ? available : []).map(reportQuery);
   const reports = useQueries({ queries: chosenQueries }).map(/** Mask refused report data on same-key refetch. */ (r, i) => maskRefusedQueryResult(client, chosenQueries[i].queryKey, r));
@@ -1132,7 +1162,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {showsStandardComparison ? group.settings : null}
     {pageFailed ? <p role="alert" className="text-sm text-err">Could not load this comparison.{group.query.isEnabled ? " Select Refresh to try again." : null}</p> : null}
     {showsStandardComparison && standardPage ? <ComparisonScope data={standardPage} partitionId={group.partitionId} effectiveGroupId={standardGroup} chooseComparison={group.chooseComparison} /> : null}
-    {standardList && list.isPending && !split ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
+    {standardList && list.isPending && !split && !keptRows ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
@@ -1141,7 +1171,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
 
     {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId}
       onView={/** Open this row's report in the current setup. */ (id) => setViewed({ id, key: viewKey })}
-      onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }}
+      onLaunched={rereadReports}
       picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))}
       onPick={/** Open the selected analysis in this row's report. */ (id, analysisId) => { setViewed({ id, key: viewKey }); pick(id, analysisId); }}
       launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />
