@@ -206,7 +206,10 @@ OUTCOMES = (
     + """
 SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer, refusal,
        count(*) AS trials, count(DISTINCT task_org || '/' || task_name) AS tasks
-  FROM o GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2
+  FROM o
+ -- A regrade runs no agent: one that failed is no attempt of its own (STA-1518).
+ WHERE o.trial_id = o.root_trial_id OR o.outcome_class NOT IN ('failed', 'void')
+ GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2
 """
 )
 
@@ -324,9 +327,8 @@ SELECT k.config, k.task, k.harness, k.kind, k.name, sum(k.n::numeric) AS calls,
     MEMBERS_FROM_ARRAYS,
 )
 
-#: Configuration × task × usage key: what the counted runs' earlier, retried attempts
-#: spent, each once, from the receipts the projector stores on each run's outcome; an
-#: attempt that recorded no usage gives one row with no key, so its task still retried.
+#: Configuration × task × usage key: what earlier attempts spent, each once: receipts of
+#: retried ones and `:again_trials`; one that recorded no usage gives a row with no key.
 RETRIED = (
     BASE
     + """
@@ -337,7 +339,11 @@ RETRIED = (
    CROSS JOIN LATERAL jsonb_array_elements(
          COALESCE(r.usage->'usage_receipts', '[]')) e
    WHERE c.outcome_class = 'scored' AND c.eligible
-     AND {EARLIER})
+     AND {EARLIER}
+  UNION
+  SELECT o.config, o.task_org || '/' || o.task_name, o.trial_id
+    FROM o JOIN unnest(CAST(:again_configs AS text[]), CAST(:again_trials AS uuid[]))
+           AS again(config, trial_id) USING (config, trial_id))
 SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
   FROM earlier e LEFT JOIN trial_metric_values x
     ON x.trial_id = e.receipt AND x.complete

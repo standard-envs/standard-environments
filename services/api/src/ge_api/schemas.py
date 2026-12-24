@@ -20,7 +20,7 @@ adding pagination to a shipped array response is a breaking change.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -5270,13 +5270,27 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     #: Every row a build scored, for round completion; empty on a page read from store
     #: until round completion fills them from `items` and `incomplete` (Review 1444).
     _scored_rows: list[BenchmarkLeaderboardRow] = PrivateAttr(default_factory=list)
+    #: The runs a build's saved group and partition admit, counted or not; None where
+    #: nothing leaves a run out, and on a page read from store.
+    _admitted_runs: frozenset[str] | None = PrivateAttr(default=None)
 
     def with_scored(
-        self, rows: list[BenchmarkLeaderboardRow], task_keys: list[str]
+        self,
+        rows: list[BenchmarkLeaderboardRow],
+        task_keys: list[str],
+        admitted_runs: Iterable[str] | None = None,
     ) -> Self:
-        """Keep the rows a build scored and the task keys it scored them over."""
+        """Keep the rows a build scored, the task keys it scored them over and the runs
+        it could count."""
         self._scored_rows, self.task_keys = rows, task_keys
+        if admitted_runs is not None:
+            self._admitted_runs = frozenset(admitted_runs)
         return self
+
+    @property
+    def admitted_runs(self) -> frozenset[str] | None:
+        """The runs the build could count, or None for every run in scope."""
+        return self._admitted_runs
 
     @property
     def scored_rows(self) -> list[BenchmarkLeaderboardRow]:

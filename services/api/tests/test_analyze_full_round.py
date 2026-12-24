@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -26,6 +27,7 @@ from ge_api.services.analyze_cells import board_inputs
 from ge_api.services.analyze_stats import (
     BOARD_SECTIONS,
     BoardSource,
+    _add_attempts,
     _document,
     _failed_attempts,
     _item_keys,
@@ -259,6 +261,8 @@ class _CompiledCapture:
         params = dict(compiled.params)
         self.sqls.append(sql)
         self.params.append(params)
+        if "replacing_job" in sql:  # No counted run replaced one on a retry.
+            return _RowsResult([])
         return _RowsResult(self._filter_rows(sql, params))
 
     def _param_values(
@@ -436,6 +440,20 @@ class _CompiledCapture:
         ]
 
 
+async def _added(
+    monkeypatch: pytest.MonkeyPatch,
+    session: _CompiledCapture,
+    source: BoardSource,
+    chosen: dict[str, Any],
+) -> list[tuple[str, str]]:
+    """The (key, trial) of each errored attempt a board adds to *chosen* when nobody
+    launched one again."""
+    monkeypatch.setattr(analyze_stats, "launches", AsyncMock(return_value={}))
+    before = len(chosen["trials"])
+    await _add_attempts(cast(Any, session), source, chosen)
+    return list(zip(chosen["configs"][before:], chosen["trials"][before:], strict=True))
+
+
 @pytest.mark.asyncio
 async def test_incomplete_rows_omitted_from_selection_and_failed_attempts() -> None:
     """Incomplete 0/3 and 2/3 rows emit no Analyze entries while page keeps progress."""
@@ -541,7 +559,9 @@ async def test_incomplete_rows_omitted_from_selection_and_failed_attempts() -> N
 
 
 @pytest.mark.asyncio
-async def test_complete_plus_partial_excludes_partial_provenance_and_failures() -> None:
+async def test_complete_plus_partial_excludes_partial_provenance_and_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Partial Round 2 digests, pools, and unsampled versions stay out of failures."""
     r1_r2_samples = [
         _sample(
@@ -631,8 +651,9 @@ async def test_complete_plus_partial_excludes_partial_provenance_and_failures() 
         runs=True,
         counted=sa.true(),
     )
-    failed = await _failed_attempts(cast(Any, session), source, chosen)
-    assert [trial for _, trial, _ in failed] == [str(f_r1_kept)]
+    added = await _added(monkeypatch, session, source, chosen)
+    assert added == [(key, str(f_r1_kept))]
+    assert chosen["runs"] == [POOL_R1]
 
 
 @pytest.mark.asyncio
@@ -715,7 +736,9 @@ async def test_legacy_standard_versionless_admission_and_ordinal_distinction() -
 
 
 @pytest.mark.asyncio
-async def test_shared_digest_per_row_runs_and_dataset_no_run_id_comparison() -> None:
+async def test_shared_digest_per_row_runs_and_dataset_no_run_id_comparison(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """R-PerRow isolates shared POOL_R2 on runs=True; runs=False skips run IDs."""
     # Two complete Model Benchmark groups sharing STD_DIGEST on POOL_R1 & POOL_R2.
     g1_samples = [
@@ -821,8 +844,7 @@ async def test_shared_digest_per_row_runs_and_dataset_no_run_id_comparison() -> 
             (STD_DIGEST, T1, 2, f_r2_only, str(POOL_R2), JOB_R2),
         ]
     )
-    failed = await _failed_attempts(cast(Any, session), bench_source, chosen)
-    assert {(k, t) for k, t, _ in failed} == {
+    assert set(await _added(monkeypatch, session, bench_source, chosen)) == {
         (k1, str(f_g1_sibling_ver)),
         (k2, str(f_r2_only)),
     }
@@ -1499,8 +1521,10 @@ def test_analyze_meta_labels_isolated_without_parsing_mixed() -> None:
 
 
 @pytest.mark.asyncio
-async def test_second_complete_round_admits_round_two_and_same_pool_boundary() -> None:
-    """Round 2 admits Round-2 data; real _failed_attempts feeds board_inputs."""
+async def test_second_complete_round_admits_round_two_and_same_pool_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 2 admits Round-2 data; real _add_attempts feeds board_inputs."""
     samples = [
         _sample(
             T1,
@@ -1574,7 +1598,7 @@ async def test_second_complete_round_admits_round_two_and_same_pool_boundary() -
     assert chosen["meta"][0]["harness_version"] == "Mixed (1.0.0, 2.0.0)"
 
     # Feed same-pool unpositioned failure AND excluded-run control through real
-    # `_failed_attempts` into `board_inputs`.
+    # `_add_attempts` into `board_inputs`.
     same_pool_fail = UUID("30000000-0000-0000-0000-000000000099")
     excluded_pool = UUID("10000000-0000-0000-0000-000000000099")
     excluded_fail = UUID("30000000-0000-0000-0000-000000000098")
@@ -1590,10 +1614,7 @@ async def test_second_complete_round_admits_round_two_and_same_pool_boundary() -
         ]
     )
     samples_n = len(chosen["trials"])
-    for key, trial, pool in await _failed_attempts(cast(Any, session), source, chosen):
-        chosen["configs"].append(key)
-        chosen["trials"].append(trial)
-        chosen["trial_runs"].append(pool)
+    await _added(monkeypatch, session, source, chosen)
     inputs = board_inputs(chosen, samples_n, True)
     assert any(m[1] == str(same_pool_fail) and m[4] is True for m in inputs.members)
     assert all(m[1] != str(excluded_fail) for m in inputs.members)
@@ -1902,7 +1923,7 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
         asked = re.search(uneven, " ".join(sql.split()))
         assert asked is not None
         assert [params[asked[i]] for i in (1, 2)] == ["tools_by_task", "tool_calls"]
-    unnamed = "$.configurations[*] ? (!(exists(@.replaced)))"
+    unnamed = "$.configurations[*] ? (!(exists(@.replaced)) || !(exists(@.relaunched)))"
     assert unnamed in group_ds_params.values()
     assert "analyze_model_stats" in captured_sql[1][0]
     assert "analyze_dataset_model_stats" in captured_sql[2][0]

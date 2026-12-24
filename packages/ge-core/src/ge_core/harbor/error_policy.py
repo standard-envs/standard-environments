@@ -72,9 +72,10 @@ def exhausted_budget(exception_type: str) -> bool:
 def platform_ended(exception_type: str | None) -> bool:
     """Whether *exception_type* names a cause outside the agent: a Harbor row whose
     reward does not count, or `OSError`, the host refusing to launch the agent."""
-    # Review finding (litellm's `BudgetExceededError` and unsupported parameters are the
-    # agent's) does not hold: the budget is the provider account's, which Harbor also
-    # files as a usage limit, and the run's settings, not the agent, pick parameters.
+    # Review findings do not hold: litellm's `BudgetExceededError` is the provider
+    # account's budget, which Harbor also files as a usage limit; unsupported parameters
+    # come from the run's settings; and an abort the provider may choose (a 429, a cut
+    # stream) is still not the agent's: Harbor's table does not count its reward.
     return exception_type == "OSError" or (
         exception_type in ERROR_POLICIES
         and exception_type not in UNTOLD_CAUSE_TYPES

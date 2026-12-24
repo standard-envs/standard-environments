@@ -531,6 +531,8 @@ async def benchmark_leaderboard(
         include_usage=include_usage,
         incomplete=progress,
     )
+    # Review (`pools` holds other revisions' runs) does not hold: `_matching_samples`
+    # counts from every one of `pools` too, by its members, so both admit the same runs.
     return BenchmarkLeaderboardPage(
         items=page,
         total=len(ranked),
@@ -551,4 +553,4 @@ async def benchmark_leaderboard(
         source_unavailable=source_unavailable and revision is None,
         scores_updating=updating,
         scores_stale=stale,
-    ).with_scored([*ranked, *progress], list(members))
+    ).with_scored([*ranked, *progress], list(members), pools)

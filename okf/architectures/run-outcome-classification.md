@@ -2890,7 +2890,7 @@ counted attempt's retained usage (earlier retried attempts add nothing since 202
 job-cost authority and partial-inventory coverage as the live path did. `ungraded` marks a
 terminal failure or ungraded attempt that Run scores counts as an error. A run's root
 trial stores `usage`, its own measurements and agent receipts across its retries, of which leaderboard usage sums only the counted
-attempt's and Analyze's Retries per round reads the others.
+attempt's and Analyze's Retries and relaunches per round reads the others.
 
 Beside each outcome the projector stores `trial_metric_values`: tokens, cost, phase times,
 gateway counts, each scored reward dimension (`reward:<dimension>`), and the trace counts

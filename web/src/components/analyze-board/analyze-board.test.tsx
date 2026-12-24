@@ -1230,7 +1230,7 @@ it("draws every run group on a card that draws only the lineup when no lineup is
   expect(coverage.getByRole("combobox")).toHaveValue("1.0");
   expect(coverage.getByRole("img")).toHaveAttribute("data-rows", "2");
   // Neither run group retried an attempt, so the retries card is left out.
-  expect(screen.queryByRole("heading", { name: /Retries per round/ })).toBeNull();
+  expect(screen.queryByRole("heading", { name: /Retries and relaunches per round/ })).toBeNull();
 });
 
 it("shows what retried attempts spent beside Per round once a run group retried one", async () => {
@@ -1238,9 +1238,9 @@ it("shows what retried attempts spent beside Per round once a run group retried 
     { config: "c1", key: "cost_usd", total: 0.5, tasks: 3, retried: 0, retried_tasks: 0 }] };
   serve({ board: { ...stored, usage } });
   mount([]);
-  const card = (await screen.findByRole("heading", { name: /Retries per round/ })).closest("article")!;
-  const retriedTip = document.getElementById(within(card).getByRole("button", { name: "About Retries per round" }).getAttribute("aria-describedby") ?? "");
-  expect(retriedTip?.textContent).toMatch(/attempts a retry replaced/);
+  const card = (await screen.findByRole("heading", { name: /Retries and relaunches per round/ })).closest("article")!;
+  const retriedTip = document.getElementById(within(card).getByRole("button", { name: "About Retries and relaunches per round" }).getAttribute("aria-describedby") ?? "");
+  expect(retriedTip?.textContent).toMatch(/followed them, by a retry or a new launch/);
   const round = screen.getByRole("heading", { name: /^Per round/ }).closest("article")!;
   const roundTip = document.getElementById(within(round).getByRole("button", { name: "About Per round" }).getAttribute("aria-describedby") ?? "");
   expect(roundTip?.textContent).toMatch(/counted attempts/);

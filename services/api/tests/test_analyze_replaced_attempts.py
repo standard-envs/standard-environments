@@ -19,7 +19,7 @@ from ge_api.services.analyze_judging import visible_grades
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="admin", role=Role.ADMIN)
-RUN, OTHER_RUN = "run-1", "run-2"
+RUN, OTHER_RUN = str(UUID(int=3)), str(UUID(int=4))
 SCORED, FAILED = str(UUID(int=1)), str(UUID(int=2))
 EARLY, EARLIER = UUID(int=11), UUID(int=12)
 JOB_EARLY, JOB_EARLIER = UUID(int=21), UUID(int=22)
@@ -39,6 +39,8 @@ def _chosen(**fields: Any) -> dict[str, Any]:
         "configs": ["a", "b"],
         "trials": [SCORED, SCORED],
         "trial_runs": [[RUN, "job"], [OTHER_RUN, "job"]],
+        "runs": [UUID(RUN), UUID(OTHER_RUN)],
+        "row_runs": {"a": {RUN}, "b": {OTHER_RUN}},
         "meta": [{"key": "a"}, {"key": "b"}],
         **fields,
     }
@@ -59,6 +61,7 @@ async def test_each_run_group_gets_the_attempts_its_runs_replaced_once(
         "_failed_attempts",
         AsyncMock(return_value=[("a", FAILED, [RUN, "job-f"])]),
     )
+    monkeypatch.setattr(analyze_stats, "launches", AsyncMock(return_value={}))
     already = UUID(int=13)
     session = SimpleNamespace(
         execute=AsyncMock(
@@ -102,7 +105,8 @@ async def test_an_empty_board_reads_no_retries_and_names_none(
     chosen = _chosen(configs=[], trials=[], trial_runs=[])
     await analyze_stats._add_attempts(cast(Any, session), _source(), chosen)
     session.execute.assert_not_awaited()
-    assert [meta["replaced"] for meta in chosen["meta"]] == [[], []]
+    for field in analyze_stats.CONFIGURATION_FIELDS:
+        assert [meta[field] for meta in chosen["meta"]] == [[], []]
 
 
 def test_replaced_attempts_are_the_same_task_and_setup_a_finished_retry_replaced():
@@ -144,7 +148,11 @@ def test_a_replaced_attempt_that_scored_moves_the_failure_rate_alone(sql: str):
     assert "eligible" not in failure
     assert "c.outcome_class = 'scored' AND c.eligible" in measures
     outcomes = _between(analyze_queries.OUTCOMES, "SELECT config, outcome_class", ";")
-    assert "FROM o GROUP BY" in outcomes and "eligible" not in outcomes
+    assert "eligible" not in outcomes
+    # Every attempt counts; only a regrade, which ran no agent, drops out if it failed.
+    assert _between(outcomes, "FROM o", " GROUP BY").split("WHERE ")[1] == (
+        "o.trial_id = o.root_trial_id OR o.outcome_class NOT IN ('failed', 'void')"
+    )
 
 
 def test_every_other_scored_read_leaves_a_replaced_attempt_out():

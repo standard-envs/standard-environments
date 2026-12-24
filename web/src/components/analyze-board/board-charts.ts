@@ -261,8 +261,8 @@ export function roundTotals(v: View, key: string, scope: string, fit: Fit): Buil
   return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", label: `${whatWhy(v.m, key).label}, one round` });
 }
 
-/** What the attempts a retry replaced used in one round, which Per round leaves out: a bar per run group that retried, a recorded
-    $0 included, and the number that did not. */
+/** What the attempts a retry or a new launch replaced used in one round, which Per round leaves out: a bar per run group with one, a
+    recorded $0 included, and the number without. */
 export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Built {
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
@@ -275,12 +275,12 @@ export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Bu
     // usage total when a round lacks `retried`, and a build writes both or neither (`data/analyze-board.ts`).
     const lost = r.retried ?? 0, n = r.retried_tasks ?? 0;
     return [{ config: id, value: lost,
-      extra: [["Tasks with a retry", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
+      extra: [["Tasks retried or relaunched", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
         ["Added to it", r.total > 0 ? `${((100 * lost) / r.total).toFixed(1)}%` : "-"]] as [string, string][] }];
   });
-  if (none.length && !rows.length) return empty(v, "None of these run groups retried a task");
-  const built = ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
-  return { ...built, missing: built.missing?.filter((id) => !none.includes(id)), note: none.length ? `${none.length} run group${none.length === 1 ? "" : "s"} did not retry.` : undefined };
+  if (none.length && !rows.length) return empty(v, "None of these run groups had a retry or relaunch");
+  const built = ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retries and relaunches, one round` });
+  return { ...built, missing: built.missing?.filter((id) => !none.includes(id)), note: none.length ? `${none.length} run group${none.length === 1 ? "" : "s"} had no retry or relaunch.` : undefined };
 }
 
 /** A task is eligible when at least one displayed group has a measured mean, including zero. */

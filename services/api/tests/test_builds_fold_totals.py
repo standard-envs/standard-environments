@@ -66,6 +66,46 @@ async def test_a_benchmark_group_build_scores_the_benchmarks_totals(
     )
 
 
+async def test_a_group_build_adds_failures_only_from_the_runs_its_page_admits(
+    monkeypatch, folded
+):
+    """Each partition's board is built with the runs its own page could count, so a run
+    off the group's list or in a sibling partition adds nothing (STA-1518)."""
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id=OWNER.user_id,
+        visibility="private",
+        archived_at=None,
+        leaderboard_task_ids=None,
+        leaderboard_source_group_id=None,
+        leaderboard_ignore_task_versions=False,
+    )
+    group = SimpleNamespace(group_id=uuid4(), name="g", legacy=False)
+    defined = MagicMock(one=lambda: (None, None, False))
+    session = SimpleNamespace(execute=AsyncMock(side_effect=[[], defined]))
+    listed = SimpleNamespace(definitions=AsyncMock(return_value=[]))
+    monkeypatch.setattr(analyze_stats, "benchmark_owner", lambda _: listed)
+    monkeypatch.setattr(analyze_stats, "saved_groups", lambda _: [group])
+    monkeypatch.setattr(analyze_stats, "is_live_public", lambda _: False)
+    page = SimpleNamespace(
+        partition_id="p", items=[], revision=None, admitted_runs=frozenset({"run-1"})
+    )
+    for name, answer in (
+        ("_group_pages", [page]),
+        ("_compared_task_ids", []),
+        ("read_saved_groups", None),
+        ("_named_runs", []),
+    ):
+        monkeypatch.setattr(analyze_stats, name, AsyncMock(return_value=answer))
+    build = AsyncMock(side_effect=_Stop)
+    monkeypatch.setattr(analyze_stats, "_document", build)
+
+    with pytest.raises(_Stop):
+        await analyze_stats._refresh_group(session, benchmark, OWNER, group)
+
+    assert build.await_args.args[1].admitted_runs == {"run-1"}
+
+
 @pytest.mark.parametrize(("kind", "creator"), [("public", ""), ("custom", "u1")])
 async def test_a_dataset_group_build_scores_its_pools_totals(
     monkeypatch, folded, kind, creator

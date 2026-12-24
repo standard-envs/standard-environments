@@ -1,0 +1,115 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:06.845438Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this change edits (usage rounds and RETRIED, trial_ids with replaced and relaunched, the retry card, the export marks, the errored-attempt and relaunch rules, the Trial outcomes line) against analyze_relaunches.py, _failed_attempts, _add_attempts and _again in analyze_stats.py, OUTCOMES and RETRIED in analyze_queries.py, group_page in leaderboard_groups.py, retriedTotals in board-charts.ts and boardTrials in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Adds the rule for a failed attempt launched again as a new run, the two limits that keep a run out of a board, and that failed regrades leave Trial outcomes."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:12.057533Z"
+  kind: reread
+  status: pass
+  method: "Read export rules 1 and 4 against boardTrials in benchmark-analyze.tsx and OUTCOMES in analyze_queries.py. The rest of the note was not re-read."
+  details: "The export counts a relaunched failure under retried; Trial outcomes counts no failed regrade."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:16.431121Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the Analyze guide's failed attempts against the edited paragraphs of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Names the guide's text on failed attempts launched again."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:20.554335Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on stored usage that names the retry card against board-cards.tsx. The rest of the note was not re-read."
+  details: "The card's new title."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:03:23.562098Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md, schemas.py, custom_benchmark_leaderboard.py and leaderboard_groups.py changed. Searched each for with_scored, admitted_runs, relaunch, launched again, Retries per round, retried_total, OUTCOMES, Trial outcomes, _failed_attempts, _add_attempts and failed regrade; the hits on relaunch in run-submission.md and live-events.md are about other launches. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-23T23:28:06.692832Z"
+  kind: reread
+  status: pass
+  method: "Re-read the relaunch rule's paragraph after the review and access fixes, against launched_again, as_open and run_access in analyze_relaunches.py, _add_attempts in analyze_stats.py, and shared_group, private_group, unapproved_group and open_group in benchmark_access.py. The rest of the note was not re-read."
+  details: "Adds the counted-version condition, the ways a run group is closed, the public benchmark exception, and what a deleted run group does."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-24T00:03:30.110652Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on a measure no run group passes on against the c-retried card in board-cards.tsx, for the card's title. The rest of the note was not re-read."
+  details: "The card's new title in one more place."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-24T00:15:29.543252Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on what does not qualify as launched again against launched_again in analyze_relaunches.py, and submitted_by's ON DELETE SET NULL in tables/jobs.py. The rest of the note was not re-read."
+  details: "A failed attempt whose launcher's account was deleted does not qualify."

@@ -18,6 +18,8 @@ const configurationSchema = z.object({
   trial_ids: z.array(z.string()).optional(), trial_runs: z.record(z.string(), z.tuple([z.string(), z.string()])).optional(),
   // Those of `trial_ids` a retry replaced: Export's statistics leave them out. Boards stored before it counted none.
   replaced: z.array(z.string()).optional(),
+  // Those of `trial_ids` that failed and were launched again: Export treats them as retried. Older boards name none.
+  relaunched: z.array(z.string()).optional(),
 });
 const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),

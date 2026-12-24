@@ -996,15 +996,15 @@ each run group's one-round total of cost and of input, cached, output, reasoning
 tokens: each task's mean summed over the tasks it covered, with that task count. `shared`
 holds, for every two run groups and measure, both totals over only the tasks both ran.
 Total tokens is input plus output, on the tasks that record both. A round's total sums
-the counted runs' own means only. What their earlier, retried attempts spent (`RETRIED`)
-is stored beside it: `retried` is each task's retried spend divided over its counted runs,
-summed, and `retried_tasks` counts the tasks that had any, one whose earlier attempt
+the counted runs' own means only. What their earlier attempts spent (`RETRIED`), retried
+or since STA-1518 launched again (each configuration's `relaunched`), is stored beside it:
+`retried` is each task's earlier spend divided over its counted runs, summed, and `retried_tasks` counts the tasks that had any, one whose earlier attempt
 recorded no usage included (16 of 84 on production, 2026-11-02). Each receipt the projector
-stores on a run's outcome (`trial_outcomes.usage`) counts once per run group and task, at
-its own `trial_metric_values` row. The leaderboard's usage counts the same attempt:
+stores on a run's outcome (`trial_outcomes.usage`), and each relaunched attempt, counts once per run group and task, at
+its own `trial_metric_values` row, in one `UNION`. The leaderboard's usage counts the same attempt:
 from 2026-11-03 a leaderboard round leaves earlier retried attempts out too
 (`agent_receipts.split_receipts`, one definition for both), so Analyze's Per round and a
-leaderboard's per-round cost agree and Retries per round is where retries show. On RandomBench (read-only, 2026-11-01)
+leaderboard's per-round cost agree and Retries and relaunches per round is where earlier attempts show. On RandomBench (read-only, 2026-11-01)
 retries add 81 earlier attempts and $64.02, the leaderboard's $589.22 against the cells'
 $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on its 773 trials. A board stored before `usage` or
 `compared` has none until it is rebuilt, and the web drops a `usage` whose rounds lack
@@ -1139,9 +1139,10 @@ configuration's `compared`, and on an older board `complete`. Migration `e4a9c7d
 historical model setups so owner rebuilds stored their compared set (a definition mark stays one).
 Each configuration also lists `trial_ids`, every trial the board counts for that run
 group, its errored attempts included and, since STA-1226, the attempts a retry replaced, which
-`replaced` names again (sorted, `[]` for none). A board stored without `replaced` is rebuilt once
-by `backfill_board_sections` (`CONFIGURATION_FIELDS`; 14 boards on production, read-only,
-2026-12-22). A custom board adds `trial_runs`, the run and job of
+`replaced` names again (sorted, `[]` for none). `relaunched` names in the same way the errored
+attempts launched again as a new run (STA-1518). A board stored without either is rebuilt once
+by `backfill_board_sections` (`CONFIGURATION_FIELDS`; for `replaced`, 14 boards on production,
+read-only, 2026-12-22). A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution. `pair` computes both
 at 95%, and `match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
@@ -3319,8 +3320,8 @@ stays in place for `landing/`'s sector colour test; dead legacy chart exports in
 were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread`, titled Median wall time per trial since 2026-12-22 (STA-1224), draws that median as an upright
 bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
-and Retries per round still shows only when some run group retried (`retried_tasks > 0`) in a round that covers half of its scored tasks.
-Since 2026-12-22 (STA-1235) it draws only the run groups that retried, a recorded $0 included, and counts the rest under the chart ("9 run groups did not retry.").
+and Retries and relaunches per round (`c-retried`, titled Retries per round until STA-1518) still shows only when some run group had one (`retried_tasks > 0`) in a round that covers half of its scored tasks.
+Since 2026-12-22 (STA-1235) it draws only the run groups that had one, a recorded $0 included, and counts the rest under the chart ("9 run groups had no retry or relaunch.").
 By task's chart draws upright bars from 0 on a linear axis, as the public page's By task does
 (2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`). Where the time goes draws each part as
 its share of the run group's total, with that total printed at the bar's end (it
@@ -3404,7 +3405,7 @@ No other picker offers a grader's reward dimensions, and the board stores no `ju
 criterion or Rubric row. Failure signals offers the failure rate and the registry's
 Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows (units `seconds`,
 `milliseconds` and `tokens_per_second`, `TIMED` in `board-cards.tsx`), Behaviour's
-cards offer its Behaviour rows, and Per round and Retries per round offer the round usage.
+cards offer its Behaviour rows, and Per round and Retries and relaunches per round offer the round usage.
 On Standard and Model groups for custom benchmarks and datasets, Time to first token by
 configuration offers the measured `ttft_p50_ms` and `ttft_p90_ms` rows (STA-971, ADR-0035).
 By task shows each task's mean of the measured trial percentiles for that configuration.
@@ -3427,8 +3428,9 @@ trials the board lists for each (`trial_ids`), read again after a recalculation
 its configuration carries the group's name (`model_group`), so two groups of one model
 export as two configurations. On a custom board each execution carries the run and job `trial_runs`
 names; a public export names no run, since the community pool has none. A trial in the
-configuration's `replaced` exports with `is_current: false`, so the export's own statistics leave
-it out as they do any replaced attempt. A board export
+configuration's `replaced` or `relaunched` exports with `is_current: false`, so the export's own statistics leave
+it out as they do any replaced attempt. An `agent` failure launched again no longer counts there as reward 0,
+so an export's mean reward can rise (STA-1518). A board export
 records no row filter, since the board applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, a Failed (grading)
@@ -3716,7 +3718,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each complete configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
-  error and adds nothing) in that configuration's included runs (`row_runs` when `source.runs=True`; never compared when `source.runs=False`) and on the board-wide included complete-round task versions its row admits.
+  error and adds nothing) in that configuration's included runs (`row_runs` when `source.runs=True`, beside those launched again from another run, below; never compared when `source.runs=False`) and on the board-wide included complete-round task versions its row admits.
   Standard boards with known `executed_version` (Saved Standard Benchmarks and Standard Datasets) filter by board-wide included `(task_id, version)` pairs, while Legacy Standard Benchmarks (`custom_benchmark_leaderboard.py`, which drops `executed_version`) preserve versionless `(task_id, None)` admission without widening Model windows.
   On a model setup's board each model group's range is its own saved window, so a complete group's error on a version its window admits counts once any complete group sampled that version, though none of its own samples did (2026-11-02).
   On Dataset scopes (`source.runs=False`), `_failed_attempts` numbers ordinals over every ungraded attempt (unscored rows included) in `numbered_stored_trials(source.scope, ungraded=True)` before admission, then filters by joint `(config_digest, task_id, Task.version)` triples (and `(config_digest, task_id)` pairs for versionless entries) admitted by a complete owner of that digest via `in_arrays`, before `eligible_round_trials` picks the highest family-version (`numbered.c.task_version`) representative per `(config_digest, round_pool, task_id, ordinal)` and the outer query filters `outcome_class IN ('failed', 'void')`.
@@ -3759,6 +3761,31 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   breakdown and the agent failure rate; a void, unscored, grading-failed or platform-failed
   attempt shows in the outcome breakdown only, a grading failure as Failed (grading). Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.
+- **A failed attempt launched again as a new run counts in the retry cost and in Trial outcomes (STA-1518).**
+  `analyze_relaunches.launched_again` is the one rule. An errored attempt was launched again when a run
+  the configuration counts has the same task family and the same launcher (`submitted_by`), is in another
+  run group (another job, outside one), and started at or after the moment the failed attempt ended. The
+  failure must also have run a task version (`trial_outcomes.task_version`) some counted run of the board used, which
+  a legacy group's versionless rows do not check themselves. A
+  regrade ran no agent, an attempt with no end time has no order, and one whose launcher's account was
+  deleted names nobody, so none of them qualifies. Each such
+  attempt is named in `relaunched`, and `RETRIED` adds its spend, whoever caused the failure. The cost
+  therefore includes attempts lost to grading and account trouble.
+  On a custom benchmark's boards, Standard and model setups alike, `_add_attempts` also takes such an
+  attempt from a run the configuration counts nothing of, and it then counts in `outcomes` and
+  `agent_failure` as any errored attempt does. An attempt nobody launched again stays out from there. A
+  dataset board already covers every run of its pool, so it only gains the names and their cost.
+  Two limits keep a run out of a board. `BoardSource.admitted_runs` holds the runs a Standard group's saved
+  run list and partition admit (`group_page`; on the legacy group, the runs it resolved), so a run off the
+  list or in a sibling partition adds nothing; a model setup has neither. And `as_open` leaves out a run group in another organization than the
+  counted run's, or one closed in a way the counted one is not, since the board is refused whole to a
+  viewer who cannot read all of it (below). `run_access` reads the ways, only for the run groups in
+  question: owner-only, private (owner-only or a draft), awaiting security review, and not open to its organization (`open_group`).
+  On a live public benchmark every account reads each run that is neither private nor awaiting review
+  (`shared_group`), so there `run_access` drops the organization and `open_group`, and the other three still
+  apply. A run group deleted during the build has no row there, so it stays out, and so does a failure that
+  only a deleted run followed.
+  A regrade that failed or was void leaves `OUTCOMES` on every lane; one that scored stays.
 - **An attempt a retry replaced changes only the failure figures too (STA-1226).** The rounds
   leave it out, so `_add_attempts` adds it after the errored attempts, on every lane, for custom
   benchmarks, datasets and model setups alike. `agent_receipts.replaced_attempts` starts from the
@@ -3872,7 +3899,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     `landing/src/lib/public-benchmark/analysis-more.ts`; and `_covers_half` in `analyze_stats.py`, which the
     build applies to the frontier cards and Cost per 0.1 reward.
   - **A measure no run group passes on** leaves the picker of the precision card, Time to first token by
-    configuration, Failure signals, Ranked, Per round, Retries per round and What the benchmark is made of,
+    configuration, Failure signals, Ranked, Per round, Retries and relaunches per round and What the
+    benchmark is made of,
     which list it under "recorded on under half of the tasks" with its best count ("Read:edit ratio (10 of
     166 tasks)"). A measure that also holds one value everywhere is listed there alone. A card left with
     no measure but such ones is hidden.
@@ -3934,7 +3962,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **Pairs and ranks say what they rest on (2026-11-03).** A paired test of equal non-zero
   differences shows "all differences equal" instead of a p and, on a board with `matched_intervals`, draws no
   interval, a gap on fewer than five tasks shows its
-  n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, Trial outcomes counts attempts including those a retry replaced, and
+  n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, Trial outcomes counts attempts including those a retry or a new launch replaced, and
   Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
   measure counts (void, grading and system failures left out, `analyze_queries.py`).
 - **A fraction ranking starts at zero** unless a value drawn falls below it. On a ranking, a
