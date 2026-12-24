@@ -2838,9 +2838,17 @@ change to a job queues that task, so a run's end moves no count of its other tas
 Before, each commit of a run locked every task of that run first, so a run's launches
 and ends waited for each other there. They can still meet later: run ends at their
 run's turn and the board owners, and any two on a published benchmark at its
-publication row, which each locks to recount it and holds until it commits.
+publication row, which each locks to recount it and holds until it commits. A drain of
+several families locks all their publications in one id-ordered statement
+(`lock_publications`), after the owner locks and before its first recount: locked family
+by family, two commits could each hold a publication the other needed.
 One count does depend on another task: a run holding an unapproved generated task is
-hidden whole (`unapproved_group`), and no application code approves one. The entry
+hidden whole (`unapproved_group`). No application code approves one, but deleting the
+version (`remove_version`, a draft delete too) unhides its runs. That delete recounts
+the runs' other tasks itself, after its marks and before any campaign, and
+`lock_versions` locks their member rows with the version's own. Until STA-1533 it did
+not, so the people such a run is shared with saw no count for those tasks until
+the run ended, or until each task changed again if it had ended already. The entry
 point still follows runs, a superset of what its commit locks. Since 2026-12-06 (STA-485)
 the entry point repeats the queue scan, the run expansion and the hop until a pass adds
 no family, so a run queued on a family only a run or a hop added is held too. A job that

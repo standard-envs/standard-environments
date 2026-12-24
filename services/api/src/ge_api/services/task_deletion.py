@@ -552,8 +552,8 @@ async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> Non
         for benchmark_id in sorted(held):
             benchmark, changed = held[benchmark_id]
             await mark_member_boards(session, benchmark, changed, cause="removal")
-        # No job of these tasks changed, so nothing queues them. One call for all: it
-        # costs about the same for one task. Before campaigns, as in a score commit.
+        # No job of these tasks changed, so nothing queues them; recounted before any
+        # campaign lock, as a score commit does.
         if unhidden:
             await refresh_publication_run_counts(session, families=unhidden)
             await refresh_canonical_task_counts(session, families=unhidden)

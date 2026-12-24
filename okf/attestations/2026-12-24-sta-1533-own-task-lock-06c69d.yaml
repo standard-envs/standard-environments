@@ -24,3 +24,17 @@
   status: pass
   method: "After naming where commits still meet: read the lock-order paragraph's STA-1533 sentences against score_projection._drain and _project_and_mark, run_ends.settled_runs and publication_ranking.refresh_publication_run_counts. The rest of the note was not re-read."
   details: "Run ends meet at the run's turn and the board owners; commits on a published benchmark meet at its publication row."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T11:13:15.438008Z"
+  kind: reread
+  status: pass
+  method: "After the publication lock and the delete's recount: read the lock-order paragraph's STA-1533 sentences against score_projection._drain, publication_ranking.lock_publications and refresh_publication_run_counts, and task_deletion.lock_versions, remove_version and mark_removed. The rest of the note was not re-read."
+  details: "A drain of several families locks all their publications once, sorted; deleting an unapproved version recounts the other tasks of the runs it unhides."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T11:13:18.244570Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog query section's sentences on the two stored scored-run counts (locking, callers, start-up pass) against publication_ranking.py and its callers in score_projection, harbor_dataset_publish, cli_run_import and task_deletion. The rest of the note was not re-read."
+  details: "Names the version delete as a caller and the drain's one sorted publication lock."
