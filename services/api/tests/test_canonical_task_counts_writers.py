@@ -46,12 +46,13 @@ def _scalars_result(items: list[object]) -> MagicMock:
 async def test_score_projection_project_and_mark_refreshes_canonical_task_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`_project_and_mark` refreshes canonical counts for projected + ended families."""
-    refresh = AsyncMock(return_value=1)
+    """`_project_and_mark` recounts the projected family alone, also when its job ends
+    the run; the run's other families still get their boards marked."""
+    refresh, published = AsyncMock(return_value=1), AsyncMock(return_value=0)
+    marked = AsyncMock(return_value=[])
     monkeypatch.setattr(canonical_task_counts, "refresh_canonical_task_counts", refresh)
     monkeypatch.setattr(
-        "ge_api.services.publication_ranking.refresh_publication_run_counts",
-        AsyncMock(return_value=0),
+        "ge_api.services.publication_ranking.refresh_publication_run_counts", published
     )
     monkeypatch.setattr(score_projection, "project_changes", AsyncMock(return_value={}))
     monkeypatch.setattr(score_projection, "_note_projection", Mock())
@@ -60,25 +61,24 @@ async def test_score_projection_project_and_mark_refreshes_canonical_task_counts
     monkeypatch.setattr(
         "ge_api.services.completed_rounds.mark_round_registry", AsyncMock()
     )
-    monkeypatch.setattr(
-        "ge_api.services.analyze_stats.mark_family_boards", AsyncMock(return_value=[])
-    )
+    monkeypatch.setattr("ge_api.services.analyze_stats.mark_family_boards", marked)
     monkeypatch.setattr(
         "ge_api.services.leaderboard_totals.store_task_totals", AsyncMock()
     )
 
     session = MagicMock()
     session.sync_session = MagicMock()
+    run = {("org", "main"), ("org", "ended")}
     plan = SimpleNamespace(
         rows=[SimpleNamespace(queue_id=1, job_id=uuid4())],
         jobs=set(),
-        ended={("org", "ended")},
+        ended=run,
         finished=set(),
-        holds=False,
-        closed=False,
+        holds=True,
+        closed={uuid4()},
         going=False,
         marks_family=False,
-        marks=set(),
+        marks=run,
         removes=False,
     )
     tally = SimpleNamespace(
@@ -89,9 +89,9 @@ async def test_score_projection_project_and_mark_refreshes_canonical_task_counts
 
     await score_projection._project_and_mark(session, "org", "main", plan, tally)  # type: ignore[arg-type]
 
-    refresh.assert_awaited_once_with(
-        session, families={("org", "main"), ("org", "ended")}
-    )
+    refresh.assert_awaited_once_with(session, families={("org", "main")})
+    published.assert_awaited_once_with(session, families={("org", "main")})
+    marked.assert_awaited_once_with(session, run, jobs=set())
 
 
 @pytest.mark.asyncio

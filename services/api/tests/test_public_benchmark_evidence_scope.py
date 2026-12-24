@@ -927,7 +927,11 @@ async def test_set_published_defers_campaign_follow_until_after_publication_mark
     bench.published_by = None
 
     async def fake_project(
-        _session: object, owners: object = (), *, defer: bool = False
+        _session: object,
+        owners: object = (),
+        *,
+        defer: bool = False,
+        recounts: object = (),
     ) -> tuple[set[UUID], set[tuple[str, str]]]:
         """Record whether projection deferred campaign following."""
         events.append(("project", list(cast(Any, owners)), defer))

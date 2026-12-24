@@ -220,8 +220,8 @@ async def test_a_written_task_locks_the_keys_of_forks_returned_to_it(
 async def test_the_entry_point_holds_the_families_its_commit_drain_adds(
     monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
-    """The commit's drain also locks the families of runs queued on the written ones or
-    settled in this transaction, so the entry point locks them and the drain passes."""
+    """The entry point locks the families of runs queued on the written ones or settled
+    here, so a later write of this transaction may queue any of them and still drain."""
     job, written, other = uuid4(), ("o", "a"), ("o", "b")
 
     async def expand(session: Any, **named: Any) -> set[tuple[str, str]]:
@@ -240,14 +240,13 @@ async def test_the_entry_point_holds_the_families_its_commit_drain_adds(
     session = _session(answers=queue)
     if source == "settled ask":
         session.info[SETTLED_KEY] = {job}
-    await canonical_task_counts.lock_task_writes(session, families=[written])
-    # Review (2026-12-06, #3585): this repeats no operation under test. Without the
-    # entry point's queue expansion both cases fail, as the seal refuses this call.
-    # As `_drain` asks at commit for the queued families and their rows' runs.
-    held = await canonical_task_counts.lock_canonical_members(
-        session, families=[written], run_job_ids=[job]
-    )
+    held = await canonical_task_counts.lock_task_writes(session, families=[written])
     assert held == [written, other]
+    # As `_drain` asks at commit, here for a row a later write queued on the other one.
+    drained = await canonical_task_counts.lock_canonical_members(
+        session, families=[other], follow_runs=False
+    )
+    assert other in drained
 
 
 def _members_of_expanded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -263,8 +262,8 @@ def _members_of_expanded(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_the_entry_point_follows_a_queue_chain_across_families(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """J1, queued on a, runs on a and b; J2, queued on b, runs on b and c. The drain
-    finds J2 only after J1 adds b, so a write to a holds c too and the drain passes."""
+    """J1, queued on a, runs on a and b; J2, queued on b, runs on b and c. The scan
+    finds J2 only after J1 adds b, so a write to a holds c too."""
     a, b, c = ("o", "a"), ("o", "b"), ("o", "c")
     j1, j2 = UUID(int=1), UUID(int=2)
     runs = {j1: {a, b}, j2: {b, c}}
@@ -291,12 +290,64 @@ async def test_the_entry_point_follows_a_queue_chain_across_families(
     _members_of_expanded(monkeypatch)
     session = _session()
     session.execute = run
-    await canonical_task_counts.lock_task_writes(session, families=[a])
-    # As `_drain` asks at commit for a's queued row and its run.
-    held = await canonical_task_counts.lock_canonical_members(
-        session, families=[a], run_job_ids=[j1]
-    )
+    held = await canonical_task_counts.lock_task_writes(session, families=[a])
     assert held == [a, b, c]
+
+
+@pytest.mark.asyncio
+async def test_a_score_commit_locks_its_own_task_and_no_other_of_its_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job queued on a ran beside b: the commit's drain and its skip lock a alone, and
+    b, which it never held, still raises when asked for later."""
+    job, own, other = uuid4(), ("o", "a"), ("o", "b")
+
+    async def expand(session: Any, **named: Any) -> set[tuple[str, str]]:
+        """The named families, and the run's other one once its job is named."""
+        ran = job in set(named.get("run_job_ids", ()))
+        return {*named.get("families", ()), *([other] if ran else [])}
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    lock = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "_lock_member_rows", lock)
+    session = _session(answers={"score_refresh_queue": [(job,)]})
+    session.info[SETTLED_KEY] = {job}
+    for _stage in ("drain", "skip"):
+        held = await canonical_task_counts.lock_canonical_members(
+            session, families=[own], follow_runs=False
+        )
+        assert held == [own]
+    assert not lock_order.held(session, "rows", ["canonical_members:o/b"])
+    await lock_order.lock_families(session, [own])
+    with pytest.raises(lock_order.LockOrderError, match="canonical_members:o/b"):
+        await canonical_task_counts.lock_canonical_members(session, families=[other])
+
+
+@pytest.mark.asyncio
+async def test_a_task_write_after_a_score_commits_lock_follows_no_new_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A path that drains, then locks its own task again, asks for no other task of the
+    run: the drain's lock closed the plan, so a queued job waits for a later drain."""
+    job, own, other = uuid4(), ("o", "a"), ("o", "b")
+
+    async def expand(session: Any, **named: Any) -> set[tuple[str, str]]:
+        """The named families, and the run's other one once its job is named."""
+        ran = job in set(named.get("run_job_ids", ()))
+        return {*named.get("families", ()), *([other] if ran else [])}
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    session = _session(answers={"score_refresh_queue": [(job,)]})
+    await canonical_task_counts.lock_canonical_members(
+        session, families=[own], follow_runs=False
+    )
+    await lock_order.lock_families(session, [own])
+    assert await canonical_task_counts.lock_task_writes(session, families=[own]) == [
+        own
+    ]
+    assert lock_order.unplanned_jobs(session, {job}) == {job}
 
 
 @pytest.mark.asyncio
@@ -613,6 +664,8 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
             return _result([(previous,)])
         if sql.startswith("SELECT tasks.superseded_by_task_id"):
             return _result([(successor,)])
+        if sql.startswith("SELECT DISTINCT tasks.org"):
+            return _result([("o", "beside")])
         return _result([])
 
     monkeypatch.setattr(task_deletion, "lock_task_identities", AsyncMock())
@@ -629,7 +682,8 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
         (removed, "UPDATE"),
         (successor, "KEY SHARE"),
     ]
-    held = dict(tasks=[removed, previous], families=[("o", "t")])
+    # The recount of the runs an unapproved version hid writes those rows too.
+    held = dict(tasks=[removed, previous], families=[("o", "t"), ("o", "beside")])
     assert seen[-1] == f"lock_task_writes {held}"
 
 
@@ -801,10 +855,10 @@ async def test_publish_leaves_late_shared_run_for_next_drain(
     drain.assert_awaited_once_with(session, rows[:2])
     request.assert_called_once_with(session)
 
-    # Explicit work must still pass the seal. The next transaction can take it.
+    # Its other task must still pass the seal. The next transaction can take it.
     session.execute = read
     with pytest.raises(lock_order.LockOrderError, match="agentdrift/step-01172"):
-        await canonical_task_counts.lock_canonical_members(session, run_job_ids=[late])
+        await canonical_task_counts.lock_canonical_members(session, families=[parent])
     session.sync_session.root = SyncSession().root
     held = await canonical_task_counts.lock_canonical_members(session, families=[fork])
     assert held == sorted([fork, parent])
@@ -860,13 +914,13 @@ async def test_publish_plans_jobs_its_membership_trigger_will_queue(
     session.execute = read
 
     async def index(session: Any, *args: Any, **kwargs: Any) -> None:
-        """Take the ingest locks, then replay the drain after the trigger fires."""
+        """Take the ingest locks, then ask for the run's tasks as a later drain may."""
         await canonical_task_counts.lock_task_writes(
             session, families=kwargs["member_families"]
         )
         await lock_order.lock_families(session, [fork])
         await canonical_task_counts.lock_canonical_members(
-            session, families=[fork], run_job_ids=[job]
+            session, families=[fork, other, parent]
         )
         raise LookupError("drained")
 

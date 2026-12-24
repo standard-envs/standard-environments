@@ -2826,11 +2826,33 @@ membership write, both in `canonical_task_counts.py`), in each transaction befor
 write: its commit drains canonical member rows, which a trigger that locked keys or
 custom rows first would ask for out of order. The entry point also covers the families
 a later refresh in the transaction locks, the families of runs queued on its families
-or settled by the transaction (which the commit's drain locks), and the keys of forks
-returned to a task it writes (which that task's trigger rewrites). Any family it holds
-may be refreshed later, and that refresh expands one more hop over fork returns and
-queues that hop's custom-only families (`_defer_custom_only`) for the drain, which
-expands each by its queued and settled runs and a hop again. Since 2026-12-06 (STA-485)
+or settled by the transaction (which the commit's drain locked until STA-1533), and the
+keys of forks returned to a task it writes (which that task's trigger rewrites). Any
+family it holds may be refreshed later, and that refresh expands one more hop over fork
+returns and queues that hop's custom-only families (`_defer_custom_only`) for the
+drain, which expands each by a hop again. Since 2026-12-23 (STA-1533) a score commit's
+own lock (`_drain` and `skip_unscored`, `follow_runs=False`) takes the families it has
+queue rows for and their fork returns, and no other family of their runs, and a drain
+recounts only the family it projects. A job counts on its own task alone, and every
+change to a job queues that task, so a run's end moves no count of its other tasks.
+Before, each commit of a run locked every task of that run first, so a run's launches
+and ends waited for each other there. They can still meet later: run ends at their
+run's turn and the board owners, and any two on a published benchmark at its
+publication row, which each locks to recount it and holds until it commits. A drain of
+several families locks all their publications in one id-ordered statement
+(`lock_publications`), after the owner locks and before its first recount: locked family
+by family, two commits could each hold a publication the other needed. The
+version delete below recounts more families after its drain, so it names them first
+(`recounts`) and that statement takes theirs too.
+One count does depend on another task: a run holding an unapproved generated task is
+hidden whole (`unapproved_group`). No application code approves one, but deleting the
+version (`remove_version`, a draft delete too) unhides its runs, except a run another
+unapproved version still hides. That delete recounts the unhidden runs' other tasks
+itself, after its marks and before any campaign, and `lock_versions` locks their member
+rows with the version's own. Until STA-1533 it did not, so the people such a run is
+shared with saw no count for those tasks until the run ended, or until each task
+changed again if it had ended already. The entry point still follows runs, a superset
+of what its commit locks. Since 2026-12-06 (STA-485)
 the entry point repeats the queue scan, the run expansion and the hop until a pass adds
 no family, so a run queued on a family only a run or a hop added is held too. A job that
 pass finds runs only on families already held, so new jobs queued on held families do

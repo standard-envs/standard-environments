@@ -373,6 +373,31 @@ async def test_refresh_publication_run_counts_noops_when_no_publications_match()
 
 
 @pytest.mark.asyncio
+async def test_lock_publications_takes_all_families_rows_in_one_sorted_statement() -> (
+    None
+):
+    """The rows of every named family lock in one id-ordered statement, in the recount's
+    mode, and nothing is counted or written."""
+    d1, d2 = sorted((uuid4(), uuid4()))
+    session = Mock()
+    session.scalars = AsyncMock(side_effect=[_Rows([d2, d1]), _Rows([d1, d2])])
+    session.execute = AsyncMock()
+
+    await publication_ranking.lock_publications(
+        session, {("bench", "task-b"), ("bench", "task-a")}
+    )
+
+    resolve, lock = (call.args[0] for call in session.scalars.await_args_list)
+    bound = resolve.compile(dialect=postgresql.dialect()).params.values()
+    assert ["task-a", "task-b"] in [list(v) for v in bound if not isinstance(v, str)]
+    lock_sql = _compile(lock)
+    assert "FOR NO KEY UPDATE" in lock_sql
+    assert "ORDER BY canonical_dataset_publications.dataset_id" in lock_sql
+    assert [d1, d2] in lock.compile(dialect=postgresql.dialect()).params.values()
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -685,7 +710,8 @@ async def test_score_projection_mark_skipped_refreshes_publication_counts(
 async def test_score_projection_project_and_mark_refreshes_publication_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """_project_and_mark refreshes stored counts for projected and ended families."""
+    """_project_and_mark refreshes the projected family's stored counts alone: a run's
+    end changes no count of its other tasks."""
     refresh = AsyncMock(return_value=1)
     monkeypatch.setattr(publication_ranking, "refresh_publication_run_counts", refresh)
     monkeypatch.setattr(
@@ -732,9 +758,7 @@ async def test_score_projection_project_and_mark_refreshes_publication_counts(
         plan,  # type: ignore[arg-type]
         tally,  # type: ignore[arg-type]
     )
-    refresh.assert_awaited_once_with(
-        session, families={("bench", "task-1"), ("bench", "ended-task")}
-    )
+    refresh.assert_awaited_once_with(session, families={("bench", "task-1")})
 
 
 def test_publication_triggers_and_backfill_sql_match_contract() -> None:

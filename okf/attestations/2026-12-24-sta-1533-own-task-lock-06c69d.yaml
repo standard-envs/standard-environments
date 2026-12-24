@@ -1,0 +1,61 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T04:36:41.418946Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph (entry point, drain's lock and recount) against canonical_task_counts.lock_task_writes and _expand_families, score_projection._drain, skip_unscored and _project_and_mark. The rest of the note was not re-read."
+  details: "A score commit locks and recounts its queued families and their fork returns only, no other family of their runs; the entry point still follows runs; the one count that depends on another task is named."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T04:36:44.317695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for canonical_task_counts.py. Searched for drain, run end, lock_task_writes and stored counts, and read those sentences: none says which families a score commit locks or recounts. The rest was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T04:36:46.682097Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (its lock-order paragraph). Searched for lock_order, score commit, member row and run's tasks: no sentence says which member rows a score commit locks. The note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T05:28:46.207955Z"
+  kind: reread
+  status: pass
+  method: "After naming where commits still meet: read the lock-order paragraph's STA-1533 sentences against score_projection._drain and _project_and_mark, run_ends.settled_runs and publication_ranking.refresh_publication_run_counts. The rest of the note was not re-read."
+  details: "Run ends meet at the run's turn and the board owners; commits on a published benchmark meet at its publication row."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T11:13:15.438008Z"
+  kind: reread
+  status: pass
+  method: "After the publication lock and the delete's recount: read the lock-order paragraph's STA-1533 sentences against score_projection._drain, publication_ranking.lock_publications and refresh_publication_run_counts, and task_deletion.lock_versions, remove_version and mark_removed. The rest of the note was not re-read."
+  details: "A drain of several families locks all their publications once, sorted; deleting an unapproved version recounts the other tasks of the runs it unhides."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T11:13:18.244570Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog query section's sentences on the two stored scored-run counts (locking, callers, start-up pass) against publication_ranking.py and its callers in score_projection, harbor_dataset_publish, cli_run_import and task_deletion. The rest of the note was not re-read."
+  details: "Names the version delete as a caller and the drain's one sorted publication lock."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T11:24:16.363420Z"
+  kind: reread
+  status: pass
+  method: "After leaving out runs another unapproved version still hides: read the lock-order paragraph's sentences on the version delete against task_deletion._hidden_beside, remove_version, lock_versions and mark_removed. The rest of the note was not re-read."
+  details: "A delete recounts only the runs that no other unapproved version hides."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T12:22:15.540444Z"
+  kind: reread
+  status: pass
+  method: "After the delete's recount joined the drain's publication lock: read the lock-order paragraph's sentences on lock_publications and the version delete against score_projection.project_before_locks, project_then_mark and _drain, and task_deletion.mark_removed. The rest of the note was not re-read."
+  details: "The version delete names the families it recounts after its drain, and the drain's one sorted statement locks their publications too."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1533-own-task-lock"
+  at: "2026-12-24T12:22:17.112449Z"
+  kind: reread
+  status: pass
+  method: "After the delete's recount joined the drain's publication lock: read the catalog query section's sentences on lock_publications and its callers against publication_ranking.py, score_projection._drain and task_deletion.mark_removed. The rest of the note was not re-read."
+  details: "The delete's drain also takes the publications of the tasks the delete recounts afterwards."

@@ -12,7 +12,14 @@ import pytest
 from score_drain_support import _clock, _events, _lines, _named, _queued, _session
 
 from ge_api.db.session import SETTLED_KEY
-from ge_api.services import analyze_stats, campaign_cells, comparison_verdicts, run_ends
+from ge_api.services import (
+    analyze_stats,
+    campaign_cells,
+    canonical_task_counts,
+    comparison_verdicts,
+    publication_ranking,
+    run_ends,
+)
 from ge_api.services import score_projection as sp
 from ge_api.services.pass_timing import DRAIN_BOARD_TIMING, DrainBoardTiming
 
@@ -217,6 +224,7 @@ class _Stages:
             (run_ends, "run_families", self.run_families),
             (run_ends, "ask_settled_now", self.ask),
             (analyze_stats, "lock_family_owners", self.lock_owners),
+            (publication_ranking, "lock_publications", self.lock_publications),
             (campaign_cells, "follow_queued_jobs", self.follow_jobs),
             (comparison_verdicts, "follow_comparisons", self.follow_comparisons),
         ):
@@ -272,6 +280,12 @@ class _Stages:
         """Record the boards whose owners are locked."""
         self.calls.append(("lock_owners", set(boards)))
 
+    async def lock_publications(self, _s: Any, families: Any) -> None:
+        """Record the families whose publications are locked, or fail as asked."""
+        self.calls.append(("lock_publications", set(families)))
+        if (error := self.options.get("publication_error")) is not None:
+            raise error
+
     async def mark_skipped(self, _s: Any, skipped: Any) -> int:
         """Count the skipped families as the test says were left unmarked."""
         self.calls.append(("mark_skipped", dict(skipped)))
@@ -310,8 +324,8 @@ ROWS = [_row(1, A, J1), _row(2, B), _row(3, B, J2)]
 async def test_the_stages_take_their_locks_in_order_and_follow_what_projected(
     monkeypatch,
 ) -> None:
-    """Families, run turns, run decisions, owners, then each family's projection, the
-    settled asks and the campaign and comparison follows, each stage taken once."""
+    """Families, run turns, run decisions, owners, publications, then each family's
+    projection, the settled asks and the two follows, each stage taken once."""
     marks = {A: {A}, B: {B, C}}
     stages = _Stages(monkeypatch, ROWS, marks=marks)
 
@@ -327,6 +341,7 @@ async def test_the_stages_take_their_locks_in_order_and_follow_what_projected(
         "decide",
         "run_families",
         "lock_owners",
+        "lock_publications",
         "project",
         "project",
         "ask_settled_now",
@@ -445,6 +460,75 @@ async def test_skipped_families_are_marked_once_and_followed_when_marked(
     assert stages.names.index("lock_owners") < stages.names.index("mark_skipped")
 
 
+async def test_a_drain_locks_every_publication_it_recounts_before_its_first_recount(
+    monkeypatch,
+) -> None:
+    """Skipped and planned families lock their publications together: task by task,
+    two commits holding one publication each could wait for the other's."""
+    stages = _Stages(monkeypatch, ROWS, skipped={S: [9]})
+
+    assert await stages.drain() == 0
+
+    assert stages.args("lock_publications") == [({A, B, S},)]
+    held = stages.names.index("lock_publications")
+    assert stages.names.index("lock_owners") < held < stages.names.index("mark_skipped")
+
+
+async def test_a_family_whose_decision_failed_keeps_its_publications_unlocked(
+    monkeypatch,
+) -> None:
+    """A failed family recounts nothing in this commit, so its publications stay free
+    for others."""
+    stages = _Stages(monkeypatch, ROWS, skipped={S: [9]}, decide_fails=[B])
+
+    assert await stages.drain() == 1
+
+    assert stages.args("lock_publications") == [({A, S},)]
+
+
+async def test_a_drain_of_one_family_leaves_its_publications_to_the_recount(
+    monkeypatch,
+) -> None:
+    """One recount locks its publications sorted by itself, so a commit on one task,
+    which most are, runs no extra statement."""
+    stages = _Stages(monkeypatch, [_row(1, A, J1)])
+
+    assert await stages.drain() == 0
+
+    assert stages.args("project") == [(A,)]
+    assert stages.args("lock_publications") == []
+
+
+async def test_a_drain_locks_what_its_caller_recounts_with_its_own_publications(
+    monkeypatch,
+) -> None:
+    """A version's delete recounts more families after its drain: were their locks
+    apart, a commit counted in both could hold one and wait for the other."""
+    info = {sp.PLAN_RECOUNTS: {B, C}}
+    stages = _Stages(monkeypatch, [_row(1, A, J1)], info=info)
+
+    assert await stages.drain() == 0
+
+    assert stages.args("lock_publications") == [({A, B, C},)]
+    assert stages.args("project") == [(A,)]
+
+
+async def test_a_failed_publication_lock_still_projects_every_family(
+    monkeypatch, caplog
+) -> None:
+    """The early lock only sets the order: when it fails, each family still projects
+    and its own recount asks for its rows, and the log names the failure."""
+    error = RuntimeError("lock timeout")
+    stages = _Stages(monkeypatch, ROWS, publication_error=error)
+
+    assert await stages.drain() == 0
+
+    assert "publication lock failed families=2 type=RuntimeError" in caplog.text
+
+    assert stages.args("project") == [(A,), (B,)]
+    assert sp.FAILED_KEY not in stages.session.info
+
+
 async def test_a_settled_ask_another_path_recorded_joins_this_drains_plan(
     monkeypatch,
 ) -> None:
@@ -458,6 +542,20 @@ async def test_a_settled_ask_another_path_recorded_joins_this_drains_plan(
     assert stages.args("lock_runs") == [({RUN, ASKED_RUN},)]
     assert stages.args("run_families") == [({ASKED_RUN},)]
     assert stages.args("lock_owners") == [({A, C},)]
+
+
+async def test_a_drain_locks_the_member_rows_of_its_queued_families_alone(
+    monkeypatch,
+) -> None:
+    """The rows' jobs and a settled ask each belong to a run with other tasks: the
+    drain's first lock names the queued families and asks to follow no run."""
+    lock = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", lock)
+    stages = _Stages(monkeypatch, ROWS, info={SETTLED_KEY: {ASKED_JOB}})
+
+    assert await stages.drain() == 0
+
+    lock.assert_awaited_once_with(stages.session, families={A, B}, follow_runs=False)
 
 
 async def test_a_caller_that_defers_the_follows_gets_the_jobs_and_families(
@@ -519,6 +617,16 @@ async def test_projecting_before_locks_sets_its_flags_only_for_the_pass(
     assert seen.session.info == {}
 
 
+async def test_projecting_before_locks_hands_the_drain_what_the_caller_recounts(
+    monkeypatch,
+) -> None:
+    """The families the caller recounts afterwards reach the drain, and only it."""
+    seen = await _before_locks(monkeypatch, recounts=[A, B])
+
+    assert seen.calls[0][1][sp.PLAN_RECOUNTS] == {A, B}
+    assert seen.session.info == {}
+
+
 async def test_projecting_before_locks_without_a_deferral_returns_nothing_to_follow(
     monkeypatch,
 ) -> None:
@@ -564,9 +672,9 @@ async def test_the_mark_comes_between_the_projection_and_the_campaign_follows(
     session, owners = _session(), [uuid4()]
     calls: list[tuple[Any, ...]] = []
 
-    async def project(session_: Any, owners_: Any, *, defer: bool) -> Any:
+    async def project(session_: Any, owners_: Any, *, defer: bool, recounts: Any):
         """Record the projection and hand back the jobs and families to follow."""
-        calls.append(("project", session_, owners_, defer))
+        calls.append(("project", session_, owners_, defer, recounts))
         return {J1}, {A}
 
     async def mark() -> None:
@@ -585,10 +693,10 @@ async def test_the_mark_comes_between_the_projection_and_the_campaign_follows(
     monkeypatch.setattr(campaign_cells, "follow_queued_jobs", jobs)
     monkeypatch.setattr(comparison_verdicts, "follow_comparisons", comparisons)
 
-    await sp.project_then_mark(session, mark, owners)
+    await sp.project_then_mark(session, mark, owners, {B})
 
     assert calls == [
-        ("project", session, owners, True),
+        ("project", session, owners, True, {B}),
         ("mark",),
         ("jobs", session, {J1}, {A}),
         ("comparisons", session, {J1}),

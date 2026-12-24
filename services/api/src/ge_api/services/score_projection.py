@@ -119,6 +119,8 @@ TRANSIENT_ATTEMPTS = 3
 DRAINING_KEY = "score_draining"
 SETTLING_KEY = "score_settling"
 DEFER_KEY = "score_deferred"
+#: The families a path recounts after its drain, which locks their publications too.
+PLAN_RECOUNTS = "score_plan_recounts"
 #: The queue rows a drain failed in this transaction; its commit leaves them.
 FAILED_KEY = "score_failed"
 STARTUP_DEFER_KEY = "score_defer_startup"
@@ -1161,7 +1163,9 @@ async def skip_unscored(
 
     if queued:
         await lock_canonical_members(
-            session, families={(r.task_org, r.task_name) for r in queued}
+            session,
+            families={(r.task_org, r.task_name) for r in queued},
+            follow_runs=False,
         )
     try:
         async with session.begin_nested():
@@ -1283,10 +1287,14 @@ async def project_pending(session: AsyncSession) -> None:
 
 
 async def project_before_locks(
-    session: AsyncSession, owners: Collection[UUID] = (), *, defer: bool = False
+    session: AsyncSession,
+    owners: Collection[UUID] = (),
+    *,
+    defer: bool = False,
+    recounts: Collection[tuple[str, str]] = (),
 ) -> tuple[set[UUID], set[tuple[str, str]]]:
     """Project queued families and settled asks before a path marks or locks campaigns;
-    *owners* join the owner lock, *defer* returns the jobs and families to follow."""
+    *owners* and *recounts* join its locks, *defer* returns what is left to follow."""
     # Imported here because the run-ends module reaches this one through the boards.
     from ge_api.services.run_ends import ask_settled_now
 
@@ -1295,13 +1303,15 @@ async def project_before_locks(
         return deferred
     session.info[SETTLING_KEY] = True
     session.info[PLAN_OWNERS] = set(owners)
+    if recounts:
+        session.info[PLAN_RECOUNTS] = set(recounts)
     if defer:
         session.info[DEFER_KEY] = deferred
     try:
         await project_pending(session)
         await ask_settled_now(session)
     finally:
-        for key in (SETTLING_KEY, PLAN_OWNERS, DEFER_KEY):
+        for key in (SETTLING_KEY, PLAN_OWNERS, PLAN_RECOUNTS, DEFER_KEY):
             session.info.pop(key, None)
     return deferred
 
@@ -1310,13 +1320,16 @@ async def project_then_mark(
     session: AsyncSession,
     mark: Callable[[], Awaitable[None]],
     owners: Collection[UUID] = (),
+    recounts: Collection[tuple[str, str]] = (),
 ) -> None:
     """`project_before_locks` with its campaign follow held, *mark*, then that follow;
     a queued job can be a campaign tile's run, and marks come before campaigns."""
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
 
-    projected, changed = await project_before_locks(session, owners, defer=True)
+    projected, changed = await project_before_locks(
+        session, owners, defer=True, recounts=recounts
+    )
     # The drain's timing log ends before this follow, so its campaign_ms omits it.
     await mark()
     await follow_queued_jobs(session, projected, families=changed)
@@ -1605,8 +1618,12 @@ async def _project_and_mark(
     # The mark commits with the projection and the dequeue, so a family never leaves the
     # queue without its datasets marked for the round registry's next sweep.
     await mark_round_registry(session, {(org, name)})
-    await refresh_publication_run_counts(session, families={(org, name), *plan.ended})
-    await refresh_canonical_task_counts(session, families={(org, name), *plan.ended})
+    # Review (STA-1533, recount an ended run's other tasks) does not hold: a job counts
+    # on its own task alone, every change to a job queues that task
+    # (`queue_score_refresh`), readiness reads the version's own rows, and a full
+    # recount after whole-run ends changed nothing.
+    await refresh_publication_run_counts(session, families={(org, name)})
+    await refresh_canonical_task_counts(session, families={(org, name)})
     _note_projection(session.sync_session, tally.line)
     owners: Collection[tuple[str, UUID]] = []
     held: Collection[tuple[str, UUID]] = []
@@ -1715,20 +1732,21 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # so `tasks` statement triggers cannot deadlock with the drain.
     from ge_api.services.canonical_task_counts import lock_canonical_members
     from ge_api.services.comparison_verdicts import follow_comparisons
+    from ge_api.services.publication_ranking import lock_publications
     from ge_api.services.run_ends import (
         ask_settled_now,
         run_families,
         settled_runs,
     )
 
-    run_job_ids = set(session.info.get(SETTLED_KEY) or ()) | {
-        row.job_id for row in queued if row.job_id
-    }
-    if queued or run_job_ids:
+    # Review (STA-1533, hold a settled ask's member rows with no row queued) does not
+    # hold: an ask writes board marks and asks only. A commit with an ask alone never
+    # comes here: `project_pending` returns, then `ask_settled_on_commit` asks.
+    if queued:
         await lock_canonical_members(
             session,
             families={(row.task_org, row.task_name) for row in queued},
-            run_job_ids=run_job_ids,
+            follow_runs=False,
         )
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
@@ -1803,6 +1821,18 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # It restarts whole and sorted, so it cannot deadlock, and rows stamped here would
     # leave the skipped and asked marks below without their owner locks.
     await lock_family_owners(session, boards)
+    # The loop recounts task by task, so two commits could each hold a publication the
+    # other needs; after a failure here each recount locks again and stamps its own.
+    recounted = session.info.get(PLAN_RECOUNTS, ())
+    if len(planned := {*(plans.keys() - errors), *skipped, *recounted}) > 1:
+        early = partial(lock_publications, session, planned)
+        if error := await _isolated(session, early):
+            logger.warning(
+                "publication lock failed families=%d type=%s error=%s",
+                len(planned),
+                type(error).__name__,
+                error,
+            )
     unmarked = await _mark_skipped(session, skipped) if skipped else 0
     failed += unmarked
     projected = tally.projected

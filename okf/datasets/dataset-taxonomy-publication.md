@@ -1154,8 +1154,13 @@ locking only the affected publication rows in `dataset_id` order (`FOR NO KEY UP
 recomputing both distinct counts in one statement from `score_projection`
 (`_project_and_mark`, `_mark_skipped`, `skip_unscored` — covering scoring, regrade,
 purge, retry, returned forks, and `ScoreRefreshQueue` entries queued by
-`visibility.set_visibility` and `review.transition`), `harbor_dataset_publish`, and
-`cli_run_import` (via `project_then_mark`); `refresh_all_publication_run_counts`
+`visibility.set_visibility` and `review.transition`), `harbor_dataset_publish`,
+`cli_run_import` (via `project_then_mark`), and, since STA-1533 (2026-12-24),
+`task_deletion.mark_removed` for the runs that deleting an unapproved version unhides.
+A drain of several families first takes all their publications' locks in one statement
+(`lock_publications`), since it then recounts family by family, and the delete's drain
+takes those of the tasks the delete recounts afterwards too;
+`refresh_all_publication_run_counts`
 reconciles every publication once at process startup alongside
 `mark_every_round_registry`. Since 2026-12-05 (STA-443), its drift scan recounts every
 publication from the scored jobs. `publication_shared_counts_select()` with no target

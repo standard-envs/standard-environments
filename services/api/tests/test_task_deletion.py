@@ -205,12 +205,13 @@ def test_every_cascading_table_naming_a_person_is_classified() -> None:
 
 async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch):
     """Rearming surviving versions invalidates claims even for an already-null stamp."""
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     from ge_api.services import task_deletion
 
     session = AsyncMock()
     session.scalars.return_value = []
+    session.execute.return_value = Mock(all=Mock(return_value=[]))
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
     task = Task(task_id=uuid4(), org="acme", name="report", version=1)
@@ -224,3 +225,125 @@ async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch
     values = reset.compile().params
     assert values["review_prepared_at"] is None
     assert values["review_claim_token"] is None
+
+
+async def _removal(monkeypatch, unhidden: set[tuple[str, str]]) -> list[object]:
+    """Remove one version whose runs hid the tasks *unhidden*: the run query, pin
+    delete, marks, recounts and campaign follow, in the order they ran."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import (
+        canonical_task_counts,
+        publication_ranking,
+        task_deletion,
+    )
+
+    seen: list[object] = []
+
+    async def execute(statement):
+        """Record the run query, which finds *unhidden*, and the pin delete."""
+        sql = str(statement)
+        if sql.startswith("DELETE FROM run_group_tasks"):
+            seen.append("pin deleted")
+        if sql.startswith("SELECT DISTINCT tasks.org"):
+            seen.append("runs read")
+            return SimpleNamespace(all=lambda: sorted(unhidden))
+        return AsyncMock()
+
+    async def project(_session, mark, _owners, *, recounts):
+        """Run the removal's marks between its projection, which locks for *recounts*
+        too, and its campaign follow."""
+        seen.append(("projected", set(recounts)))
+        await mark()
+        seen.append("campaigns followed")
+
+    def recount(name):
+        """A recount that records its *name* and families."""
+
+        async def run(_session, *, families):
+            """Record the families recounted."""
+            seen.append((name, set(families)))
+
+        return run
+
+    async def mark_boards(*_args, **_named):
+        """Record the owner lock and mark of one benchmark."""
+        seen.append("board marked")
+
+    session = AsyncMock()
+    session.scalars.return_value = [SimpleNamespace(benchmark_id=uuid4())]
+    session.execute = execute
+    for module, name, fake in (
+        (task_deletion, "_shrink_run_groups", AsyncMock()),
+        (task_deletion, "undo_return", AsyncMock()),
+        (task_deletion, "project_then_mark", project),
+        (task_deletion, "mark_member_boards", mark_boards),
+        (canonical_task_counts, "refresh_canonical_task_counts", recount("tasks")),
+        (publication_ranking, "refresh_publication_run_counts", recount("published")),
+    ):
+        monkeypatch.setattr(module, name, fake)
+    await task_deletion.remove_version(
+        session, Task(task_id=uuid4(), org="acme", name="a", version=1)
+    )
+    return seen
+
+
+async def test_a_removal_recounts_the_tasks_of_the_runs_it_unhides(monkeypatch) -> None:
+    """The runs are read before the version leaves them, and their other tasks recount
+    once, after the owner locks and before any campaign, as in a score commit."""
+    beside = {("acme", "b"), ("acme", "c")}
+    assert await _removal(monkeypatch, beside) == [
+        "runs read",
+        "pin deleted",
+        ("projected", beside),
+        "board marked",
+        ("published", beside),
+        ("tasks", beside),
+        "campaigns followed",
+    ]
+
+
+async def test_a_removal_that_unhides_no_run_recounts_no_other_task(
+    monkeypatch,
+) -> None:
+    """A version no one was kept from seeing changes no count of the tasks beside it."""
+    assert await _removal(monkeypatch, set()) == [
+        "runs read",
+        "pin deleted",
+        ("projected", set()),
+        "board marked",
+        "campaigns followed",
+    ]
+
+
+async def test_only_an_unapproved_version_hides_the_tasks_beside_it() -> None:
+    """The query pairs each pinned task with an unapproved version among those removed,
+    and leaves out those versions and any run another unapproved one still hides."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services import task_deletion
+
+    gone = uuid4()
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(all=lambda: [("acme", "b")])
+
+    assert await task_deletion._hidden_beside(session, [gone]) == {("acme", "b")}
+
+    sql = str(
+        session.execute.await_args.args[0].compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "pinned.group_id = run_group_tasks.group_id" in sql
+    assert "version.task_id = pinned.task_id" in sql
+    assert "version.generated_origin = 'unapproved'" in sql
+    assert f"version.task_id IN ('{gone}')" in sql
+    assert f"(tasks.task_id NOT IN ('{gone}'))" in sql
+    still = sql[sql.index("NOT (EXISTS") :]
+    assert "kept.group_id = pinned.group_id" in still
+    assert f"(kept.task_id NOT IN ('{gone}'))" in still
+    assert "hiding.generated_origin = 'unapproved'" in still
