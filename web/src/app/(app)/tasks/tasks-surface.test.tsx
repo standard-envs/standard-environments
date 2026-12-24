@@ -13,6 +13,8 @@ import * as organizationsApi from "@/data/organizations-client";
 import * as refinementApi from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 
 import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
 import { CORE_TASKS_SECTIONS } from "./tasks-sections";
@@ -584,5 +586,43 @@ describe("TasksSurface sidebar and category views", () => {
       vi.doUnmock("./tasks-surface-extensions");
       vi.resetModules();
     }
+  });
+});
+
+type Read = "pending" | "failed" | "read";
+
+/** Answer a list's read as the row names it. */
+function answered<T>(read: Read, value: T): Promise<T> {
+  if (read === "pending") return new Promise(() => undefined);
+  return read === "failed" ? Promise.reject(new Error("unavailable")) : Promise.resolve(value);
+}
+
+/** Each list this surface marks: its address, the one read it waits for, and the line each answer draws. */
+const MARK_LISTS = [
+  { page: "tasks-benchmarks", options: {}, url: "/tasks", failed: /Could not load your benchmarks/, loaded: /No custom benchmarks yet/,
+    arrange: (read: Read) => { vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockImplementation(() => answered(read, [])); mockTaskLists(() => EMPTY_PAGE); } },
+  { page: "tasks-tasks", options: { section: "tasks" }, url: "/tasks?section=tasks", failed: /Retry tasks/, loaded: /authored any tasks yet/,
+    arrange: (read: Read) => { mockTaskLists(() => answered(read, EMPTY_PAGE)); } },
+  { page: "tasks-drafts", options: { section: "tasks", tab: "drafts" }, url: "/tasks?section=tasks&tab=drafts", failed: /Could not load your drafts/, loaded: /No drafts yet/,
+    arrange: (read: Read) => { mockTaskLists(() => EMPTY_PAGE); vi.mocked(authoringApi.fetchDraftList).mockImplementation(() => answered(read, [])); } },
+  { page: "tasks-forks", options: { section: "tasks", tab: "forks" }, url: "/tasks?section=tasks&tab=forks", failed: /Could not load your forks/, loaded: /No forks yet/,
+    arrange: (read: Read) => { mockTaskLists(() => EMPTY_PAGE, () => answered(read, EMPTY_PAGE)); } },
+] as const;
+
+describe.each(MARK_LISTS)("$page's page_load", ({ page, options, url, arrange, failed, loaded }) => {
+  it("has an arrangement for every row of the mark table", () => {
+    expect(markCases(page).map((row) => row.state).sort()).toEqual(["list pending", "list read", "list read failed"]);
+  });
+
+  it.each(markCases(page))("sends $marks page_load with $state", async ({ state, marks }) => {
+    const read: Read = state === "list pending" ? "pending" : state === "list read" ? "read" : "failed";
+    visitFresh(url);
+    arrange(read);
+    const { client } = renderPage(options);
+    // Every other read has answered, so only the list's own answer can hold the mark back.
+    await waitFor(() => expect(client.isFetching()).toBe(read === "pending" ? 1 : 0));
+    if (read !== "pending") expect((await screen.findAllByText(read === "read" ? loaded : failed))[0]).toBeInTheDocument();
+    if (marks) await loadsSent(marks);
+    expect(loads()).toHaveLength(marks);
   });
 });

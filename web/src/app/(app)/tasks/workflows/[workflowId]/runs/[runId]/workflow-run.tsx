@@ -22,6 +22,7 @@ import {
 } from "@/data/workflow-runs-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useMarkContent } from "@/lib/page-reads";
 import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
@@ -214,6 +215,11 @@ function WorkflowRunBody({
   );
 
   const missing = runMissing || stream.notFound;
+  // The lane's content is its first steps; a state frame alone draws "No steps yet." while they are on the way.
+  useMarkContent(
+    !missing && run.data !== undefined && !stream.error &&
+    (!selectedSession?.step_count || stream.stepCount > 0),
+  );
   if (missing || (run.isError && !run.data)) {
     return <RunFailure missing={missing} onRetry={() => void run.refetch()} className="p-6" />;
   }

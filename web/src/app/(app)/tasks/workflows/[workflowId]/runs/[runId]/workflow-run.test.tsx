@@ -15,6 +15,8 @@ import {
   WORKFLOW_ID,
 } from "@/data/workflow-runs.test-support";
 import * as identityStore from "@/lib/identity-store";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 import {
   emitChange,
   installFakeEventSource,
@@ -861,4 +863,59 @@ it("does not subscribe a shared reader to gateway_calls", async () => {
   await screen.findByText(/estimated \$0\.04/);
   await waitFor(() => expect(streamSubjects()).toContain(`trace_run:${RUN_ID}`));
   expect(streamSubjects().some((subject) => subject.startsWith("gateway_calls:"))).toBe(false);
+});
+
+const LEAD = makeSession({ step_count: 1 });
+
+/** Answer the run read with *run* and its session stream with *stream*, then open the page. */
+function open(stream: () => Promise<Response> = () => new Promise(() => undefined), run = async () => Response.json(makeRun({ sessions: [LEAD] }))) {
+  vi.stubGlobal("fetch", vi.fn((url: string) => (url.endsWith("/stream") ? stream() : run())));
+  renderRun();
+}
+
+/** Open the page on a live stream that has sent the lane's state, and return the stream. */
+async function openLane() {
+  const sse = openableSse();
+  open(async () => sse.response);
+  await screen.findByText("Loading session…");
+  act(() => sse.push(sseFrame("state", LEAD)));
+  await screen.findByText("No steps yet.");
+  return sse;
+}
+
+/** How each row of the mark table is arranged: the run read and the session stream answer as the row names. */
+const MARK_STATES: Record<string, () => Promise<unknown>> = {
+  "run pending": async () => {
+    open(undefined, () => new Promise(() => undefined));
+    await screen.findByText("Loading workflow run…");
+  },
+  "run read failed": async () => {
+    open(undefined, async () => new Response("{}", { status: 500 }));
+    await screen.findByRole("alert");
+  },
+  "session state read, its steps not yet": openLane,
+  "session stream refused": async () => {
+    open(async () => new Response("{}", { status: 403 }));
+    await screen.findByRole("alert");
+  },
+  "first steps read": async () => {
+    const sse = await openLane();
+    act(() => sse.push(sseFrame("step", makeStep(1, "hello world", "agent"), 1)));
+    await screen.findByRole("status", { name: "transcript viewer" });
+  },
+  "run with no sessions": async () => {
+    open(undefined, async () => Response.json(makeRun({ sessions: [] })));
+    await screen.findByText(/· 0 sessions/);
+  },
+};
+
+it("has an arrangement for every workflow-run row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("workflow-run").map((row) => row.state).sort());
+});
+
+it.each(markCases("workflow-run"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh(`/tasks/workflows/${WORKFLOW_ID}/runs/${RUN_ID}`);
+  await MARK_STATES[state]();
+  if (marks) await loadsSent(marks);
+  expect(loads()).toHaveLength(marks);
 });

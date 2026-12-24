@@ -11,6 +11,7 @@ import {
   useOrganizationBenchmarks,
   useSharedBenchmarks,
 } from "@/data/custom-benchmarks-hooks";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 
@@ -82,6 +83,8 @@ export function BenchmarksPane({
   )
     ? activeTab
     : DEFAULT_BENCHMARKS_TAB;
+  // The other two tabs show only once their rows are read.
+  useMarkContent(selectedTab !== "mine" || queryView(benchmarks, { keepsData: true }) === "content");
 
   /** Switch in place on unmodified primary clicks while letting modified or middle clicks open the link. */
   function handleTabClick(event: MouseEvent<HTMLAnchorElement>, tabId: BenchmarksTab) {

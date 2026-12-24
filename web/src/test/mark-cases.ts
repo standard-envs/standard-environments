@@ -10,6 +10,11 @@ function queryRows(page: string, marks: readonly [0 | 1, 0 | 1, 0 | 1, 0 | 1]): 
   return QUERY_STATES.map((state, index) => ({ page, state, marks: marks[index]! }));
 }
 
+/** The rows of a list that marks once its one read is on screen, arranged by its own test. */
+function listRows(page: string): MarkCase[] {
+  return [["list pending", 0], ["list read failed", 0], ["list read", 1]].map(([state, marks]) => ({ page, state: state as string, marks: marks as 0 | 1 }));
+}
+
 /** The rule: a page marks when the view rendered for this viewer is on screen, meaning its main branch's data
  *  is present and no loading or failure branch is showing. Each page's own test runs its rows. */
 export const MARK_CASES: MarkCase[] = [
@@ -141,6 +146,34 @@ export const MARK_CASES: MarkCase[] = [
   { page: "harnesses-source", state: "private version metadata pending", marks: 0 },
   { page: "harnesses-source", state: "private version metadata failed", marks: 0 },
   { page: "harnesses-source", state: "private version tree and file read", marks: 1 },
+  { page: "trial-review", state: "trial read pending", marks: 0 },
+  { page: "trial-review", state: "transcript pending", marks: 0 },
+  { page: "trial-review", state: "transcript read failed", marks: 0 },
+  { page: "trial-review", state: "verdict pending", marks: 0 },
+  { page: "trial-review", state: "verdict read failed", marks: 0 },
+  { page: "trial-review", state: "transcript and verdict read", marks: 1 },
+  { page: "task-page", state: "workspace pending", marks: 0 },
+  { page: "task-page", state: "workspace read failed", marks: 0 },
+  { page: "task-page", state: "workspace read", marks: 1 },
+  { page: "task-page", state: "Files view, listing pending", marks: 0 },
+  { page: "task-page", state: "Files view, file pending", marks: 0 },
+  { page: "task-page", state: "Files view, file read failed", marks: 0 },
+  { page: "task-page", state: "Files view read", marks: 1 },
+  { page: "task-page", state: "Runs view, runs pending", marks: 0 },
+  { page: "task-page", state: "Runs view, runs read failed", marks: 0 },
+  { page: "task-page", state: "Runs view read", marks: 1 },
+  ...listRows("tasks-benchmarks"),
+  ...listRows("tasks-tasks"),
+  ...listRows("tasks-drafts"),
+  ...listRows("tasks-forks"),
+  ...listRows("tasks-evals"),
+  ...listRows("tasks-workflows"),
+  { page: "workflow-run", state: "run pending", marks: 0 },
+  { page: "workflow-run", state: "run read failed", marks: 0 },
+  { page: "workflow-run", state: "session state read, its steps not yet", marks: 0 },
+  { page: "workflow-run", state: "session stream refused", marks: 0 },
+  { page: "workflow-run", state: "first steps read", marks: 1 },
+  { page: "workflow-run", state: "run with no sessions", marks: 1 },
 ];
 
 /** The rows for *page*, which its test file runs with an arrangement of its own for each `state`. */

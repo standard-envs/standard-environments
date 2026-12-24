@@ -11,6 +11,8 @@ import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { TraceFolderDetail, TraceFolderShare, TraceGroup } from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
+import { loads, loadsSent, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
 import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AgentTraces } from "./agent-traces";
@@ -1398,4 +1400,34 @@ it("restores the row and shows the server refusal when delete fails", async () =
   expect(await within(row).findByRole("alert")).toHaveTextContent("Trace not found");
   expect(within(row).getByRole("listitem", { name: "ready session" })).toBeInTheDocument();
   expect(screen.getByRole("listitem", { name: "Refactors" })).toBeInTheDocument();
+});
+
+/** How each row of the mark table is arranged: the workflow list read answers as the row names. */
+const MARK_STATES: Record<string, () => Promise<unknown>> = {
+  "list pending": async () => {
+    const read = vi.spyOn(tracesApi, "fetchTraceFolders").mockReturnValue(new Promise(() => undefined));
+    renderSection();
+    await waitFor(() => expect(read).toHaveBeenCalled());
+  },
+  "list read failed": async () => {
+    vi.spyOn(tracesApi, "fetchTraceFolders").mockRejectedValue(new Error("unavailable"));
+    renderSection();
+    await screen.findByText("Could not load your workflows.");
+  },
+  "list read": async () => {
+    vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+    renderSection();
+    await screen.findByText("No workflows yet.");
+  },
+};
+
+it("has an arrangement for every tasks-workflows row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("tasks-workflows").map((row) => row.state).sort());
+});
+
+it.each(markCases("tasks-workflows"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/tasks?section=workflows");
+  await MARK_STATES[state]();
+  if (marks) await loadsSent(marks);
+  expect(loads()).toHaveLength(marks);
 });

@@ -32,6 +32,7 @@ import { passes } from "@/data/runs-client";
 import { useLiveTaskRuns } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunCostsLabel } from "@/lib/retained-metrics";
 import { saveBlob } from "@/lib/download";
@@ -142,7 +143,7 @@ function FileFacts({ mode, digest }: { mode: string | null; digest: string | nul
 }
 
 /** The bundle's files in the harness source browser, previewing one text file on demand. */
-export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUserId: string; initialFile?: string }) {
+export function TaskFiles({ task, devUserId, initialFile, marks = false }: { task: Task; devUserId: string; initialFile?: string; marks?: boolean }) {
   const manifest = useTaskManifest(task.id, devUserId);
   const [picked, setPicked] = useState<string | undefined>(initialFile);
   const [copied, setCopied] = useState(false);
@@ -156,6 +157,7 @@ export function TaskFiles({ task, devUserId, initialFile }: { task: Task; devUse
   // Like the harness page, open on the instruction when no file was named.
   const path = picked ?? (tree.paths.includes("instruction.md") ? "instruction.md" : tree.paths[0]);
   const preview = useTaskFile(task.id, path ?? null, devUserId);
+  useMarkContent(marks && !!manifest.data && (!path || queryView(preview) === "content"));
   const entry = manifest.data?.find((item) => item.path === path);
   const content = preview.data?.content;
   /** Copy the previewed file's text. */
@@ -335,12 +337,14 @@ function statusLabel(status: GateCheck["status"]) {
 }
 
 /** The runs of this task across its versions that the viewer may read, with outcome, cost and trace links. */
-export function TaskRunsSection({ task, devUserId, scrollRoot }: {
+export function TaskRunsSection({ task, devUserId, scrollRoot, marks = false }: {
   task: Task;
   devUserId: string;
   scrollRoot?: RefObject<HTMLElement | null>;
+  marks?: boolean;
 }) {
   const runs = useTaskRuns(task, devUserId, true);
+  useMarkContent(marks && queryView(runs) === "content");
   useLiveTaskRuns(task, devUserId);
   return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} scrollRoot={scrollRoot} /></div>;
 }

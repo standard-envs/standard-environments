@@ -25,6 +25,7 @@ import {
   useOwnTaskRows,
 } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
+import { type QueryView, queryView, useMarkContent } from "@/lib/page-reads";
 import { replaceUrl } from "@/lib/url-view";
 import { cn } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -127,6 +128,14 @@ export function TasksPane({
   )
     ? activeTab
     : DEFAULT_TASKS_TAB;
+  /** What each tab's own read has on screen; My organization shows only once it has rows. */
+  const listRead: Record<TasksTab, QueryView> = {
+    tasks: queryView(tasksQuery, { keepsData: true }),
+    drafts: queryView(drafts),
+    forks: queryView(forks),
+    organization: "content",
+  };
+  useMarkContent(listRead[selectedTab] === "content");
 
   const taskViewport = useRef<HTMLDivElement>(null);
   const taskSentinel = useRef<HTMLDivElement>(null);
