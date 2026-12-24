@@ -356,6 +356,7 @@ Status warns if others can read the file's key. Without
 configurations and exits 1. Use the same selector with `se workflow done`
 or `se workflow pull` if the CLIs have different connections.
 
+`status --check` and the `Run page:` line need `standardenvs` newer than 0.2.2.
 Run `se workflow status --check` to test the setup before you leave agents running.
 It asks the server about the key and workflow, as `connect` does, and prints
 `Server check: ok` with the workflow's name, or why it failed. It also prints a
