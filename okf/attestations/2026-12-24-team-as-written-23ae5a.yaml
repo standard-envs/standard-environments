@@ -194,3 +194,10 @@
   status: pass
   method: "Read lines 418-427 (the trial guide's team paragraphs) against docs_seed/read-a-trial.json. The rest of the note was not read."
   details: "read-a-trial-team-seat-figures now says that a planned model leaves out a level its task wrote at the end of the name (2026-12-24)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T10:33:04.611853Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on seat_keys in 'Team workflow preview' against name_seat_keys, _seat_key and command_inputs. The rest of the note was not read."
+  details: "The preview makes a choice of its own for seats whose commands take different fields (2026-12-24)."

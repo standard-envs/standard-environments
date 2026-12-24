@@ -679,7 +679,7 @@ async def name_seat_keys(
         )
     except (CredentialForbidden, CredentialNotFound, CredentialUnusable):
         return
-    keys: dict[tuple[str | bool | None, ...], SeatKey | None] = {}
+    keys: dict[tuple[str | tuple[bool, bool] | None, ...], SeatKey | None] = {}
     for task_id, raw in sources.items():
         plan = output[task_id]
         assert plan is not None
@@ -710,7 +710,8 @@ async def name_seat_keys(
                 seat.cli,
                 seat.model,
                 seat.reasoning,
-                bool(member.get("command")),
+                # The effort shown also turns on which of these its command passes.
+                command_inputs(member) if member.get("command") else None,
                 pick.model_dump_json() if pick else None,
             )
             # Review (this can list a key live) does not hold: each team route's list is

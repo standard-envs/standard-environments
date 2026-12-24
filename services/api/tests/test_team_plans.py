@@ -2091,6 +2091,26 @@ async def test_preview_reads_two_seats_that_differ_only_in_having_a_command(
     assert _keys(plan) == {"lead": _named(HOME), "worker": _named(HOME, "ultra")}
 
 
+@pytest.mark.parametrize("other", ['command="x {prompt}"', ""], ids=["one", "none"])
+@pytest.mark.parametrize("passing", ["lead", "worker"])
+async def test_preview_reads_two_seats_that_differ_only_in_what_their_command_takes(
+    monkeypatch, bundle_storage, passing, other
+):
+    """Only the command that passes the model's name runs at the level in it."""
+    monkeypatch.setattr(launch_options, "_agent_class", lambda _harness: ClaudeCode)
+    commands = {"lead": other, "worker": other, passing: 'command="x {model}"'}
+    team = "".join(
+        f'[[metadata.team.members]]\nname="{name}"\ncli="claude-code"\n'
+        f'model="opus-ultra"\n{command}\n'
+        for name, command in commands.items()
+    )
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch, bundle_storage, {HOME: {"opus": ("ultra",)}}, team=team.encode()
+    )
+    runs_at = {name: "ultra" if name == passing else None for name in commands}
+    assert _keys(plan) == {name: _named(HOME, runs_at[name]) for name in commands}
+
+
 async def test_preview_gives_the_launchs_reason_for_a_pick_no_saved_key_can_run(
     monkeypatch, bundle_storage
 ):

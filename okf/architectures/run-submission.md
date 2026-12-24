@@ -5782,8 +5782,9 @@ then `TeamLaunch.admit` on that one seat, which calls the hosted credential reso
 off the gateway gets the launch's choice of a key (`_own_key`) and then its binding check
 (`_seat_binding`) at the release the launch would freeze; `admit`'s model and option check of a pick
 (`_catalog_options`) does not run here, so the launch can refuse a pick the preview names a key for,
-or word a refusal differently. A page makes one choice for each distinct CLI, model, reasoning level
-and pick, and reads a key's list once per catalog and release. The planner reads the preview again
+or word a refusal differently. A page makes one choice for each distinct CLI, model, reasoning level,
+pick and set of fields its command takes (`command_inputs`; a seat with no command is its own case),
+and reads a key's list once per catalog and release. The planner reads the preview again
 on a `credentials:` or `listings:` live event. The judge key is checked first: when it is missing,
 not the caller's or unusable, no seat is named. A gateway pick without a key names none. Each choice
 runs in a savepoint: an unexpected error in one is logged and leaves out only the seats that share

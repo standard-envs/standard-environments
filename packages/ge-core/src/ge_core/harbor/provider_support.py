@@ -554,6 +554,8 @@ def _team_catalog_model(
         raise ValueError("unavailable or inconsistent team model")
     if authored:
         # What the command says, then the name; one Harbor cannot pass stops neither.
+        # Review finding (an effort the command cannot take beats the name's) shown
+        # invalid: `used_reasoning` drops that effort before a seat gets here.
         named = (level for level in (effort, tier) if level is not None)
         return item, next(
             (n for n in named if harness and harbor_takes_effort(harness, n)), None
