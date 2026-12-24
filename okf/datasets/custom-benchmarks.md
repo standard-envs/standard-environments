@@ -283,6 +283,7 @@ covers:
   - "web/src/components/benchmark-card-parts.tsx"
   - "web/src/app/(app)/benchmarks/custom/[[]id]/page.tsx"
   - "web/src/app/(app)/benchmarks/custom/[[]id]/custom-benchmark-detail.tsx"
+  - "web/src/components/lazy-tabs.tsx"
   - "web/src/lib/custom-benchmark-edit-reset.ts"
 ---
 
@@ -1869,6 +1870,12 @@ the page's height. Selected prompt proposals require
 exact-diff approval; comparisons use the existing launcher with fixed model and
 judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.
+
+The page's first content is drawn without the Analyze or Task QA code. Once that content is on
+screen the page asks for both once, in idle time (a tab the address names, at once), so a release
+made later does not take a tab from a page left open. A tab whose code cannot be fetched says
+"This tab could not be loaded. Reload the page to open it." with Reload
+(`web/src/components/lazy-tabs.tsx`). A public benchmark page does the same for Analyze.
 
 ## Overall leaderboard
 

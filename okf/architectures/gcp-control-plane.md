@@ -685,6 +685,8 @@ line tags, the page and view shapes, and every fallback reason.
   reports 0, and `null` means the event never came. A mark runs on every render of its page, so a page
   kept mounted across a page view marks the next one; a view kept mounted behind `hidden` (Prompts and
   Task QA on a custom benchmark) sits inside `ViewShown`, so only the view on screen can time a page view.
+  `afterContent` runs work a page holds back until that mark, as the benchmark pages do for the code of
+  the tabs they load on use (`datasets/custom-benchmarks.md`).
   A page marks when the view rendered for this viewer is on screen: its main branch's data is present and no
   loading or failure branch is showing. `queryView` (`page-reads.ts`) reads a query as `loading`, `failed` or
   `content`, and a failed read replaces the cached data unless the page keeps it beside its notice (a 401, 403

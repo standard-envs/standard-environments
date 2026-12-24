@@ -65,12 +65,23 @@ export function markFirstRows(): void {
   if (nav) nav.firstRowsAt ??= performance.now();
 }
 
+const afterMark = new Set<() => void>();
+
+/** Run *then* once this page view's content is on screen, at once when it already is; returns the undo. */
+export function afterContent(then: () => void): () => void {
+  if (current()?.marked) then();
+  else afterMark.add(then);
+  return () => void afterMark.delete(then);
+}
+
 /** The page's primary data is on screen: send its `page_load` once, and ignore later calls until the next page view. */
 export function markContent(): void {
   const nav = current();
   if (!nav || nav.marked) return;
   nav.marked = true;
   send({ kind: "load", path: nav.path, view: nav.view, nav: nav.nav, contentMs: since(nav, performance.now()), tokenMs: since(nav, tokenAt), connectedMs: since(nav, connectedAt), firstRowsMs: since(nav, nav.firstRowsAt) });
+  for (const then of afterMark) then();
+  afterMark.clear();
 }
 
 /** False inside a view kept mounted behind `hidden`, so the view on screen is the only one that times a page view. */

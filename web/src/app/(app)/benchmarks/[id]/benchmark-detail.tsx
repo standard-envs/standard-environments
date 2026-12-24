@@ -43,7 +43,7 @@ import { ViewTab } from "@/components/view-tab";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { cn } from "@/lib/utils";
 
-import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
+import { BenchmarkAnalyze, useTabCode } from "@/components/lazy-tabs";
 import { BenchmarkLeaderboard } from "@/components/benchmark-leaderboard";
 import { BenchmarkRuns } from "../../runs/benchmark-runs";
 import {
@@ -141,6 +141,7 @@ function BenchmarkDetailForDataset({
   const views = catalogViews(datasetId);
   const [view, selectView] = useUrlView(initialView, views);
   const groupId = useUrlParam("group", initialGroupId);
+  useTabCode(view, views);
   const tasksVisible = view === "tasks";
   const [forking, setForking] = useState<{
     count: number;

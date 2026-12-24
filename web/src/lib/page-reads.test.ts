@@ -237,6 +237,26 @@ describe("a page that stays mounted", () => {
   });
 });
 
+describe("afterContent", () => {
+  // Break: work run before the content mark, lost when the view marked before it was asked, or run after its undo.
+  it("runs at the mark, at once when the view already marked, and never once undone", async () => {
+    const { afterContent, markContent, startNavigation } = await freshModule();
+    visit("/benchmarks/custom/held");
+    startNavigation();
+    const held = vi.fn();
+    const undone = vi.fn();
+    afterContent(held);
+    afterContent(undone)();
+    expect(held).not.toHaveBeenCalled();
+    markContent();
+    expect(held).toHaveBeenCalledOnce();
+    expect(undone).not.toHaveBeenCalled();
+    const late = vi.fn();
+    afterContent(late);
+    expect(late).toHaveBeenCalledOnce();
+  });
+});
+
 describe("queryView", () => {
   const refused = Object.assign(new Error("Not allowed"), { status: 403 });
   const blip = Object.assign(new Error("Server error"), { status: 500 });
