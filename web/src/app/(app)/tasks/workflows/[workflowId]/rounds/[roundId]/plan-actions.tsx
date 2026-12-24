@@ -196,7 +196,8 @@ export function PlanActions({
     ...data.comments.filter((comment) => comment.state === "draft").map((comment) => comment.item ?? comment.id),
     ...typedOnly.map((box) => box.item),
   ]).size;
-  // The service counts saved comments alone, and "nothing to send" is its only reason then; Send comments saves first.
+  // Review note: with nothing saved, the service's reason is that there is nothing to send, and Send comments
+  // saves first. A revision it would refuse for another reason is refused at the press, with that reason.
   const firstTyped = typedOnly.some((box) => !box.changed) && data.comments.every((comment) => comment.answer !== null);
   const revisable =
     reviseAction && firstTyped && editAction?.enabled !== false ? { ...reviseAction, enabled: true } : reviseAction;
@@ -212,6 +213,8 @@ export function PlanActions({
   );
   const sendOff = why(sendAction, stale);
 
+  // Review note: the service gives an owner Send comments, Edit the text and Approve together, off with a
+  // reason where one can't be pressed. So no reason or cost shows here for a button that isn't drawn.
   const owner = reviseAction ?? editAction ?? approveAction ?? sendAction;
   const shown = latest && !closed && owner !== null;
   const failed = press.isError ? pressFailure(press.error, "round") : null;

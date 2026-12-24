@@ -486,6 +486,8 @@ class PlanApproval(BaseModel):
     plan: StrictStr | None = None
 
 
+# Review note: the service answers 422 where only one of the two is sent and
+# saves nothing, so the app doesn't check the pair a second time.
 class PlanSend(BaseModel):
     """An edited text with its version, or neither for the plan as it is saved."""
 

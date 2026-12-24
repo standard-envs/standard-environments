@@ -191,6 +191,7 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
       ) : null}
       {!latest && data.commentAction ? (
         <p className="flex flex-wrap items-center gap-2 text-[12.5px]">
+          {/* Review note: not a caption. The ticket asks that acting on an older version be refused clearly. */}
           {data.approved === null ? "Act on the newest version." : null}
           <button type="button" className="button-secondary" onClick={() => setPicked(null)}>
             Comment on the newest version
