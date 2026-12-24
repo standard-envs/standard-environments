@@ -66,12 +66,11 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
             </Link>
             <h1 className="min-w-0 break-words text-[15px] font-medium">{folder.name}</h1>
             {folder.owner_id === userId ? (
-              <>
-                <WorkflowDownloadButton folder={folder} />
+              <WorkflowDownloadButton folder={folder}>
                 <Link className="button-secondary" href={workflowSettingsHref(workflowId)}>
                   Settings
                 </Link>
-              </>
+              </WorkflowDownloadButton>
             ) : null}
           </header>
           <div className="space-y-3 p-4">

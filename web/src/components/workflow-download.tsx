@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { fetchWorkflowArchive, type TraceFolder } from "@/data/traces-client";
 import { saveBlob } from "@/lib/download";
@@ -33,21 +33,31 @@ export function useWorkflowDownload(folder: TraceFolder): WorkflowDownload {
   return { running, error, start };
 }
 
-/** The header button of a workflow's own page, with why its last download failed under the header's row. */
-export function WorkflowDownloadButton({ folder }: { readonly folder: TraceFolder }) {
+/** Download in the header of a workflow's own page, in one group with the *children* beside it.
+ * Why the last one failed stands under them. */
+export function WorkflowDownloadButton({
+  folder,
+  children,
+}: {
+  readonly folder: TraceFolder;
+  readonly children: ReactNode;
+}) {
   const download = useWorkflowDownload(folder);
   return (
     <>
-      <button
-        type="button"
-        className="button-secondary ml-auto"
-        disabled={download.running}
-        onClick={() => void download.start()}
-      >
-        {download.running ? "Downloading…" : "Download"}
-      </button>
+      <div className="ml-auto flex gap-2">
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={download.running}
+          onClick={() => void download.start()}
+        >
+          {download.running ? "Downloading…" : "Download"}
+        </button>
+        {children}
+      </div>
       {download.error ? (
-        <p role="alert" className="order-last w-full font-mono text-[11.5px] text-err">
+        <p role="alert" className="w-full font-mono text-[11.5px] text-err">
           {download.error}
         </p>
       ) : null}
