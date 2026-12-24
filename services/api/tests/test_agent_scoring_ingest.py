@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import shutil
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -647,12 +648,43 @@ async def _stored_output(tree: Any, bucket_root: Path) -> Any:
 
 
 def _write_start(
-    trial: Path, session_id: str, grader: bool, containers: list[dict[str, Any]]
+    trial: Path, session_id: str, containers: list[dict[str, Any]]
 ) -> None:
     """One environment's recorded start, as the Docker environment writes it."""
     trial.joinpath(f".ge-start-{session_id}.json").write_text(
-        json.dumps({"containers": containers, "grader": grader})
+        json.dumps({"containers": containers})
     )
+
+
+def _batch_tree(tmp_path: Path) -> Any:
+    """ge-core's two-machine fixture tree."""
+    fixture = Path(__file__).parents[3] / "packages/ge-core/tests"
+    spec = importlib.util.spec_from_file_location(
+        "batch_fixture", fixture / "test_gcp_batch_evidence.py"
+    )
+    assert spec is not None and spec.loader is not None
+    batch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(batch)
+    return batch.Tree(tmp_path)
+
+
+async def test_a_grading_machine_alone_records_no_start(tmp_path: Path) -> None:
+    """STA-1574: with the agent's trial folder gone, the grading machine's restart of
+    the task is not shown as the task's own start."""
+    tree = _batch_tree(tmp_path)
+    grader = tree.grader_out / f"trial-{tree.grader_trial_id.hex[:8]}"
+    _write_start(grader, f"{grader.name}__env", [{"service": "world"}])
+    shutil.rmtree(tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}")
+    tree.write_handle()
+
+    read = await asyncio.to_thread(
+        results._read_trial_results,
+        tree.grader_out,
+        expected_platform_job_id=tree.job_id,
+    )
+
+    [candidate] = read.candidates
+    assert candidate.evidence.start_report is None
 
 
 @pytest.mark.parametrize("machines", ["one", "two", "two-stored"])
@@ -664,14 +696,7 @@ async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
     key = "made-up-run-key-9f2c41d7"
     two_vm = machines != "one"
     if two_vm:
-        fixture = Path(__file__).parents[3] / "packages/ge-core/tests"
-        spec = importlib.util.spec_from_file_location(
-            "batch_fixture", fixture / "test_gcp_batch_evidence.py"
-        )
-        assert spec is not None and spec.loader is not None
-        batch = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(batch)
-        tree = batch.Tree(tmp_path)
+        tree = _batch_tree(tmp_path)
         output, job_id = tree.grader_out, tree.job_id
         agent = tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}"
         grader = output / f"trial-{tree.grader_trial_id.hex[:8]}"
@@ -681,10 +706,8 @@ async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
         agent.joinpath("artifacts").mkdir(parents=True)
         agent.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
     log = [f"login refused for {key}"]
-    _write_start(agent, "trial-a__env", False, [{"service": "world", "log": log}])
-    _write_start(
-        grader, "trial-a__verifier__trial", True, [{"service": "main", "log": []}]
-    )
+    _write_start(agent, f"{agent.name}__env", [{"service": "world", "log": log}])
+    _write_start(grader, "trial-a__verifier__trial", [{"service": "main", "log": []}])
     agent.joinpath("artifacts/manifest.json").write_text(
         json.dumps(
             [

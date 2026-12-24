@@ -918,7 +918,10 @@ def _read_trial_results(
                     team_evidence_authoritative=team_evidence_authoritative,
                     grader_task_digest=lock_grader_digest,
                     rubric_revision=lock_rubric_revision,
-                    start_report=read_start_report(
+                    # A grading folder alone holds no record of the task's own start.
+                    start_report=None
+                    if grader_tree and agent_trial is None
+                    else read_start_report(
                         agent_trial or result_path.parent, result_path.parent
                     ),
                     replay_payload_hmac=(

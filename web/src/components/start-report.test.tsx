@@ -13,7 +13,7 @@ const WIRE = {
     { service: "main", state: "running", health: "healthy", exit_code: 0, up: true, grader: false, log: [] },
     { service: "world", state: "exited", health: "", exit_code: 3, up: false, grader: false, log: ["no licence file"] },
   ],
-  startup: { passed: false, error: "Command timed out after 30 seconds", log: ["waiting for rex"] },
+  startup: { passed: false, error: "Command timed out after 30 seconds", log: ["waiting for the server"] },
   collectors: [{ service: "world", command: "cp /out /logs", exit_code: 1, error: null, log: ["cp: denied"] }],
   missing_files: ["/app/report.md"],
 };
@@ -31,7 +31,7 @@ describe("StartReport", () => {
     expect(part("Containers").getByText("exited, exit 3")).toBeTruthy();
     expect(part("Containers").getByText("no licence file")).toBeTruthy();
     expect(part("Before the agents").getByText("Command timed out after 30 seconds")).toBeTruthy();
-    expect(part("Before the agents").getByText("waiting for rex")).toBeTruthy();
+    expect(part("Before the agents").getByText("waiting for the server")).toBeTruthy();
     expect(part("Files for the grader").getByText("exit 1")).toBeTruthy();
     expect(part("Files for the grader").getByText("/app/report.md")).toBeTruthy();
     expect(part("Files for the grader").getByText("cp: denied")).toBeTruthy();
@@ -41,14 +41,14 @@ describe("StartReport", () => {
     const worked = {
       ...WIRE,
       containers: [],
-      startup: { passed: true, error: null, log: ["rex is up"] },
+      startup: { passed: true, error: null, log: ["server is up"] },
       collectors: [],
       missing_files: [],
     };
     render(<StartReport start={startWireSchema.parse(worked)} />);
 
     expect(part("Before the agents").getByText("passed")).toBeTruthy();
-    expect(screen.queryByText("rex is up")).toBeNull();
+    expect(screen.queryByText("server is up")).toBeNull();
     expect(part("Containers").getByText("Nothing recorded")).toBeTruthy();
     expect(part("Files for the grader").getByText("Nothing recorded")).toBeTruthy();
   });

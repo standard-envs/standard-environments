@@ -238,9 +238,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
     def _note(self, **parts: Any) -> None:
         """Rewrite this environment's report; a failed write never fails the run."""
         trial_dir = self.trial_paths.trial_dir
-        # Harbor names the task's own environment `<trial>__env`; any other grades.
-        grader = self.session_id != f"{trial_dir.name}__env"
-        self._start_report.update(parts, grader=grader)
+        self._start_report.update(parts)
         try:
             report_path(trial_dir, self.session_id).write_text(
                 json.dumps(self._start_report), encoding="utf-8"

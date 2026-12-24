@@ -272,7 +272,7 @@ def test_harbors_own_folder_is_listed_only_when_copying_it_failed(
     """Every manifest has a row for `/logs/artifacts`, declared or not; a start that
     failed never makes that folder."""
     (tmp_path / "artifacts").mkdir()
-    (tmp_path / ".ge-start-trial__env.json").write_text("{}")
+    (tmp_path / f".ge-start-{tmp_path.name}__env.json").write_text("{}")
     rows = [
         {"source": "/logs/artifacts", "status": status, "service": None},
         {"source": "/logs/artifacts/state.json", "status": "absent", "service": None},
@@ -289,10 +289,64 @@ def test_a_report_file_of_the_wrong_shapes_is_read_without_raising(tmp_path):
     """An uploaded run's folder goes through the same reader, so its file can hold
     anything."""
     part = {"containers": [1, {"service": "world"}], "collectors": 5, "startup": "up"}
-    (tmp_path / ".ge-start-a.json").write_text(json.dumps(part))
+    (tmp_path / f".ge-start-{tmp_path.name}__env.json").write_text(json.dumps(part))
 
     read = read_start_report(tmp_path, tmp_path)
 
     assert read is not None
     assert read["containers"] == [{"service": "world", "grader": False}]
     assert (read["collectors"], read["startup"]) == ([], None)
+
+
+#: A 2026-12-24 start's folder, then a GCP Batch run's two in their shape: a front
+#: cut at 32 characters, mixed case, and another ending on the grading machine.
+TRIAL = "sta1574dry-separate-grader__syzrfXN"
+AGENT = "sha256-0123456789abcdef012345678__H9aBcDe"
+GRADING = "sha256-0123456789abcdef012345678__6xYzWvU"
+#: A folder name with characters a glob or a shell would read.
+ODD = "Fix.The [v2] Build, then*?__AbC1234"
+VERIFIER = f"{TRIAL}__verifier__trial"
+
+
+@pytest.mark.parametrize(
+    ("folders", "graders"),
+    [
+        pytest.param([(TRIAL, [f"{TRIAL}__env"])], [False], id="one-machine-shared"),
+        pytest.param(
+            [(TRIAL, [f"{TRIAL}__env", VERIFIER])],
+            [False, True],
+            id="one-machine-separate",
+        ),
+        pytest.param(
+            [(AGENT, [f"{AGENT}__env"]), (GRADING, [f"{GRADING}__env"])],
+            [False, True],
+            id="two-machines-shared",
+        ),
+        pytest.param(
+            [(AGENT, [f"{AGENT}__env"]), (GRADING, [f"{GRADING}__verifier__trial"])],
+            [False, True],
+            id="two-machines-separate",
+        ),
+        pytest.param([(ODD, [f"{ODD}__env"])], [False], id="odd-folder-name"),
+        pytest.param([(TRIAL, [VERIFIER])], None, id="one-machine-own-missing"),
+        pytest.param(
+            [(AGENT, []), (GRADING, [f"{GRADING}__env"])],
+            None,
+            id="two-machines-own-missing",
+        ),
+    ],
+)
+def test_only_the_tasks_own_record_is_not_a_graders(tmp_path, folders, graders):
+    """Each lane and grader place: the first folder is the agent machine's, and with
+    no record of the task's own there is none to show."""
+    paths = []
+    for name, sessions in folders:
+        paths.append(tmp_path / name)
+        paths[-1].mkdir()
+        for session in sessions:
+            part = {"containers": [{"service": "world"}]}
+            (paths[-1] / f".ge-start-{session}.json").write_text(json.dumps(part))
+
+    read = read_start_report(paths[0], paths[-1])
+
+    assert (read and [row["grader"] for row in read["containers"]]) == graders

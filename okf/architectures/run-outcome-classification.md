@@ -3299,9 +3299,10 @@ regrade.
 
 Our Docker environment class (`packages/ge-core/src/ge_core/harbor/guarded_environment.py`) records a
 run's start beside the trial, one hidden file per environment (`.ge-start-<session id>.json`, so no
-listing or download of trial files serves it). A separate grader can share the task's folders, so the
-file marks itself the grader's when its Harbor session is not `<trial>__env`. The file holds three
-things:
+listing or download of trial files serves it). A grader can share the task's folders, and a GCP Batch
+grading machine restarts the task's containers as `<trial>__env` too, so only the reader decides: the
+task's own record is `.ge-start-<trial>__env.json` in the agent machine's trial folder, every other
+one is a grader's, and without the task's own there is no start at all. A file holds three things:
 
 - each Compose service from one `ps` after the start, one that failed or was cancelled included, with
   the last 20 log lines of a service that is neither running (healthy, or with no health check) nor

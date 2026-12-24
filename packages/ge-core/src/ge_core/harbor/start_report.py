@@ -122,8 +122,9 @@ def _missing_files(trial_dir: TaskPath) -> list[str]:
 def read_start_report(
     agent_trial: TaskPath, grader_trial: TaskPath
 ) -> dict[str, Any] | None:
-    """The start a trial recorded, or None. On Batch the agent's VM and the grader's
-    wrote into two trial folders; on one machine both paths are the same folder."""
+    """The start a trial recorded, or None without the task's own record: that of
+    `<trial>__env` in the agent machine's folder. Every other record is a grader's."""
+    own = f"{_PREFIX}{agent_trial.name}__env.json"
     containers: list[Any] = []
     collectors: list[Any] = []
     startup = None
@@ -133,8 +134,9 @@ def read_start_report(
             part = _json(path, trial_dir)
             if not isinstance(part, dict):
                 continue
-            recorded = True
-            grader = bool(part.get("grader"))
+            # A Batch grading machine restarts the task under its own `__env` too.
+            grader = trial_dir != agent_trial or path.name != own
+            recorded = recorded or not grader
             containers.extend(
                 {**row, "grader": grader} for row in _objects(part.get("containers"))
             )
