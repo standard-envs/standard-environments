@@ -1,0 +1,35 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/jit-off"
+  at: "2026-12-24T11:12:39.606475Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against get_engine, _note_backend and cloud_sql.connect_one, and the callers of each (rg over services and packages). The rest of the note was not re-read."
+  details: "Every pooled connection turns JIT off for its session; what stays on the server's setting is named."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/jit-off"
+  at: "2026-12-24T11:12:41.386316Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for session.py, jit, connection pool, pooled and get_engine: the only passage on db/session.py is the replacement recheck's commit listener, which this change does not touch. Neither note was read otherwise."
+  details: "db/session.py: a new pooled connection turns JIT off."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/jit-off"
+  at: "2026-12-24T11:12:41.386316Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for session.py, jit, connection pool, pooled and get_engine: the only passage on db/session.py is the replacement recheck's commit listener, which this change does not touch. Neither note was read otherwise."
+  details: "db/session.py: a new pooled connection turns JIT off."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/jit-off"
+  at: "2026-12-24T11:14:19.641621Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for jit, get_engine, _note_backend, connect_one, pooled and connection pool: capacity-model.md names the pool's size and overflow only, which this change leaves alone; the other has no passage on connections. Neither note was read otherwise."
+  details: "gcp-control-plane.md gained a paragraph on JIT being off for pooled connections."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/jit-off"
+  at: "2026-12-24T11:14:19.641621Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for jit, get_engine, _note_backend, connect_one, pooled and connection pool: capacity-model.md names the pool's size and overflow only, which this change leaves alone; the other has no passage on connections. Neither note was read otherwise."
+  details: "gcp-control-plane.md gained a paragraph on JIT being off for pooled connections."
