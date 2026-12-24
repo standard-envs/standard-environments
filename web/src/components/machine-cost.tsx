@@ -11,7 +11,7 @@ export function MachineCost({ id, what, model = true }: { id?: string; what: str
       {model ? (
         <>
           , and the model runs on your saved{" "}
-        {/* Review note: a plain address, as the app writes `/settings?section=…` elsewhere (workflow-repository.tsx). */}
+          {/* Review note: a plain address, as the app writes `/settings?section=…` elsewhere (workflow-repository.tsx). */}
           <Link className="underline" href="/settings?section=credentials">key or sign-in</Link>.
         </>
       ) : ". No model runs."}
