@@ -3492,9 +3492,9 @@ asks for a group otherwise. Values all zero or missing say a log axis needs a va
 card with a group left out for coverage and none to draw says no group has a cost (or waiting time) above zero on at
 least half of its scored tasks. The waiting-time frontier's caption and axis name its x value
 as the stored frontier row's point holds it: the median across the point's tasks of each task's mean wall time.
-Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards, and so is Time to first token by
-configuration. Since STA-1506 that card has no neighbour on a board that draws every Time card. A half card with
-none spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
+Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards. Time to first token by configuration was
+one too until STA-1506 made it wide, as both Ranked cards are. A half card with no neighbour
+spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
 measures and draws no chart. Each scatter names every run group it draws in one column right of the
 plot (`frontierScatter` in `board-charts.ts`), highest reward first, with the group's swatch and a line in its colour
 to its dot. ECharts' `moveOverlap: "shiftY"` keeps the names apart, but only when a label's layout also sets x or y.

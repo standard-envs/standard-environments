@@ -265,9 +265,7 @@ export const CARDS: Card[] = [
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: stackFills(v.T).setup }, { key: "agent_setup_seconds", label: "Agent setup", color: stackFills(v.T).agentSetup },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
-  // Review finding (PR 4290, keep this card full width when all its percentiles hold one value) does not hold: before that PR such a
-  // card drew at half width too, it still counts as its neighbour's partner, and `alone` gives it the whole row when it has none.
-  { sector: "time", id: "t-first-token", showSingleMetric: true, title: "Time to first token by configuration", ...sectorRanking(firstToken),
+  { sector: "time", id: "t-first-token", wide: true, showSingleMetric: true, title: "Time to first token by configuration", ...sectorRanking(firstToken),
     detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}` },
   { sector: "time", id: "t-task", wide: true, detailed: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(TIME), title: "Time and speed by task",
     detail: (_v, k) => FIRST_TOKEN.has(k) ? TASK_PERCENTILE : undefined, chart: taskChart },

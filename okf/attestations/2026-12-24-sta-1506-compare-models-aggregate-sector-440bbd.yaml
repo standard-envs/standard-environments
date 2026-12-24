@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: searched the note for public-analysis, hovered, highlight, sector ring, pie and slice colours; the only hits are pie inside words such as copies. The note was not re-read."
   details: "STA-1506 adds a comment to landing/tests/public-analysis.test.mjs, which changes nothing this note describes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1506"
+  at: "2026-12-24T00:50:10.331980Z"
+  kind: reread
+  status: pass
+  method: "Re-read the card width sentences this commit changes (lines 3489-3492) against the c-frontier, t-frontier, t-first-token, t-rank and b-rank entries in board-cards.tsx, and alone and CardBody's frame in analyze-board.tsx. The rest of the note was not re-read."
+  details: "STA-1506: Time to first token by configuration is a wide card, as both Ranked cards are."
