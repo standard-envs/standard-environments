@@ -644,6 +644,7 @@ export function AgentSelector({
   storedListings = NO_LISTINGS,
   targetLocked = false,
   onLoadAgentModels: loadAgentModels,
+  heldAgentModels,
   rows,
   rowErrors = NO_ROW_ERRORS,
   versionFallbackRows,
@@ -735,6 +736,13 @@ export function AgentSelector({
     credentialId?: string,
     version?: string,
   ) => Promise<AgentRosterEntry>;
+  /** The row that read would bring, when the page holds it and nothing has changed since
+   *  (`usePickerRoster`); a pick it answers shows at once. */
+  heldAgentModels?: (
+    name: string,
+    credentialId?: string,
+    vault?: readonly Credential[],
+  ) => AgentRosterEntry | undefined;
 }) {
   const live = useLiveEvents();
   const { identity, capabilities } = useIdentity();
@@ -1131,6 +1139,16 @@ export function AgentSelector({
       addHarness(name, agentForCredential(loaded, loadedJoin), targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
       void onLoadAgentModels(name, loadedJoin).catch(() => undefined);
+      return;
+    }
+    // A harness picked before, unchanged since: its card lands as after a read, and one still runs
+    // behind it for what sends no event. That read moves no target, so a choice made meanwhile stays.
+    const held = heldAgentModels?.(name, join, credentials);
+    if (held?.state === "available" && !listingFor(held, join)) {
+      resolvedRows.current.set(name, held);
+      const known = new Map([...resolvedRows.current, ...rows]).set(name, held);
+      addHarness(name, agentForCredential(held, join), [...known.values()], targets);
+      void onLoadAgentModels(name, join).catch(() => undefined);
       return;
     }
     setPendingHarness(name);

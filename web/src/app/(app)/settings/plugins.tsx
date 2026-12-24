@@ -456,6 +456,7 @@ function PickSelector({
           onCredentialListingsChange={setListings}
           onHarnessLoading={setHarnessLoading}
           onLoadAgentModels={pick.agents.loadAgentModels}
+          heldAgentModels={pick.agents.heldAgentModels}
         />
         {/* A chosen pick the refusal drops from the resolved targets still names why (PR 2688 r1). */}
         {refusal && chosen?.length ? (

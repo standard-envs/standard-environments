@@ -1143,6 +1143,7 @@ function BenchmarkRunLauncherIntent({
               ownRoutesOnly={Boolean(campaign)}
               targetLocked={Boolean(locked)}
               onLoadAgentModels={agents.loadAgentModels}
+              heldAgentModels={agents.heldAgentModels}
             />
           </fieldset>
           <fieldset data-launch-step="judge" className="min-w-0 grid gap-3">

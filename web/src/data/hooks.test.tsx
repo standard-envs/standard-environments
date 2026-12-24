@@ -5258,8 +5258,9 @@ describe("usePickerRoster", () => {
     expect(models).toHaveBeenCalledTimes(reads + 1);
     await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS); });
     expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
+    // A listing stored after the deadline reads nothing.
+    await act(async () => { emitChange(["listings:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     expect(models).toHaveBeenCalledTimes(reads + 1);
-    expect(streamSubjects()).toEqual(["credentials:dev-contributor", "endpoints:dev-contributor", "platform_models"]);
     vi.useRealTimers();
   });
 
@@ -5390,7 +5391,11 @@ const listingRow = () => ({
       });
       expect(models).toHaveBeenCalledTimes(settled);
       expect(settled).toBe(3);
-      expect(streamSubjects()).toEqual(["credentials:dev-contributor", "endpoints:dev-contributor", "platform_models"]);
+      await act(async () => {
+        emitChange(["listings:dev-contributor"]);
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(models).toHaveBeenCalledTimes(settled);
     } finally {
       vi.useRealTimers();
     }
@@ -5458,7 +5463,9 @@ const listingRow = () => ({
       expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
       expect(picker.result.current.rows.get("claude")?.listingWait?.stalled).toBe(true);
     });
-    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+    const reads = vi.mocked(api.fetchAgentModels).mock.calls.length;
+    await act(async () => emitChange(["listings:dev-contributor"]));
+    expect(api.fetchAgentModels).toHaveBeenCalledTimes(reads);
 
     await act(async () => {
       await vault.result.current.actions["credentials.refreshModels"]?.("cred-1");
@@ -5532,7 +5539,9 @@ const listingRow = () => ({
     await waitFor(() =>
       expect(picker.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true),
     );
-    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+    const reads = vi.mocked(api.fetchAgentModels).mock.calls.length;
+    await act(async () => emitChange(["listings:dev-contributor"]));
+    expect(api.fetchAgentModels).toHaveBeenCalledTimes(reads);
 
     await act(async () => {
       await vault.result.current.actions["credentials.refreshModels"]?.("cred-1");
@@ -5546,7 +5555,9 @@ const listingRow = () => ({
       since: 0,
       stalled: true,
     });
-    expect(streamSubjects()).not.toContain("listings:dev-contributor");
+    const settled = vi.mocked(api.fetchAgentModels).mock.calls.length;
+    await act(async () => emitChange(["listings:dev-contributor"]));
+    expect(api.fetchAgentModels).toHaveBeenCalledTimes(settled);
   });
 
   it("re-reads an invalidated row when returning past the restarted 120s deadline, without re-reading a just-read row", async () => {

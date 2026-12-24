@@ -105,6 +105,30 @@ describe("LiveEvents", () => {
     }
   });
 
+  it("says it hears a subject only while the server has confirmed it, the stream is up and the tab is shown", async () => {
+    const live = new LiveEvents(client, "/live");
+    /** What `hearing` said each time a change or catch-up was passed on. */
+    const passed: boolean[] = [];
+    live.add(["job:a", "job:b"], () => passed.push(live.hearing(["job:a"])));
+    await tick();
+    const stream = FakeSource.instances[0];
+    expect(live.hearing(["job:a"])).toBe(false);
+    stream.emit("ready", JSON.stringify(["job:a"]));
+    expect(live.hearing(["job:a"])).toBe(true);
+    expect(live.hearing(["job:a", "job:b"])).toBe(false);
+    stream.onerror?.();
+    expect(live.hearing(["job:a"])).toBe(false);
+    passed.length = 0;
+    stream.emit("ready", JSON.stringify(["job:a"]));
+    expect(live.hearing(["job:a"])).toBe(true);
+    // The catch-up runs before it answers yes again, so nobody trusts what the gap may have changed.
+    expect(passed).toEqual([false]);
+    live.setHidden(true);
+    expect(live.hearing(["job:a"])).toBe(false);
+    live.setHidden(false);
+    expect(live.hearing(["job:a"])).toBe(true);
+  });
+
   it("re-reads a read that failed on the server's next heartbeat, and never one the API refused", async () => {
     const fails = (error: Error) => () => Promise.reject(error);
     await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: fails(new ApiRequestError("down", 503)), retry: false });

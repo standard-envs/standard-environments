@@ -106,6 +106,12 @@ export class LiveEvents {
     return Math.max(this.frames.get(subject)?.revision ?? 0, this.recoveryRevision);
   }
 
+  /** Whether a change to any of these subjects would be heard now: not while the tab is hidden, nor
+   *  between a drop and the ready stream that catches the page up. */
+  hearing(subjects: readonly string[]): boolean {
+    return !this.hidden && !this.dropped && subjects.every((subject) => this.readySet.has(subject));
+  }
+
   /** Whether a fetch started for this cache key, including one whose cancellation reverted its state. */
   hasStartedRead(hash: string): boolean {
     return this.fetchedAt.has(hash);

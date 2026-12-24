@@ -1152,7 +1152,11 @@ saw at subscribe (the model picker's credential listings do, T14). While the sub
 the stream it only rises, and two events in one millisecond still differ; a subject that
 leaves the stream, or a closed `LiveEvents`, forgets its frames and starts again. The gap
 between two values is not a count of the subject's changes, because frames for other
-subjects move the sequence too.
+subjects move the sequence too. `LiveEvents.hearing(subjects)` says whether a change to any of
+them would be heard now: the server has confirmed each one, the tab is shown, and the stream has
+not dropped since its last ready. The catch-up after a drop runs before it says yes again. The
+harness box asks it before it shows a held card (`heldAgentModels`,
+[agent roster](../schemas/agent-roster.md)), and keeps `listings:` subscribed for that.
 
 For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
 verified access token's `exp` with one deadline independent of private writes. Twenty

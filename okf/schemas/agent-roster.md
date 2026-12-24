@@ -340,11 +340,12 @@ It reads the roster twice, both through `GET /agents` and one assembly
   saved keys. Own-key routes follow the same rule (see "Contract Overview" above).
 
 The web client (`usePickerRoster` in `web/src/data/hooks.ts`) renders the
-deferred list and fetches `agent=<name>` on every pick, with no client-side
-reuse; a saved plugin pick reads its stored card instead (see "Stored plugin-pick
-cards" below). The selector adds the target only once that row arrives, so a default
-model always comes from a full row. The selector enables deferred options that
-depend on model data and runs those checks when the option is picked.
+deferred list and fetches `agent=<name>` on every pick; a saved plugin pick reads
+its stored card instead (see "Stored plugin-pick cards" below). The selector adds the
+target only from a full row, so a default model always comes from one: the row a held
+card answers with (see "A harness picked again" below), else the row that read brings.
+The selector enables deferred options that depend on model data and runs those checks
+when the option is picked.
 Each card row's read names the native sign-in or own API key of each card on it
 (`rowCredentials` in `web/src/lib/harness-versions.ts`, part of the query key), so a card on a
 non-default key reads that key's list. A new card's read names the sign-in or own key the run's
@@ -374,9 +375,44 @@ native is refused ("ordered runs need live server models (<harness>)") when the 
 card's own release gives it no ordered route; a sibling release's row never answers for it.
 A card the switch leaves with no model, because that
 sign-in's stored list was still being made, takes the list's first model once it lands.
-A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
-while it ran, so a card that takes the preferred sign-in keeps a current row and reads nothing
-again.
+Every read also fills the preferred sign-in's key, unless a row landed there while it ran, so a
+card that takes the preferred sign-in keeps a current row and reads nothing again. Until
+2026-12-24 only a read naming no sign-in did, so on a page with one card a read naming the
+replaced card's key never reached the new card (STA-1546).
+
+**A harness picked again (2026-12-24, STA-1546).** A pick of a harness whose row the page
+already holds shows its card at once, and the read runs behind it (`heldAgentModels` in
+`usePickerRoster`). This holds on every page with a harness box: the task and draft pages, the
+benchmark launcher, plugin settings and the team seats. The held row answers only when its read
+is proved newer than the last change, the last expired key and the last failed read of the
+harness: when two times are equal, the pick waits. All of these must be true; else the pick waits
+for its read, as a first pick does:
+
+- The row's own read began after the last `credentials:`, `endpoints:`, `listings:` or
+  `platform_models` event this box heard, and after the box started listening. Reads and events
+  share one sequence (`nextPickerReadSequence`), so a read under way when a change lands is old.
+- Nothing in the tab marked it old, such as a key saved here or Refresh models.
+- No read of the harness has failed since the row's own read began. The page keeps one row for
+  each sign-in its reads named, and a failed read of one counts for all of them.
+- The live stream is up and the server has confirmed all four subjects (`LiveEvents.hearing`).
+  After a drop, the catch-up counts every held row as old.
+- No key in the vault has expired since the read began. An expiry sends no event, so the click
+  compares `expires_at` with the browser's clock. A sign-in whose token lapsed before the read
+  does not count, because a launch refreshes it.
+- The harness is `available`, its model list is there, and the read named the key the new card
+  joins on, or that key is one the row lists as preferred or never offers.
+
+The read behind changes no card's choices. A model picked meanwhile stays, and if the new row
+lacks it, the card and Run say so as for any other kept model. If that read fails, the card and
+Run stay as they are after the app's one retry. A 403 drops the row it asked for, as any refused
+read does (`dropRefusedRows` in `web/src/lib/query-client.ts`): a card on the owner's route shows
+that row, so it turns to the refusal and Run is refused, while a card on the viewer's own sign-in
+or key shows the row under that key and stays. Either way the launch route still checks, and the
+next pick of that harness waits.
+
+Three changes send no event for these rows, so only the read behind and the launch route cover
+them: taking away an owner's role, a public self-hosted server's last probe passing 30 minutes
+(`live_until`), and the harness registry's evidence aging out (`registry_expiry`).
 
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
 `model_catalog` and each choice's catalog are the list of the picked sign-in's group
