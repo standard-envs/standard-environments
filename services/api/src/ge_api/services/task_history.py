@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Task, Trial
+from ge_api.db.tables import JobSubmission, Task, Trial, TrialTeamMember
 from ge_api.services.cli_run_import import (
     _one_trial_job_payload,
     _set_one_trial_stats,
@@ -21,11 +23,23 @@ from ge_api.services.cli_run_import import (
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.history_score import history_score
-from ge_api.services.results import _TrialCandidate, _TrialEvidence, ingest_job_result
+from ge_api.services.results import (
+    _is_team_payload,
+    _scrub_team_member_rows,
+    _TrialCandidate,
+    _TrialEvidence,
+    ingest_job_result,
+)
 from ge_api.services.runs import HARBOR_RUN_KIND
+from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES
 from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
 from ge_core.bundle import task_reference
+from ge_core.harbor.team_evidence import (
+    TeamEvidence,
+    TeamMemberEvidence,
+    parse_team_evidence,
+)
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -36,6 +50,7 @@ from ge_core.layer_manifest import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_tree import LazyFiles, ManifestTree, StoredTreeCorrupt
 
 
 def _tree(entries: Sequence[LayerEntry], prefix: str) -> list[LayerEntry]:
@@ -92,6 +107,45 @@ async def _document(storage: ObjectStorage, entry: LayerEntry | None) -> Any:
     return json.loads(raw)
 
 
+class _TrialFiles(LazyFiles):
+    """A trial's stored files, each read when the parser opens it and then let go."""
+
+    failed: OSError | None = None
+
+    def stream(self, path: str) -> BinaryIO:
+        """One file's verified bytes; a failed read is kept for the caller to raise."""
+        # Review finding shown invalid: `_read_json` gets these bytes back uncopied, and
+        # parsing sets the peak: 435 MiB of RSS on a 60 MiB trace, 432 MiB with
+        # `LazyFiles.stream()`. The momentary second copy in `read_exactly` is below it.
+        try:
+            return io.BytesIO(self[path])
+        except OSError as exc:
+            self.failed = exc
+            raise
+
+
+async def _team_evidence(
+    storage: ObjectStorage, trial: list[LayerEntry], result: dict[str, Any]
+) -> TeamEvidence:
+    """Parse a team trial's uploaded hub files and seat traces, as run ingest does."""
+    # One file at a time: the API and worker share an 8 GB VM with no memory limit.
+    files = _TrialFiles(
+        {e.path: (storage, e) for e in trial if not e.directory},
+        max_read=MAX_INGEST_JSON_BYTES,
+        budget=0,
+    )
+    root = ManifestTree(tuple(trial), files).root
+    # Review finding shown invalid: an unreadable file fails here as in `_document`
+    # (corrupt: trial incomplete; storage error: import fails), so no gap is stored.
+    try:
+        team = await asyncio.to_thread(parse_team_evidence, root, result)
+    except StoredTreeCorrupt as exc:
+        raise ValueError(str(exc)) from exc
+    if files.failed:
+        raise files.failed  # the parser read it as a missing file
+    return team
+
+
 async def read_attempt(
     storage: ObjectStorage,
     entries: Sequence[LayerEntry],
@@ -101,7 +155,7 @@ async def read_attempt(
     *,
     lock: dict[str, Any] | None = None,
 ) -> Attempt:
-    """Read only result, lineage, usage and rubric metadata, leaving traces in CAS."""
+    """Read result, lineage, usage and rubric metadata, and a team run's seat files."""
     files = _tree(entries, f"jobs/{job}/")
     trial = _tree(files, f"{name}/")
     by_path = {e.path: e for e in trial if e.digest}
@@ -279,7 +333,46 @@ async def read_attempt(
         reward_details_present=bool(details),
         reward_errors=errors,
     )
+    # A regrade keeps no seat rows: it omits its execution's copied usage (ADR-0076).
+    # Review finding shown invalid: no seat limit here. Only the task's owner imports,
+    # files are byte-bounded, and a cap needs a measured incident (Code rules 12, 14).
+    if not parent and _is_team_payload(payload):
+        team = await _team_evidence(storage, trial, result)
+        evidence = replace(
+            evidence,
+            team_members=team.members,
+            team_usage=team.usage,
+            team_evidence_authoritative=team.has_artifact_evidence,
+        )
     return Attempt(payload, evidence, metadata, encode_layer_manifest(snapshot))
+
+
+async def _fill_team_seats(
+    session: AsyncSession, trial_id: UUID, members: Sequence[TeamMemberEvidence]
+) -> None:
+    """Add what an imported run's files hold to its seat rows, emptying nothing."""
+    stored = {
+        row.seat_name: row
+        for row in await session.scalars(
+            sa.select(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
+        )
+    }
+    try:
+        rows = _scrub_team_member_rows(trial_id, members, scrub=scrub)
+    except ValueError:
+        # Names that cannot be stored leave this reused trial's rows as they are.
+        return
+    for row in rows:
+        seat = stored.get(row["seat_name"])
+        if seat is None:
+            session.add(TrialTeamMember(**row))
+            continue
+        for column, value in row.items():
+            # "unknown" is stored only where nothing is, never over a stored value.
+            if value is not None and (
+                value != "unknown" or getattr(seat, column) is None
+            ):
+                setattr(seat, column, value)
 
 
 async def _project(
@@ -302,6 +395,9 @@ async def _project(
             return "conflicting"
         if revision and not saved.get("revision"):
             old.imported_history = {**saved, "revision": revision}
+        # Importing the same files again is how an older import gains its seats.
+        if old.purged_at is None and attempt.evidence.team_members:
+            await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
         return "reused"
     parent = _identity(owner, task, meta["parent"]) if meta["parent"] else None
     if parent:
