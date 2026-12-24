@@ -47,7 +47,8 @@ function record(name: string, over: Record<string, unknown> = {}) {
 /** A lane's round. */
 function round(id: string, over: Record<string, unknown> = {}) {
   return {
-    id, workflow: FIRST, lane: "mac", status: "planning", created_at: "2026-12-22T00:00:00Z", retry_of: null,
+    id, kind: "lane", run: null, group: null, sources: [], workflow: FIRST, lane: "mac", status: "planning",
+    created_at: "2026-12-22T00:00:00Z", retry_of: null,
     agent: { cli: "claude", model: "made-up-model", effort: "high" }, stages: [], failure: null, actions: [], ...over,
   };
 }
@@ -599,6 +600,30 @@ it.each([
   ),
 ])("an off lane with a round that is %s is left out by Hide: %s", (status, left) => {
   const agent = { cli: "claude", model: "made-up-model", effort: "high" };
-  const rounds = [{ id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null, retryBuild: null, retryPullRequest: null }];
+  const lane = { kind: "lane", run: null, group: null, sources: [] };
+  const rounds = [{ ...lane, id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null, retryBuild: null, retryPullRequest: null }];
   expect(hideable({ name: "mac", runs: [] }, { workflow: null, lanes: [], runs: [], rounds })).toBe(left);
+});
+
+it("keeps an off lane listed while the group holds its plan or an unfinished master drew from it", () => {
+  const agent = { cli: "claude", model: "made-up-model", effort: "high" };
+  const master = (id: string, status: string, from: string) => ({
+    id, kind: "master", run: null, group: 1, lane: null, status, createdAt: null, retryOf: null, agent, stages: [],
+    failure: null, retryBuild: null, sources: [{ lane: from, run: "f-1", round: `${from}-1` }],
+  });
+  const group = {
+    number: 2, done: [{ lane: "billing", round: "billing-2" }], review: [], waiting: [], failed: [], missing: [],
+    picked: [], asked: false, waitsForButton: true, note: null, last: null,
+  };
+  const records = {
+    workflow: {
+      status: "idle", problem: null, lanesOn: 0, runs: 3, hideOff: true, masterDue: false, group,
+      masterNow: null, replan: null,
+    },
+    lanes: [],
+    runs: [],
+    // docs' master waits for review; mobile's has its pull request.
+    rounds: [master("m1", "plan_ready", "docs"), master("m0", "pr_opened", "mobile")],
+  };
+  expect(["billing", "docs", "mobile"].map((name) => hideable({ name, runs: [] }, records))).toEqual([false, false, true]);
 });

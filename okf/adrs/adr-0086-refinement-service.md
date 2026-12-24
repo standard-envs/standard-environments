@@ -31,12 +31,14 @@ This records the target design. `infra/refinement` declares the service's cloud 
 app's side of decision 3 is built for reads, for run-ended events, for a lane's switch and
 settings, since STA-1440 for Refine, Mark and a build's retry, since STA-1398 for a
 comment on a plan, since STA-1422 for a plan's revise, edit, approve and send, since STA-1394 for
-one person's evals and Cancel and, since STA-1401, for a pull request's retry and a round's patch
+one person's evals and Cancel, since STA-1401 for a pull request's retry and a round's patch and,
+since STA-1402, for a group's master now and again
 ([runbook](../runbooks/refinement-service.md)). Of decision 2's pages, one workflow's
 own (STA-1395) shows its runs and their rounds from those reads, and its loop settings page
 (STA-1396) shows and saves the workflow's and each lane's. The owner's buttons on the first are
-drawn from the records' actions, and so are the comment box of a round's plan page (STA-1398)
-and its buttons and editor (STA-1422) and its build buttons (STA-1401).
+drawn from the records' actions, those of its Master plan card (STA-1402) among them, and so are
+the comment box of a round's plan page (STA-1398), its buttons and editor (STA-1422) and its build
+buttons (STA-1401).
 STA-1394 adds the list of evals and one eval's page. An eval belongs to no workflow, so the
 claim for it names the person looking as the owner and no workflow. Both pages read again when
 the person's `refinement_evals` notice arrives. STA-1397 draws each gate round's checks, scores

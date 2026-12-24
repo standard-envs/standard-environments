@@ -22,7 +22,7 @@ const NO_ANSWER = "No answer came back, so this may already be under way.";
 const NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later.";
 
 /** The line for a press that got no yes: a refusal, what it was pressed on not found, or no answer. */
-export function pressFailure(error: unknown, on: "run" | "round" | "eval"): string {
+export function pressFailure(error: unknown, on: "run" | "round" | "eval" | "workflow"): string {
   if (error instanceof DatasetRequestError && error.message === NOT_SENT) return NOT_SENT;
   // From 500 up, the web's own 502 included, or a dropped connection: it may have been done.
   if (!(error instanceof DatasetRequestError) || error.status >= 500) return NO_ANSWER;
@@ -33,7 +33,7 @@ export function pressFailure(error: unknown, on: "run" | "round" | "eval"): stri
 }
 
 /** One button's press: what it was pressed on is read again however it is answered, and nothing is pressed again. */
-function usePress<Sent>(userId: string, workflowId: string, send: (sent: Sent) => Promise<void>, roundId?: string) {
+export function usePress<Sent>(userId: string, workflowId: string, send: (sent: Sent) => Promise<void>, roundId?: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: send,

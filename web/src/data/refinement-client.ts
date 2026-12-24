@@ -18,6 +18,22 @@ const actionSchema = z.object({
   why_not: z.string().nullable(),
   input: z.array(z.object({ choices: z.array(z.string()).nullable() })),
 });
+/** One lane of a group, with the round whose plan it has or waits for. */
+const memberSchema = z.object({ lane: z.string(), round: z.string() });
+/** The grouped lanes gathering for a workflow's next master, and how the group before ended. */
+const groupSchema = z.object({
+  number: z.number(),
+  done: z.array(memberSchema),
+  review: z.array(memberSchema),
+  waiting: z.array(memberSchema),
+  failed: z.array(memberSchema),
+  missing: z.array(z.string()),
+  asked: z.boolean(),
+  waits_for_button: z.boolean(),
+  picked: z.array(z.string()),
+  note: noteSchema,
+  last: z.object({ number: z.number(), round: z.string().nullable(), note: noteSchema }).nullable(),
+});
 const workflowSchema = z.object({
   id: z.string(),
   status: z.string(),
@@ -25,6 +41,9 @@ const workflowSchema = z.object({
   lanes_on: z.number(),
   runs: z.number(),
   hide_off: z.boolean().optional(),
+  master_due: z.boolean(),
+  group: groupSchema.nullable(),
+  actions: z.array(actionSchema),
 });
 const laneSchema = z.object({
   workflow: z.string(),
@@ -77,6 +96,12 @@ function stagesOf(stages: z.infer<typeof stageSchema>[]): RefinementStage[] {
 }
 const roundSchema = z.object({
   id: z.string(),
+  // "lane", "master" or "custom".
+  kind: z.string(),
+  run: z.string().nullable(),
+  group: z.number().nullable(),
+  /** The rounds a master planned from; an earlier master among them has no lane. */
+  sources: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), round: z.string() })),
   workflow: z.string().nullable(),
   lane: z.string().nullable(),
   status: z.string(),
@@ -154,10 +179,12 @@ export interface EventSearch {
 }
 
 // One round with its plan, its comments and their words. A version or an answer the service keeps back says why.
+/** A round's run: its folder, which the service knows it by, and the app's own name where it has one. */
+const runFields = { lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional() };
 const roundDocumentSchema = z.object({
-  // `run` is the folder the service knows the run by; the app adds the run's own name where it has one.
   rounds: z.array(z.object({
-    lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional(), status: z.string(), failure: noteSchema, actions: z.array(actionSchema),
+    ...runFields, kind: z.string(), group: z.number().nullable(), sources: z.array(z.object({ ...runFields, round: z.string() })),
+    status: z.string(), failure: noteSchema, actions: z.array(actionSchema),
     stages: z.array(stageSchema),
     // Left out when nothing says which files of the round are kept. Review note: the record format gives
     // the service no null here or for `files`, and requires `stages`.
@@ -212,6 +239,10 @@ export interface PlanComment {
 export interface RoundPlan {
   readonly lane: string | null;
   readonly run: string | null;
+  /** A master's page says its group and the rounds it planned from; an earlier master among them has no lane. */
+  readonly kind: string;
+  readonly group: number | null;
+  readonly sources: readonly { readonly lane: string | null; readonly run: string | null; readonly round: string }[];
   readonly status: string;
   /** Why the round, or its build, failed. */
   readonly failure: Reason | null;
@@ -248,6 +279,9 @@ function roundPlanOf(payload: unknown): RoundPlan {
   return {
     lane: round.lane,
     run: round.run_name ?? round.run,
+    kind: round.kind,
+    group: round.group,
+    sources: round.sources.map((source) => ({ lane: source.lane, run: source.run_name ?? source.run, round: source.round })),
     status: round.status,
     failure: reasonOf(round.failure),
     versions: (plan?.versions ?? []).map((version) => {
@@ -382,6 +416,33 @@ export interface RefinementWorkflow {
   readonly lanesOn: number;
   readonly runs: number;
   readonly hideOff: boolean;
+  /** Whether every grouped lane is in and the master starts on its own. */
+  readonly masterDue: boolean;
+  /** Null for a workflow that never grouped a lane. */
+  readonly group: RefinementGroup | null;
+  /** Null to someone who may not act. */
+  readonly masterNow: RefinementAction | null;
+  readonly replan: RefinementAction | null;
+}
+
+export type RefinementMember = z.infer<typeof memberSchema>;
+
+/** The group gathering for a workflow's next master. */
+export interface RefinementGroup {
+  readonly number: number;
+  /** Lanes whose plan is in, lanes that wait for review, are still planning, or failed twice. */
+  readonly done: readonly RefinementMember[];
+  readonly review: readonly RefinementMember[];
+  readonly waiting: readonly RefinementMember[];
+  readonly failed: readonly RefinementMember[];
+  readonly missing: readonly string[];
+  readonly picked: readonly string[];
+  /** A master is asked for; with a `note` its start has failed. */
+  readonly asked: boolean;
+  readonly waitsForButton: boolean;
+  readonly note: string | null;
+  /** How the group before this one ended; `round` is null where it had no master. */
+  readonly last: { readonly number: number; readonly round: string | null; readonly note: string | null } | null;
 }
 
 export interface RefinementLane {
@@ -437,6 +498,12 @@ export interface RefinementStage {
 
 export interface RefinementRound {
   readonly id: string;
+  readonly kind: string;
+  /** The run's folder; null on a master. */
+  readonly run: string | null;
+  /** The number of the group a master planned. */
+  readonly group: number | null;
+  readonly sources: readonly { readonly lane: string | null; readonly run: string | null; readonly round: string }[];
   readonly lane: string | null;
   readonly status: string;
   readonly createdAt: string | null;
@@ -498,6 +565,18 @@ function reasonOf(note: z.infer<typeof noteSchema>): Reason | null {
   return note && { summary: note.summary, code: note.code };
 }
 
+/** The group as the page keeps it. */
+function groupOf(group: z.infer<typeof groupSchema> | null): RefinementGroup | null {
+  if (group === null) return null;
+  const { waits_for_button, note, last, ...kept } = group;
+  return {
+    ...kept,
+    waitsForButton: waits_for_button,
+    note: note?.summary ?? null,
+    last: last && { number: last.number, round: last.round, note: last.note?.summary ?? null },
+  };
+}
+
 /** The records of *workflowId* among *documents*, one for each owner and each 200 workflows. */
 export function recordsOf(documents: readonly RefinementDocument[], workflowId: string): WorkflowRecords {
   const workflow = documents.flatMap((each) => each.workflows).find((each) => each.id === workflowId);
@@ -511,6 +590,10 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
           lanesOn: workflow.lanes_on,
           runs: workflow.runs,
           hideOff: workflow.hide_off ?? false,
+          masterDue: workflow.master_due,
+          group: groupOf(workflow.group),
+          masterNow: actionOf(workflow.actions, "master_now"),
+          replan: actionOf(workflow.actions, "replan"),
         }
       : null,
     lanes: lanes.map((lane) => ({
@@ -546,6 +629,10 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
     rounds: full
       ? documents.flatMap((each) => each.rounds ?? []).filter((round) => round.workflow === workflowId).map((round) => ({
           id: round.id,
+          kind: round.kind,
+          run: round.run,
+          group: round.group,
+          sources: round.sources,
           lane: round.lane,
           status: round.status,
           createdAt: round.created_at,
@@ -793,6 +880,18 @@ export async function refineRun(workflowId: string, run: PressedRun, seen: strin
 export async function markRun(workflowId: string, run: PressedRun, refined: boolean): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/mark`;
   await datasetJson(path, undefined, false, "POST", { ...run, refined });
+}
+
+/** Plan the master from what is in the group now; *n* is the group number the page shows. */
+export async function planMaster(workflowId: string, n: number): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/master`;
+  await datasetJson(path, undefined, false, "POST", { n });
+}
+
+/** Plan a master again from the ticked *rounds*; *n* as above. */
+export async function replanMaster(workflowId: string, n: number, rounds: readonly string[]): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/replan`;
+  await datasetJson(path, undefined, false, "POST", { n, rounds });
 }
 
 /** Start a round's approved build again, or for the first time. */

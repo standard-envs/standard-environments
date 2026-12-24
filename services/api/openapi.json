@@ -13359,6 +13359,21 @@
         "title": "GradingTaskVersionRead",
         "type": "object"
       },
+      "GroupPress": {
+        "additionalProperties": false,
+        "description": "`n` is the group's number on the page, so a page left open starts no other.",
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n"
+        ],
+        "title": "GroupPress",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -17582,6 +17597,30 @@
           "refined"
         ],
         "title": "Mark",
+        "type": "object"
+      },
+      "MasterAgain": {
+        "additionalProperties": false,
+        "description": "The group's number and the ticked rounds, whose plans the master reads.",
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "rounds": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$",
+              "type": "string"
+            },
+            "title": "Rounds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "n",
+          "rounds"
+        ],
+        "title": "MasterAgain",
         "type": "object"
       },
       "MatchedBenchmarkRead": {
@@ -54816,6 +54855,64 @@
         ]
       }
     },
+    "/refinement/workflows/{workflow_id}/master": {
+      "post": {
+        "description": "The workflow's records once the master is asked for.",
+        "operationId": "planRefinementMaster",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupPress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Planrefinementmaster",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Plan a group's master from what is in it now",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/workflows/{workflow_id}/refine": {
       "post": {
         "description": "The workflow's records once the round is asked for. The run's id and times are\nthe app's own, so a run whose end the service has not heard of can be refined.",
@@ -54994,6 +55091,64 @@
           }
         },
         "summary": "Start a refinement from a run, by what a person typed",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/replan": {
+      "post": {
+        "description": "The workflow's records once a master from those plans is asked for.",
+        "operationId": "replanRefinementMaster",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterAgain"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Replanrefinementmaster",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Plan a master again from the ticked rounds",
         "tags": [
           "refinement"
         ]
