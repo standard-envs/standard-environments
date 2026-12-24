@@ -96,6 +96,8 @@ async def round_read[ResultT](
     except Exception as exc:
         # The deadline cancels a statement whose rollback can then fail, as in the
         # pool's ping, and that error arrives here in place of the timeout.
+        # Review (a read's own error in the same instant answers 503) does not hold: a
+        # deadline that fired cancels the read, and an earlier error leaves it unfired.
         if not deadline.expired():
             raise
         logger.warning(
