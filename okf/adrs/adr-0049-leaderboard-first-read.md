@@ -171,7 +171,9 @@ reader may have lost access to them. This holds for saved, default and dataset
 groups. Zero holds the whole list, so a run group that only moves to another page
 of 50 keeps the board. A reader on REST holds one page, so there the same move
 starts the board over. A page still building is not compared: the finished one is
-compared with the list before it. A model setup's board has no such check yet.
+compared with the list before it. A page Zero withdraws counts as a loss too. A
+board answer read before a loss is never drawn after it, from the cache included.
+A model setup's board has no such check yet.
 
 On a visible cold open from this split page, the first board status read
 waits up to one second for `benchmark_analyses` on the current stream.

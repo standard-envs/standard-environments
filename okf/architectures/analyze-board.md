@@ -2238,7 +2238,12 @@ last one for the same group and partition: Zero's whole list, or the one page of
 holds. It skips a page still building or whose source is unavailable. When a run group is gone, or has fewer
 attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key`) and shows
 "Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
-does the same. This covers custom benchmark and dataset groups. A model setup's board has no such check.
+does the same, and so does Zero withdrawing the page. This covers custom benchmark and dataset groups. A
+model setup's board has no such check. No answer read before a loss is drawn after it, though the query cache
+still holds it: the count of losses is part of the board's read keys (`revision`), and each loss removes the
+benchmark's board reads that nothing shows, so leaving Analyze and opening it again asks anew. A list that
+only shrank while Analyze was closed is not compared. A custom benchmark asks anew there too, as its read keys
+hold the page's stamp, but a dataset group shows its cached board until the next status answer.
 
 Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back. A
 definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the row

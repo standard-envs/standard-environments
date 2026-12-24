@@ -1400,3 +1400,85 @@ it("drops a run group the reader lost from a dataset group's board when its with
   expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
   expect(document.body.textContent).not.toContain(label);
 });
+
+/** Hold every later status and board read, so a board that shows was drawn from an earlier answer. */
+function holdBoardReads() {
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  vi.mocked(fetchAnalyzeBoard).mockReturnValue(new Promise(() => undefined));
+}
+
+it.each(["default", "saved"])("draws no earlier board when a lost attempt sends a %s group back to REST, where it opened", async (group) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  act(() => replica.publish(args => firstRow(args, 1, 2, group === "saved" ? groupPage.group_id : null)));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await answer();
+  holdBoardReads();
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(reads).toHaveLength(3));
+  const [first, ...others] = groupPage.items;
+  await answer({items: [{...first, evidence: first.evidence.slice(1)}, ...others]});
+  expect(await screen.findByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
+it.each(["default", "saved"])("draws no earlier board when a %s group's list lost an attempt under the same stamp", async (group) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  act(() => replica.publish(args => {
+    const row = firstRow(args, 1, 2, group === "saved" ? groupPage.group_id : null);
+    const [first, ...others] = row.page.items;
+    return {...row, page: {...row.page, items: [{...first, evidence_count: first.evidence_count - 1}, ...others]}};
+  }));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});
+
+it.each(["custom", "dataset"] as const)("draws no board from before a lost run group when a %s benchmark's Analyze opens again", async (kind) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${groupPage.group_id}`);
+  const replica = pageReplica(args => ({...pageRow(args), datasetId: FIRST}));
+  synced.zero = replica;
+  const client = createQueryClient();
+  const view = mount(kind, client);
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  const page = {...groupPage, total: 1, items: groupPage.items.slice(0, 1), incomplete: []};
+  // The same stamp on a custom benchmark, so its reads differ from the earlier ones by the loss alone.
+  act(() => replica.publish(args => ({...pageRow(args, {total: 1, items: page.items}), datasetId: FIRST, page})));
+  view.unmount();
+  mount(kind, client);
+  await screen.findByLabelText("Leaderboard group");
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});
+
+it("draws no board from before a withdrawal when a dataset's Analyze is left and opened before the new list answers", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${groupPage.group_id}`);
+  const client = createQueryClient();
+  // A first visit over REST leaves its answers in the cache, under the keys the last visit reads again.
+  synced.zero = pageReplica(() => undefined);
+  const cold = mount("dataset", client);
+  await screen.findByRole("region", {name: "Lineup"});
+  cold.unmount();
+  const replica = pageReplica(args => ({...pageRow(args), datasetId: FIRST}));
+  synced.zero = replica;
+  const view = mount("dataset", client);
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  const asked = vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length;
+  act(() => replica.publish(() => undefined));
+  view.unmount();
+  mount("dataset", client);
+  // A board drawn from an earlier answer asks nothing.
+  await waitFor(() => expect(vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length).toBeGreaterThan(asked));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});

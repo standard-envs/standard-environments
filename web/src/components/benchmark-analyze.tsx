@@ -574,16 +574,17 @@ function rememberSelection(key: string, params: URLSearchParams) {
   } catch { /* Selection still works when browser storage is unavailable. */ }
 }
 
-/** How often *scope*'s list lost a run group or an attempt. This reader may have lost it, so the board starts over at each. */
-function useRowLosses(scope: string, page: BenchmarkLeaderboardPage | undefined) {
+/** How often *scope*'s list lost a run group or an attempt, or Zero withdrew it. This reader may have lost it, so the board starts over at each. */
+function useRowLosses(scope: string, page: BenchmarkLeaderboardPage | undefined, withdrawnAt: number) {
   const attempts = useMemo(/** Each listed row's attempts. */ () => new Map([...page?.items ?? [], ...page?.incomplete ?? []]
     .map(/** One row's id and attempts. */ (row) => [row.configuration_id, row.evidence_count ?? row.evidence.length])), [page]);
-  const [listed, setListed] = useState({ scope, attempts, losses: 0 });
+  const [listed, setListed] = useState({ scope, attempts, losses: 0, withdrawnAt: 0 });
+  if (Number.isFinite(withdrawnAt) && withdrawnAt > listed.withdrawnAt) setListed({ ...listed, losses: listed.losses + 1, withdrawnAt });
   // A page still building lists nothing, so the finished one is compared with the list before it.
   // Review finding (a REST page after Zero's reads as a loss) shown invalid: both list incomplete rows, and skipping the pair would hide a real loss.
-  if (page && !page.building && !page.source_unavailable && (listed.scope !== scope || listed.attempts !== attempts)) {
+  else if (page && !page.building && !page.source_unavailable && (listed.scope !== scope || listed.attempts !== attempts)) {
     const lost = listed.scope === scope && [...listed.attempts].some(/** Whether a row went or has fewer attempts. */ ([id, count]) => (attempts.get(id) ?? 0) < count);
-    setListed({ scope, attempts, losses: listed.losses + Number(lost) });
+    setListed({ ...listed, scope, attempts, losses: listed.losses + Number(lost) });
   }
   return listed.losses;
 }
@@ -706,7 +707,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const standardPage = split ?? group.query.data;
   const standardGroup = (split && group.metricsGroupId) ?? group.effectiveGroupId;
   // Zero holds the whole list and REST one page of it.
-  const losses = useRowLosses(JSON.stringify([source.id, standardGroup, standardPage?.partition_id, standardPage?.offset]), group.live.row?.page ?? standardPage);
+  const losses = useRowLosses(JSON.stringify([source.id, standardGroup, standardPage?.partition_id, standardPage?.offset]), group.live.row?.page ?? standardPage, group.live.freshAfter);
+  useEffect(/** Drop the board answers read before a loss, so no later visit draws one. */ () => {
+    if (losses) client.removeQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id), type: "inactive" });
+  }, [losses, client, identity.userId, source.id]);
   const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
   const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
@@ -1111,7 +1115,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={custom ? group.changedAt : losses || undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={custom && losses ? `${group.changedAt}:${losses}` : custom ? group.changedAt : losses || undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
