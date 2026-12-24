@@ -1516,6 +1516,9 @@ async def test_a_platform_gateway_seat_counts_as_owner_spend() -> None:
 
     assert await spends("openrouter/m") is True
     assert await spends() is False
+    assert await spends("self-hosted/qwen/qwen3.8-27b") is False
+    assert await spends("self-hosted/qwen/qwen3.8-27b", "openrouter/m") is True
+    assert await spends("openrouter/self-hosted/qwen/qwen3.8-27b") is True
 
 
 async def test_a_target_read_lists_its_seats_without_keys_or_commands(
