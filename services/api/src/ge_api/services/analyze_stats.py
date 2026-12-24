@@ -3454,6 +3454,10 @@ async def _recount_groups(
 
 def _recount_failed(owner: tuple[str, UUID], step: Any, exc: Exception) -> RebuildPass:
     """Log a recount's failed *step* as a rebuild's is logged, and fail the pass."""
+    # Review finding (a failed recount marks no board, so its counts stay old) does not
+    # hold: the workflow runs a failed pass again after 30 s, seen with a lock timeout
+    # and a dropped connection, and each pass recounts every unmarked group. A CLI
+    # command's pass only logs: its counts wait for the owner's next pass.
     logger.warning(
         "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
         *owner,
