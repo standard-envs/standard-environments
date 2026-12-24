@@ -858,14 +858,14 @@ with no row cap, so `model_catalog.truncated` at the *adapter* is always `false`
 
 **One bad row costs that row, never the catalog (2026-09-30).** `_normalize`
 validates the envelope whole and each eligible row alone (`_catalog_model`). A
-row whose schema fails, or whose price `_rate` or `ModelPrice` refuses, is
-dropped, and one warning per refresh counts the drops and names up to ten ids.
+row that is not an object, whose schema fails, or whose price `_rate` or `ModelPrice`
+refuses, is dropped, and one warning per refresh counts the drops and names up to ten ids.
 That covers OpenRouter's `-1` router prices: `openrouter/*` routers were
 always excluded by id before pricing, but `typesafe/jev-router` sits under a
 publisher namespace, and on 2026-09-30 its `-1` blanked the catalog in dev and
 prod (`invalid_response`). The catalog still fails closed for a body defect:
 bad JSON, a duplicate key, structural bounds, oversize, the row ceiling, a
-`data` that is not a list of objects, a duplicate id (dropped rows included),
+`data` that is not a list, a duplicate id (dropped rows included),
 or broad drift: more rows dropped than five or a tenth of the eligible rows,
 whichever is larger, fails closed so the last good catalog keeps serving stale
 instead of a tiny fresh one replacing it. A dropped row is absent from the snapshot,

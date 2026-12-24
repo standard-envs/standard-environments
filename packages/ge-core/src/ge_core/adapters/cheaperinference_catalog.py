@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from ge_cli_core.models.model_shapes import is_cheaperinference_model_id
 from ge_core.ports.model_gateway import CatalogModel, ModelPrice, bound_price
@@ -17,6 +17,23 @@ logger = logging.getLogger(__name__)
 
 PRICE_MAX_AGE = timedelta(hours=24)
 PRICE_MAX_FUTURE_SKEW = timedelta(minutes=5)
+#: What a reader puts among its dropped ids for a row that names no model.
+UNNAMED_ROW = "<no id>"
+
+
+def _row_fields(row: object) -> object:
+    """A provider's row; one that is not an object reads as a row with no fields."""
+    return row if isinstance(row, dict) else {}
+
+
+#: One row of a provider's list, so an odd row never fails the envelope around it.
+ProviderRow = Annotated[dict[str, object], BeforeValidator(_row_fields)]
+
+
+def row_model_id(row: object) -> str | None:
+    """The id a provider's row gives, or None when it names no model."""
+    model_id = row.get("id") if isinstance(row, dict) else None
+    return model_id if isinstance(model_id, str) and model_id.strip() else None
 
 
 class _Tolerant(BaseModel):
@@ -55,7 +72,7 @@ class _Catalog(_Tolerant):
     pricing_checked_at: Annotated[str, Field(min_length=1, max_length=100)]
     # No row ceiling without a measured problem (owner rule, PR 1357): 640 rows and
     # 332 usable when measured.
-    data: list[dict[str, object]]
+    data: list[ProviderRow]
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +80,8 @@ class CheaperInferenceCatalog:
     pricing_version: str
     pricing_checked_at: str
     models: tuple[CatalogModel, ...]
-    #: Ids of the rows left out because their schema or price failed.
+    #: Ids of the rows left out because their schema or price failed, with
+    #: `UNNAMED_ROW` for each that gave none.
     dropped: tuple[str, ...] = ()
 
 
@@ -192,11 +210,11 @@ def normalize_cheaperinference_catalog(
     for row in document.data:
         if _is_another_kind(row):
             continue
-        model_id = row.get("id")
-        if not isinstance(model_id, str):
-            dropped.append("<no id>")
+        model_id = row_model_id(row)
+        if model_id is None:
+            dropped.append(UNNAMED_ROW)
             continue
-        # No gateway row can hold such an id: the sync names rows by the same check.
+        # No gateway row can hold such an id: the gateway's own names are narrower.
         if not is_cheaperinference_model_id(model_id):
             continue
         try:

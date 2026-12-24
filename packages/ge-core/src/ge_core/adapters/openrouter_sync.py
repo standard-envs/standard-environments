@@ -10,7 +10,6 @@ from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVI
 from ge_core.adapters.cheaperinference_sync import (
     SyncResult,
     apply_platform_registrations,
-    retained_aliases,
 )
 from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_read
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -89,7 +88,7 @@ async def sync_openrouter_catalog(
     http: httpx.AsyncClient | None = None,
 ) -> SyncResult:
     """Register one exact row per priced model and retire rows that left.
-    A dropped id is kept, so a short parse does not delete that row."""
+    A row it could not read, with an id or without, deletes no model."""
     owned = http is None
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
@@ -106,10 +105,7 @@ async def sync_openrouter_catalog(
             raise ValueError("OpenRouter catalog lists no priced model")
         registrations = [_registration(model) for model in models]
         return await apply_platform_registrations(
-            proxy,
-            _PROVIDER,
-            registrations,
-            retain=retained_aliases(_PROVIDER, dropped),
+            proxy, _PROVIDER, registrations, dropped=dropped
         )
     finally:
         if owned:

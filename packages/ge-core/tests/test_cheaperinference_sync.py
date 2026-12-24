@@ -451,6 +451,20 @@ def test_a_row_the_reader_refuses_costs_only_itself(
     ]
 
 
+@pytest.mark.parametrize("bad", [None, "not a row", 7, [], {}, _bad_row(id=" ")])
+def test_a_row_that_names_no_model_is_left_out_of_the_list(bad: object) -> None:
+    """The rest is listed, for a saved key's page too, and the row is counted."""
+    page = _catalog_page(["first", "last"])
+    page["data"].insert(1, bad)
+
+    catalog = normalize_cheaperinference_catalog(
+        page, secret="ci-secret", allow_unpriced=True
+    )
+
+    assert [model.provider_model_id for model in catalog.models] == ["first", "last"]
+    assert catalog.dropped == ("<no id>",)
+
+
 def test_another_kind_of_row_is_never_read() -> None:
     """A row that names another type or endpoint, or no streaming, costs nothing,
     with a text model's id too."""
@@ -487,12 +501,13 @@ def test_an_unreadable_row_that_repeats_an_id_costs_only_itself() -> None:
             "contains duplicate models",
         ),
         ([_bad_row(pricing=None)], "has no usable models"),
-        (["not a row"], "catalog is invalid"),
+        (["not a row"], "has no usable models"),
+        ({"a": "row"}, "catalog is invalid"),
     ],
-    ids=["duplicate", "nothing left", "not an object"],
+    ids=["duplicate", "nothing left", "no object", "not a list"],
 )
 def test_a_body_that_cannot_be_trusted_is_still_refused(
-    rows: list[object], message: str
+    rows: object, message: str
 ) -> None:
     """Dropping rows does not soften what refuses the whole list."""
     page = {**_catalog_page([]), "data": rows}
@@ -508,7 +523,6 @@ async def test_the_sync_keeps_the_row_of_a_model_it_could_not_read() -> None:
         _bad_row(pricing=None),
         _bad_row(id="untyped", type=None),
         _bad_row(id="picture", type="image"),
-        {"type": "text"},
     ]
     writes: list[tuple[str, str]] = []
 

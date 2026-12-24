@@ -212,7 +212,8 @@ gcloud scheduler jobs describe "$JOB" --location us-east1 \
 Successful execution logs contain a JSON result with the current provider model
 count, never either credential. Re-running is idempotent. The sync retires only
 stale rows carrying the CheaperInference provider tag, and keeps the row of a
-model whose entry it could not read; it does not touch
+model whose entry it could not read; while the list holds an entry with no id it
+retires nothing, and its log names the rows that stay. It does not touch
 OpenRouter or self-hosted registrations. An empty usable provider catalog fails
 before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
 failures remains an operational follow-up; use the execution list during the
@@ -233,10 +234,11 @@ model writes. The container has the master key and not the OpenRouter key:
 the catalog is public, and the CLI skips the key when the provider row is
 `catalog_public`. An empty or invalid catalog fails before any gateway write.
 A few dropped rows are kept and not retired; a row that left the catalog is
-retired. The sync touches only rows tagged `ge_platform_provider=openrouter`
-and leaves the static wildcard rows in `config.yaml`. A code change reaches
-the job only when `catalog_sync_image` moves. Trigger it with the
-`openrouter_catalog_sync_job` output the same way as `catalog_sync_job`.
+retired, unless the catalog holds an entry with no id. The sync touches only
+rows tagged `ge_platform_provider=openrouter` and leaves the static wildcard
+rows in `config.yaml`. A code change reaches the job only when
+`catalog_sync_image` moves. Trigger it with the `openrouter_catalog_sync_job`
+output the same way as `catalog_sync_job`.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three apply
 failures met on the first deploy, one met on a version bump, and one recurring

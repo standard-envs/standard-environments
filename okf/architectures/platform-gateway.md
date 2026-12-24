@@ -406,16 +406,20 @@ a quote too wide for the decimal context is refused as invalid.
 `sync_cheaperinference_catalog` (`ge_core/adapters/cheaperinference_sync.py`, run
 through the `infra/litellm/sync_cheaperinference.py` shim) validates the provider
 catalog, upserts text chat models, and retires only stale rows tagged
-`ge_platform_provider=cheaperinference`. Since 2026-12-24 a row is skipped only when the gateway
-could not name its id, or when it says it is another kind of model: another `type`, another
+`ge_platform_provider=cheaperinference`. Since 2026-12-24 a row is skipped only when its id is one no
+gateway row can hold, or when it says it is another kind of model: another `type`, another
 `endpoint` or `streaming: false`. A missing, blank or mistyped field says nothing. Any other row
 whose schema or price fails, a currency other than USD included, is dropped alone, in the sync and
 in a saved key's list, and one warning names it; before, one such row refused the whole list. The
-sync keeps a dropped model's gateway row, whose price then expires 24 hours after its last check; a
-dropped row with no id names no model, so it keeps none. A row with no price is dropped in the sync
-and listed without one for a saved key. Two readable rows with one id, a row that is not an object,
-a bad pricing stamp or a list with no usable model still refuse the whole body. CheaperInference's
-sync and listing no
+sync keeps a dropped model's gateway row, whose price then expires 24 hours after its last check.
+A row that names no model (it is not an object, or its `id` is missing, blank or not text) could
+stand for any of them, so while a list holds one the sync still adds and updates rows but retires
+none, and a warning names the rows it would have retired. That rule is in
+`apply_platform_registrations`, so the OpenRouter and static-priced (DeepSeek) syncs follow it too.
+A model whose id the gateway cannot name, such as one with capitals, is listed for a saved key and
+left out of the sync; before, it failed the whole pass. A row with no price is dropped in the sync
+and listed without one for a saved key. Two readable rows with one id, a bad pricing stamp or a list
+with no usable model still refuse the whole body. CheaperInference's sync and listing no
 longer refuse a catalog for its size: the 2 MiB, 200-model and 8192-row limits went
 on 2026-10-31. No provider catalog list has a model-count or page-count bound. The job has no success after 2026-09-22. Its logs, kept 30 days, show
 the pinned image failing on prices past 18 fractional digits until 2026-10-24, because
@@ -1330,11 +1334,11 @@ system-only points for `google/*`. A model with no write price and no
 exact row per priced public-catalog model and retires only rows tagged
 `openrouter` that left the catalog. A parse that drops a few rows still
 upserts the priced ones and keeps those ids, so a variable-priced row such
-as `typesafe/jev-router` is not retired and does not block the refresh. A
-bad body, a duplicate id, or a drop past the existing floor still refuses
-the run before any write. An update that still carries a cache rate the
-payload dropped is not applied, so the row rotates. Every platform sync
-shares that check. The roster does not probe that provider, and
+as `typesafe/jev-router` is not retired and does not block the refresh. While
+one of those rows names no model, nothing is retired. A bad body, a duplicate
+id, or a drop past the existing floor still refuses the run before any write.
+An update that still carries a cache rate the payload dropped is not applied,
+so the row rotates. Every platform sync shares that check. The roster does not probe that provider, and
 OpenRouter is not a platform-billed judge, so those rows do not change the
 agent or judge pickers. The OpenRouter Cloud Run job has no scheduler. The
 only scheduled reconcile stays the CheaperInference job, because the pinned

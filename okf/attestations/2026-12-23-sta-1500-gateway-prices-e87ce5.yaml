@@ -68,3 +68,24 @@
   status: pass
   method: "Read the bad-row paragraph against _normalize in direct_openrouter_gateway.py and normalize_cheaperinference_catalog in this branch's worktree. The rest of the note was not re-read."
   details: "Still true after the CheaperInference reader's rule for skipping a row changed; no text change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T09:58:18.698086Z"
+  kind: reread
+  status: pass
+  method: "Read the CheaperInference sync paragraph and the OpenRouter sync sentences against row_model_id, ProviderRow and normalize_cheaperinference_catalog in cheaperinference_catalog.py, apply_platform_registrations and sync_cheaperinference_catalog in cheaperinference_sync.py, _normalize in direct_openrouter_gateway.py, openrouter_sync.py and provider_sync.py, in this branch's worktree. The rest of the note was not re-read."
+  details: "While a provider's list holds a row that names no model, no sync retires a gateway row; a row that is not an object no longer refuses the CheaperInference list; a model whose id the gateway cannot name is left out of the sync."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T09:58:21.385583Z"
+  kind: reread
+  status: pass
+  method: "Read the bad-row paragraph against _ProviderResponse and _normalize in direct_openrouter_gateway.py and ProviderRow in cheaperinference_catalog.py, in this branch's worktree. The rest of the note was not re-read."
+  details: "A row that is not an object is dropped alone in OpenRouter's list; only a data field that is not a list refuses the body."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-1500-gateway-prices"
+  at: "2026-12-24T09:58:24.086197Z"
+  kind: reread
+  status: pass
+  method: "Read the two catalog sync jobs' paragraphs against apply_platform_registrations and sync_cheaperinference_catalog in cheaperinference_sync.py, and openrouter_sync.py, in this branch's worktree. The rest of the note was not re-read."
+  details: "Neither sync retires a row while the provider's list holds an entry with no id, and the log names the rows that stay."
