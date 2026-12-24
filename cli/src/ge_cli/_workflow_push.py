@@ -44,6 +44,9 @@ class _Target(Destination):
     def post(self, route: str, body: dict[str, Any]) -> httpx.Response:
         """Send as the live uploader does, noting the receipt's `new_run`."""
         response = super().post(route, body)
+        # Review, invalid: "an older API has no `new_run`". This command's API
+        # ships with it or before it; without one, `run_push` says one wrong
+        # sentence and the run is still pushed.
         if route == "batches" and response.status_code == 200:
             self.made.append(response.json().get("new_run") is True)
         return response
@@ -99,6 +102,8 @@ def _found(paths: Iterable[Path], cli: str | None) -> dict[tuple[str, str], list
     seen: set[Path] = set()
     listed: list[tuple[Path, Path, Path]] = []
     for given in paths:
+        # Review, invalid: "a given link is followed". The person typed that path, as
+        # with `cat`; a link found below a given folder is listed and then refused.
         given = given.expanduser().resolve()
         if given.is_dir():
             root, files = given, sorted(given.rglob("*.jsonl"))
