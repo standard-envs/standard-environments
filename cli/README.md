@@ -498,6 +498,18 @@ splits between steps. If one step is too large, status gives its ID and size.
 A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.
 
+With `standardenvs` newer than 0.2.2, a session also tells you in the chat when
+the server refuses a send. A 401 means the key was not accepted, and a 403 that
+it does not open this workflow (the workflow was deleted, or the key is for
+another one). The notice asks you to run `se workflow status --check`. Claude
+Code, Codex and Grok show it at your next prompt or turn end; Claude Code needs
+`live-traces` 0.1.3 or later. Pi shows it at a turn's end, but not in print
+(`-p`) or JSON mode; run `se workflow connect` with `--cli pi` again to get
+that. Antigravity shows none, so check `se workflow status` there. A session
+says it once, and again if the reason changes, or if the server refuses the key
+again after taking it. Other failures show no notice. The words go to you, not
+to the model.
+
 A run is one piece of work. `se workflow done` ends the run. What the agent
 still writes in that turn is added to it, and subagents already running stay
 with the run that started them. Your next prompt starts a new run, with its own

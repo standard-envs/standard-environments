@@ -984,3 +984,41 @@ def test_extension_asks_for_the_start_rule_until_the_hook_answers(
     )
     assert json.loads(run.stdout) == [rule if yes else None for yes in told]
     assert log.read_text().splitlines() == [str(project)] * calls
+
+
+def test_extension_shows_a_refusal_at_turn_end_only_with_a_ui(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook's answer is read and shown, unless Pi runs with no UI."""
+    from ge_cli import _workflow_cli
+
+    stub = tmp_path / "stub.sh"
+    stub.write_text('cat > /dev/null; echo \'{"systemMessage": "not sent"}\'\n')
+    command = f"sh {shlex.quote(str(stub))}"
+    monkeypatch.setattr(_workflow_cli, "hook_command", lambda cli: command)
+    row = _workflow_cli.WORKFLOW_CLIS["pi"]
+    assert row.add_hooks is not None
+    ext = tmp_path / "se-workflow.ts"
+    ext.write_text(row.add_hooks()[1])
+    driver = tmp_path / "driver.mjs"
+    driver.write_text(
+        f"import ext from {json.dumps(ext.as_uri())};\n"
+        "const on = {};\n"
+        "ext({ on(name, fn) { on[name] = fn; } });\n"
+        "const shown = [];\n"
+        "for (const hasUI of [true, false]) {\n"
+        "  on.turn_end({}, {\n"
+        f"    cwd: {json.dumps(str(tmp_path))}, hasUI,\n"
+        "    ui: { notify: (words, type) => shown.push([hasUI, words, type]) },\n"
+        "    sessionManager: {\n"
+        f"      getSessionFile: () => {json.dumps(str(tmp_path / 's.jsonl'))},\n"
+        f"      getSessionId: () => {json.dumps(SESSION)},\n"
+        "    },\n"
+        "  });\n"
+        "}\n"
+        "process.on('exit', () => console.log(JSON.stringify(shown)));\n"
+    )
+    run = subprocess.run(
+        ["node", str(driver)], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert json.loads(run.stdout) == [[True, "not sent", "warning"]]

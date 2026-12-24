@@ -527,6 +527,7 @@ def _enqueue(
 
     from ge_cli import _push
     from ge_cli import _workflow_state as state
+    from ge_cli._entry import notice_marker
     from ge_cli._workflow_batches import Destination, UploadFailed
 
     folder = state.lead_folder(meta_path)
@@ -621,6 +622,7 @@ def _enqueue(
                 periods,
                 adapter,
                 settings.seat,
+                notice_marker(adapter.name, accepted.session_id),
             )
             _cut_and_flush(meta_path, meta, lead, target, batches)
 

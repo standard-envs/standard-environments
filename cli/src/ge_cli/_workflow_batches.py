@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import httpx
 
 from ge_cli import _workflow_state as state
+from ge_cli._entry import NOTICES
 from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
 from ge_cli_core.harbor.safe_read import open_confined_bytes
 from ge_cli_core.scrubber import Scrubber, scrub_structure
@@ -46,6 +47,8 @@ class Destination:
     periods: TracingPeriods
     cli: WorkflowCli
     seat: str | None = None
+    #: Where the session's hooks find a refusal to show; None shows none.
+    notice: str | None = None
 
     def check_periods(self) -> None:
         """Discard stale reads even when the project was reconnected during a send."""
@@ -59,13 +62,33 @@ class Destination:
         # switch lock across the request would make `off` wait for the network.
         self.check_periods()
         try:
-            return self.client.post(
+            response = self.client.post(
                 f"{self.url}/{route}",
                 headers=state.workflow_headers(self.key),
                 json=body,
             )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise UploadFailed(f"network error sending {route}") from exc
+        if self.notice:
+            # A marker that cannot be written must not stop the send.
+            with suppress(OSError):
+                _note_reply(self.notice, response.status_code)
+        return response
+
+
+def _note_reply(marker: str, status: int) -> None:
+    """Save a refusal not yet told. A 200 clears it, as does a batch's 409 (its
+    position), which the API sends only once it has taken the key."""
+    pending, shown = Path(f"{marker}.pending"), Path(f"{marker}.shown")
+    if status in (200, 409):
+        pending.unlink(missing_ok=True)
+        shown.unlink(missing_ok=True)
+    elif status in NOTICES:
+        if shown.is_file() and shown.read_text() == str(status):
+            # An older reason that was never shown must not show now.
+            pending.unlink(missing_ok=True)
+        else:
+            state.replace_file(pending, str(status))
 
 
 def _refused(route: str, status: int) -> UploadFailed:

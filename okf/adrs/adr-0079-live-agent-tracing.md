@@ -115,7 +115,10 @@ and trace-to-skill without slowing the single-process API.
    Success prints the workflow name, ID and address. `status` also shows that address.
    `status --check` (STA-1275) repeats that call with the key and address `status` resolved,
    checks each CLI's hooks as its registry row says, and exits 1 when either fails; `se`
-   saves nothing from it and no send depends on it. The uploader keeps each batch reply's run ID
+   saves nothing from it and no send depends on it. The session also reports a send
+   answered 401 or 403 (STA-1275): the uploader leaves a marker for that CLI session, and its next
+   prompt or turn-end hook (Pi: turn end) prints it once as `systemMessage`, which Pi's extension
+   shows with `ui.notify`. Antigravity shows none. The uploader keeps each batch reply's run ID
    in the session's file, and `status` prints that run's page: the run of the shell's own
    session before `SE_WORKFLOW_RUN`, since hooks in a shared process drop that variable.
    The project config file holds only the workflow ID. A nonempty `SE_WORKFLOW_ID`
