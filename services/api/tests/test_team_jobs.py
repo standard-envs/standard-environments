@@ -2110,7 +2110,8 @@ def _alias_facts(**fields: Any) -> endpoints.SelfHostedAliasFacts:
 
 def _serves(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
     """The launcher's endpoint lists the model with *fields* changed."""
-    facts: Any = AsyncMock(return_value={SELF_HOSTED: _alias_facts(**fields)})
+    served = _alias_facts(**fields)
+    facts: Any = AsyncMock(return_value={served.alias: served})
     monkeypatch.setattr(team_submission, "owned_alias_facts", facts)
     monkeypatch.setattr(endpoints, "owned_alias_facts", facts)
 
@@ -2261,6 +2262,25 @@ async def test_a_person_without_the_owners_keys_launches_and_retries_their_own_m
     source.status = RunStatus.PENDING
     _replay(owner_launch, source)
     assert await owner_launch.submit(body) is source
+
+
+async def test_a_self_hosted_model_named_like_an_effort_launches_and_retries_whole(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """A level that ends the model's own name stays in it and is no effort, on the
+    roster, the seat row, the grant and the route, and on the retry's."""
+    entry, model = "sh-0a1b2c3d-qwen-7b-high", "self-hosted/unsloth/qwen-7b-high"
+    _serves(monkeypatch, alias=entry, model_id="unsloth/qwen-7b-high")
+    pick = _owner_seats(entry)["seats"]["lead"]
+    seats = {"lead": {"credential_id": str(LEAD_KEY)}, **WORKERS, "worker-1": pick}
+    source = await owner_launch.submit(_body({"seats": seats}))
+    session = _retried(monkeypatch, owner_launch, source)
+    await _retry(owner_launch, session, source)
+    for rows in (owner_launch.session, session):
+        assert _ran(rows) == ((model, None), (model, None), None)
+        assert _bindings(rows)["worker-1"]["model"] == model
+        [route] = rows.of(PluginRunGatewayRoute)
+        assert (route.model, route.deployment_alias) == (model, entry)
 
 
 @pytest.mark.parametrize(
