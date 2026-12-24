@@ -150,6 +150,8 @@ export function PlanActions({
   /** Save every comment box first, each behind a save of its own that is still on its way. */
   async function saveBoxes() {
     // A box whose saved comment changed under it is the reader's to decide, as when they leave it.
+    // Review note: a press means the words as they were at it. What is typed while they save stays in
+    // its box, still unsaved: `saved` lets go only of a box that still reads as what was sent.
     for (const box of unsavedBoxes(data, typed).filter((each) => !each.changed)) {
       typed.sending(box.item, box.text);
       await client
@@ -224,6 +226,8 @@ export function PlanActions({
   const cost = `${id}-cost`;
   let editLabel = edit ? `${editAction?.label} (not saved)` : editAction?.label;
   if (editing) editLabel = "Back to reading";
+  let approveLabel = edit ? "Approve my edit and build" : approveAction?.label;
+  if (pressed === "approve") approveLabel = "Approving…";
 
   return (
     <>
@@ -265,7 +269,8 @@ export function PlanActions({
               >
                 {pressed === "send" ? "Sending…" : sendAction.label}
               </button>
-            ) : approveAction ? (
+            ) : null}
+            {!sendAction && approveAction ? (
               <button
                 type="button"
                 className="button-primary disabled:opacity-50"
@@ -273,7 +278,7 @@ export function PlanActions({
                 aria-describedby={described(approveOff, cost)}
                 onClick={approve}
               >
-                {pressed === "approve" ? "Approving…" : edit ? "Approve my edit and build" : approveAction.label}
+                {approveLabel}
               </button>
             ) : null}
           </div>

@@ -239,6 +239,33 @@ it("saves every comment box before it sends the comments", async () => {
   await waitFor(() => expect(made.presses.map((press) => press.to)).toEqual(["/comments", "/revise"]));
 });
 
+// Break: the save that a press makes taking away the words typed after the press.
+it("sends the words as they were at the press, and keeps what is typed since unsaved", async () => {
+  const user = userEvent.setup();
+  typedBefore();
+  const made = app();
+  const save = held();
+  made.onPress = (to) => (to === "/comments" ? save.answer : new Response("{}"));
+  open();
+
+  await user.click(await screen.findByRole("button", { name: "Send comments" }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your comment on R1" });
+  await user.type(box, " More.");
+  made.read = roundDoc({ drafts: 1 });
+  (made.read.comment_texts[0] as { text: string }).text = "And this?";
+  save.give();
+
+  await waitFor(() => expect(made.presses.map((press) => press.to)).toEqual(["/comments", "/revise"]));
+  expect(made.presses[0].body).toEqual({ item: "R1", text: "And this?" });
+  await waitFor(() => expect(named("Send comments")).toBeInTheDocument());
+  expect(box.value).toBe("And this? More.");
+  expect(screen.getByText("Not saved yet")).toBeInTheDocument();
+  expect(JSON.parse(window.localStorage.getItem(`ge.plan-comment.v1:${USER}:${ROUND}:R1`) ?? "null")).toEqual({
+    text: "And this? More.",
+    base: "And this?",
+  });
+});
+
 // Break: a first comment that is only typed, and the button that would save and send it kept off.
 it("offers Send comments for a first comment that is only typed", async () => {
   typedBefore();

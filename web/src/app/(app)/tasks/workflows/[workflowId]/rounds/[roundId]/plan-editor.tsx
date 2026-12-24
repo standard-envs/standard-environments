@@ -47,7 +47,8 @@ export function PlanEditor({
   const why = useId();
   const behind = newest > base;
   let state = "";
-  if (!saving) state = dirty ? "Not saved yet" : saved ? "Plan saved." : "";
+  if (!saving && dirty) state = "Not saved yet";
+  else if (!saving && saved) state = "Plan saved.";
 
   return (
     <div className="space-y-2 text-[12.5px]">
@@ -78,6 +79,7 @@ export function PlanEditor({
       {closed ? (
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-err">This plan was approved, so your edit can&apos;t be saved.</p>
+          {/* Review note: a refused copy loses nothing: the text stays on screen in the box above, to select. */}
           <button type="button" className="button-secondary" onClick={() => void navigator.clipboard.writeText(text)}>
             Copy
           </button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 /** A comment typed on a plan's point and not yet saved. */
 export interface Typed {
@@ -73,20 +73,21 @@ function keeps(userId: string, roundId: string, item: string, words: string | un
 /** The unsaved comments of one person on one round, held by the page and kept in the browser until saved. */
 export function useTypedComments(userId: string, roundId: string) {
   const [held, setHeld] = useState(() => readRound(userId, roundId));
+  // The same map, for a change made before the page draws again: the browser's copy is written outside React.
+  const latest = useRef(held);
   // What this page has sent: a saved comment that reads so is its own, not a change made since.
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
 
   /** Replace what is held for *item* with what *next* makes of it; only *typing* writes over another tab. */
   const update = (item: string, next: (now: Typed | undefined) => Typed | null, typing = false) => {
-    setHeld((now) => {
-      const mine = now.get(item);
-      const typed = next(mine);
-      if (typing || keeps(userId, roundId, item, mine?.text)) keep(userId, roundId, item, typed);
-      const map = new Map(now);
-      if (typed) map.set(item, typed);
-      else map.delete(item);
-      return map;
-    });
+    const mine = latest.current.get(item);
+    const typed = next(mine);
+    if (typing || keeps(userId, roundId, item, mine?.text)) keep(userId, roundId, item, typed);
+    const map = new Map(latest.current);
+    if (typed) map.set(item, typed);
+    else map.delete(item);
+    latest.current = map;
+    setHeld(map);
   };
 
   return {
