@@ -230,9 +230,33 @@ def stored_evidence(totals: sa.FromClause) -> sa.CTE:
     )
 
 
+def attempt_counts(totals: sa.FromClause) -> sa.Select[Any]:
+    """How many attempts *totals* rows hold per pool and family that ran, which a fork's
+    attempt in its parent's slot does not share with the row's `task_key`."""
+    attempt = (
+        sa.func.unnest(totals.c.task_orgs, totals.c.family_names)
+        .table_valued(sa.column("org", sa.Text), sa.column("name", sa.Text))
+        .render_derived(name="attempt")
+    )
+    keys = (totals.c.round_pool, attempt.c.org, attempt.c.name)
+    return (
+        sa.select(*keys, sa.func.count().label("attempts"))
+        .select_from(totals)
+        .join(attempt, sa.true())
+        .group_by(*keys)
+    )
+
+
 async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
-    """*owner*'s stored attempts as `group_evidence` reads them, a creator's row per
-    family else the community's; None (read live) while the owner is unstored."""
+    """*owner*'s stored attempts as `group_evidence` reads them; None (read live) while
+    the owner is unstored."""
+    totals = await folded_totals(session, owner)
+    return None if totals is None else stored_evidence(totals)
+
+
+async def folded_totals(session: AsyncSession, owner: Owner) -> sa.Subquery | None:
+    """*owner*'s stored totals rows, a creator's row per family else the community's;
+    None while the owner is unstored."""
     kind, owner_id, creator = owner
     if not await stored_owners(session, [(kind, owner_id, "")]):
         return None
@@ -265,8 +289,8 @@ async def folded_evidence(session: AsyncSession, owner: Owner) -> sa.CTE | None:
                 totals.creator == creator,
             )
         )
-        return stored_evidence(pool.subquery("folded_totals"))
-    return stored_evidence(own.subquery("folded_totals"))
+        return pool.subquery("folded_totals")
+    return own.subquery("folded_totals")
 
 
 async def reader_folded_evidence(

@@ -2,7 +2,14 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, overload
@@ -1029,6 +1036,35 @@ async def _version_vectors(
     return vectors
 
 
+#: The exclusions that count what lies outside a group's own tasks, whose change marks
+#: no board of the group; every other one is of its own tasks' attempts.
+RUN_NOT_SELECTED = "Run group not selected"
+FAMILY_NOT_SELECTED = "Task family not selected"
+RUNS_UNGRADED = "Runs without eligible graded attempts"
+OUTSIDE = frozenset({RUN_NOT_SELECTED, FAMILY_NOT_SELECTED, RUNS_UNGRADED})
+
+
+def outside_exclusions(
+    attempts: Iterable[tuple[str, tuple[str, str] | None, int]],
+    families: Collection[tuple[str, str]],
+    selected_runs: Collection[str] | None,
+    *,
+    run_pools: bool = True,
+) -> dict[str, int]:
+    """The `OUTSIDE` counts over each pool's *attempts* per family that ran (None for a
+    run with none), in the order `_exclusion` tests them and as `group_page` counts."""
+    counts: Counter[str] = Counter({RUNS_UNGRADED: 0} if run_pools else {})
+    for pool, family, count in attempts:
+        if selected_runs is not None and pool not in selected_runs:
+            if family is not None:
+                counts[RUN_NOT_SELECTED] += count
+        elif family is None:
+            counts[RUNS_UNGRADED] += 1
+        elif family not in families:
+            counts[FAMILY_NOT_SELECTED] += count
+    return dict(counts)
+
+
 def _exclusion(
     evidence: sa.FromClause,
     families: sa.FromClause,
@@ -1073,9 +1109,9 @@ def _exclusion(
         (
             sa.literal(selected_runs is not None)
             & fails(evidence.c.round_pool.in_(sorted(selected_runs or [""]))),
-            "Run group not selected",
+            RUN_NOT_SELECTED,
         ),
-        (families.c.alias.is_(None), "Task family not selected"),
+        (families.c.alias.is_(None), FAMILY_NOT_SELECTED),
         (
             fails(
                 evidence.c.executed_version.between(
@@ -1510,7 +1546,7 @@ async def group_page(
         eligible_run_ids = set(
             await session.scalars(sa.select(evidence.c.round_pool).distinct())
         )
-        exclusions["Runs without eligible graded attempts"] = sum(
+        exclusions[RUNS_UNGRADED] = sum(
             str(run[0].group_id) not in eligible_run_ids
             for run in runs
             if selected_runs is None or str(run[0].group_id) in selected_runs

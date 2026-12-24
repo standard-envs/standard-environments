@@ -338,6 +338,22 @@ the commit (see "Marks and the rebuild"). The writers:
   when a public run and another account's private run end in one call, a group or setup
   comparing only the private run's task stays clean even though the public run's job is in
   that call; the dataset judge pairing is marked only when a public group is.
+  A run outside a group still moves three of its page's Evidence exclusions: "Run group not
+  selected", "Task family not selected" and, on a custom benchmark, "Runs without eligible
+  graded attempts". Since 2026-12-24 (STA-1532) the pass corrects them on every saved group
+  it holds a stored page for and no mark (`analyze_stats._recount_groups`), and scores
+  nothing. One statement per benchmark pass, or per pool a dataset's groups read (the
+  community's and each custom group's creator's), counts the stored totals' attempts by run
+  and by the family that ran, not by `task_key`, which is the slot's family and differs for
+  a returned fork's attempt. The benchmark statement returns the owner's runs with their
+  counts, so the page's counts and the runs it names come from one read. A page is written
+  only when either moved, under its group's lock; when the runs moved, its `page_id`,
+  evidence parts and keys move in the same commit, so a reader who may not see a counted run
+  is refused the page. A page marked, replaced or deleted since the count is left alone, and
+  one missing an evidence part is marked for a rebuild. `computed_at` stays. An owner whose
+  groups are all marked, unbuilt or legacy sends no such read, and an owner with no stored
+  totals keeps its counts until a later pass. A creator's own private run outside their
+  dataset group may ask for no pass, so that group's count waits for the dataset's next one.
   A score mark's `changes` digests may name a job the board cannot count, which is harmless:
   `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
   cells from what the builder reads. `skip_unscored` marks unfiltered because it only takes
@@ -997,7 +1013,7 @@ Since 2026-10-28 the row also stores what Zero and the REST reader need without 
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
 any partition: counted, unresolved or selected; for an all-runs group, every run the owner
-sees, as its exclusions count them all), `page_id` (a UUID of the partition and the sorted
+sees, as its exclusions count them all, kept current by `_recount_groups`), `page_id` (a UUID of the partition and the sorted
 trial, run, named-run and task ids it covers, so changed coverage changes it),
 `page_trial_ids` (every trial in the page's `items` and `incomplete` evidence, counted or
 not; the page check reads it, falling back to `trial_ids` for an older row, while
@@ -3066,7 +3082,8 @@ does or writes. The score startup pass has separate completion-only timing; see
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
 counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
 `mark_definition`, `listing_hold_analysis`, `listing_hold_measures`, `reader_query_count`,
-`reader_query_rows`, `reader_whole`, `reader_families` and `reader_committed`, then `groups_ms`, `judge_ms`,
+`reader_query_rows`, `reader_whole`, `reader_families` and `reader_committed`, then `groups_ms`,
+`recount_ms` (the exclusion counts of the unmarked groups, STA-1532), `judge_ms`,
 `setups_ms`, `listing_ms`, `rounds_ms`, `totals_ms` (a dataset pass's creator totals step,
 0 on a benchmark pass), `readers_ms` (a benchmark pass's reader debt step, STA-878c, 0 on a
 dataset pass), `reader_pages_ms` (a benchmark pass's Model and Standard reader steps, 0 on a dataset

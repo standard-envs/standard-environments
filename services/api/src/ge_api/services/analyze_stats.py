@@ -9,6 +9,7 @@ import logging
 import re
 from collections import Counter, defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -148,11 +149,17 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.group_owners import benchmark_owner, benchmarks_hold
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.leaderboard_evidence_parts import split_evidence, store_evidence
+from ge_api.services.leaderboard_evidence_parts import (
+    restore_evidence,
+    split_evidence,
+    store_evidence,
+)
 from ge_api.services.leaderboard_groups import (
+    OUTSIDE,
     benchmark_member_families,
     group_rows,
     merged_field_label,
+    outside_exclusions,
     saved_definitions,
     saved_groups,
     selected_families,
@@ -3295,6 +3302,228 @@ async def _rebuild_step(
     return RebuildPass()
 
 
+@dataclass(frozen=True, slots=True)
+class Outside:
+    """What lies outside one saved group now: its `OUTSIDE` counts and, for an all-runs
+    group, every run they count, which its page must name."""
+
+    counts: dict[str, int]
+    runs: list[UUID] | None = None
+
+    def over(self, exclusions: Mapping[str, int] | None) -> dict[str, int]:
+        """*exclusions* with these counts in place of its own outside ones."""
+        own = {k: n for k, n in (exclusions or {}).items() if k not in OUTSIDE}
+        return own | self.counts
+
+    def named(self, row: Any) -> list[UUID]:
+        """The runs *row*'s page names with these counts, as its rebuild names them."""
+        if self.runs is None:
+            return list(row.named_run_group_ids or ())
+        return sorted({*self.runs, *row.run_group_ids})
+
+
+@dataclass(frozen=True, slots=True)
+class Recount:
+    """How a pass recounts one kind of owner's unmarked groups: their stored table, the
+    read of what lies outside them, and the lock a group's page is written under."""
+
+    table: type[AnalyzeGroupStats] | type[AnalyzeDatasetStats]
+    outside: Callable[[AsyncSession, Sequence[Any]], Awaitable[dict[UUID, Outside]]]
+    lock: Callable[[AsyncSession, UUID], Awaitable[None]]
+
+
+async def _benchmark_outside(
+    benchmark_id: UUID,
+    session: AsyncSession,
+    groups: Sequence[LeaderboardComparisonGroup],
+) -> dict[UUID, Outside]:
+    """Each group's `Outside` as the benchmark's owner sees it, from one count over its
+    stored totals; none while its owner is gone or its totals are unstored."""
+    from ge_api.services.leaderboard_totals import attempt_counts, folded_totals
+
+    benchmark = await session.get(CustomBenchmark, benchmark_id)
+    if benchmark is None:
+        return {}
+    owner = await DatabasePrincipalRepository.read_principal(
+        session, benchmark.owner_id
+    )
+    totals = await folded_totals(session, ("benchmark", benchmark_id, ""))
+    if owner is None or totals is None:
+        return {}
+    # The runs and their attempts come from one statement, so no run is counted that
+    # the page does not name: the named runs decide who may read it.
+    held = attempt_counts(totals).subquery("held_attempts")
+    found = (
+        await session.execute(
+            sa.select(RunGroup.group_id, held.c.org, held.c.name, held.c.attempts)
+            .outerjoin(held, held.c.round_pool == sa.cast(RunGroup.group_id, sa.Text))
+            .where(*visible_run_scope(benchmark, owner))
+        )
+    ).all()
+    attempts = [
+        (str(run), None if org is None else (org, name), count or 0)
+        for run, org, name, count in found
+    ]
+    runs = sorted({run for run, *_ in found})
+    definitions = saved_definitions(
+        await benchmark_owner(benchmark).definitions(session)
+    )
+    by_task = {row[0].task_id: row for row in await _group_tasks(session, groups)}
+    members = await benchmark_member_families(session, benchmark)
+    outside = {}
+    for group in groups:
+        chosen = selected_families(definitions, group, group_rows(group, by_task))
+        kept = without_removed_members(group, chosen, members).task_ids
+        families = {chosen[task] for task in kept if task in chosen}
+        selected = group.run_group_ids
+        outside[group.group_id] = Outside(
+            outside_exclusions(
+                attempts,
+                families,
+                None if selected is None else set(map(str, selected)),
+            ),
+            runs if selected is None else None,
+        )
+    return outside
+
+
+async def _dataset_outside(
+    dataset_id: UUID, session: AsyncSession, groups: Sequence[LeaderboardGroup]
+) -> dict[UUID, Outside]:
+    """Each dataset group's `Outside`, from one count per pool the groups read: the
+    community's, and each custom group's creator's; none for an unstored pool."""
+    from ge_api.services.leaderboard_totals import attempt_counts, folded_totals
+
+    pools: dict[str, list[LeaderboardGroup]] = {}
+    for group in groups:
+        pools.setdefault(_dataset_builder(group) or "", []).append(group)
+    outside = {}
+    for creator, held in pools.items():
+        totals = await folded_totals(session, ("dataset", dataset_id, creator))
+        if totals is None:
+            continue
+        attempts = [
+            (pool, (org, name), count)
+            for pool, org, name, count in (
+                await session.execute(attempt_counts(totals))
+            ).all()
+        ]
+        for group in held:
+            counts = outside_exclusions(
+                attempts, _compared_families(group), None, run_pools=False
+            )
+            outside[group.group_id] = Outside(counts)
+    return outside
+
+
+async def _recount_groups(
+    sessions: async_sessionmaker[AsyncSession],
+    owner: tuple[str, UUID],
+    recount: Recount,
+    groups: Mapping[UUID, Any],
+    boards: Sequence[UUID],
+) -> RebuildPass:
+    """Bring the unmarked *groups*' stored *boards* to what lies outside them now, which
+    marks none of them; nothing is scored, and a page already right is not written."""
+    table, done = recount.table, RebuildPass()
+    try:
+        async with reading(sessions)() as read:
+            # The pages first: one replaced since then is newer than the count.
+            stored = (
+                await read.execute(
+                    sa.select(
+                        table.group_id,
+                        table.board_id,
+                        table.page_id,
+                        table.page["exclusions"].label("exclusions"),
+                        table.named_run_group_ids,
+                        table.run_group_ids,
+                    ).where(
+                        table.board_id == sa.any_(uuid_array(boards)),
+                        table.page_id.is_not(None),
+                    )
+                )
+            ).all()
+            found = await recount.outside(read, list(groups.values())) if stored else {}
+        moved: dict[UUID, dict[UUID, tuple[Any, Any]]] = {}
+        for row in stored:
+            now = found.get(row.group_id)
+            if now is not None and (
+                now.over(row.exclusions) != (row.exclusions or {})
+                or now.named(row) != list(row.named_run_group_ids or ())
+            ):
+                seen = moved.setdefault(row.group_id, {})
+                seen[row.board_id] = (row.page_id, row.exclusions)
+        for group_id, seen in moved.items():
+            async with sessions() as session, session.begin():
+                await recount.lock(session, group_id)
+                done |= await _store_outside(
+                    session, table, owner[1], seen, found[group_id]
+                )
+    except Exception as exc:
+        logger.warning(
+            "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
+            *owner,
+            "recount",
+            type(exc).__name__,
+            exc,
+        )
+        return RebuildPass(failed=True)
+    return done
+
+
+async def _store_outside(
+    session: AsyncSession,
+    table: type[AnalyzeGroupStats] | type[AnalyzeDatasetStats],
+    owner_id: UUID,
+    seen: Mapping[UUID, tuple[Any, Any]],
+    now: Outside,
+) -> RebuildPass:
+    """Write *now* over one locked group's pages *seen* as (page id, counts), each with
+    the runs it names and its keys; a marked, replaced or deleted page is left alone."""
+    if await marks_of(session, list(seen)):
+        return RebuildPass()
+    rows = await session.scalars(
+        sa.select(table)
+        .options(*undeferred_page(table))
+        .where(table.board_id == sa.any_(uuid_array(seen)), table.page_id.is_not(None))
+        .order_by(table.board_id)
+    )
+    again = False
+    for row in rows:
+        # A copy: evidence is restored into it in place, and the row must see a change.
+        page = deepcopy(row.page)
+        if page is None or (row.page_id, page.get("exclusions")) != seen[row.board_id]:
+            continue
+        page["exclusions"] = now.over(page.get("exclusions"))
+        named = now.named(row)
+        if named == list(row.named_run_group_ids or ()):
+            row.page = page
+            continue
+        # The page's id covers the runs it names, and its evidence is named by that id.
+        if not await restore_evidence(session, row.board_id, page, row.page_id):
+            await mark_boards(session, [row.board_id])
+            again = True
+            continue
+        covered = row.trial_ids if row.page_trial_ids is None else row.page_trial_ids
+        row.named_run_group_ids = named
+        row.page_id = page_id_for(
+            owner_id,
+            row.group_id,
+            row.partition_id,
+            covered,
+            row.run_group_ids,
+            named,
+            row.task_ids or (),
+        )
+        parts = split_evidence(page, row.page_id)
+        row.page = page
+        await session.flush()
+        await store_evidence(session, row.board_id, parts)
+        await _store_keys(session, row)
+    return RebuildPass(again=again)
+
+
 async def _rebuild_marked(
     sessions: async_sessionmaker[AsyncSession],
     owner: tuple[str, UUID],
@@ -3302,10 +3531,11 @@ async def _rebuild_marked(
     read_saved: Callable[[AsyncSession], Awaitable[Sequence[Any]]],
     refresh_group: Callable[[Any, AsyncSession], Awaitable[Computed]],
     refresh_judge: Callable[[AsyncSession], Awaitable[Computed]],
+    recount: Recount,
     judge_always: bool = False,
 ) -> RebuildPass:
-    """Rebuild an owner's marked or missing group boards one commit each, then its judge
-    pairing, saying whether a mark arrived meanwhile and whether a step failed."""
+    """Rebuild an owner's marked or missing group boards one commit each, recount the
+    others, then pair its judge, saying whether a mark arrived or a step failed."""
     groups, judges = boards
     group_boards, judge_boards = groups.subquery(), judges.subquery()
     async with sessions() as session:
@@ -3320,9 +3550,13 @@ async def _rebuild_marked(
     for row in rows:
         held.setdefault(row.group_id, []).append(row.board_id)
     done = RebuildPass()
+    unmarked: dict[UUID, Any] = {}
     for group in saved:
         ids = held.get(group.group_id, [])
         if ids and not any(board in marks for board in ids):
+            # A legacy group compares every task, so nothing lies outside it.
+            if not getattr(group, "legacy", False):
+                unmarked[group.group_id] = group
             continue
         refresh = partial(refresh_group, group)
         # Review finding shown invalid: `groups` counts steps run, so a failed step
@@ -3336,6 +3570,10 @@ async def _rebuild_marked(
                 sessions, owner, group.group_id, refresh, ids, marks, now
             )
             done |= await step
+    if unmarked:
+        outside = [board for group in unmarked for board in held[group]]
+        with pass_lap("recount"):
+            done |= await _recount_groups(sessions, owner, recount, unmarked, outside)
     if marks or judge_marks or not judge_rows or judge_always:
         ids = [row.board_id for row in judge_rows]
         with pass_lap("judge"):
@@ -3511,6 +3749,11 @@ async def rebuild_benchmark(
         read_saved,
         refresh_group,
         refresh_judge,
+        Recount(
+            AnalyzeGroupStats,
+            partial(_benchmark_outside, benchmark_id),
+            lambda session, group_id: _lock_group(session, benchmark_id, group_id),
+        ),
     )
     with pass_lap("rounds"):
         stored = await _store_benchmark_rounds(sessions, benchmark_id)
@@ -3829,6 +4072,11 @@ async def rebuild_dataset(
         read_saved,
         refresh_group,
         refresh_judge,
+        Recount(
+            AnalyzeDatasetStats,
+            partial(_dataset_outside, dataset_id),
+            lambda session, _group_id: _lock_dataset_group(session, dataset_id),
+        ),
         judge_always=unpublished,
     )
     with pass_lap("setups"):
