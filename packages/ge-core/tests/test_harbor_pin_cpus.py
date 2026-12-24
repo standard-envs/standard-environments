@@ -254,9 +254,9 @@ async def test_pin_cpus_without_cpus_warns_and_starts_main_unpinned(
 @pytest.mark.parametrize(
     ("cpus", "platform", "error", "refusal", "ran"),
     [
-        (2.5, "linux", ValueError, "whole number of CPUs", []),
-        (4, "win32", RuntimeError, "POSIX host", []),
-        (16, "linux", ValueError, "cannot pin 16 cores", ["down"]),
+        (2.5, "linux", ValueError, "whole number of CPUs", ["ps"]),
+        (4, "win32", RuntimeError, "POSIX host", ["ps"]),
+        (16, "linux", ValueError, "cannot pin 16 cores", ["down", "ps"]),
     ],
     ids=["fractional", "windows", "above-host"],
 )
@@ -270,8 +270,8 @@ async def test_the_pin_refuses_cores_it_cannot_give_before_main_starts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A fractional `cpus` or a Windows host fails the start before any Compose
-    command, and more cores than the 12-CPU host holds fail it before `up`."""
+    """A fractional `cpus` or Windows host fails before Harbor's first Compose command,
+    more cores than the 12-CPU host holds before `up`; `ps` is the start record's."""
     monkeypatch.setattr(docker_module, "CPUSET_LOCK_PATH", tmp_path / "cpuset.lock")
     monkeypatch.setattr(docker_module, "sys", SimpleNamespace(platform=platform))
     monkeypatch.delenv(CONTAINER_CPUS_ENV, raising=False)
