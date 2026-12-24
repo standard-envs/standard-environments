@@ -1401,6 +1401,49 @@ it("drops a run group the reader lost from a dataset group's board when its with
   expect(document.body.textContent).not.toContain(label);
 });
 
+it.each([["default", "Zero"], ["default", "REST"], ["saved", "Zero"], ["saved", "REST"]])(
+"starts a %s group's board over once when Zero withdraws its page and %s sends it back without one run group", async (group, sender) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  // A board that starts over while it loads never reaches its lineup, so its loading line counts too.
+  const shown: string[] = [];
+  /** Note each board put on the page, loading or drawn. */
+  const note = (changes: MutationRecord[]) => {
+    for (const node of changes.flatMap(({addedNodes}) => [...addedNodes])) {
+      if (node.textContent === "Loading stored statistics…") shown.push("loading");
+      else if (node instanceof Element && (node.matches("[aria-label=Lineup]") || node.querySelector("[aria-label=Lineup]"))) shown.push("drawn");
+    }
+  };
+  const watcher = new MutationObserver(note);
+  watcher.observe(document.body, {childList: true, subtree: true});
+  onTestFinished(/** Stop watching. */ () => watcher.disconnect());
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  await waitFor(() => expect(reads).toHaveLength(2));
+  if (sender === "REST") await answer({total: 1, items: groupPage.items.slice(0, 1)});
+  act(() => replica.publish(args => firstRow(args, 2, 1, group === "saved" ? groupPage.group_id : null)));
+  if (sender === "Zero") await answer({total: 1, items: groupPage.items.slice(0, 1)});
+  await screen.findByRole("region", {name: "Lineup"});
+  await act(async () => undefined);
+  expect(shown).toEqual(["loading", "drawn"]);
+});
+
+it.each(["default", "saved"])("drops a %s group's board drawn while a withdrawn page was building, once the finished page lost a run group", async (group) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await answer({building: true, total: 0, items: []});
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  act(() => replica.publish(args => firstRow(args, 2, 1, group === "saved" ? groupPage.group_id : null)));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
 /** Hold every later status and board read, so a board that shows was drawn from an earlier answer. */
 function holdBoardReads() {
   vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));

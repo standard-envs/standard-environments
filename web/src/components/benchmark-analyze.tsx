@@ -579,6 +579,9 @@ function useRowLosses(scope: string, page: BenchmarkLeaderboardPage | undefined,
   const attempts = useMemo(/** Each listed row's attempts. */ () => new Map([...page?.items ?? [], ...page?.incomplete ?? []]
     .map(/** One row's id and attempts. */ (row) => [row.configuration_id, row.evidence_count ?? row.evidence.length])), [page]);
   const [listed, setListed] = useState({ scope, attempts, losses: 0, withdrawnAt: 0 });
+  // Review finding (a withdrawal and the page after it count one loss twice, so the board starts over twice) shown invalid: no board is
+  // drawn while no page is listed, so it starts over once. Dropping the earlier list here would let a board drawn on a building page
+  // outlive a run group the finished page lost.
   if (Number.isFinite(withdrawnAt) && withdrawnAt > listed.withdrawnAt) setListed({ ...listed, losses: listed.losses + 1, withdrawnAt });
   // A page still building lists nothing, so the finished one is compared with the list before it.
   // Review finding (a REST page after Zero's reads as a loss) shown invalid: both list incomplete rows, and skipping the pair would hide a real loss.
@@ -1025,6 +1028,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const lineup = params.getAll("lineup").filter(Boolean);
   // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
   const boardSource: BoardSource | null = standardGroup && standardPage ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: standardGroup, partitionId: standardPage.partition_id ?? group.partitionId, ...(custom && shared ? { shared } : {}) } : null;
+  // Losses join the board's read keys, so an answer read before one is not read again.
+  let boardRevision: number | string | undefined = losses || undefined;
+  if (custom) boardRevision = losses ? `${group.changedAt}:${losses}` : group.changedAt;
   // The cards' controls outlive a board that unmounts and returns for this viewer, access and comparison only.
   const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
     modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", standardGroup, group.partitionId]]);
@@ -1115,7 +1121,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={custom && losses ? `${group.changedAt}:${losses}` : custom ? group.changedAt : losses || undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
