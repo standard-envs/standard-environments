@@ -997,6 +997,7 @@ it.each([
     'button[aria-label^="Credential and model: "][aria-label*="OR-fixture"]'));
   const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
   // A cut card list proves nothing about the saved pick: while the list is read Save stays on, unmarked (STA-872).
+  // Review (this assertion was reversed), intended: STA-872 asks for Save on here, in every row.
   expect(save).toBeEnabled();
   expect(picker.getAttribute("aria-label")).not.toContain("not offered");
   await act(async () => { response.resolve({ items, total: items.length, freshness: "fresh", liveAccountCatalog: false }); });

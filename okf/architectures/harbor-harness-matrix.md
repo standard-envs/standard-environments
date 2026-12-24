@@ -390,8 +390,10 @@ held or in-flight one is dropped. A page of a longer list, a list not fresh or w
 an older card carry `choices` only; they and every `GET /agents` row are read as above.
 A card list that is not the whole list proves no model missing (STA-872): a cut page (`truncated`) or a stale list stored
 empty (`ownKeyListPartial`), for any pick but a Studio alias. `agentOffersByokModel` and `ownKeyRouteLacksModel` then leave
-the saved pick unmarked and Save and Run unblocked by it, on the plugin page and the launchers, and the card's own route is
-not labelled "no model available". If the read of that list, or of an unread route's, is rejected, the card says
+the saved pick unmarked and Save and Run unblocked by it, on the plugin page and the launchers. No key's route is
+labelled "no model available" for a stale list stored empty (`byokRouteUnjudged`): it stays pickable, and if the read made
+on picking it still answers that way, the card keeps its route and says "<harness>: The model list could not be read."
+If the read of that list, or of an unread route's, is rejected, the card says
 "<key>: The model list could not be read." A fresh listing replaces the card's list with `truncated: false`, and a model it
 lacks is refused as before. Moving a native model onto a key (`targetForByokRoute`, `listedOnly`) and the keyless provider
 guess (`byokModelProvider`) still count only what a list names. Launch admission (`admit_own_key_price`) reads the provider's

@@ -497,6 +497,12 @@ describe("AgentSelector with a saved pick its card list cannot judge (STA-872)",
     },
   );
 
+  it("keeps a rejected key's reason on its route when its card list is stored stale and empty", async () => {
+    show(STALE_EMPTY, vi.fn<LoadCredentialModels>().mockResolvedValue({ items: [], total: 0, freshness: "unavailable", reason: "credential_unusable" }));
+
+    await waitFor(() => expect(document.body).toHaveTextContent(`OpenRouter · Personal CI (${catalogUnavailableText("credential_unusable")})`));
+  });
+
   it("adds no note when the read fails behind a card list that is already whole", async () => {
     const load = vi.fn<LoadCredentialModels>().mockRejectedValue(new Error("offline"));
     show({ choices: ["vendor/a"] }, load);

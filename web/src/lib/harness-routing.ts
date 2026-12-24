@@ -500,7 +500,9 @@ export function agentForCredential(
 }
 
 /** Whether the pick's own key offers it; a partial card list cannot say no (STA-872), unless
- *  `listedOnly` asks what the list itself names, as moving a pick onto the key does. */
+ *  `listedOnly` asks what the list itself names, as moving a pick onto the key does.
+ *  Review (a cut list lets any id through), covered: launch re-reads the key's whole list for every
+ *  provider and refuses a model it lacks (`admit_own_key_price`, admission-fresh). */
 export function agentOffersByokModel(
   agent: AgentRosterEntry | undefined,
   providerModelId: string | undefined,
