@@ -46,7 +46,7 @@ export function TrialTeamMembers({ members, errors = {}, logs }: {
   return (
     <section aria-label="Team" className="border-t border-border">
       <h3 className="section-label px-3 py-2.5">team</h3>
-      <div className="overflow-x-auto px-3 pb-3">
+      <div className="overflow-x-auto px-3 pb-3 [container-type:inline-size]">
         <table className="w-full text-left text-xs [&_td]:pr-2 [&_th]:pr-2 [&_th]:py-1 [&_th]:align-bottom">
           <thead><tr className="text-muted">
             <th>Seat</th><th>Harness and model</th><th>State</th><th>Assigned</th><th>Messages received</th>
@@ -79,7 +79,7 @@ export function TrialTeamMembers({ members, errors = {}, logs }: {
               <td className="font-mono">{count(member.n_output_tokens)}</td>
               <td className="font-mono text-cost">{seatCostLabel(member.cost_usd, member.unpriced_requests)}</td>
             </tr>
-            {kept ? <tr><td colSpan={10}>{kept}</td></tr> : null}
+            {kept ? <tr><td colSpan={10}><div className="sticky left-0 w-[100cqw]">{kept}</div></td></tr> : null}
             </Fragment>
             );
           })}</tbody>
