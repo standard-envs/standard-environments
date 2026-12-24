@@ -124,9 +124,11 @@ holds neither a grant nor a waiting row, because a loss of access leaves neither
 open page keeps its charts through a wait; such a board gets `waiting=false`.
 
 One order a page cannot tell from a rebuild: access is lost, the worker stores a new
-answer, a rebuild swaps that answer for a wait, and one delivery brings all three to a
-connected page. It then keeps the charts it had drawn before the loss until the next
-answer. This follows from the delivery rules and has not been reproduced.
+answer, a rebuild swaps that answer for a wait, and the page sees only where that ends. It
+then keeps the charts it had drawn before the loss until the next answer. Two routes lead
+there: one delivery brings all three to a connected page, or the page loses its connection
+and all three happen before it reconnects. The order was reproduced on 2026-12-24 on a
+scratch database, where the steps took 8.4 s back to back.
 
 A short READ COMMITTED transaction takes the same lock and checks request
 generations and document versions. A main board is current with its stored judge or

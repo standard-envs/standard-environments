@@ -1031,6 +1031,10 @@ def test_access_lost_while_a_rebuild_waits_removes_the_waiting_outcome(
         for bit, rows in _records(functions[f"pa_{table}"])[event]
     ), loss
     settle = " ".join(functions["settle_public_analyze"].split())
+    # The worker stores under this lock too, so its answer cannot miss the loss.
+    assert settle.index("PERFORM pg_advisory_xact_lock(1034, 1);") < settle.index(
+        "WITH affected AS"
+    )
     assert "bool_or(withdraw) AS withdraw, bool_or(rebuilt) AS rebuilt" in settle
     assert (
         "DELETE FROM public_analyze_boards b USING targets t "
