@@ -119,7 +119,10 @@ it("reads an eval that only mapped as mapped", async () => {
 
 it("shows a mapped eval's map, what needs work open, and an agent's words as plain text", async () => {
   const said = "<img src=x onerror=alert(1)> [docs](http://example.com/x)";
-  const { made, page } = await open({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
+  const { made, page } = await open({ body: evalDocument({ status: "running", map_only: true, stages: stages() }) });
+  expect(screen.queryByText("No task written yet.")).not.toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  made.read = { body: evalDocument({ status: "done", map_only: true, actions: [] }) };
   made.map = mapDocument([
     { section: "processes", subject: "export-worker", detail: said, basis: "observed", support: "adapter_required", found_in: ["event:s1/42"] },
     { section: "lifecycle", subject: "Lead plans", detail: "The lead writes a plan.", basis: "configured", support: "harness", found_in: [] },
