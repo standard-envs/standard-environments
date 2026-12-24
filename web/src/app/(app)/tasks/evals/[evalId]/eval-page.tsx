@@ -55,6 +55,9 @@ interface TaskBlock {
 /** Each task with its gate rounds, and the round a stage says is being run. */
 function taskBlocks({ eval: record, tasks, rounds }: EvalDetail): TaskBlock[] {
   const blocks: TaskBlock[] = tasks.map((task) => ({ name: task.name, task, rounds: [], running: null, of: null }));
+  // Review note: a name is all there is to go by. The service fills a round's `task_id` from the
+  // task's name and leaves it null only while no record has that name, so two tasks of one name
+  // would be mixed up there already, and this page couldn't tell them apart.
   /** The block of the task *name*, made when no record names it. */
   const named = (name: string): TaskBlock => {
     const found = blocks.find((block) => block.name === name);
