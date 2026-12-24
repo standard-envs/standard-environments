@@ -4,6 +4,7 @@ import json
 import random
 import stat
 import string
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -244,6 +245,25 @@ def test_the_seats_file_is_private_and_holds_each_agents_own_key(
     assert "{key}" not in path.read_text()
 
 
+def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The line says the level written and what ran; a passed level logs nothing."""
+    route = support.team_cli_route("codex", OPENAI, LOGIN)
+    login = {"credential": env_for(OPENAI, LOGIN, _login("codex"))}
+    seats = {
+        name: {**login, "run": support.team_seat_run(route, "sol", effort=effort)}
+        for name, effort in (("refused", None), ("passed", "high"), ("silent", None))
+    }
+    levels = {"refused": "ultra", "passed": "high", "silent": None}
+    members = [{"name": n, "cli": "codex", "reasoning": r} for n, r in levels.items()]
+    _written(_runner(tmp_path), _spec(_roles(seats, members=members)))
+    assert [r.getMessage() for r in caplog.records if "effort" in r.getMessage()] == [
+        "refused: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
+        "own default"
+    ]
+
+
 def test_two_logins_of_one_harness_keep_their_own_files(tmp_path: Path) -> None:
     """Both agents sign in from a file of the same name, so each has a folder."""
     first = _entry("codex", OPENAI, LOGIN, "gpt-5.6-sol")
@@ -390,6 +410,37 @@ async def test_eleven_logins_fit_one_secret(
     held = [secret.team_roles.seats[f"a{n}"].credential for n in range(11)]
     assert [c.env for c in held if c] == [{"CODEX_AUTH_JSON": t} for t in texts[:11]]
     assert secret.judge_credential.env == logins[11].env
+
+
+async def test_forty_agents_on_twelve_logins_fit_one_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A login many agents share goes in once, however far apart its agents are."""
+    draw = random.Random(0)
+    texts = [_login("".join(draw.choices(BASE64, k=4900))) for _ in range(12)]
+    entry = _entry("codex", OPENAI, LOGIN, "gpt-5.6-sol")
+    logins = [env_for(OPENAI, LOGIN, text) for text in texts]
+    seats = {f"a{n}": {**entry, "credential": logins[n % 12]} for n in range(40)}
+    h = _batch(tmp_path, TEAM_WHEEL)
+    changes = {"team_roles": _roles(seats)}
+    await h.runner.submit(_batch_spec(h).model_copy(update=changes))
+    [stored] = h.secrets.payloads.values()
+    assert len(stored) <= 65_536
+    roles = _read_on_the_vm(stored, monkeypatch).team_roles
+    assert roles is not None
+    held = [roles.seats[f"a{n}"].credential for n in range(40)]
+    assert [c.env["CODEX_AUTH_JSON"] for c in held if c] == [
+        texts[n % 12] for n in range(40)
+    ]
+
+
+def test_a_machine_still_reads_a_secret_packed_the_old_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A team's secret stored before 2026-12-24 was packed by zlib."""
+    secret = SecretPayload(team_roles=_roles(_seats()))
+    old = zlib.compress(secret.model_dump_json().encode(), 9)
+    assert _read_on_the_vm(old, monkeypatch) == secret
 
 
 async def test_an_ordinary_secret_is_stored_as_it_was(tmp_path: Path) -> None:

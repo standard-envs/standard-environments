@@ -183,6 +183,16 @@ def command_inputs(member: dict[str, Any]) -> tuple[bool, bool]:
     return "{model}" in command, "{reasoning}" in command
 
 
+def used_reasoning(member: dict[str, Any]) -> str | None:
+    """The effort a member runs with: none when its own command has no place for the
+    one it names, which leaves its model's name to say one."""
+    model, reasoning = command_inputs(member)
+    template = model and "{reasoning}" in (member.get("model") or "")
+    if member.get("command") and not (reasoning or template):
+        return None
+    return member.get("reasoning")
+
+
 def _profile_key(runtime: dict[str, Any]) -> str:
     """Count only bound inputs, including reasoning embedded in a model name."""
     model, reasoning = command_inputs(runtime)

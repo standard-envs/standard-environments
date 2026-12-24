@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from test_team_run_groups import (
     LEAD_KEY,
     LISTED_RELEASE,
     LOGIN,
+    ROSTERS,
     SAVED,
     SPARE_KEY,
     TASK_ID,
@@ -33,6 +35,7 @@ from test_team_run_groups import (
     RetrySession,
     _columns,
     listing,
+    roster,
     saved,
     stored_lists,
 )
@@ -232,6 +235,44 @@ async def test_a_job_freezes_its_one_lineup(launch: Launch) -> None:
         (job.job_id, "lead", LEAD_KEY),
         (job.job_id, "worker-1", WORKER_KEY),
         (job.job_id, "worker-2", WORKER_KEY),
+    }
+
+
+@pytest.mark.parametrize("clis, leads, plugin", ROSTERS.values(), ids=ROSTERS)
+async def test_a_job_takes_a_team_of_any_size_as_written(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    clis: list[str],
+    leads: tuple[int, ...],
+    plugin: str,
+) -> None:
+    """The frozen roster is the author's, agent for agent, with whoever leads it, and
+    each agent holds its own key and runs at its CLI's own effort."""
+    raw = roster(clis, leads, plugin)
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": raw}),
+    )
+    keys = {"claude": str(LEAD_KEY), "codex": str(WORKER_KEY)}
+    named = {f"bee-{n}": keys[cli] for n, cli in enumerate(clis)}
+    job = await launch.submit(_body(profile_credentials=named))
+    assert job.estimated_usd == 2.0 * len(clis)
+    [lineup] = launch.session.of(JobTeamLineup)
+    team = lineup.effective_team
+    wrote = tomllib.loads(raw.decode())["metadata"]["team"]
+    assert lineup.n_seats == len(clis)
+    assert team["ends_when"] == wrote["ends_when"]
+    assert [
+        {key: member[key] for key in authored}
+        for member, authored in zip(team["members"], wrote["members"], strict=True)
+    ] == wrote["members"]
+    assert {
+        name: (binding["harness"], binding["effort"])
+        for name, binding in _bindings(launch.session).items()
+    } == {
+        f"bee-{n}": ({"claude": "claude-code"}.get(cli, cli), None)
+        for n, cli in enumerate(clis)
     }
 
 
@@ -986,6 +1027,96 @@ def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
     assert (frozen["model"], frozen["reasoning"]) == runs
 
 
+PASSES = "codex -m {model} -c effort={reasoning}"
+
+
+@pytest.mark.parametrize(
+    "command, model, reasoning, member, seat, granted",
+    [
+        (PASSES, "sol", "xhigh", ("sol", "xhigh"), ("sol", "xhigh"), "xhigh"),
+        (PASSES, "sol", "ultra", ("sol", "ultra"), ("sol", None), None),
+        (PASSES, "sol-low", "high", ("sol-low", "high"), ("sol-low", "high"), "high"),
+        ("codex -m {model}", "sol", "high", ("sol", None), ("sol", None), None),
+        ("x {model}", "sol-low", "high", ("sol-low", "low"), ("sol-low", "low"), "low"),
+        (
+            "x {model}",
+            "sol-{reasoning}",
+            "ultra",
+            ("sol-{reasoning}", "ultra"),
+            ("sol", None),
+            None,
+        ),
+    ],
+    ids=[
+        "unlisted",
+        "not taken by Harbor",
+        "in the name and the command",
+        "no place in the command",
+        "no place, one in the name",
+        "not taken, filled into the name",
+    ],
+)
+async def test_an_untouched_seat_launches_and_retries_with_the_effort_it_can_run(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    listed: Any,
+    relist: Callable[[str], None],
+    command: str,
+    model: str,
+    reasoning: str,
+    member: tuple[str, str | None],
+    seat: tuple[str, str | None],
+    granted: str | None,
+) -> None:
+    """The seat and its grant say what ran; the member keeps a level its own command
+    fills in, though Harbor cannot pass it."""
+    listed["openai"]["sol"] = ("low", "ultra")
+    head, _, tail = TEAM.decode().partition(
+        'model = "sol"\ncommand = "codex -m {model}"'
+    )
+    wrote = f'model = "{model}"\nreasoning = "{reasoning}"\ncommand = "{command}"'
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": (head + wrote + tail).encode()}),
+    )
+    source = await launch.submit(_body())
+
+    def stored(session: Any) -> tuple[Any, ...]:
+        """What the first worker's roster entry, seat row and grant say."""
+        [lineup] = session.of(JobTeamLineup)
+        [entry] = [
+            m for m in lineup.effective_team["members"] if m["name"] == "worker-1"
+        ]
+        [row] = [s for s in session.of(JobTeamSeat) if s.seat_name == "worker-1"]
+        return (
+            (entry["model"], entry.get("reasoning")),
+            (row.model, row.reasoning),
+            _bindings(session)["worker-1"]["effort"],
+        )
+
+    assert stored(launch.session) == (member, seat, granted)
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, source)
+    await _retry(launch, session, source)
+    assert stored(session) == (member, seat, granted)
+
+
+async def test_a_retry_runs_what_ran_after_its_model_gains_a_level(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    listed: Any,
+    relist: Callable[[str], None],
+) -> None:
+    """A seat that ran with no level runs so again, whatever its list says now."""
+    source = await launch.submit(_body())
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, source)
+    listed["openai"]["sol"] = ("medium",)
+    assert (await _retry(launch, session, source)).retry_of_job_id == source.job_id
+    assert _bindings(session)["worker-1"]["effort"] is None
+
+
 def _lead(**seat: Any) -> dict[str, Any]:
     """A launch whose lead is `SEAT` with these changes."""
     return {"lineup": {"seats": {"lead": {**SEAT, **seat}, **WORKERS}}}
@@ -1540,23 +1671,18 @@ async def test_a_retry_never_runs_a_seat_that_has_no_key_of_its_own(
     assert session.rows == []
 
 
-@pytest.mark.parametrize("change", ["model gone", "level added"])
 async def test_a_retry_refuses_a_seat_that_no_longer_resolves_as_it_froze(
     monkeypatch: pytest.MonkeyPatch,
     launch: Launch,
     listed: Any,
     relist: Callable[[str], None],
-    change: str,
 ) -> None:
-    """The key still runs, but not what the job froze on it: the retry stops instead of
-    running another model or effort."""
+    """The key still runs, but not the model the job froze on it: the retry stops
+    instead of running another."""
     source = await launch.submit(_body())
     launch.services.model_gateway = None
     session = _retried(monkeypatch, launch, source)
-    if change == "model gone":
-        del listed["openai"]["sol"]
-    else:
-        listed["openai"]["sol"] = ("medium",)
+    del listed["openai"]["sol"]
     with pytest.raises(HTTPException, match="seat 'worker-1': ") as refused:
         await _retry(launch, session, source)
     assert refused.value.status_code == 409

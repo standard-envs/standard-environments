@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import hmac
 import logging
+import lzma
 import re
 import zlib
 from collections.abc import Sequence
@@ -666,6 +667,9 @@ def read_secret_version(version: str) -> str:
         data = response.payload.data
         # Only a plain team's payload is compressed (`SecretPayload.stored`).
         if data.startswith(COMPRESSED_PREFIX):
+            data = lzma.decompress(data)
+        # A secret stored before 2026-12-24 is packed by zlib.
+        elif data.startswith(b"x\xda"):
             data = zlib.decompress(data)
         return data.decode("utf-8")
     finally:

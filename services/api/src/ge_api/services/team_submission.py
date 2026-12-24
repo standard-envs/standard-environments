@@ -97,6 +97,7 @@ from ge_cli_core.team import (
     SeatCredential,
     SeatTarget,
     command_inputs,
+    used_reasoning,
     workflow,
 )
 from ge_cli_core.team import TeamJudge as JudgeSelection
@@ -260,7 +261,7 @@ def plan_lineups(
             role=member.get("role"),
             cli=member["cli"],
             model=member.get("model"),
-            reasoning=member.get("reasoning"),
+            reasoning=used_reasoning(member),
             command_bound_model=model_bound,
             command_bound_reasoning=reasoning_bound,
             is_scripted=label is None,
@@ -764,7 +765,7 @@ def _frozen_runtime(
     member: Mapping[str, Any], binding: Mapping[str, Any] | None
 ) -> dict[str, Any]:
     """The model and effort *member* runs as admitted. A tier in its model's name moves
-    to its effort, unless its own command line has no other place for one."""
+    to its effort, unless its own command has no place for one; one it needs stays."""
     if binding is None:
         return {}
     model, effort = member["model"], binding["effort"]
@@ -773,12 +774,23 @@ def _frozen_runtime(
         # to tell whose keys pay.
         return {"model": binding["model"], "reasoning": effort}
     if effort is None:
-        return {}
+        named = member.get("reasoning") is not None
+        return {"reasoning": used_reasoning(dict(member))} if named else {}
     if not member.get("command") or command_inputs(dict(member))[1]:
         base = model.replace("{reasoning}", effort).removesuffix(f"-{effort}")
         if base.rpartition("/")[2] == binding["model"].rpartition("/")[2]:
             model = base
     return {"model": model, "reasoning": effort}
+
+
+def _frozen_seat(seat: TeamTargetSeat, runs: Mapping[str, Any]) -> TeamTargetSeat:
+    """*seat* saying what ran, where its member may keep a level Harbor cannot pass."""
+    if seat.binding is None:
+        return seat
+    model, effort = runs.get("model", seat.model), seat.binding["effort"]
+    if effort is None and model:
+        model = model.removesuffix("-{reasoning}")
+    return replace(seat, model=model, reasoning=effort)
 
 
 def _freeze_seats(
@@ -792,7 +804,7 @@ def _freeze_seats(
         runs = {
             m["name"]: _frozen_runtime(m, bindings[m["name"]]) for m in team["members"]
         }
-        seats = tuple(replace(s, **runs[s.seat_name]) for s in target.seats)
+        seats = tuple(_frozen_seat(s, runs[s.seat_name]) for s in target.seats)
         frozen_targets.append(replace(target, seats=seats))
         members = [{**member, **runs[member["name"]]} for member in team["members"]]
         frozen_teams.append({**team, "members": members})

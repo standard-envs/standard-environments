@@ -1,0 +1,140 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:10:53.972439Z"
+  kind: reread
+  status: pass
+  method: "Read lines 125-230 and 275-290 (tiers, judge, admission and retry, agent entry) against resolve_team_seat, _team_cli_choice, _team_catalog_model, harbor_takes_effort, used_reasoning, _frozen_runtime, _frozen_seat, _freeze_seats and require_seat_bindings. The rest of the note was not read."
+  details: "Efforts of seats left on their task's default, and lzma for a plain team's secret (2026-12-24)."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:10:58.262744Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-160 against SecretPayload.stored and read_secret_version; the size table was measured with made-up logins through SecretPayload. The rest of the note was not read."
+  details: "The secret of a team is packed by lzma; new sizes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:11:01.855675Z"
+  kind: reread
+  status: pass
+  method: "Read 'Seat and judge credentials' up to the worker's credential_source (lines 5825-5905) against _seat_binding, _freeze_seats, _frozen_seat and require_seat_bindings. The rest of the note was not read."
+  details: "Efforts of seats left on their task's default, and lzma for a plain team's secret (2026-12-24)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:11:05.834304Z"
+  kind: reread
+  status: pass
+  method: "Read 'A team as an ordinary task' from Sign-ins to Secret size (lines 1485-1499) against SecretPayload.stored and read_secret_version. The rest of the note was not read."
+  details: "A plain team's secret is packed by lzma, and the VM still reads the zlib form."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:13.838598Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on the custom-benchmarks team paragraphs (lines 104-124) against docs_seed/custom-benchmarks.json. The rest of the note was not read."
+  details: "Names what the team-axes and team-selection paragraphs now say."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:16.781532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt, run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort: no hit. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:19.876809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort. The hits link to the custom-benchmarks dataset note, describe a campaign's, Task QA's or a judge's default effort, or say that SecretPayload holds the gateway runtime or a team's sign-ins, compressed; none says how a seat on its task default gets its effort or which packing is used. The notes were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:19.876809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort. The hits link to the custom-benchmarks dataset note, describe a campaign's, Task QA's or a judge's default effort, or say that SecretPayload holds the gateway runtime or a team's sign-ins, compressed; none says how a seat on its task default gets its effort or which packing is used. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:19.876809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort. The hits link to the custom-benchmarks dataset note, describe a campaign's, Task QA's or a judge's default effort, or say that SecretPayload holds the gateway runtime or a team's sign-ins, compressed; none says how a seat on its task default gets its effort or which packing is used. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:19.876809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort. The hits link to the custom-benchmarks dataset note, describe a campaign's, Task QA's or a judge's default effort, or say that SecretPayload holds the gateway runtime or a team's sign-ins, compressed; none says how a seat on its task default gets its effort or which packing is used. The notes were not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:19.876809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort. The hits link to the custom-benchmarks dataset note, describe a campaign's, Task QA's or a judge's default effort, or say that SecretPayload holds the gateway runtime or a team's sign-ins, compressed; none says how a seat on its task default gets its effort or which packing is used. The notes were not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T05:12:19.876809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, local_runner.py or the Batch manifest and client changed. Searched for zlib, lzma, read_secret_version, SecretPayload, _write_team_seats, seats file, TEAM_SEATS_FILE, _freeze_seats, COMPRESSED_PREFIX, custom-benchmarks, default effort, and seat or team beside effort. The hits link to the custom-benchmarks dataset note, describe a campaign's, Task QA's or a judge's default effort, or say that SecretPayload holds the gateway runtime or a team's sign-ins, compressed; none says how a seat on its task default gets its effort or which packing is used. The notes were not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T06:26:10.317732Z"
+  kind: reread
+  status: pass
+  method: "Read 'Team workflow preview' from its prices to the seats map (lines 5752-5785) against name_seat_keys, _seat_key, TeamSeat.from_member and description in team-planner.tsx, and 'Seat and judge credentials' up to the worker's credential_source against _seat_binding, _freeze_seats, _frozen_seat and require_seat_bindings. The rest of the note was not read."
+  details: "Efforts of seats left on their task's default, what the preview says of them, and lzma for a plain team's secret (2026-12-24)."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T06:26:13.014421Z"
+  kind: reread
+  status: pass
+  method: "Read lines 125-230 and 254-290 (tiers, judge, admission and retry, preview, agent entry) against resolve_team_seat, _team_cli_choice, _team_catalog_model, harbor_takes_effort, used_reasoning, _frozen_runtime, _frozen_seat, _freeze_seats, require_seat_bindings and _seat_key. The rest of the note was not read."
+  details: "Efforts of seats left on their task's default, in the launch and the preview, and lzma for a plain team's secret (2026-12-24)."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-as-written"
+  at: "2026-12-24T06:26:15.671089Z"
+  kind: reread
+  status: pass
+  method: "Read lines 48-60 against description, SeatRefusal and Editor in team-planner.tsx and _seat_key in team_plans.py. The rest of the note was not read."
+  details: "The planner shows the effort a seat on its task's command runs at, and the launch's refusal of a credential picked for it."

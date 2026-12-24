@@ -29800,6 +29800,17 @@
       "SeatKey": {
         "description": "The caller's saved key a launch would give a seat, or why it refuses the seat.",
         "properties": {
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
           "id": {
             "anyOf": [
               {

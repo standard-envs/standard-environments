@@ -429,6 +429,15 @@ def _options_model_refuses(harness: str, name: str, value: Scalar) -> bool:
     return False
 
 
+def harbor_takes_effort(harness: str, effort: str) -> bool:
+    """Whether Harbor's own class for *harness* starts with this effort, listed or not;
+    one it refuses would end the trial before the CLI runs."""
+    capabilities = getattr(_agent_class(harness), "capabilities", None)
+    return bool(
+        getattr(capabilities, "reasoning_effort", False)
+    ) and not _options_model_refuses(harness, EFFORT_OPTION, effort)
+
+
 def catalog_choices_for(
     models: Sequence[CatalogModel],
 ) -> dict[str, tuple[Scalar, ...]]:

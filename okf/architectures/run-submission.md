@@ -5772,9 +5772,12 @@ credential check before reusing a route for the same harness, selected model ID
 and key provider. The request shares rate indexes across seats and judge.
 Exact matches use the first available priced row.
 Borrowed rates use the last priced row per public ID before checking uniqueness.
-After pricing, the preview fills each task's `seat_keys`: for each model seat that names no saved
-key, the id, label and provider of the caller's key the launch would choose, or the launch's reason
-for refusing the seat. It runs the launch's own code on the version's `task.toml`: `plan_lineups`,
+After pricing, the preview fills each task's `seat_keys`: for each model seat but a harness pick that
+names its key, the id, label and provider of the caller's key the launch would use, or the launch's
+reason for refusing the seat. A seat that keeps the task's own command also gets the effort it runs at on
+that key (`effort`; none is the CLI's own default). `members` leaves out an effort the command has no place
+for (`used_reasoning`), and until a key is found the planner claims no effort for a seat whose command
+takes a model and no effort. The preview runs the launch's own code on the version's `task.toml`: `plan_lineups`,
 then `TeamLaunch.admit` on that one seat, which calls the hosted credential resolver. A harness pick
 off the gateway gets the launch's choice of a key (`_own_key`) and then its binding check
 (`_seat_binding`) at the release the launch would freeze; `admit`'s model and option check of a pick
@@ -5889,9 +5892,11 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
   no pick freezes the harness's newest release, whatever release its list was read at, and stores it as
   `harness_version`. A seat that keeps the task's own command freezes its list's release, or none, as nothing
   here reads the image;
-- the key's list is stale or failed, does not name the model exactly once, or names levels
-  for it and not the seat's. A seat may name no level when its harness can take none of them on that route, as
-  in an ordinary run (`effort_option`);
+- the key's list is stale or failed, or does not name the model exactly once;
+- a catalog seat's level is not one the list names for the model. The seat may name no level when its harness can
+  take none of them on that route, as in an ordinary run (`effort_option`). The effort of a seat left on its task's
+  default refuses nothing, whatever lane it runs on
+  ([ADR-0082](../adrs/adr-0082-team-credentials.md#the-effort-of-a-seat-left-on-its-tasks-default));
 - the seat sets compaction, or an option an ordinary run of that harness refuses on that route. A gateway key
   takes only `reasoning_effort`.
 
@@ -5904,7 +5909,8 @@ bare id stays refused, because Harbor runs that name as sent.
 Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
 the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the effort. The name is kept when the seat's
 own command has a `{model}` and no `{reasoning}`, as `agy` and `cursor-agent` commands do: there the name is the
-only place the effort is passed.
+only place the effort is passed. The seat row says what ran, and pages show "default effort" when it has none. The
+team can still name a level Harbor cannot take, for the command that fills it in.
 
 A catalog seat that picks the gateway and names no saved key runs as an ordinary platform gateway run does
 ([ADR-0082](../adrs/adr-0082-team-credentials.md#seats-with-no-saved-credential)). `_owner_binding` calls the same
@@ -5930,7 +5936,8 @@ own grading. An agent retry checks the judge again.
 
 An agent retry resolves each seat again from its stored CLI, model, effort, release and key, and refuses unless
 the result equals the binding. A seat with no saved key keeps its binding and is not resolved again
-(`require_seat_bindings`). So a retry never moves a seat to another model, route, release or way of paying. A Codex
+(`require_seat_bindings`). So a retry never moves a seat to another model, route, release or way of paying. A level
+that the list gains or loses after the launch refuses no retry. A Codex
 or Antigravity seat whose release has no list is checked on the key's newest list and keeps its release. A regrade reads no seat key: `retry_grading_job`
 and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
 

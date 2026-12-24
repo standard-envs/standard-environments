@@ -5,7 +5,7 @@ description: "The ordinary runner starts a team task with one agent class, so a 
 resource: "services/api/src/ge_api/services/team_submission.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
-timestamp: "2026-12-23"
+timestamp: "2026-12-24"
 sources:
   - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
@@ -120,17 +120,24 @@ When the task's end rule or its time limit ends the team, an agent that still ru
 
 One secret holds every agent's sign-in, and Secret Manager takes 65,536 bytes. A team's
 secret leaves out the agents' base64 copies of Codex logins, which only a grader reads, and
-is compressed. An ordinary run's secret is stored as before. The sizes below come from
-made-up logins of an assumed length. The length of a real login was not measured.
+is packed by lzma. An ordinary run's secret is stored as before. Until 2026-12-24 zlib packed
+it. Zlib looks back 32 KB, so a login shared by agents further apart than that went in again
+for each. The machine reads both forms.
 
-| Team | Login | Before both changes | As stored |
-|---|---|---|---|
-| Roll Call, 11 agents | 4,000 bytes | 67,951 | 29,042 |
-| Roll Call, 11 agents | 5,000 bytes | 80,279 | 35,286 |
-| 11 Codex agents, a login each | 4,000 bytes | 129,667 | 43,415 |
-| 11 Codex agents, a login each | 5,000 bytes | 157,651 | 53,645 |
+The sizes below come from made-up logins of an assumed length and a 400-byte prompt per agent
+(2026-12-24). The length of a real login was not measured.
 
-We check no size ourselves. Past the limit, Google's refusal reaches the launch.
+| Team | Login | Unpacked | By zlib | As stored |
+|---|---|---|---|---|
+| 11 agents, 11 logins | 4,000 bytes | 59,646 | 38,070 | 38,460 |
+| 11 agents, 11 logins | 5,000 bytes | 70,646 | 46,425 | 46,892 |
+| 40 agents, 12 logins | 4,000 bytes | 215,987 | 135,469 | 50,744 |
+| 40 agents, 12 logins | 5,000 bytes | 255,987 | 165,800 | 59,944 |
+| 40 agents, 40 logins | 4,000 bytes | 215,987 | 135,472 | 136,612 |
+| 40 agents, 40 logins | 5,000 bytes | 255,987 | 165,803 | 167,244 |
+
+So the number of agents hardly matters, and the number of different logins does: forty do not
+fit. We check no size ourselves. Past the limit, Google's refusal reaches the launch.
 
 ## One setup for one lineup
 

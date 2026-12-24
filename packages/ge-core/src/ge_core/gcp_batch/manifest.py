@@ -5,7 +5,7 @@ Up: PhaseDone next to the manifest; SecretPayload is fetched only by the trusted
 from __future__ import annotations
 
 import hashlib
-import zlib
+import lzma
 from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Self
@@ -47,8 +47,8 @@ KEPT_BOOT_DISK = "kept_boot_disk_gb"
 #: Legacy inline payload accepted from older Batch launchers during rollout.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 SECRET_VERSION_ENV_NAME = "GE_BATCH_SECRET_VERSION"
-#: How `zlib.compress(..., 9)` begins, which no text payload does.
-COMPRESSED_PREFIX = b"x\xda"
+#: How `lzma.compress` output begins, which no text payload does.
+COMPRESSED_PREFIX = b"\xfd7zXZ\x00"
 #: OCI label baked at build (233a): the built checkout's HEAD. Workers
 #: surface it (and warn on non-ancestry) but never refuse launch over it.
 SOURCE_COMMIT_LABEL = "ge.source_commit"
@@ -311,11 +311,11 @@ class SecretPayload(BaseModel):
         return payload
 
     def stored(self) -> bytes:
-        """The bytes for Secret Manager. A plain team's are compressed: eleven sign-in
-        files would pass the 65,536 bytes a secret holds."""
+        """The bytes for Secret Manager, which holds 65,536. A plain team's go by lzma:
+        zlib looks back 32 KB, so a login many agents share went in many times."""
         raw = self.model_dump_json().encode()
         plain = self.team_roles is not None and self.team_roles.roster is not None
-        return zlib.compress(raw, 9) if plain else raw
+        return lzma.compress(raw) if plain else raw
 
     def check_team(self, job_id: UUID, team: TeamExecutionDescriptor | None) -> None:
         """Check the private bindings against the public attempt in either direction."""

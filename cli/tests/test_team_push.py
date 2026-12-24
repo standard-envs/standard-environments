@@ -1,7 +1,9 @@
 """Team exports are nested below a wrapper that can also hold an installed CLI."""
 
 import io
+import subprocess
 import tarfile
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -38,6 +40,34 @@ def test_team_plugin_files_travel_with_the_declaring_task(tmp_path: Path) -> Non
             "task.toml",
             "team/plugins/example/se.toml",
         ]
+
+
+@pytest.mark.parametrize("kind", ["team", "team-package"])
+@pytest.mark.parametrize("size", [1, 2, 11, 40])
+def test_a_team_of_any_size_is_pushed_as_written(
+    tmp_path: Path, kind: str, size: int
+) -> None:
+    """The stored task.toml holds every agent and lead its author wrote."""
+    lines = ['[task]\nname="a/b"\n[metadata.team]', f'ends_when=["bee-{size - 1}"]']
+    for n in range(size):
+        lines += ["[[metadata.team.members]]", f'name="bee-{n}"', 'cli="codex"']
+        lines += ['model="sol"', 'command="codex --model {model}"']
+    text = "\n".join(lines)
+    (tmp_path / "se.toml").write_text(f'schema=1\n[tasks]\nroot="cases"\nkind="{kind}"')
+    root = tmp_path / "cases" / "example"
+    (root / "task").mkdir(parents=True)
+    (root / "task/task.toml").write_text(text)
+    (root / "start.sh").write_text("start")
+    git = ["git", "-c", "user.name=test", "-c", "user.email=test@example.org"]
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
+        subprocess.run([*git, *args], cwd=tmp_path, check=True)
+    [(folder, package)] = _push.push_targets([tmp_path]).items()
+    with _push.staged(folder, package) as task:
+        bundle = _push.pack(task, package=kind == "team-package")
+    with tarfile.open(fileobj=io.BytesIO(bundle)) as archive:
+        stored = archive.extractfile("task.toml")
+        assert stored is not None
+        assert tomllib.loads(stored.read().decode()) == tomllib.loads(text)
 
 
 def test_bad_collection_never_falls_back_to_publishing_the_whole_checkout(
@@ -145,8 +175,6 @@ def test_float_schema_cannot_expand_collection_to_all_tasks(tmp_path):
 
 def test_committed_packages_round_trip_without_local_state(tmp_path):
     """Keep the declared plugin, without local staging output or secrets."""
-    import subprocess
-
     from ge_cli import _task_archive
 
     root = tmp_path / "cases" / "example"

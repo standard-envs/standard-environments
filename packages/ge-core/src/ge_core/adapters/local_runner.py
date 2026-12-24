@@ -1537,13 +1537,24 @@ class LocalHarborRunner:
         """Write the `0600` file a plain team's class reads: the roster, and for each
         agent with a model the entry an ordinary run of its pick gives Harbor."""
         from ge_core.harbor.custom_agent_loader import custom_agent_binding
+        from ge_core.harbor.launch_options import EFFORT_OPTION
 
         secrets_dir = job_dir / _SECRETS_SUBDIR
         secrets_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(secrets_dir, 0o700)
+        assert roles.roster is not None
+        written = {m["name"]: m.get("reasoning") for m in roles.roster["members"]}
         seats = {}
         for index, (name, seat) in enumerate(roles.seats.items()):
             assert seat.run is not None
+            if written[name] and EFFORT_OPTION not in seat.run.kwargs:
+                logger.warning(
+                    "%s: Harbor cannot pass effort %r to %s, so it runs at the CLI's "
+                    "own default",
+                    name,
+                    written[name],
+                    seat.run.name,
+                )
             key, base_url = _seat_route(seat)
             env: dict[str, str] = {}
             if seat.credential is not None and base_url is None:

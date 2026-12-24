@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from harbor.agents.installed.claude_code import ClaudeCode
 from test_team_run_groups import (
     ALICE,
     JUDGE_ENV,
@@ -28,6 +29,7 @@ from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.gpus import task_gpu_requests
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.testing import DIGEST, Harness
+from ge_core.harbor import launch_options
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
@@ -129,6 +131,29 @@ async def test_plan_exact_versions_and_seat_overrides(monkeypatch, bundle_storag
     ] == [(True, True), (True, False), (False, False)]
     assert "private-" not in result.model_dump_json()
     assert result.tasks[ordinary] is None
+
+
+@pytest.mark.parametrize("size", [1, 2, 11, 40])
+async def test_preview_lists_every_agent_of_a_team_of_any_size(
+    monkeypatch, bundle_storage, size
+):
+    """An agent that names no effort is listed like any other, in the author's order."""
+    names = [f"bee-{n}" for n in range(size)]
+    members = "".join(
+        f'[[metadata.team.members]]\nname="{name}"\ncli="a"\nmodel="one"\n'
+        for name in names
+    )
+    task = uuid4()
+    digests = {task: await stored(bundle_storage, members.encode())}
+    monkeypatch.setattr(
+        team_plans, "read_visible_task_digests", AsyncMock(return_value=digests)
+    )
+    plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(task): {}}})
+    result = await plan_tasks_without_prices(
+        plan, object(), AsyncMock(), bundle_storage
+    )
+    assert [m.name for m in result.tasks[task].members] == names
+    assert {m.reasoning for m in result.tasks[task].members} == {None}
 
 
 async def test_invisible_task_stops_before_storage(monkeypatch):
@@ -1829,19 +1854,20 @@ UNLISTED = "expected one exact team model in the credential catalog"
 CODEX_PICK = {"harness": "codex", "provider_model_id": "openai/sol"}
 
 
-def _named(key):
-    """A seat's key as the preview answers it."""
+def _named(key, effort=None):
+    """A seat's key, and the effort it runs at, as the preview answers them."""
     return {
         "id": str(key.credential_id),
         "label": key.label,
         "provider": key.provider.value,
+        "effort": effort,
         "refusal": None,
     }
 
 
 def _refused(reason):
     """A seat the launch would refuse, as the preview answers it."""
-    return {"id": None, "label": None, "provider": None, "refusal": reason}
+    return dict.fromkeys(("id", "label", "provider", "effort")) | {"refusal": reason}
 
 
 async def _keyed_preview(
@@ -1871,7 +1897,8 @@ async def _keyed_preview(
             raise names
         # Only the codex row's list names a release; an API key's account list has none.
         release = LISTED_RELEASE if getattr(source, "id", None) == "codex" else None
-        return listing(key, dict.fromkeys(names, ()), release)
+        models_listed = names if isinstance(names, dict) else dict.fromkeys(names, ())
+        return listing(key, models_listed, release)
 
     async def usable(_session, *, credential_id, **_):
         """The caller's saved key of that id."""
@@ -1892,11 +1919,12 @@ async def _keyed_preview(
     monkeypatch.setattr(credentials, "list_credentials", stored_keys)
     monkeypatch.setattr(credentials, "assert_usable_for_run", usable)
     # What Harbor's roster answers; loading it takes seconds.
-    monkeypatch.setattr(
-        credentials,
-        "credential_requirements_for_agents",
-        lambda agents: [needs.get(agent) for agent in agents],
-    )
+    for reader in (credentials, team_submission):
+        monkeypatch.setattr(
+            reader,
+            "credential_requirements_for_agents",
+            lambda agents: [needs.get(agent) for agent in agents],
+        )
     ids = [uuid4() for _ in range(tasks)]
     digest = await stored(bundle_storage, team)
     monkeypatch.setattr(
@@ -1991,10 +2019,52 @@ async def test_preview_names_the_key_of_a_harness_pick_that_carries_none(
     seats = {
         "lead": CODEX_PICK,
         "worker": {**CODEX_PICK, "gateway": "litellm"},
-        "reviewer": {"credential_id": str(OPENAI.credential_id)},
+        "reviewer": {**CODEX_PICK, "credential_id": str(OPENAI.credential_id)},
     }
     [plan], _, _ = await _keyed_preview(monkeypatch, bundle_storage, LISTS, seats=seats)
     assert _keys(plan) == {"lead": _named(OPENAI)}
+
+
+@pytest.mark.parametrize("picked", [False, True], ids=["untouched", "key picked"])
+@pytest.mark.parametrize(
+    "written, shown, runs_at",
+    [
+        ('model="opus"\nreasoning="high"', "high", "high"),
+        ('model="opus"\nreasoning="xhigh"', "xhigh", "xhigh"),
+        ('model="opus"', None, None),
+        (
+            'model="opus-high"\nreasoning="xhigh"\n'
+            'command="claude --model {model} {prompt}"',
+            None,
+            "high",
+        ),
+        ('model="opus"\nreasoning="ultra"', "ultra", None),
+    ],
+    ids=[
+        "listed",
+        "not listed",
+        "none named",
+        "named where the command has no place, and in the model",
+        "one the harness cannot take",
+    ],
+)
+async def test_preview_says_what_effort_the_tasks_own_command_runs_at(
+    monkeypatch, bundle_storage, written, shown, runs_at, picked
+):
+    """The launch's own reading of it, on the key it chooses or the one picked."""
+    # Harbor's own class for this CLI; its factory loads every agent, which is slow.
+    monkeypatch.setattr(launch_options, "_agent_class", lambda _harness: ClaudeCode)
+    team = f'[[metadata.team.members]]\nname="lead"\ncli="claude-code"\n{written}\n'
+    seats = {"lead": {"credential_id": str(HOME.credential_id)}} if picked else {}
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch,
+        bundle_storage,
+        {HOME: {"opus": ("low", "high")}},
+        team=team.encode(),
+        seats=seats,
+    )
+    assert _keys(plan) == {"lead": _named(HOME, runs_at)}
+    assert [member.reasoning for member in plan.members] == [shown]
 
 
 async def test_preview_gives_the_launchs_reason_for_a_pick_no_saved_key_can_run(
