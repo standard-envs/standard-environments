@@ -1437,6 +1437,10 @@ class _BuildServer:
         self.latest_revision_id = SECOND
         self.stream_steps: list[httpx.Response | BaseException] = []
         self.image_states: list[dict[str, Any]] = []
+        self.workspace_status: int | None = None
+        self.workspace: dict[str, Any] = {"organization_id": None, "name": None}
+        self.sandboxes_status: int = 200
+        self.whoami_status: int | None = None
         self.setup_status: int | None = None
         self.image_start_error: tuple[int, str] | None = None
         self.image_start_raise: BaseException | None = None
@@ -1460,7 +1464,21 @@ class _BuildServer:
                 },
             )
         if path == "/identity/current" and request.method == "GET":
+            if self.whoami_status is not None:
+                return httpx.Response(self.whoami_status, json={"detail": "down"})
             return httpx.Response(200, json={"user_id": self.user_id})
+        if path == "/sandbox-workspace" and request.method == "GET":
+            if self.workspace_status is not None:
+                return httpx.Response(
+                    self.workspace_status, json={"detail": "Not Found"}
+                )
+            return httpx.Response(200, json=self.workspace)
+        if path == "/sandboxes" and request.method == "GET":
+            if self.sandboxes_status != 200:
+                return httpx.Response(
+                    self.sandboxes_status, json={"detail": "Not Found"}
+                )
+            return httpx.Response(200, json=[])
         if path == "/sandbox-setups" and request.method == "POST":
             if self.setup_status is not None:
                 return httpx.Response(self.setup_status, json={"detail": "Not Found"})
@@ -1863,3 +1881,70 @@ def test_build_retries_read_503_drains_paged_logs_and_handles_edge_failures(
     res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
     assert res.exit_code == 2
     assert "'state'" in res.stderr
+
+
+def test_build_files_workspace_checks_whoami_before_post_and_notes_blank_command(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests workspace filing, 404 probes, free whoami, and idle shell note."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+
+    # 1. Shared organization files POST /sandbox-setups?organization_id=<uuid>;
+    # blank command prints idle shell note.
+    server = _BuildServer()
+    server.workspace = {"organization_id": SECOND, "name": "Acme"}
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert server.setup_calls[0]["params"] == {"organization_id": SECOND}
+    assert "blank start.command opens an idle shell" in res.output
+
+    # 2. Personal workspace sends no organization_id; non-blank omits note.
+    folder_cmd = tmp_path / "app-cmd"
+    _write_setup_folder(folder_cmd, MINIMAL + '[sandbox.start]\ncommand = "echo hi"\n')
+    server = _BuildServer()
+    server.workspace = {"organization_id": None, "name": None}
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder_cmd)])
+    assert res.exit_code == 0, res.output
+    assert server.setup_calls[0]["params"] == {}
+    assert "idle shell" not in res.output
+
+    # 3. 404 on /sandbox-workspace + 404 on /sandboxes -> no sandboxes, no upload.
+    server = _BuildServer()
+    server.workspace_status = 404
+    server.sandboxes_status = 404
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert server.setup_calls == []
+    assert "This server does not run sandboxes." in res.stderr
+
+    # 4. 404 on /sandbox-workspace + 200 on /sandboxes -> server too old, no upload.
+    server = _BuildServer()
+    server.workspace_status = 404
+    server.sandboxes_status = 200
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert server.setup_calls == []
+    assert "This server is too old for this command." in res.stderr
+
+    # 5. whoami fails before POST /images -> no paid image build started.
+    server = _BuildServer()
+    server.whoami_status = 503
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert server.image_calls == []

@@ -114,6 +114,31 @@ def _field(row: Any, key: str, status: int = 200) -> Any:
     return row[key]
 
 
+def _workspace(
+    login: _push.Login, client: httpx.Client
+) -> tuple[UUID | None, str | None]:
+    """Return `(organization_id, name)` where launches go, or explain a 404."""
+    try:
+        payload = request("GET", "/sandbox-workspace", login=login, client=client)
+    except Refused as exc:
+        if exc.status == 404:
+            # Check whether the server lacks sandboxes altogether or just this route.
+            request("GET", "/sandboxes", login=login, client=client)
+            raise Refused("This server is too old for this command.", 404) from None
+        raise
+    if not isinstance(payload, dict) or "organization_id" not in payload:
+        raise InvalidResponse("server response missing 'organization_id'", 200)
+    raw_org = payload["organization_id"]
+    if raw_org is None:
+        return None, None
+    try:
+        org_id = UUID(str(raw_org))
+    except ValueError as exc:
+        raise InvalidResponse(f"invalid workspace organization id: {exc}", 200) from exc
+    name = payload.get("name")
+    return org_id, str(name) if name is not None else None
+
+
 class CreditRefused(Refused):
     """Server refused a sandbox call for lack of prepaid credit (HTTP 402)."""
 
@@ -163,14 +188,24 @@ def build(
     with _errors():
         section = _load(path)
         files = local_files(path)
+        # Only [sandbox] text fields are scanned (_load); the owner's setup
+        # archive is not published to others, and local_files skips .git,
+        # .env secrets, symlinks, and gitignored files. Refusing here would
+        # add an unrequested gate (CLAUDE.md Code rule 14).
         archive = pack(files)
         login = _push.load_login()
         with _push.client() as http:
+            org_id, _org_name = _workspace(login, http)
+            user_id = _push.whoami(login, http)
+            setup_params = (
+                {"organization_id": str(org_id)} if org_id is not None else None
+            )
             saved = request(
                 "POST",
                 "/sandbox-setups",
                 login=login,
                 client=http,
+                params=setup_params,
                 headers={"Content-Type": "application/gzip"},
                 content=archive,
             )
@@ -182,6 +217,12 @@ def build(
                 f"({len(files)} files)",
                 err=as_json,
             )
+            if not section.start.command:
+                typer.echo(
+                    "A blank start.command opens an idle shell and skips the image's "
+                    "CMD.",
+                    err=as_json,
+                )
             image_id: str | None = None
             log_after: str | None = None
 
@@ -205,7 +246,9 @@ def build(
                     _field(image, "id")
                     lines = image.get("lines") or []
                     if not isinstance(lines, list):
-                        raise InvalidResponse("server response has invalid 'lines'")
+                        raise InvalidResponse(
+                            "server response has invalid 'lines'", 200
+                        )
                     last_id = log_after
                     for entry in lines:
                         line_id = str(_field(entry, "entry_id"))
@@ -228,7 +271,6 @@ def build(
                 )
                 image_id = str(_field(started, "id"))
                 typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
-                user_id = _push.whoami(login, http)
                 image = _wait_live(
                     f"sandboxes:{user_id}",
                     _read_build,
