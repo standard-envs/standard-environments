@@ -1,6 +1,7 @@
 """Job diagnostics remain readable without creating synthetic trials."""
 
 import asyncio
+import gc
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -2180,6 +2181,208 @@ async def test_a_bound_key_is_read_once_beside_its_owners_list(monkeypatch):
     ]
     masked = scrubber(" ".join(secrets.values()))
     assert not any(secret in masked for secret in secrets.values())
+
+
+class _HeldStore:
+    """A vault whose reads each wait until the test lets that read end."""
+
+    def __init__(self) -> None:
+        """Start with no reads asked for."""
+        self.reads: list[tuple[str, asyncio.Future[str]]] = []
+
+    async def get(self, ref: str) -> str:
+        """Record the read, then answer when the test ends it."""
+        read = asyncio.get_running_loop().create_future()
+        self.reads.append((ref, read))
+        return await read
+
+    def end(self, error: Exception | None = None) -> None:
+        """End every waiting read: with its secret, or with *error*."""
+        for ref, read in self.reads:
+            if read.done():
+                continue
+            if error is None:
+                read.set_result(_opaque(ref))
+            else:
+                read.set_exception(error)
+
+
+async def _settle() -> None:
+    """Let every task that can run do so."""
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+@pytest.fixture
+def owner_build(monkeypatch):
+    """Start a build, in its own task and request, for a new run of one owner with two
+    saved keys; the task answers the scrubber and that request's counts."""
+    from ge_api import performance
+    from ge_api.services import credentials, job_logs
+
+    keys = [
+        SimpleNamespace(
+            credential_id=uuid4(), user_id="owner", secret_ref=ref, revoked_at=None
+        )
+        for ref in ("first", "second")
+    ]
+    monkeypatch.setattr(credentials, "list_credentials", AsyncMock(return_value=keys))
+
+    def start(store, gateway_ref: str | None = None) -> asyncio.Task:
+        """Build for one run on *store*, whose gateway key is at *gateway_ref*."""
+        job_id = uuid4()
+        route = SimpleNamespace(job_id=job_id, secret_ref=gateway_ref)
+        job = SimpleNamespace(
+            job_id=job_id,
+            submitted_by="owner",
+            gateway_route=route if gateway_ref else None,
+            log_redaction_by_pattern=True,
+            credential_for=lambda role: None,
+        )
+        session = SimpleNamespace(
+            get=AsyncMock(), execute=_empty_execute(), scalar=AsyncMock()
+        )
+
+        async def build():
+            """One request: its own counts around the real build."""
+            timings = performance.RequestTimings()
+            performance._timings.set(timings)
+            scrubber, _ = await job_logs.credential_scrubber(session, store, job)
+            return scrubber, (timings.scrubber_secrets, timings.scrubber_shared)
+
+        return asyncio.create_task(build())
+
+    return start
+
+
+_BOTH_KEYS = f"{_opaque('first')} {_opaque('second')}"
+
+
+def _masks_both(scrubber) -> bool:
+    """Whether *scrubber* hides both of the owner's saved keys."""
+    masked = scrubber(_BOTH_KEYS)
+    return _opaque("first") not in masked and _opaque("second") not in masked
+
+
+@pytest.mark.anyio
+async def test_builds_at_once_share_the_saved_key_reads_still_running(owner_build):
+    """Three runs' builds overlap: each of the owner's keys is read once, every build
+    masks both, and each request counts what it read apart from what it shared."""
+    from ge_api.services import job_logs
+
+    store = _HeldStore()
+    builds = [owner_build(store) for _ in range(3)]
+    await _settle()
+    assert sorted(ref for ref, _ in store.reads) == ["first", "second"]
+    store.end()
+    done = await asyncio.gather(*builds)
+    assert all(_masks_both(scrubber) for scrubber, _ in done)
+    assert [counts for _, counts in done] == [(2, 0), (0, 2), (0, 2)]
+    assert job_logs._SAVED_KEY_READS == {}
+
+
+@pytest.mark.anyio
+async def test_a_build_after_the_read_ended_reads_the_keys_again(owner_build):
+    """No secret outlives its read: the next build asks the vault again."""
+    store = _HeldStore()
+    for reads in (2, 4):
+        build = owner_build(store)
+        await _settle()
+        assert len(store.reads) == reads
+        store.end()
+        scrubber, counts = await build
+        assert _masks_both(scrubber)
+        assert counts == (2, 0)
+
+
+@pytest.mark.anyio
+async def test_a_build_reads_for_itself_when_the_shared_read_fails(owner_build):
+    """An outage in one build's read fails that build alone: the one that waited reads
+    each key itself, once, and masks both."""
+    store = _HeldStore()
+    first, second = owner_build(store), owner_build(store)
+    await _settle()
+    store.end(OSError("down"))
+    await _settle()
+    assert [ref for ref, _ in store.reads] == ["first", "second"] * 2
+    store.end()
+    scrubber, counts = await second
+    assert _masks_both(scrubber)
+    assert counts == (2, 0)
+    with pytest.raises(OSError):
+        await first
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("leaves", "counted"), [(0, (0, 2)), (1, (2, 0))])
+async def test_a_visitor_who_leaves_does_not_end_a_read_others_wait_on(
+    owner_build, leaves, counted
+):
+    """The build that started the reads, or the one waiting on them, is cancelled; the
+    other still gets both keys from the same reads."""
+    store = _HeldStore()
+    builds = [owner_build(store), owner_build(store)]
+    await _settle()
+    builds[leaves].cancel()
+    await _settle()
+    assert len(store.reads) == 2
+    store.end()
+    scrubber, counts = await builds[1 - leaves]
+    assert _masks_both(scrubber)
+    assert counts == counted
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("error", [None, OSError("down")])
+async def test_reads_every_visitor_left_end_and_are_forgotten(owner_build, error):
+    """With nobody waiting, a read ends in silence and leaves nothing behind."""
+    from ge_api.services import job_logs
+
+    unhandled: list[dict] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda loop, context: unhandled.append(context)
+    )
+    store = _HeldStore()
+    builds = [owner_build(store), owner_build(store)]
+    await _settle()
+    assert len(job_logs._SAVED_KEY_READS) == 2
+    for build in builds:
+        build.cancel()
+    await _settle()
+    store.end(error)
+    store.reads.clear()
+    del builds, build
+    await _settle()
+    gc.collect()
+    assert job_logs._SAVED_KEY_READS == {}
+    assert unhandled == []
+
+
+@pytest.mark.anyio
+async def test_two_vaults_never_share_a_read(owner_build):
+    """The same reference in another store is another secret."""
+    stores = [_HeldStore(), _HeldStore()]
+    builds = [owner_build(store) for store in stores]
+    await _settle()
+    assert [len(store.reads) for store in stores] == [2, 2]
+    for store in stores:
+        store.end()
+    assert [counts for _, counts in await asyncio.gather(*builds)] == [(2, 0), (2, 0)]
+
+
+@pytest.mark.anyio
+async def test_a_runs_gateway_key_is_never_shared(owner_build):
+    """A mint rewrites a gateway key at one reference, so each build reads its own."""
+    store = _HeldStore()
+    builds = [owner_build(store, "route") for _ in range(2)]
+    await _settle()
+    assert [ref for ref, _ in store.reads] == ["route", "route"]
+    store.end()
+    await _settle()
+    store.end()
+    done = await asyncio.gather(*builds)
+    assert all(_opaque("route") not in scrub_(_opaque("route")) for scrub_, _ in done)
+    assert [counts for _, counts in done] == [(3, 0), (1, 2)]
 
 
 @pytest.mark.anyio

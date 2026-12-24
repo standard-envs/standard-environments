@@ -97,11 +97,13 @@ async def test_the_request_line_carries_scrubber_and_bucket_time_and_secret_read
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
 
     async def app(scope, receive, send):
-        """On `/staged`, a 50 ms scrubber reading two secrets, then a 30 ms open."""
+        """On `/staged`, a 50 ms scrubber reading two secrets and sharing one, then a
+        30 ms open."""
         if scope["path"] == "/staged":
             with performance.measure_stage("scrubber_ms"):
                 performance.count_scrubber_secret()
                 performance.count_scrubber_secret()
+                performance.count_shared_secret()
                 await asyncio.sleep(0.05)
             with performance.measure_stage("bucket_ms"):
                 await asyncio.sleep(0.03)
@@ -125,13 +127,10 @@ async def test_the_request_line_carries_scrubber_and_bucket_time_and_secret_read
         if record.name == "uvicorn.error.ge_api.performance"
     )
     assert staged["scrubber_ms"] >= 45
-    assert staged["scrubber_secrets"] == 2
+    assert (staged["scrubber_secrets"], staged["scrubber_shared"]) == (2, 1)
     assert staged["bucket_ms"] >= 25
-    assert (plain["scrubber_ms"], plain["scrubber_secrets"], plain["bucket_ms"]) == (
-        0,
-        0,
-        0,
-    )
+    names = ("scrubber_ms", "scrubber_secrets", "scrubber_shared", "bucket_ms")
+    assert [plain[name] for name in names] == [0, 0, 0, 0]
 
 
 async def test_timing_forwards_stream_chunks_before_completion():

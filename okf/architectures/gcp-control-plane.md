@@ -477,7 +477,8 @@ request waited. Requests open at the same time share that figure, so it shows a 
 not its owner. `loop_slow_step` names the task that held the loop.
 
 Since 2026-12-09 the line also carries two stage times, `scrubber_ms` and `bucket_ms`,
-and the vault-read count `scrubber_secrets`.
+and the vault-read count `scrubber_secrets`; since 2026-12-24 `scrubber_shared` counts the keys
+a request took from another build's read.
 
 - `scrubber_ms` is the wall time of each run scrubber build, timed in
   `credential_scrubber` and `_missing_source_scrubber`, which every route's build goes
@@ -486,6 +487,14 @@ and the vault-read count `scrubber_secrets`.
   A build reads its keys in batches. The keys of a credential list and a run's gateway
   keys are each read together, on the shared storage pool (`run_blocking`). A key missing from the vault is then traced to its replacement
   through the session, one key at a time. Capture contexts are still read one by one.
+- Builds that overlap share reads of people's saved keys (STA-1493): a build that needs a
+  key another build is reading at that moment waits for that read. Only a running read is
+  shared, and it is forgotten when it ends, so no key is kept between requests, and each
+  build still takes its list of keys from the database. When a shared read fails, the
+  waiting build reads the key itself. A run's gateway keys and capture contexts are never
+  shared: a mint writes a gateway key again under the same reference, often in the worker.
+- `scrubber_shared` counts those shared keys, once per key and build. They are not in
+  `scrubber_secrets`, so in a burst of reads the first falls and the second rises.
 - `scrubber_secrets` counts the distinct references a build read. A build reads each
   reference once, so a bound key that is also in its owner's list counts once. A
   regrade's two builds share their reads. A malformed reference or a deleted blob raises

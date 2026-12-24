@@ -30,7 +30,11 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
-from ge_api.performance import count_scrubber_secret, measure_stage
+from ge_api.performance import (
+    count_scrubber_secret,
+    count_shared_secret,
+    measure_stage,
+)
 from ge_api.services.credentials import (
     current_secrets,
     live_secrets,
@@ -169,6 +173,41 @@ async def gateway_redaction_materials(
     return materials
 
 
+#: Saved-key reads now running, by store and reference. A read leaves when it ends, so
+#: no secret is kept here between requests (Code rule 13).
+_SAVED_KEY_READS: dict[tuple[int, str], asyncio.Task[str]] = {}
+
+
+class _SavedKeys:
+    """One build's view of people's saved keys: a key some other build is reading now
+    is waited on, since each saved key's reference is written once, never again."""
+
+    def __init__(self, store: SecretStore) -> None:
+        """Wrap the store the build reads."""
+        self._store = store
+        self._reads: dict[str, asyncio.Task[str]] = {}
+
+    async def get(self, ref: str) -> str:
+        """Wait on this build's read of *ref*, else on one running, else start one. A
+        shared read that fails is read again here, so a failure stays with one build."""
+        if ref in self._reads:
+            return await asyncio.shield(self._reads[ref])
+        key = (id(self._store), ref)
+        running = _SAVED_KEY_READS.get(key)
+        if running is not None:
+            with suppress(Exception):
+                secret = await asyncio.shield(running)
+                count_shared_secret()
+                self._reads[ref] = running
+                return secret
+        count_scrubber_secret()
+        read = self._reads[ref] = asyncio.create_task(self._store.get(ref))
+        if key not in _SAVED_KEY_READS:
+            _SAVED_KEY_READS[key] = read
+            read.add_done_callback(lambda _: _SAVED_KEY_READS.pop(key))
+        return await asyncio.shield(read)
+
+
 class _CountedSecrets:
     """One scrubber build's secret store: each ref is read once, counted as
     `scrubber_secrets`, and a repeat waits on that same read."""
@@ -177,6 +216,7 @@ class _CountedSecrets:
         """Wrap the store the build reads."""
         self._store = store
         self._reads: dict[str, asyncio.Task[str]] = {}
+        self.saved_keys = _SavedKeys(store)
 
     # Review note: a read never has two waiters that can be cancelled apart. The memo
     # lives in one build call, whose builds run in turn with distinct refs per gather,
@@ -195,6 +235,12 @@ class _CountedSecrets:
     def __getattr__(self, name: str) -> Any:
         """Pass every other store method through unchanged."""
         return getattr(self._store, name)
+
+
+def _saved_keys(store: SecretStore) -> SecretStore:
+    """The shared view of a build's counted store, for people's saved keys only: a mint
+    writes a run's gateway key again at one reference, often from another process."""
+    return cast(SecretStore, cast(_CountedSecrets, store).saved_keys)
 
 
 _ScrubberBuild = Callable[
@@ -249,11 +295,12 @@ async def credential_scrubber(
         ):
             continue
         bound.append(credential)
-    materials.extend(await current_secrets(session, store, bound))
+    saved = _saved_keys(store)
+    materials.extend(await current_secrets(session, saved, bound))
     if job.submitted_by:
         materials.extend(
             await live_secrets(
-                session, store, user_id=job.submitted_by, include_revoked=True
+                session, saved, user_id=job.submitted_by, include_revoked=True
             )
         )
     return scrubber_for_materials(materials)
@@ -279,9 +326,10 @@ async def _missing_source_scrubber(
         if trial is not None and trial.submitted_by:
             owners.add(trial.submitted_by)
     materials: list[str] = []
+    saved = _saved_keys(store)
     for owner in sorted(owners):
         materials.extend(
-            await live_secrets(session, store, user_id=owner, include_revoked=True)
+            await live_secrets(session, saved, user_id=owner, include_revoked=True)
         )
     return scrubber_for_materials(materials)
 
