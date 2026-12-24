@@ -1,0 +1,34 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/worker-deadlock-reread"
+  at: "2026-12-24T08:09:45.695177Z"
+  kind: reread
+  status: pass
+  method: "Read the served-queues passage, the score drain and METRIC_REREAD passage, the refresh_stale_metrics and refresh_stale_records passages, the EXTRACTOR_VERSION 8 bullet and the two TMPRL1101 sections against _serve in ge_worker/main.py, _decide and METRIC_REREAD in score_projection.py and refresh_stale in trace_metrics.py; both worker roles were started on the base code and on this branch against a local Temporal server. The rest of the note was not read."
+  details: "The two start-up re-read passes run in the worker that serves finish, a job's end can take longer meanwhile, a re-read ends no run by itself, and the 2026-12-24 deadlock measurements."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/worker-deadlock-reread"
+  at: "2026-12-24T08:09:48.372670Z"
+  kind: reread
+  status: pass
+  method: "Read the Run ends section up to the paragraph on how long an ask lasts against _decide and _project_and_mark in score_projection.py and runs_ended and settled_runs in run_ends.py, and ran both versions of the drain on a migrated scratch database. The rest of the note was not read."
+  details: "Run ends says a metric re-read ends no run and marks its own family's boards within the gap."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/worker-deadlock-reread"
+  at: "2026-12-24T08:09:51.048761Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on save_trial_metrics and refresh_stale_metrics against _serve in ge_worker/main.py and trace_metrics_refresh.py. The rest of the note was not read."
+  details: "Names the worker whose start runs the re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/worker-deadlock-reread"
+  at: "2026-12-24T08:09:53.901130Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the worker containers' queues and the start-pass alert bullet against _serve in ge_worker/main.py, infra/main-vm/compose.yaml and the undrained_passes metric and policy in infra/control-plane/dev/alerting.tf. The rest of the note was not read."
+  details: "The finish-worker container runs the two re-read passes at its start, and the alert's lines are read there."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/worker-deadlock-reread"
+  at: "2026-12-24T08:09:56.563863Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched for re-read, drain_only, refresh_stale, run's end, last job, run_finished, finish worker, control worker and follow_queued_jobs: line 148 says a control worker runs the campaign reconcile at its start, which this branch leaves there, and no passage says what a trace re-read marks. The note was not re-read."
