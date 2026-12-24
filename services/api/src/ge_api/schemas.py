@@ -135,6 +135,7 @@ from ge_core.models.self_hosted import (
     ServerKind,
     validate_public_base_url,
 )
+from ge_core.models.start_env import LoginPart
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -2885,6 +2886,28 @@ class TaskTreeEntryRead(ORMModel):
     size_bytes: int | None
     #: Null for directories, which carry no file metadata by construction.
     mode: str | None
+
+
+class StartEnvNameRead(BaseModel):
+    """One name a package's `.env.example` declares; a commented line is optional."""
+
+    name: str
+    optional: bool
+
+
+class StartEnvLoginRead(BaseModel):
+    """What one of the caller's saved logins can fill a name with, never its secret."""
+
+    credential_id: UUID
+    label: str
+    part: LoginPart
+
+
+class TaskStartEnvRead(BaseModel):
+    """What the task page offers for the `.env` of a version's own `start.sh`."""
+
+    names: list[StartEnvNameRead]
+    logins: list[StartEnvLoginRead]
 
 
 class TaskTreeRead(BaseModel):

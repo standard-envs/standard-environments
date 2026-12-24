@@ -18,6 +18,7 @@ import {
   gatewayModelId,
 } from "@/lib/harness-routing";
 import { offersCompaction } from "@/lib/launch-options";
+import type { StartEnv } from "./start-env-client";
 
 export function selectPreferredCredential(
   candidates: readonly Credential[],
@@ -241,6 +242,8 @@ export interface RunLaunchRequest {
   /** Harness -> true for each card that offers the compaction switch and has
    *  it on; a card left out is off. */
   compaction?: Readonly<Record<string, true>>;
+  /** Runs the version's own start.sh with these `.env` names in place of an agent. */
+  startEnv?: StartEnv;
 }
 
 type RunStarter = (request: RunLaunchRequest) => Promise<PlatformJob>;

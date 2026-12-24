@@ -46,6 +46,7 @@ from ge_api.schemas import (
     TaskFileRead,
     TaskMemberCountsRead,
     TaskRead,
+    TaskStartEnvRead,
     TaskTreeEntryRead,
     TaskTreeRead,
     TrustCreate,
@@ -80,6 +81,7 @@ from ge_api.services.local_transfer import (
 )
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_visibility import graded_counts
+from ge_api.services.start_env import read_start_env
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_access import may_run_task, teammates_task
 from ge_api.services.task_archive import (
@@ -573,6 +575,23 @@ async def get_task_file(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     return TaskFileRead.model_validate(file)
+
+
+@router.get(
+    "/{task_id}/start-env",
+    response_model=TaskStartEnvRead,
+    summary="The names and saved logins for a task's own start.sh",
+)
+async def get_task_start_env(
+    principal: CurrentUser, session: DbSession, storage: Storage, task_id: UUID
+) -> TaskStartEnvRead:
+    """What the person who added this version may fill in for its launcher."""
+    try:
+        return await read_start_env(session, storage, principal, task_id)
+    except TaskTreeNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
 
 
 @router.get(

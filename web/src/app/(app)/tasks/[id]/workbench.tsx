@@ -38,6 +38,7 @@ import { StateChip } from "@/components/state-chip";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { ForkToEditButton } from "@/components/fork-to-edit";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
+import { StartShSetup } from "@/components/start-sh-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import {
   openTaskDraft,
@@ -59,6 +60,7 @@ import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
 import { fetchTrialTraces } from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
+import type { RunLaunchRequest } from "@/data/run-setup";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
@@ -243,10 +245,23 @@ export function Workbench({
     setConfiguring(false);
     start();
   }, [start, taskRunRefusal]);
+  // The version whose own start.sh the setup is on, so the header's Run cannot start an agent beside it.
+  const [startShTask, setStartShTask] = useState<string | null>(null);
+  const startShPicked = showRunSetup && startShTask === taskId;
+  const launch = run.start;
+  /** Start the version's own start.sh; a refused start leaves the setup and its picks open. */
+  const startPackage = useCallback(async (request: RunLaunchRequest) => {
+    await launch(request);
+    setStartShTask(null);
+    setConfiguring(false);
+  }, [launch]);
 
   // A teammate's run, opened by its link, is not the viewer's to cancel or wait for.
   const controlsRun = run.job?.submittedBy === identity.userId || capabilities.isAdmin;
   const runIsActive = controlsRun && (run.job?.status === "pending" || run.job?.status === "running");
+  // What stops any start from this page, whatever the setup picks.
+  const runBlocked =
+    Boolean(taskRunRefusal) || runIsActive || run.isStarting || run.isResolvingTask || !run.canStart;
   useEffect(() => {
     const job = run.job;
     if (!job) {
@@ -415,13 +430,10 @@ export function Workbench({
         <Button
           onClick={startRun}
           disabled={
-            Boolean(taskRunRefusal) ||
+            runBlocked ||
+            startShPicked ||
             selectedTargets.length === 0 ||
-            Boolean(targetRefusal) ||
-            runIsActive ||
-            run.isStarting ||
-            run.isResolvingTask ||
-            !run.canStart
+            Boolean(targetRefusal)
           }
           title={
             taskRunRefusal ??
@@ -684,6 +696,17 @@ export function Workbench({
             />
             </TranscriptReadContext.Provider>
           ) : (
+            <StartShSetup
+              key={`${identity.userId}:${task.id}`}
+              taskId={task.id}
+              contributorId={task.contributorId}
+              devUserId={identity.userId}
+              on={startShPicked}
+              onToggle={(on) => setStartShTask(on ? taskId : null)}
+              start={startPackage}
+              disabled={runBlocked}
+              refusal={taskRunRefusal ?? run.unavailableReason}
+            >
             <TeamSetup devUserId={identity.userId} tasks={[task]}>
               <EmptyRun
                 picker={picker}
@@ -731,19 +754,16 @@ export function Workbench({
                 onRetryJudgeCredentials={() => void retryJudgeCredentials()}
                 onRun={startRun}
                 disabled={
-                  Boolean(taskRunRefusal) ||
+                  runBlocked ||
                   selectedTargets.length === 0 ||
-                  Boolean(targetRefusal) ||
-                  runIsActive ||
-                  run.isStarting ||
-                  run.isResolvingTask ||
-                  !run.canStart
+                  Boolean(targetRefusal)
                 }
                 status={run.isReentering ? "pending" : run.job?.status}
                 jobError={run.job?.lastError ?? null}
                 unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
               />
             </TeamSetup>
+            </StartShSetup>
           )}
           </div>
           {/* task.toml shares the run pane, so the run stays in view while it is open. */}

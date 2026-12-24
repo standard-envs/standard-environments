@@ -1,0 +1,116 @@
+"""The names a package's `.env.example` declares and the `.env` a start.sh run gets."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    sign_in_is_file,
+)
+from ge_core.models.start_env import (
+    DeclaredName,
+    StartEnv,
+    declared_names,
+    start_env_text,
+)
+
+EXAMPLE = """\
+# Copy to .env. Set A_NAME=value on each line you need.
+MODEL_PROXY=
+export MODEL_PROXY_KEY=
+JUDGE = claude-code
+
+# Optional:
+# JUDGE_MODEL=
+#SEAT_LEAD_URL=https://example.test
+# MODEL_PROXY=a second mention
+"""
+
+
+def test_the_example_names_live_lines_first_then_commented_ones() -> None:
+    """A commented line is optional, prose names nothing, and a live line wins over a
+    comment that names it again."""
+    assert declared_names(EXAMPLE) == (
+        DeclaredName("MODEL_PROXY", optional=False),
+        DeclaredName("MODEL_PROXY_KEY", optional=False),
+        DeclaredName("JUDGE", optional=False),
+        DeclaredName("JUDGE_MODEL", optional=True),
+        DeclaredName("SEAT_LEAD_URL", optional=True),
+    )
+
+
+def _read_back(text: str) -> dict[str, str]:
+    """Parse as a launcher does: split on the first `=`, strip, drop one quote pair."""
+    found = {}
+    for line in text.splitlines():
+        name, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        found[name] = value
+    return found
+
+
+def test_the_env_holds_plain_values_and_only_the_logins_the_run_named() -> None:
+    """Each value reads back as given, an unnamed task secret stays out, and a login
+    with no value on the machine is left out."""
+    login = {"credential": str(uuid4()), "part": "key"}
+    env = {
+        "JUDGE": {"value": "claude-code"},
+        "QUOTED": {"value": '"kept quotes"'},
+        "SPACED": {"value": " ends in a space "},
+        "KEY": login,
+        "GONE": login,
+    }
+
+    text = start_env_text(env, {"KEY": "sk=a#b", "HF_TOKEN": "hf"})
+
+    assert _read_back(text) == {
+        "JUDGE": "claude-code",
+        "QUOTED": '"kept quotes"',
+        "SPACED": " ends in a space ",
+        "KEY": "sk=a#b",
+    }
+
+
+def test_a_run_that_names_nothing_gets_no_env() -> None:
+    """A run with arguments alone, or no picks, has no line to write."""
+    assert start_env_text(None, {"HF_TOKEN": "hf"}) == ""
+    assert start_env_text({}, {"HF_TOKEN": "hf"}) == ""
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"NAME": {"value": "two\nlines"}},
+        {"BAD NAME": {"value": "x"}},
+        {"NAME": {"value": "x", "credential": str(uuid4())}},
+        {"NAME": {"credential": str(uuid4()), "part": "secret"}},
+    ],
+    ids=["line-break", "name", "both-sources", "part"],
+)
+def test_an_entry_a_env_line_cannot_hold_is_refused(env: object) -> None:
+    """A line break, a name no shell reads, two sources and an unknown part all fail."""
+    with pytest.raises(ValidationError):
+        TypeAdapter(StartEnv).validate_python(env)
+
+
+@pytest.mark.parametrize(
+    ("provider", "kind", "is_file"),
+    [
+        (CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, True),
+        (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION, True),
+        (CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION, False),
+        (CredentialProvider.OPENAI, CredentialKind.API_KEY, False),
+    ],
+)
+def test_only_a_cli_that_reads_a_login_file_signs_in_with_one(
+    provider: CredentialProvider, kind: CredentialKind, is_file: bool
+) -> None:
+    """Claude's sign-in is a one-line token; Codex's and Grok's are files."""
+    assert sign_in_is_file(provider, kind) is is_file

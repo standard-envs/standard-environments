@@ -126,6 +126,7 @@ from ge_api.services.credentials import (
     resolve_for_run,
     resolve_gateway_api_key,
     resolve_job_credentials,
+    resolve_start_env,
     resolve_task_secrets,
     settings_secret_refs,
 )
@@ -389,6 +390,7 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.start_env import START_SH_KEY
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token
@@ -7022,18 +7024,30 @@ class JobService:
     async def _task_secrets(
         self, session: AsyncSession, job: JobSubmission, names: set[str]
     ) -> tuple[dict[str, str], set[UUID]]:
-        """Saved values for *names* from the submitter's own vault, and the
-        credentials they came from; `TaskSecretMissing` when one has none."""
-        if not names:
+        """Saved values for *names* and for the logins a start.sh run picked, from the
+        submitter's own vault, and their credentials; `TaskSecretMissing` for none."""
+        start_env = (job.harbor_job_config.get(START_SH_KEY) or {}).get("env") or {}
+        # A name the run fills itself needs no saved token of the task's own.
+        names = names - start_env.keys()
+        if not names and not start_env:
             return {}, set()
         if job.submitted_by is None:
             raise TaskSecretMissing("the job has no submitter to read saved tokens for")
         # No task-ownership gate, by design: a task the user runs already gets their
         # judge credential in its verifier, and the token gets the same trust, which
         # the Settings add form states.
-        return await resolve_task_secrets(
+        values, used = await resolve_task_secrets(
             session, self._services.secrets, user_id=job.submitted_by, names=names
         )
+        picked, picked_ids = await resolve_start_env(
+            session,
+            self._services.secrets,
+            user_id=job.submitted_by,
+            env=start_env,
+            # No model named: the launcher picks its own from those the proxy serves.
+            use=ProxyUse("job", str(job.job_id), (), job.workflow_run_id),
+        )
+        return values | picked, used | picked_ids
 
     async def _capture_log_redaction_context(
         self,

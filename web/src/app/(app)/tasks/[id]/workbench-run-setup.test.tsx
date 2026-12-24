@@ -14,6 +14,7 @@ import { queryKeys } from "@/data/hooks";
 import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
+import * as startEnvApi from "@/data/start-env-client";
 import * as trialApi from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
@@ -85,6 +86,49 @@ describe("workbench run actions", () => {
     await userEvent.click(screen.getByRole("button", { name: "Recheck readiness" }));
     await lanes.findByRole("option", { name: docker.description });
     expect(readiness).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts the package's start.sh from the setup and holds the header's Run meanwhile", async () => {
+    installFakeEventSource();
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const task: Task = {
+      id: taskId, org: "acme", name: "package-task", version: "1",
+      digest: `sha256:${"a".repeat(64)}`, title: "Package task",
+      instruction: "Complete the task.", domain: "finance", state: "draft",
+      harborVersion: "1.4", contributorId: "dev-contributor",
+      updatedAt: "2026-09-02T12:00:00Z", apps: [], gate: [], gatePassed: false,
+      authorRunStatus: "not_applicable", provenance: "contributed",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task, criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    stubAgentRoster({ items: [] });
+    vi.spyOn(startEnvApi, "fetchStartEnv").mockResolvedValue({
+      names: [{ name: "JUDGE", optional: false }], logins: [],
+    });
+    const posted = vi.spyOn(api, "startRun").mockRejectedValue(new Error("Batch is full"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<LiveQueryProvider client={client}><Workbench taskId={taskId} /></LiveQueryProvider>);
+
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
+    expect(screen.queryByText("Set up a run")).toBeNull();
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
+    const run = screen.getByRole("button", { name: "▸ Run start.sh" });
+    await waitFor(() => expect(run).toBeEnabled());
+    await userEvent.click(run);
+
+    expect(posted.mock.calls[0]?.[0]).toEqual({
+      taskId, agent: "team-harness", sandbox: "gcpbatch", startEnv: { JUDGE: { value: "claude-code" } },
+    });
+    // A refused start says why and keeps what was filled in.
+    expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
+    expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
   });
 
   it.each([true, false])("renders pretrial diagnostics with a job URL supplied: %s", async (fromUrl) => {
