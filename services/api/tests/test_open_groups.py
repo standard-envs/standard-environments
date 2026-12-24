@@ -130,6 +130,8 @@ def test_only_a_reader_who_is_no_operator_is_asked_for_a_share() -> None:
         "UNION SELECT run_group_attempt_executions.job_id"
     ) in shared
     assert f"AND run_group_attempt_executions.job_id {asked}) AS" in shared
+    named = "open_group_jobs AS (SELECT trials.job_id AS job_id FROM open_group_trials "
+    assert named in reader
 
 
 def test_a_workbench_link_passes_its_task_rule_and_a_run_its_own_too() -> None:
@@ -188,9 +190,15 @@ async def test_a_verdict_on_a_group_the_check_leaves_out_is_not_shown(
     )
     rows = [row("reward", edit), row("cost_usd", edit), row("cost_usd", unknown)]
 
-    shown = await _readable(_session(groups=[base, edit]), READER, rows)
+    session = _session(groups=[base, edit])
+    shown = await _readable(session, READER, rows)
 
     assert shown == {(UUID(int=1), "reward")}
+    statement, values = session.scalars.await_args.args
+    assert statement is viewer_statement(
+        _open_groups_query, BoundViewer(is_admin=False)
+    )
+    assert values["viewer_id"] == READER.user_id
 
 
 @pytest.mark.parametrize("opened", [True, False])
