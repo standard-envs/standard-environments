@@ -1124,6 +1124,8 @@ class LocalHarborRunner:
                 if item.section == "environment" and item.var in spec.task_secrets
             }
         )
+        # Review finding shown invalid: no saved secret sets HARBOR_TELEMETRY above,
+        # since `resolve_task_secrets` fills only `TASK_SECRET_ENV_NAMES` (HF_TOKEN).
         if self._assume_egress_kernel_support:
             env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
         env.update({k: str(v) for k, v in self._container_limits.items() if v})

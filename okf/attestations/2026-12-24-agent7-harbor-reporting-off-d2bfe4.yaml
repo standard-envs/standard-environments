@@ -30,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check. Searched ADR-0030 for _harbor, bootstrap, supervisor, the gate, import side effects, environment, HARBOR and telemetry, and read its STA-804 passage and the standalone --judge sentence; searched compute-usage-metering for lane-contract, HARBOR, telemetry, usage report and environment variable; searched live-events for test_local_runner and _await_terminal and read pytest_isolation.await_terminal. The rest of the three notes was not read."
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/agent7-harbor-reporting-off"
+  at: "2026-12-24T04:47:54.674978Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rewritten paragraph after the local review against LocalHarborRunner._child_env, docker_client_environment, the values of TASK_SECRET_ENV_NAMES, JOB_ENV_SELECTOR_NAMES and SERVICE_CHANNEL_NAMES (none holds HARBOR_TELEMETRY), and a repo search for HARBOR_TELEMETRY outside tests and okf. The rest of the note was not re-read. No Batch VM was run."
+  details: "Removed a sentence describing a job-secret path that cannot happen."
