@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for setup host, installer, REVIEWED_HOSTS, provider_support, chatgpt.com and claude.ai; read the lines found, which name no Codex install host and no team entry. Not re-read otherwise."
   details: "Codex's row names its install script's hosts; team_seat_run adds installers to setup_hosts."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T05:01:49.606868Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Hosts bullet against local_runner._render_config, provider_support.team_seat_run, reviewed_hosts.REVIEWED_HOSTS, Harbor's trial/network_policy.py (resolve_trial_network_plan) and team-harness 20fc8c0's installers.run_install_lines. The rest was not re-read."
+  details: "A plain team's setup keeps the vendors' install script hosts, which its run and an inheriting grader can reach too."
