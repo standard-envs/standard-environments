@@ -102,6 +102,12 @@ from ge_api.services.retained_grading import (
     normalize_retained_grading,
 )
 from ge_api.services.run_group_lanes import remote_lane_reasons
+from ge_api.services.run_group_visibility import (
+    BoundViewer,
+    bound_ids,
+    bound_rows,
+    viewer_statement,
+)
 from ge_api.services.run_outputs import (
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -110,6 +116,7 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import family_task_ids, family_versions
 from ge_api.services.runs import trial_reward_summaries
 from ge_api.services.sandbox import version_admission
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.task_tree import (
     TaskTreeError,
@@ -825,6 +832,20 @@ async def _mark_running_analyses(session: DbSession, reads: list[TrialRead]) -> 
         read.analysis_running = read.trial_id in running
 
 
+def _page_jobs(viewer: QueryViewer) -> sa.Select[Any]:
+    """The bound jobs of a page: whether the output is kept, and a status only where
+    `GET /jobs/{id}` would serve the viewer."""
+    readable = job_readable_to(viewer, bound_rows("job_ids"), board=True)
+    return sa.select(
+        JobSubmission.job_id,
+        sa.and_(
+            JobSubmission.output_dir.is_not(None),
+            JobSubmission.purged_at.is_(None),
+        ),
+        sa.case((readable, JobSubmission.status)),
+    ).where(JobSubmission.job_id == sa.any_(bound_ids("job_ids")))
+
+
 @router.get("", response_model=Page[TrialRead], summary="Search trials")
 async def list_trials(
     principal: CurrentUser,
@@ -946,19 +967,8 @@ async def list_trials(
     jobs = {
         job_id: (retained, job_status)
         for job_id, retained, job_status in await session.execute(
-            sa.select(
-                JobSubmission.job_id,
-                sa.and_(
-                    JobSubmission.output_dir.is_not(None),
-                    JobSubmission.purged_at.is_(None),
-                ),
-                sa.case(
-                    (
-                        job_readable_to(principal, source_job_ids, board=True),
-                        JobSubmission.status,
-                    )
-                ),
-            ).where(JobSubmission.job_id.in_(source_job_ids))
+            viewer_statement(_page_jobs, BoundViewer(is_admin=principal.is_admin)),
+            {"viewer_id": principal.user_id, "job_ids": sorted(source_job_ids)},
         )
     }
     # The history read's own function, once for the page; no jobs name no target.
@@ -1004,6 +1014,28 @@ async def list_trials(
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
 
+def _detail_targets(
+    viewer: QueryViewer, task: bool, job: bool
+) -> sa.CompoundSelect[Any]:
+    """The bound task and job a trial's page links to, where the viewer opens them."""
+    queries: list[sa.Select[Any]] = []
+    if task:
+        queries.append(
+            sa.select(sa.literal("task"), Task.task_id).where(
+                Task.task_id == sa.bindparam("task_id", type_=sa.Uuid),
+                visible_to(viewer),
+            )
+        )
+    if job:
+        queries.append(
+            sa.select(sa.literal("job"), JobSubmission.job_id).where(
+                JobSubmission.job_id == sa.any_(bound_ids("job_ids")),
+                job_readable_to(viewer, bound_rows("job_ids"), board=True),
+            )
+        )
+    return sa.union_all(*queries)
+
+
 @router.get("/{trial_id}", response_model=TrialDetail, summary="Trial detail")
 async def get_trial(
     principal: CurrentUser,
@@ -1016,26 +1048,22 @@ async def get_trial(
     read = await load_trial_detail(
         session, principal, services, trial_id, before_io=session.close
     )
-    queries = []
-    if read.task_id is not None:
-        queries.append(
-            sa.select(sa.literal("task"), Task.task_id).where(
-                Task.task_id == read.task_id, visible_to(principal)
-            )
+    targets: dict[str, UUID] = {}
+    if read.task_id is not None or read.job_id is not None:
+        result = await session.execute(
+            viewer_statement(
+                _detail_targets,
+                BoundViewer(is_admin=principal.is_admin),
+                read.task_id is not None,
+                read.job_id is not None,
+            ),
+            {
+                "viewer_id": principal.user_id,
+                "task_id": read.task_id,
+                "job_ids": [read.job_id],
+            },
         )
-    if read.job_id is not None:
-        queries.append(
-            sa.select(sa.literal("job"), JobSubmission.job_id).where(
-                JobSubmission.job_id == read.job_id,
-                job_readable_to(principal, (read.job_id,), board=True),
-            )
-        )
-    if queries:
-        stmt = queries[0] if len(queries) == 1 else sa.union_all(*queries)
-        rows = (await session.execute(stmt)).all()
-    else:
-        rows = ()
-    targets = {kind: ident for kind, ident in rows}
+        targets = {kind: ident for kind, ident in result.all()}
     return read.model_copy(
         update={
             "navigation_task_id": targets.get("task"),

@@ -83,6 +83,10 @@ class _Result(list[Any]):
         """The one row, or None."""
         return self[0] if self else None
 
+    def all(self) -> list[Any]:
+        """Every row."""
+        return list(self)
+
 
 def _trial(**fields: Any) -> Trial:
     """A transient trial row shaped as ingest writes it, owned by `OWNER`."""
@@ -169,9 +173,10 @@ async def test_trial_detail_projects_a_nullable_task_target_separately(
 
     response = await trial_routes.get_trial(STRANGER, session, None, trial.trial_id)
     session.execute.assert_awaited_once()
-    statement = session.execute.await_args.args[0]
-    assert task_id in statement.compile().params.values()
-    assert trial.job_id in statement.compile().params.values()
+    statement, values = session.execute.await_args.args
+    bound = statement.params(values).compile().params.values()
+    assert task_id in bound
+    assert [trial.job_id] in bound
     wire = response.model_dump(mode="json")
     assert wire["task_id"] == str(task_id)
     assert wire["job_id"] == str(trial.job_id)
@@ -990,6 +995,15 @@ def _sql(clause: Any) -> tuple[str, dict[str, Any]]:
     return str(compiled), compiled.params
 
 
+def _inlined(clause: Any) -> str:
+    """A predicate's Postgres text with every bound value written into it."""
+    return str(
+        clause.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
 @pytest.mark.parametrize("viewer", [OWNER, STRANGER, ADMIN])
 async def test_the_list_answers_job_status_by_the_job_routes_own_rule(
     monkeypatch: pytest.MonkeyPatch, viewer: Principal
@@ -999,11 +1013,58 @@ async def test_the_list_answers_job_status_by_the_job_routes_own_rule(
     _, session = await _listed(
         monkeypatch, viewer, [trial], [(trial.job_id, True, None)]
     )
-    status = session.execute.await_args_list[1].args[0].selected_columns[2]
-    ((when, then),) = status.whens
-    rule = job_readable_to(viewer, {trial.job_id}, board=True)
-    assert _sql(when.element) == _sql(rule)
+    statement, values = session.execute.await_args_list[1].args
+    ((when, then),) = statement.params(values).selected_columns[2].whens
+    rule = job_readable_to(viewer, uuid_array([trial.job_id]), board=True)
+    assert _inlined(when.element) == _inlined(rule)
     assert str(then) == "job_submissions.status"
+
+
+async def test_two_readers_of_the_list_send_the_same_job_statements(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The job and history reads are built once; each read binds its reader and jobs."""
+    sent = []
+    for viewer in (OWNER, STRANGER):
+        trial = _trial()
+        _, session = await _listed(
+            monkeypatch, viewer, [trial], [(trial.job_id, True, None)]
+        )
+        reads = [
+            session.execute.await_args_list[1].args,
+            session.scalars.await_args_list[1].args,
+        ]
+        sent.append([statement for statement, *_ in reads])
+        for _, *values in reads:
+            assert values == [{"viewer_id": viewer.user_id, "job_ids": [trial.job_id]}]
+    for first, second in zip(*sent, strict=True):
+        assert first is second
+
+
+@pytest.mark.parametrize("rows", [1, 3])
+async def test_the_list_sends_thirteen_statements_however_long_the_page(
+    rows: int,
+) -> None:
+    """Every read of `GET /trials` serves the whole page, and a new one shows here."""
+    trials = [_trial(**RECORDED, task_id=uuid4()) for _ in range(rows)]
+    sent: list[str] = []
+
+    async def answer(statement: Any, *_values: Any) -> _Result:
+        """The page's trials and their kept output; every other read finds nothing."""
+        sent.append(str(statement))
+        if "ORDER BY trials.started_at DESC" in sent[-1]:
+            return _Result(trials)
+        if "job_submissions.output_dir IS NOT NULL" in sent[-1]:
+            return _Result([(trial.job_id, True, None) for trial in trials])
+        return _Result()
+
+    session = SimpleNamespace(
+        execute=answer, scalars=answer, scalar=AsyncMock(return_value=rows)
+    )
+    settings = cast(Any, SimpleNamespace(max_page_size=50))
+    page = await trial_routes.list_trials(OWNER, cast(Any, session), settings)
+    assert [read.analysis_running for read in page.items] == [False] * rows
+    assert session.scalar.await_count + len(sent) == 13
 
 
 async def test_a_listed_run_whose_output_is_gone_offers_no_analysis(
@@ -1071,5 +1132,5 @@ async def test_the_history_read_admits_a_harbor_run_owned_or_shared() -> None:
         JobSubmission.job_id == sa.any_(ids),
         sa.or_(job_owned(STRANGER), shared),
     )
-    asked = session.scalars.await_args.args[0].whereclause
-    assert _sql(asked) == _sql(admitted)
+    statement, values = session.scalars.await_args.args
+    assert _inlined(statement.params(values).whereclause) == _inlined(admitted)

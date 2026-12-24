@@ -50,12 +50,17 @@ from ge_api.services.bundle_stream import (
 )
 from ge_api.services.run_group_membership import credited_membership
 from ge_api.services.run_group_visibility import (
+    BoundViewer,
+    bound_ids,
+    bound_rows,
     shared_analysis_grants,
     shared_analysis_job,
+    viewer_statement,
 )
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.task_tree import (
     TaskFile,
     TaskFileNotFound,
@@ -221,6 +226,20 @@ def target_owner_only(
     return False
 
 
+def _history_jobs(viewer: QueryViewer) -> sa.Select[Any]:
+    """The bound runs whose analysis history the viewer reads: their own and shared."""
+    from ge_api.services.visibility import job_owned
+
+    shared = shared_job(
+        viewer, JobSubmission.job_id, candidate_job_ids=bound_rows("job_ids")
+    )
+    return sa.select(JobSubmission.job_id).where(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.job_id == sa.any_(bound_ids("job_ids")),
+        sa.or_(job_owned(viewer), shared),
+    )
+
+
 async def readable_history_jobs(
     session: AsyncSession,
     spec: AnalysisTargetSpec,
@@ -230,21 +249,10 @@ async def readable_history_jobs(
 ) -> list[UUID]:
     """Check history access without loading submissions or their relations.
     Without *refuse*, answer the jobs it admits, for a list that asks before reading."""
-    from ge_api.services.visibility import job_owned
-
-    ids = uuid_array(spec.job_ids)
-    shared = shared_job(
-        principal,
-        JobSubmission.job_id,
-        candidate_job_ids=sa.select(sa.func.unnest(ids)),
-    )
     found = set(
         await session.scalars(
-            sa.select(JobSubmission.job_id).where(
-                JobSubmission.kind == HARBOR_RUN_KIND,
-                JobSubmission.job_id == sa.any_(ids),
-                sa.or_(job_owned(principal), shared),
-            )
+            viewer_statement(_history_jobs, BoundViewer(is_admin=principal.is_admin)),
+            {"viewer_id": principal.user_id, "job_ids": list(spec.job_ids)},
         )
     )
     if not refuse:

@@ -38,6 +38,13 @@ from ge_api.services.human_review_contract import (
     WAITING_ARTIFACT_CODES,
 )
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.run_group_visibility import (
+    BoundViewer,
+    bound_ids,
+    bound_rows,
+    viewer_statement,
+)
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.visibility import (
     job_readable_to,
     public_task_trial_clause,
@@ -417,6 +424,14 @@ async def trial_preference(
     )
 
 
+def _openable_job(viewer: QueryViewer) -> sa.Select[Any]:
+    """The one bound job, when the viewer may open its detail."""
+    return sa.select(JobSubmission.job_id).where(
+        JobSubmission.job_id == sa.any_(bound_ids("job_ids")),
+        job_readable_to(viewer, bound_rows("job_ids"), board=True),
+    )
+
+
 async def trial_review(
     session: AsyncSession, principal: Principal, trial_id: UUID, job_id: UUID | None
 ) -> TrialHumanReviewRead:
@@ -430,10 +445,8 @@ async def trial_review(
     preference = preferences.get(trial_id)
     readable_job = (
         await session.scalar(
-            sa.select(JobSubmission.job_id).where(
-                JobSubmission.job_id == run_job,
-                job_readable_to(principal, (run_job,), board=True),
-            )
+            viewer_statement(_openable_job, BoundViewer(is_admin=principal.is_admin)),
+            {"viewer_id": principal.user_id, "job_ids": [run_job]},
         )
         if run_job is not None and preference is not None and preference.review_enabled
         else None

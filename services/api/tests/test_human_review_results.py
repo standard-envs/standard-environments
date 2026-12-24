@@ -255,8 +255,9 @@ class _Session:
         self.statements.append(statement)
         return list(_rows(kind, statement, self.answers))
 
-    async def scalar(self, statement: Any) -> Any:
+    async def scalar(self, statement: Any, values: dict[str, Any]) -> Any:
         """The same filter for a single scalar job-readability lookup."""
+        statement = statement.params(values)
         kind = _kind(statement, "scalar")
         self.calls.append(kind)
         self.statements.append(statement)

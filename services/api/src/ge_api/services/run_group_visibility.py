@@ -61,10 +61,17 @@ def bound_ids(name: str) -> sa.BindParameter[Any]:
     return sa.bindparam(name, type_=sa.ARRAY(sa.Uuid))
 
 
+def bound_rows(name: str) -> sa.Select[Any]:
+    """The same ids as rows, for a rule that starts from the jobs its statement tests."""
+    return sa.select(sa.func.unnest(bound_ids(name)))
+
+
 @functools.cache
 def viewer_statement(
-    build: Callable[..., sa.Select[Any]], viewer: BoundViewer | None, *shape: bool
-) -> sa.Select[Any]:
+    build: Callable[..., sa.Select[Any] | sa.CompoundSelect[Any]],
+    viewer: BoundViewer | None,
+    *shape: bool,
+) -> sa.Select[Any] | sa.CompoundSelect[Any]:
     """*build*'s statement for one kind of viewer and *shape*, built once: rebuilding it
     on every read left garbage whose collection stops every request (STA-868)."""
     # Query text with parameters, so Code rule 13 does not bar it: *shape* takes flags

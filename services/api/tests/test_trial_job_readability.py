@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -13,13 +14,15 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import AnalysisTarget, JobSubmission, Task, Trial
 from ge_api.routers import jobs as job_routes
 from ge_api.routers import trials as trial_routes
 from ge_api.schemas import TrialDetail
 from ge_api.services import analyses as analyses_service
-from ge_api.services import human_review_results
+from ge_api.services import human_review_results, visibility
 from ge_api.services import trial_projection as projection
+from ge_api.services.run_group_visibility import BoundViewer, viewer_statement
 from ge_api.services.task_access import visible_to
 from ge_api.services.visibility import (
     grades_own_run,
@@ -107,11 +110,11 @@ def _job(
 
 def test_job_readable_to_matches_job_detail_acl_without_public_task_grant() -> None:
     """`job_readable_to` pairs ownership with `job_detail_granted_to` only."""
-    job_id = uuid4()
-    contributor_job = job_readable_to(CONTRIBUTOR, (job_id,), board=True)
+    job_ids = uuid_array([uuid4()])
+    contributor_job = job_readable_to(CONTRIBUTOR, job_ids, board=True)
     expected = sa.or_(
         job_owned(CONTRIBUTOR),
-        job_detail_granted_to(CONTRIBUTOR, (job_id,), board=True),
+        job_detail_granted_to(CONTRIBUTOR, job_ids, board=True),
     )
     assert _compile_pg(contributor_job) == _compile_pg(expected)
 
@@ -120,7 +123,7 @@ def test_job_readable_to_matches_job_detail_acl_without_public_task_grant() -> N
     ]
     grant_branches = [
         _compile_pg(c)
-        for c in job_detail_granted_to(CONTRIBUTOR, (job_id,), board=True)
+        for c in job_detail_granted_to(CONTRIBUTOR, job_ids, board=True)
         .clauses[-1]
         .clauses
     ]
@@ -131,8 +134,100 @@ def test_job_readable_to_matches_job_detail_acl_without_public_task_grant() -> N
     assert not any(branch == public_sql for branch in grant_branches)
     assert not any(branch == grades_sql for branch in grant_branches)
 
-    admin_sql = _compile_pg(job_readable_to(ADMIN, (job_id,), board=True))
+    admin_sql = _compile_pg(job_readable_to(ADMIN, job_ids, board=True))
     assert "owner_only" in admin_sql
+
+
+def test_every_grant_repeats_the_evidence_rule_an_admin_is_owned_by() -> None:
+    """An admin's rule names no grant, so a grant that dropped the rule would show."""
+    job_ids = uuid_array([uuid4()])
+    evidence, grants = job_detail_granted_to(ADMIN, job_ids, board=True).clauses
+    assert "custom_benchmark_shares" not in _compile_pg(evidence)
+    assert "custom_benchmark_shares" in _compile_pg(grants)
+    readable = job_readable_to(ADMIN, job_ids, board=True).self_group()
+    assert _compile_pg(readable) == _compile_pg(evidence)
+
+
+@pytest.mark.parametrize("role", list(Role))
+@pytest.mark.parametrize(
+    ("build", "shape"),
+    [
+        (trial_routes._page_jobs, ()),
+        (analyses_service._history_jobs, ()),
+        (job_routes._job_granted, (True,)),
+        (job_routes._job_granted, (False,)),
+        (trial_routes._detail_targets, (True, True)),
+        (trial_routes._detail_targets, (True, False)),
+        (trial_routes._detail_targets, (False, True)),
+        (human_review_results._openable_job, ()),
+        (visibility._workbench_rows, (True, True)),
+        (visibility._workbench_rows, (True, False)),
+        (visibility._workbench_rows, (False, True)),
+    ],
+)
+def test_a_kept_job_statement_is_each_roles_own(
+    build: Callable[..., Any], shape: tuple[bool, ...], role: Role
+) -> None:
+    """The statement kept for a kind of reader equals the one built for one reader."""
+    reader = Principal(user_id=f"{role}-reader", role=role)
+    ids = {"task_id": uuid4(), "task_ids": [uuid4()], "job_ids": [uuid4(), uuid4()]}
+    kept = viewer_statement(build, BoundViewer(is_admin=reader.is_admin), *shape)
+    alone = build(reader, *shape).params(ids)
+    assert _compile_pg(
+        kept.params({"viewer_id": reader.user_id, **ids})
+    ) == _compile_pg(alone)
+
+
+async def _ask_job(viewer: Principal, job_id: UUID, session: Any) -> None:
+    """`GET /jobs/{id}` of a run someone else submitted."""
+    session.get.return_value = _job(job_id, submitted_by="someone")
+    await job_routes._readable_job(session, viewer, job_id, board=True)
+
+
+async def _ask_detail(viewer: Principal, job_id: UUID, session: Any) -> None:
+    """`GET /trials/{id}` of a trial in that run."""
+    trial = _trial(task_id=uuid4(), job_id=job_id)
+    read = projection.trial_read(trial, viewer, scored=True).model_dump()
+    with pytest.MonkeyPatch.context() as patch:
+        loaded = AsyncMock(return_value=TrialDetail.model_validate(read))
+        patch.setattr(trial_routes, "load_trial_detail", loaded)
+        await trial_routes.get_trial(viewer, session, None, trial.trial_id)
+
+
+async def _ask_workbench(viewer: Principal, job_id: UUID, session: Any) -> None:
+    """A run group page's workbench links."""
+    await visibility.workbench_targets(session, viewer, {uuid4()}, {job_id})
+
+
+async def _ask_history(viewer: Principal, job_id: UUID, session: Any) -> None:
+    """The analysis history of that run."""
+    spec = analyses_service.AnalysisTargetSpec(
+        kind=AnalysisTarget.JOBS, job_ids=(job_id,)
+    )
+    await analyses_service.readable_history_jobs(session, spec, viewer, refuse=False)
+
+
+@pytest.mark.parametrize("ask", [_ask_job, _ask_detail, _ask_workbench, _ask_history])
+async def test_two_readers_send_one_statement_and_their_own_values(
+    ask: Callable[..., Awaitable[None]],
+) -> None:
+    """No reader or job is part of a kept statement: each call binds its own."""
+    statements = []
+    for viewer in (OWNER, CONTRIBUTOR):
+        job_id, sent = uuid4(), AsyncMock(return_value=_Result([True]))
+        session = SimpleNamespace(
+            execute=AsyncMock(return_value=_Result()),
+            scalar=sent,
+            scalars=sent,
+            get=AsyncMock(),
+            close=AsyncMock(),
+        )
+        await ask(viewer, job_id, session)
+        calls = session.execute.await_args_list + sent.await_args_list
+        ((statement, values),) = [call.args for call in calls]
+        assert (values["viewer_id"], values["job_ids"]) == (viewer.user_id, [job_id])
+        statements.append(statement)
+    assert statements[0] is statements[1]
 
 
 @pytest.mark.parametrize(
@@ -195,17 +290,18 @@ async def test_get_trial_projects_navigation_task_and_readable_job_in_one_query(
     response = await trial_routes.get_trial(CONTRIBUTOR, session, None, trial.trial_id)
 
     session.execute.assert_awaited_once()
-    stmt = session.execute.await_args.args[0]
+    stmt, values = session.execute.await_args.args
+    job_ids = uuid_array([job_id])
     expected = sa.union_all(
         sa.select(sa.literal("task"), Task.task_id).where(
             Task.task_id == task_id, visible_to(CONTRIBUTOR)
         ),
         sa.select(sa.literal("job"), JobSubmission.job_id).where(
-            JobSubmission.job_id == job_id,
-            job_readable_to(CONTRIBUTOR, (job_id,), board=True),
+            JobSubmission.job_id == sa.any_(job_ids),
+            job_readable_to(CONTRIBUTOR, job_ids, board=True),
         ),
     )
-    assert _compile_pg(stmt) == _compile_pg(expected)
+    assert _compile_pg(stmt.params(values)) == _compile_pg(expected)
     wire = response.model_dump(mode="json")
     assert wire["task_id"] == str(task_id)
     assert wire["job_id"] == str(job_id)
@@ -265,7 +361,12 @@ async def test_trial_review_projects_readable_job_id_for_run_job(
     assert result.job_id == run_job_id
     assert result.readable_job_id == (run_job_id if job_readable else None)
     session.scalar.assert_awaited_once()
-    compiled = _compile_pg(session.scalar.await_args.args[0])
+    statement, values = session.scalar.await_args.args
+    assert statement is viewer_statement(
+        human_review_results._openable_job, BoundViewer(is_admin=False)
+    )
+    assert values["viewer_id"] == CONTRIBUTOR.user_id
+    compiled = _compile_pg(statement.params(values))
     assert str(run_job_id) in compiled
     if regrade:
         assert str(trial_job_id) not in compiled
