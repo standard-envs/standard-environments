@@ -41334,7 +41334,7 @@
     },
     "/bundles/start-sheet": {
       "post": {
-        "description": "Read a `.tar.gz` under an upload's own limits and path checks, and keep none\nof it: the files live in a temporary folder until the answer is built.",
+        "description": "Read a `.tar.gz` under an upload's own limits and path checks, and keep none\nof it: nothing is written to disk or to the bucket.",
         "operationId": "unsentStartSheet",
         "requestBody": {
           "content": {
