@@ -704,6 +704,7 @@ def page_run(
             return None
         run, lane = own.run, own.lane or ""
     elif not run:
+        # Review, shown invalid: "raw `lane` here". `_lane_key` keeps a non-empty lane.
         sent = [
             r
             for r in rows

@@ -335,6 +335,7 @@ def status(
 ) -> None:
     """Show the source of each setting and the latest upload state."""
     errors: dict[str, str] = {}
+    # Review, not built: "resolve connections first". Hooks are per CLI, worth saying.
     hooks = []
     for name, row in WORKFLOW_CLIS.items():
         if check and cli in (None, name):

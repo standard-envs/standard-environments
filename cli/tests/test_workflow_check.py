@@ -292,11 +292,22 @@ def test_status_check_without_cli_needs_one_cli(
 
 
 def test_status_prints_the_page_of_the_last_batch(
-    settings: Path, server: SimpleNamespace
+    settings: Path, server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The server's run ID is kept, and the page is on the site, not the API path."""
+    """The page is the last batch's or the named run's, on the site, in its lane."""
     _send(settings, "first")
+    _send(settings, "second")
+    assert _page("second") in _status().output
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "first")
     assert _page("first") in _status().output
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "empty")
+    assert "Run page: none yet\n" in _status().output
+    monkeypatch.delenv("SE_WORKFLOW_RUN")
+    assert "Run page: none yet\n" in _status().output
+    monkeypatch.delenv("SE_WORKFLOW_LANE")
+    keyless = dict(enabled=True, workflow_id=WORKFLOW, api_url=URL)
+    settings.write_text(json.dumps(keyless))
+    assert "Run page: none yet\n" in _status().output
 
 
 def test_run_page_is_none_yet_without_a_stored_run_id(
@@ -318,21 +329,19 @@ def test_run_page_follows_the_shells_session(
     assert _page("mine") in _status().output
 
 
-@pytest.mark.parametrize("nested", [False, True])
 def test_run_page_is_never_another_sessions(
-    settings: Path,
-    server: SimpleNamespace,
-    monkeypatch: pytest.MonkeyPatch,
-    nested: bool,
+    codex: Codex, server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A session with nothing sent has no page, however many CLIs the shell names."""
-    _send(settings, "theirs")
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "mine")
-    if nested:
-        monkeypatch.setenv("CODEX_THREAD_ID", "also-mine")
+    """A shell whose sessions sent nothing gets no page, not the one open run."""
+    path = codex.file(LEAD)
+    codex.open(path, LEAD)
+    codex.turn(path, "ask", "answer")
+    codex.hook("Stop", path)
+    monkeypatch.setenv("CODEX_THREAD_ID", "mine")
+    assert "Run page: none yet\n" in _status(cli=None).output
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "also-mine")
     result = _status(cli=None)
     assert "Run page: none yet\n" in result.output, result.output
-    assert _run_id("theirs") not in result.output
 
 
 def test_run_page_of_a_shared_codex_session(

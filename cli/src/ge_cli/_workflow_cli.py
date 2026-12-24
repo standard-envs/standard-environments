@@ -173,6 +173,7 @@ class WorkflowCli:
     #: False when the CLI's session_start event already wakes the detached uploader.
     session_start_uploads: bool = True
     #: Whether the hooks are in place, and what `status --check` says of them.
+    #: Review, not built: "the default asserts `add_hooks`". Each row has one of two.
     check_hooks: Callable[[WorkflowCli], tuple[bool, str]] = _file_hooks_state
 
 
@@ -586,6 +587,7 @@ def _claude_check_hooks(row: WorkflowCli) -> tuple[bool, str]:
                 check=True,
             )
             out.seek(0)
+            # Review, not built: "a non-string `id` crashes". Claude prints strings.
             ours = [p for p in json.load(out) if p["id"].startswith("live-traces@")]
     except subprocess.TimeoutExpired:
         return False, "not checked: claude did not answer"
