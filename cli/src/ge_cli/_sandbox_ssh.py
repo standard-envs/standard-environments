@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import hashlib
 import json
 import os
@@ -216,6 +215,8 @@ def _run_quiet(
 @contextmanager
 def _file_lock(path: Path, *, nonblocking: bool = False) -> Iterator[bool]:
     """Hold an exclusive flock on *path*, retrying if another holder unlinked it."""
+    import fcntl
+
     flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblocking else 0)
     fd = -1
     try:
@@ -249,7 +250,9 @@ def _agent_alive(sock: Path) -> bool:
     return result.returncode in (0, 1)
 
 
-def _prune_stale_agents(ssh_dir: Path, live_ids: set[str], server_url: str) -> None:
+def _prune_stale_agents(
+    ssh_dir: Path, sock_dir: Path, live_ids: set[str], server_url: str
+) -> None:
     """Stop managed agents whose sandbox is no longer in the live list."""
     for meta_path in ssh_dir.glob("*.json"):
         stem = meta_path.stem
@@ -262,16 +265,21 @@ def _prune_stale_agents(ssh_dir: Path, live_ids: set[str], server_url: str) -> N
                 if meta.get("url") != server_url or meta.get("sandbox_id") in live_ids:
                     continue
                 sock = Path(meta["socket"])
+                expected_sock = sock.name == f"{stem}.agent" and sock.parent in (
+                    ssh_dir,
+                    sock_dir,
+                )
                 pid = meta.get("pid")
-                if isinstance(pid, int) and _agent_alive(sock):
+                if expected_sock and isinstance(pid, int) and _agent_alive(sock):
                     with suppress(OSError):
                         os.kill(pid, signal.SIGTERM)
-                for target in (
-                    sock,
+                targets = [
+                    *([] if not expected_sock else [sock]),
                     ssh_dir / f"{stem}.known_hosts",
                     meta_path,
                     lock_path,
-                ):
+                ]
+                for target in targets:
                     with suppress(OSError):
                         target.unlink(missing_ok=True)
         except (OSError, ValueError, KeyError, TypeError):
@@ -356,7 +364,8 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
 
     loop = asyncio.get_running_loop()
     in_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
-    in_slots = threading.Semaphore(16)
+    in_ready = threading.Event()
+    in_ready.set()
     out_queue: queue.Queue[tuple[bytes, asyncio.Future[None]] | None] = queue.Queue()
     stop = threading.Event()
 
@@ -364,9 +373,10 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
         """Read raw bytes from stdin without blocking the asyncio event loop."""
         try:
             while not stop.is_set():
-                in_slots.acquire()
+                in_ready.wait()
                 if stop.is_set():
                     return
+                in_ready.clear()
                 data = os.read(stdin_fd, _RELAY_CHUNK_BYTES)
                 if not data:
                     break
@@ -402,8 +412,8 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
         """Forward stdin chunks as binary frames; EOF closes the WebSocket."""
         try:
             while (chunk := await in_queue.get()) is not None:
-                in_slots.release()
                 await ws.send(chunk)
+                in_ready.set()
         except ConnectionClosed:
             # Let download drain any final frames buffered ahead of Close.
             await asyncio.Future[None]()
@@ -434,7 +444,7 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
         raise _push.PushRefused(f"SSH relay closed: {exc}") from exc
     finally:
         stop.set()
-        in_slots.release()
+        in_ready.set()
         out_queue.put(None)
         with suppress(Exception):
             await ws.close()
@@ -482,6 +492,27 @@ def _relay_websocket(url: str, ticket: str, stdin_fd: int, stdout_fd: int) -> in
     return asyncio.run(_open_and_relay(url, ticket, stdin_fd, stdout_fd))
 
 
+@contextmanager
+def _cleanup_on_signal() -> Iterator[None]:
+    """Turn SIGTERM/SIGHUP into SystemExit so temporary key folders are deleted."""
+    previous: list[tuple[int, Any]] = []
+
+    def stop(signum: int, _frame: Any) -> None:
+        """Exit via SystemExit so context managers unwind and remove private keys."""
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            with suppress(OSError, ValueError):
+                previous.append((int(sig), signal.signal(sig, stop)))
+    try:
+        yield
+    finally:
+        for sig_num, handler in previous:
+            with suppress(OSError, ValueError):
+                signal.signal(sig_num, handler)
+
+
 def connect(
     host: str,
     *,
@@ -506,7 +537,10 @@ def connect(
     row = _sandbox.find(host, rows=rows)
     sandbox_id = str(row["sandbox_id"])
     _prune_stale_agents(
-        active_ssh_dir, {str(item["sandbox_id"]) for item in rows}, login.url
+        active_ssh_dir,
+        active_sock_dir,
+        {str(item["sandbox_id"]) for item in rows},
+        login.url,
     )
 
     key = _token_hash(host, port, user)
@@ -519,7 +553,10 @@ def connect(
             f"SSH agent socket path exceeds {_MAX_SOCKET_BYTES} bytes: {agent_sock}"
         )
 
-    with tempfile.TemporaryDirectory(prefix="se-ssh-", dir=active_ssh_dir) as raw_tmp:
+    with (
+        _cleanup_on_signal(),
+        tempfile.TemporaryDirectory(prefix="se-ssh-", dir=active_ssh_dir) as raw_tmp,
+    ):
         tmp = Path(raw_tmp)
         os.chmod(tmp, 0o700)
         key_path = tmp / "id_ed25519"

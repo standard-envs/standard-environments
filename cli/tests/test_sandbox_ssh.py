@@ -587,6 +587,13 @@ def test_prune_stale_agents_stops_only_stale_unlocked_live_same_server_agents(
     busy_sock = write_entry("busy", SECOND, 1003, url)
     dead_sock = write_entry("dead", SECOND, 1004, url)
     stale_sock = write_entry("stale", SECOND, 1005, url)
+    outside = tmp_path / "innocent.txt"
+    outside.write_text("keep")
+    (ssh_dir / "tampered.json").write_text(
+        json.dumps(
+            {"sandbox_id": SECOND, "pid": 1006, "socket": str(outside), "url": url}
+        )
+    )
 
     killed: list[tuple[int, int]] = []
     monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append((pid, int(sig))))
@@ -595,11 +602,13 @@ def test_prune_stale_agents_stops_only_stale_unlocked_live_same_server_agents(
     busy_fd = os.open(ssh_dir / "busy.lock", os.O_RDWR)
     fcntl.flock(busy_fd, fcntl.LOCK_EX)
     try:
-        _sandbox_ssh._prune_stale_agents(ssh_dir, {FIRST}, url)
+        _sandbox_ssh._prune_stale_agents(ssh_dir, ssh_dir, {FIRST}, url)
     finally:
         os.close(busy_fd)
 
     assert killed == [(1005, int(signal.SIGTERM))]
+    assert outside.read_text() == "keep"
+    assert not (ssh_dir / "tampered.json").exists()
     assert live_sock.exists() and (ssh_dir / "live.json").exists()
     assert other_sock.exists() and (ssh_dir / "other.json").exists()
     assert busy_sock.exists() and (ssh_dir / "busy.json").exists()
@@ -745,3 +754,32 @@ def test_load_login_uses_config_home_when_env_unset_and_refuses_symlink_sock_dir
     link.symlink_to(real)
     with pytest.raises(_push.PushRefused, match="unsafe SSH directory"):
         _sandbox_ssh._ensure_private_dir(link, strict=True)
+
+
+def test_sandbox_ssh_imports_without_fcntl_and_cleans_temp_dir_on_sigterm(
+    tmp_path: Path,
+) -> None:
+    """Importing the CLI works without `fcntl` (Windows), and SIGTERM cleans keys."""
+    import sys
+    import tempfile
+
+    probe = (
+        "import sys; sys.modules['fcntl'] = None; sys.modules['ge_okf'] = None; "
+        "import ge_cli.main, ge_cli._sandbox, ge_cli._sandbox_ssh"
+    )
+    res = subprocess.run(
+        [sys.executable, "-I", "-c", probe], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stderr
+
+    created: Path | None = None
+    with (
+        pytest.raises(SystemExit) as exc,
+        _sandbox_ssh._cleanup_on_signal(),
+        tempfile.TemporaryDirectory(prefix="se-ssh-", dir=tmp_path) as raw,
+    ):
+        created = Path(raw)
+        (created / "id_ed25519").write_text("PRIV")
+        os.kill(os.getpid(), signal.SIGTERM)
+    assert exc.value.code == 128 + int(signal.SIGTERM)
+    assert created is not None and not created.exists()
