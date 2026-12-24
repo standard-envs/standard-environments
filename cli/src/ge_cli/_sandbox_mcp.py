@@ -28,7 +28,9 @@ _BAD_URL = re.compile(r"[\x00-\x20\x7f-\x9f]")
 
 
 def _open_browser(url: str) -> None:
-    """Open *url* only where a terminal has a graphical browser available."""
+    """Open *url* only where a terminal has a local graphical browser."""
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+        return
     if (
         sys.platform in ("darwin", "win32")
         or os.environ.get("DISPLAY")
@@ -124,9 +126,10 @@ def _state_word(row: dict[str, Any]) -> str:
 
 def _owner_text(row: dict[str, Any]) -> str:
     """`you` or `organization <id>` for a connection row."""
-    if str(row.get("owner_key", "")).startswith("user:"):
+    organization = row.get("organization_id")
+    if organization is None:
         return "you"
-    return f"organization {_sandbox._cell(row.get('organization_id') or '-')}"
+    return f"organization {_sandbox._cell(organization)}"
 
 
 def _tools_text(row: dict[str, Any]) -> str:
@@ -254,8 +257,12 @@ def mcp_ls(
     if not ordered:
         typer.echo("No connections.")
     elif quiet:
+        seen: set[str] = set()
         for row in ordered:
-            typer.echo(_server_text(row))
+            name = _server_text(row)
+            if name not in seen:
+                seen.add(name)
+                typer.echo(name)
     else:
         _sandbox._print_table(
             ("SERVER", "OWNER", "STATE", "ACCOUNT", "APPROVED_BY", "TOOLS"),
@@ -428,7 +435,7 @@ def _run_auth(server: str, org: str | None, as_json: bool) -> None:
         typer.echo(f"Open this address to sign in to {_sandbox._cell(key)}:")
         typer.echo(url)
         typer.echo(f"Finish there, then run: {_status_command(key, organization)}")
-    if _sandbox._is_tty():
+    if not as_json and _sandbox._is_tty():
         _open_browser(url)
 
 
@@ -453,7 +460,15 @@ def _run_status(server: str | None, org: str | None, as_json: bool) -> None:
                 if not rows:
                     missing = _server_key(server, payload["servers"])
     if as_json:
-        typer.echo(json.dumps(rows, indent=2))
+        if missing is not None:
+            typer.echo(
+                json.dumps(
+                    [{"server": missing, "state": "not_connected"}],
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo(json.dumps(rows, indent=2))
         return
     if missing is not None:
         _sandbox._print_table(
@@ -554,19 +569,27 @@ def mcp_auth(ctx: typer.Context) -> None:
                 f"`{COMMAND} sandbox mcp auth status [SERVER]` or "
                 f"`{COMMAND} sandbox mcp auth rm SERVER`"
             )
-        command, rest = args[0], args[1:]
+        positional, org, as_json, forced = _parse_args(args, force=True)
+        if not positional:
+            raise _push.PushRefused(
+                f"use `{COMMAND} sandbox mcp auth SERVER`, "
+                f"`{COMMAND} sandbox mcp auth status [SERVER]` or "
+                f"`{COMMAND} sandbox mcp auth rm SERVER`"
+            )
+        command, rest = positional[0], positional[1:]
         if command == "status":
-            positional, org, as_json, _ = _parse_args(rest)
-            if len(positional) > 1:
+            if forced:
+                raise _push.PushRefused("only auth rm takes --force")
+            if len(rest) > 1:
                 raise _push.PushRefused("auth status takes at most one server")
-            _run_status(positional[0] if positional else None, org, as_json)
+            _run_status(rest[0] if rest else None, org, as_json)
         elif command == "rm":
-            positional, org, as_json, force = _parse_args(rest, force=True)
-            if len(positional) != 1:
+            if len(rest) != 1:
                 raise _push.PushRefused("auth rm takes one server")
-            _run_rm(positional[0], org, force, as_json)
+            _run_rm(rest[0], org, forced, as_json)
         else:
-            positional, org, as_json, _ = _parse_args(args)
-            if len(positional) != 1:
+            if forced:
+                raise _push.PushRefused("only auth rm takes --force")
+            if rest:
                 raise _push.PushRefused("auth takes one server")
-            _run_auth(positional[0], org, as_json)
+            _run_auth(command, org, as_json)

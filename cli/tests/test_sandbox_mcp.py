@@ -258,7 +258,7 @@ def test_mcp_ls_lists_connections_with_owner_state_account_approver_and_tools(
     assert res.exit_code == 0, res.output
     assert json.loads(res.stdout) == [personal, shared]
     res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", "-q"])
-    assert res.stdout == "linear\nlinear\n"
+    assert res.stdout == "linear\n"
     res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", "--org", ORG])
     assert res.exit_code == 0, res.output
     assert f"organization {ORG}" in res.stdout and " you " not in res.stdout
@@ -381,6 +381,8 @@ def test_mcp_auth_opens_browser_only_on_a_terminal(
     opened: list[str] = []
     monkeypatch.setattr("webbrowser.open", opened.append)
     monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    monkeypatch.delenv("SSH_CONNECTION", raising=False)
+    monkeypatch.delenv("SSH_TTY", raising=False)
     _StandIn().install(monkeypatch)
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
     assert res.exit_code == 0, res.output
@@ -391,6 +393,16 @@ def test_mcp_auth_opens_browser_only_on_a_terminal(
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setattr(sys, "platform", "linux")
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
+    assert res.exit_code == 0, res.output
+    assert opened == []
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("SSH_TTY", "/dev/ttys001")
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
+    assert res.exit_code == 0, res.output
+    assert opened == []
+    monkeypatch.delenv("SSH_TTY")
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear", "--json"])
     assert res.exit_code == 0, res.output
     assert opened == []
 
@@ -567,7 +579,9 @@ def test_mcp_auth_status_reads_only_the_list_and_prints_states(
     res = CliRunner().invoke(
         app, ["sandbox", "mcp", "auth", "status", "notion", "--json"]
     )
-    assert res.exit_code == 0 and json.loads(res.stdout) == []
+    assert res.exit_code == 0 and json.loads(res.stdout) == [
+        {"server": "notion", "state": "not_connected"}
+    ]
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "status", "nope"])
     assert res.exit_code == 2 and "known: linear notion" in res.stderr
 
@@ -681,6 +695,39 @@ def test_mcp_auth_rm_lost_answer_never_says_disconnected(
     assert "linear may be deleted" in res.stderr
     assert "se sandbox mcp auth status linear" in res.stderr
     assert "disconnected" not in res.stderr
+
+
+def test_mcp_auth_options_before_status_or_rm(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Options may come before the status or rm subcommand."""
+    personal = _connection(connection_id=FIRST)
+    shared = _connection(connection_id=SECOND, organization_id=ORG)
+    server = _StandIn([personal, shared]).install(monkeypatch)
+    res = CliRunner().invoke(
+        app, ["sandbox", "mcp", "auth", "--json", "status", "linear"]
+    )
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout) == [personal]
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "mcp", "auth", "--org", ORG, "rm", "linear", "-f"],
+    )
+    assert res.exit_code == 0, res.output
+    assert "disconnected linear" in res.stdout
+    assert server.rows == [personal]
+
+
+def test_mcp_ls_owner_uses_organization_id_not_owner_key(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row with no organization is yours even with an odd owner_key."""
+    row = _connection(connection_id=FIRST)
+    row["owner_key"] = ""
+    _StandIn([row]).install(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls"])
+    assert res.exit_code == 0, res.output
+    assert re.split(r" {2,}", res.stdout.splitlines()[1])[1] == "you"
 
 
 def test_mcp_registry_skips_entries_without_a_string_key(
