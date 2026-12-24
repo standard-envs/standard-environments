@@ -3121,7 +3121,9 @@ traces' totals when `untraced_seats` is 0; the gateway's when it metered the run
 count. A source with a total below an amount already known is passed over. When none is left, all three
 columns are null and `_ge_retained_metrics.known_*` keeps the largest of the hub's, the traces' and the
 recorded amount (the gateway's where Harbor recorded none), and of what an earlier read of the trial
-stored there, so the trial page reads `X · partial`. A count with no total covers one trace fewer than
+stored there, so the trial page reads `X · partial`. Hub or recorded counts with none above 0 are left
+out, because that source counted nothing; a 0 beside a count of the same source is kept and reads
+`0 · partial`. A count with no total covers one trace fewer than
 expected at most (`with_known_trial_tokens`), because leaderboards and public run labels read full
 coverage as a total. `_project_team_run` stores the sum of the trials'
 totals on the job when it read every trial and each has one, and no total otherwise.

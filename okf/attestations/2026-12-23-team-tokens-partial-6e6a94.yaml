@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: named because trial_policy.py and results.py changed. Read the ADR once and compared items 1 and 2 with this PR's diff of both files: authoritative_trial, counted_trial and the grade map are not in it, and a team trial's tokens still come from its own files, result and gateway usage. Items 3 and 4 and the rollout were not checked against the code; reasoning_effort_backfill.py, verifier_details.py and score_projection.py are not in the diff."
   details: "The no-answer output test also reads a team's known output tokens; whose trial holds run facts and grade facts is unchanged (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-24T02:02:40.615335Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again after the new sentence on zero counts. Checked that sentence against the filter over the recorded, read and hub counts in _team_tokens (results.py), with_known_trial_tokens (trajectory_metrics.py) and retainedTokenLabel (retained-metrics.ts). The rest of the note was not re-read."
+  details: "Hub or recorded counts with none above 0 add no known amount; a 0 beside a count of the same source is kept (STA-1077)."

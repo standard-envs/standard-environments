@@ -363,7 +363,7 @@ def with_known_trial_tokens(
     for (_, field), count in zip(METRIC_FIELDS[:3], counts, strict=True):
         covered = f"{field}_covered_trajectories"
         result[covered] = min(result.get(covered, 0), short)
-        if count:
+        if count is not None:
             result[f"known_{field}"] = count
     return result
 

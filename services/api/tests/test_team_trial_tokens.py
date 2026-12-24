@@ -40,6 +40,8 @@ _SEATS = {
     "agent8": (200, 100, 20),
 }
 _ALL, _TRACED = (740, 410, 85), (540, 310, 65)
+#: No trace holds counts, and the hub saw one seat's calls without any tokens.
+_UNCOUNTED = {"counted": (), "hub": ("agent8",), "without_tokens": "agent8"}
 
 
 def _sum(seats: Collection[str]) -> tuple[int, ...]:
@@ -53,7 +55,7 @@ def _candidate(
     counted: Collection[str] = ("orchestrator", "agent10"),
     hub: Collection[str] | None = tuple(_SEATS),
     untraced: Collection[str] = (),
-    harbor: tuple[int, ...] | None = _SEATS["orchestrator"],
+    harbor: tuple[int | None, ...] | None = _SEATS["orchestrator"],
     without_tokens: str | None = None,
     idle: bool = False,
     cost: float | None = None,
@@ -148,6 +150,9 @@ def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
         ),
         ({"harbor": None}, _ALL, _ALL, 3),
         ({"counted": tuple(_SEATS), "idle": True}, (0, 0, 0), (0, 0, 0), 3),
+        (_UNCOUNTED | {"hub": None, "harbor": (500, 0, 60)}, None, (500, 0, 60), 0),
+        (_UNCOUNTED | {"harbor": None}, None, (None, None, None), 0),
+        (_UNCOUNTED | {"harbor": (500, None, 60)}, None, (500, None, 60), 0),
     ],
     ids=[
         "hub-counts-every-seat",
@@ -162,16 +167,20 @@ def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
         "harbor-counted-more-than-every-trace",
         "harbor-counted-nothing",
         "every-trace-counts-zero",
+        "harbor-counted-no-cached-tokens",
+        "hub-counted-nothing",
+        "hub-counted-nothing-beside-harbor",
     ],
 )
 async def test_a_team_token_total_counts_every_seat_or_stays_known(
     tmp_path: Path,
     trial: dict[str, Any],
     total: tuple[int, ...] | None,
-    known: tuple[int, ...],
+    known: tuple[int | None, ...],
     covered: int,
 ) -> None:
-    """Harbor's sum of some seats is never the total, and no total mixes two sources."""
+    """Harbor's sum of some seats is never the total, and no total mixes two sources.
+    A source's 0 is known only beside a count of its own."""
     row = await _ingest_row(_candidate(tmp_path, **trial))
     expected = total or (None, None, None)
     assert _tokens(row) == (expected, known, {(covered, 3)})

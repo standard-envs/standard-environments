@@ -3882,9 +3882,10 @@ def _team_tokens(
     """A team trial's input, cached and output tokens: the totals of the first source
     that counted every seat, never below the *amounts* known, and the most of each."""
     hub_counts = (hub.n_input_tokens, hub.n_cache_tokens, hub.n_output_tokens)
+    # A source with no count above 0 counted nothing, so its 0 is no known amount.
     known = tuple(
         max((v for v in vs if v is not None), default=None)
-        for vs in zip(*amounts, hub_counts, strict=True)
+        for vs in zip((None,) * 3, *filter(any, (*amounts, hub_counts)), strict=True)
     )
     whole: list[tuple[int | None, ...]] = [hub_counts] if hub.counts_tokens else []
     if not hub.untraced_seats:
