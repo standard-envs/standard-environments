@@ -191,8 +191,8 @@ function identifyLeaves(leaves: readonly unknown[], keepRepeatedNames: boolean):
       if (!keepRepeatedNames) {
         if (explicit.has(name) || seen.has(name)) return [];
         seen.add(name);
-        return [{ ...criterion, id: name }];
       }
+      // A name a later leaf declares as an id is suffixed for every agent, so the two stay apart.
       let index = (occurrences.get(name) ?? 0) + 1;
       let key = name;
       if (index > 1 || declared.has(name)) {

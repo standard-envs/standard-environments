@@ -529,4 +529,11 @@ describe("identifyCriteria", () => {
     const merged = mergeRewardDetails(identifyCriteria(report, agent), rewardDetailsFromCriteria(rows, { reward: 1 }));
     expect(deriveVerdict({ reward: 1 }, merged).dimensions[0].criteria.map(({ id }) => id)).toEqual(ids);
   });
+
+  it.each(["codex", "team-harness"])("keeps a %s name apart from a later retry's id", (agent) => {
+    const retry = (check: object) => ({ score: 1, criteria: [{ value: 1, weight: 1, ...check }] });
+    const report = { reward: [retry({ name: "a" }), retry({ id: "a", name: "b" })] } as unknown as RewardDetails;
+    const verdict = deriveVerdict({ reward: 1 }, identifyCriteria(report, agent));
+    expect(verdict.dimensions[0].criteria.map(({ id }) => id)).toEqual(["a#2", "a"]);
+  });
 });

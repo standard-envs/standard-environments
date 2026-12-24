@@ -25,3 +25,10 @@
   status: pass
   method: "Read the two changed passages (void panel text, id-less criteria in the retained report) against verifier-panel/module.tsx voided and reason lines, failure-reasons.knownFailureSentence, verifier.ts identifyLeaves and identifyCriteria, trial-stream.ts fetchTrialVerifier, trial_projection.py message redaction, visibility.viewer_owns, reward_details.py detail_leaves and parse_reward_details, and results.storable_criterion_rows. The rest of this note was not re-read."
   details: "STA-1568: a void trial shows its recorded reason and no reward-file claim; id-less report criteria are named as ingest names them, group components excepted."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T18:44:29.698872Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added after 'lists the name once' against verifier.ts identifyLeaves and reward_details.parse_reward_details, and ran the parser on a report of that shape: refused for one agent, a#2 and a for a team. The rest of this note was not re-read."
+  details: "STA-1568 review: a later retry's id no longer gives two checks of a retained report the same id."
