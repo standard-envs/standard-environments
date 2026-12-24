@@ -37,3 +37,9 @@
   status: pass
   method: "Re-read the rewritten paragraph after the local review against LocalHarborRunner._child_env, docker_client_environment, the values of TASK_SECRET_ENV_NAMES, JOB_ENV_SELECTOR_NAMES and SERVICE_CHANNEL_NAMES (none holds HARBOR_TELEMETRY), and a repo search for HARBOR_TELEMETRY outside tests and okf. The rest of the note was not re-read. No Batch VM was run."
   details: "Removed a sentence describing a job-secret path that cannot happen."
+- note: "okf/architectures/live-events.md"
+  by: "claude/agent7-harbor-reporting-off"
+  at: "2026-12-24T05:21:15.903181Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the two boundary tests the note lists each gained one allowed variable name and one assertion on its value. Searched the note for shim boundary, worker boundary, preactivation and HARBOR_TELEMETRY and read its Test polling families passage; the shared terminal helper it describes is not touched. The rest was not read."
