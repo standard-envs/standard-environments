@@ -32,6 +32,8 @@ covers:
   - "packages/ge-cli-core/tests/test_sandbox_manifest.py"
   - "cli/src/ge_cli/_sandbox.py"
   - "cli/tests/test_sandbox.py"
+  - "cli/src/ge_cli/_sandbox_template.py"
+  - "cli/tests/test_sandbox_template.py"
   - "packages/ge-core/tests/test_github_app.py"
   - "packages/ge-core/tests/test_repo_manifest.py"
   - "services/api/src/ge_api/db/tables/repo_sources.py"
@@ -184,6 +186,8 @@ only when the command requests it. Keep secret values out of the file.
 `se sandbox secret set NAME` and `se sandbox secret set-custom --env NAME --host HOST` save a sandbox secret. The value comes from a hidden prompt on a terminal and from standard input otherwise, and it is never an argument and never printed. `set` takes a name the server lists and sends the name, the kind and the organization; `set-custom` takes any name and sends its hosts, header and format. `--org` takes the organization's id. A secret you already own is updated when its hosts, header and format match, and refused with the differing field otherwise. A provider key saved under Credentials is never changed. Once the value is sent, a refusal prints our own sentence for its status. No prepaid credit exits 3, and any other refusal exits 2.
 
 `se sandbox secret ls` lists secrets by name with their owner, what the agent gets (a made-up value or the value itself) and their hosts, and marks provider and proxy keys that come from Credentials. It lists yours, and with `--org` the organization's beside them; no value is ever sent. `se sandbox secret rm NAME` deletes one sandbox secret of the named owner, yours or with `--org` the organization's, and never a Credentials key. A variable such as `GH_TOKEN` finds its preset unless a secret has that very name. It asks first, naming what it deletes, because running sandboxes lose it; with no terminal and no `--force` it exits 2. It says `deleted` only when the server accepts the delete; after a lost or unreadable answer it says the secret may be deleted.
+
+`se sandbox template ls`, `inspect` and `rm` work on saved setups; a template is Docker's word for one. `ls` shows the server's list of yours and your organizations', newest first, and `--org` filters it by an organization's id in the CLI, since the route has no such filter. `inspect NAME|ID` adds the current revision's main fields, the latest build's state with its error when it failed, and whether the setup is ready to launch. `rm NAME|ID` without `--org` looks in yours and your organizations', because `build` saves a member's setup in the organization, and a name both hold exits 2 with both ids. It asks first, and with no terminal and no `--force` it exits 2. The setup leaves the list and its name is free, running sandboxes stay, and webhook triggers that use it stay and do not move to a new setup of that name. It says `deleted your template` or `deleted the organization's template` only when the server accepts the delete; after a lost or unreadable answer it says the template may be deleted.
 
 The TOML reader passes the decoded table to `validate_sandbox`. This shared
 check rejects NUL, lone surrogates, known credential shapes and invalid

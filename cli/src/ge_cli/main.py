@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 import typer
 
-from ge_cli import COMMAND, _gate, _harbor, _profile, _push
+from ge_cli import COMMAND, _gate, _harbor, _profile, _push, _sandbox_template
 from ge_cli._gate import LocalGate, RungResult
 from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
@@ -73,6 +73,7 @@ app.add_typer(task_app, name="task")
 app.add_typer(harness_app, name="harness")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(sandbox_app, name="sandbox")
+sandbox_app.add_typer(_sandbox_template.app, name="template")
 
 skills_app = typer.Typer(
     help="Upload edited skills a run injects in place of a task image's own.",

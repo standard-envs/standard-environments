@@ -1,0 +1,25 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-6-template"
+  at: "2026-12-24T16:40:23.847180Z"
+  kind: reread
+  status: pass
+  method: "read the note's se sandbox paragraphs against cli/src/ge_cli/_sandbox_template.py, the _delete helper in _sandbox.py and the hosted setup routes, then ran the commands against a local stand-in; the note's repository import and Repositories page text was not read, as this PR touches none of their code"
+  details: "added what se sandbox template ls shows, what inspect reads, and what rm deletes, asks and reports; covers the two new files"
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent2/sta-1190-6-template"
+  at: "2026-12-24T16:53:02.032075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/main.py, a source of each, changed by two lines: it imports _sandbox_template and adds it as the template subgroup of sandbox. Read the three notes for what they say of main.py (extra groups table, base groups, task fork, push --benchmark): none speaks of sandbox's subcommands, and test_import_boundary.py, which imports every ge_cli module, passed. Their other claims and sources were not re-verified"
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "agent2/sta-1190-6-template"
+  at: "2026-12-24T16:53:02.032075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/main.py, a source of each, changed by two lines: it imports _sandbox_template and adds it as the template subgroup of sandbox. Read the three notes for what they say of main.py (extra groups table, base groups, task fork, push --benchmark): none speaks of sandbox's subcommands, and test_import_boundary.py, which imports every ge_cli module, passed. Their other claims and sources were not re-verified"
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "agent2/sta-1190-6-template"
+  at: "2026-12-24T16:53:02.032075Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/main.py, a source of each, changed by two lines: it imports _sandbox_template and adds it as the template subgroup of sandbox. Read the three notes for what they say of main.py (extra groups table, base groups, task fork, push --benchmark): none speaks of sandbox's subcommands, and test_import_boundary.py, which imports every ge_cli module, passed. Their other claims and sources were not re-verified"
