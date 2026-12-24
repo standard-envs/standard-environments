@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: searched the three notes for compose, sidecar, machine type, sized, sizing, floor, vCPU, memory, compute, shape and preview and read the matching lines, plus ADR-0080 lines 122-132; no match states how an unlimited Compose service is sized. The rest of each note was not read."
   details: "STA-1561: a Compose service other than main with no readable CPU or memory limit now raises a CPU agent VM's vCPUs to at least the configured type's on an ordinary launch that names no type, and floors a stored-contract hosted team at that type; two-vm-gcp-batch.md states the rule."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-1561-undeclared-service-sizing"
+  at: "2026-12-24T17:07:13.189620Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body (from the title to the last section) against this PR's change to gcp_batch_runner.py, which raises the ordinary agent need's vCPUs for an unlimited Compose service and carries compose_unbounded when a job's tasks are merged. The body states no agent VM size, and the diff does not touch the two-VM split, credentials or grading placement. The body's other claims were not re-checked against code."
+  details: "No body change: the change only sizes the ordinary agent VM."
