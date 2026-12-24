@@ -204,6 +204,16 @@ def test_inspect_by_id_reads_it_at_once(monkeypatch: pytest.MonkeyPatch) -> None
     }
 
 
+def test_inspect_names_the_build_field_a_server_lacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A server from before setup builds answers the setup alone: no traceback."""
+    _mock_http(monkeypatch, lambda request: httpx.Response(200, json=_row()))
+    res = _template("inspect", MINE)
+    assert res.exit_code == 2 and res.stdout == ""
+    assert res.stderr == "error: server response missing 'ready_for_current_revision'\n"
+
+
 @pytest.mark.parametrize("command", ["inspect", "rm"])
 def test_a_shared_name_asks_for_an_id(
     monkeypatch: pytest.MonkeyPatch, command: str

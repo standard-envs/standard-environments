@@ -109,6 +109,9 @@ def template_inspect(target: _TargetArgument, as_json: _JsonOption = False) -> N
     revision = setup["revision"]
     manifest = revision["manifest"]
     access = manifest["access"]
+    # A server from before setup builds sends neither build field: say so.
+    with _sandbox._errors():
+        ready = _sandbox._field(setup, "ready_for_current_revision")
     image = setup["latest_image"]
     network = access["network"]
     if network == "list":
@@ -132,8 +135,7 @@ def template_inspect(target: _TargetArgument, as_json: _JsonOption = False) -> N
     ]
     if image and image["state"] == "failed" and image["error"]:
         fields.append(("Build error", image["error"]))
-    ready = "yes" if setup["ready_for_current_revision"] else "no"
-    fields.append(("Ready to launch", ready))
+    fields.append(("Ready to launch", "yes" if ready else "no"))
     width = max(len(label) for label, _ in fields)
     for label, value in fields:
         typer.echo(f"{label.ljust(width)}  {_sandbox._cell(value)}")
