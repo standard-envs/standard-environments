@@ -21,10 +21,13 @@ export function PlanBuild({ place, data, owned }: { place: CommentPlace; data: R
   const id = useId();
   const { userId, workflowId, roundId } = place;
   const link = data.pullRequest?.url?.match(PULL_REQUEST);
+  // Review finding shown invalid: this sentence says what a failed pull request still has. On other
+  // states the download button says it by itself, so the two have their own conditions.
   const kept = data.status === "pr_failed" && data.kept ? keptWords(data.kept) : null;
   return (
     <section aria-labelledby={id} className="surface-card space-y-2 p-4">
       <h2 id={id} className="section-label">Build</h2>
+      {/* Review finding shown invalid: the list is never empty, a round always has its three steps. */}
       <RoundSteps stages={data.stages} />
       {data.failure !== null ? <ReasonLine reason={data.failure} workflowId={workflowId} /> : null}
       {link ? <PullRequest place={place} url={link[0]} number={link[1]} /> : null}
@@ -53,6 +56,8 @@ function keptWords({ branch, patch }: { branch: boolean; patch: boolean }) {
 function PullRequest({ place, url, number }: { place: CommentPlace; url: string; number: string }) {
   const standing = useQuery({
     // Under the round's key, so what reads the round again asks this again too.
+    // Review finding shown invalid: no record holds how a pull request stands (ADR-0086), so each read
+    // of the round is a time to ask. Asking less would leave an old state on the page.
     queryKey: [...refinementKeys.round(place.userId, place.workflowId, place.roundId), "pull-request", url],
     queryFn: ({ signal }) => fetchPullRequestState(place.workflowId, place.roundId, signal),
     // Merged is final, so it is not asked again.

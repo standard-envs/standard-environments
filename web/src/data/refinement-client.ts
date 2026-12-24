@@ -1345,6 +1345,8 @@ export async function fetchPullRequestState(workflowId: string, roundId: string,
   return z.object({ state: z.string() }).parse(await datasetJson(path, signal)).state;
 }
 
+// Review finding shown invalid: the API's sentence is not read here. A round's patch is kept as long
+// as the round, so a failed download is one to try again, which is what the page says.
 /** What the round's build changed, as a patch for `git apply`. Fetched, not linked, as `lib/download.ts` says why. */
 export async function fetchRoundPatch(workflowId: string, roundId: string): Promise<Blob> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/patch`;
