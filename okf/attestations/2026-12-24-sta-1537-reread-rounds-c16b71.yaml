@@ -23,6 +23,13 @@
   by: "claude/sta-1537-reread-rounds"
   at: "2026-12-24T14:27:59.599948Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the paragraph 'A drain of metric re-reads' in 'The rounds header (2026-11-23)' again after the edit, against _project_and_mark, REREADS_FLAGGED_AT, _settled_headers, ROUND_FIELDS, ROUND_EXCLUDED_PATHS and store_task_totals at this change. The rest of the note was not re-read."
+  details: "Rows migration e7b30c5d92f1 flagged by time count as ordinary rows for the rounds rule; a dataset without stored totals gets none from a re-read.\nRetraction: Withdrawn: one line of the paragraph was rewrapped after the reading this stamp names."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T14:51:48.544132Z"
+  kind: reread
+  status: pass
+  method: "At 14:51Z, after the last edit of the note, read the paragraph 'A drain of metric re-reads' in 'The rounds header (2026-11-23)' beside the condition in _project_and_mark, REREADS_FLAGGED_AT and ROUND_EXCLUDED_PATHS. _settled_headers, ROUND_FIELDS and store_task_totals were read earlier in this change, before the edit. The rest of the note was not re-read."
   details: "Rows migration e7b30c5d92f1 flagged by time count as ordinary rows for the rounds rule; a dataset without stored totals gets none from a re-read."
