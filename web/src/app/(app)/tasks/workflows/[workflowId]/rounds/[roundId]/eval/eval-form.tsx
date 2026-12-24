@@ -1,0 +1,524 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+
+import { MachineCost } from "@/components/machine-cost";
+import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
+import { DatasetRequestError } from "@/data/dataset-client";
+import {
+  appCli,
+  fetchEvalForm,
+  fetchRefinementCredentials,
+  fetchRefinementSettings,
+  fetchRoundPlan,
+  refinementKeys,
+  startEval,
+  type AgentPick,
+  type EvalField,
+  type EvalForm,
+  type EvalFormRole,
+  type EvalStartRequest,
+  type RefinementCredentials,
+  type RefinementSetting,
+} from "@/data/refinement-client";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useLeaveGuard } from "@/lib/use-leave-guard";
+
+import { evalHref } from "../../../../../evals-list";
+import { workflowHref, workflowRoundHref } from "../../../../workflow-addresses";
+import { WorkflowFolder } from "../../../workflow-page";
+import { pressFailure } from "../../../workflow-run-actions";
+import { EvalRoleField, signInOf, type RoleAgent } from "./eval-role-field";
+
+const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
+const UNCONFIRMED = "We couldn't confirm the start. Press Start again: it won't start a second eval.";
+const JUDGE_HELP =
+  "The judge runs in the grader's container. If a task's check runs the agent's code, that code can read the judge's login. A key ends with the eval; a sign-in stays valid.";
+/** The gates that are each a run of the review role. */
+const REVIEWED = ["check", "analyze"];
+
+/** What a person changed on the form, kept for one browser tab so it is there again. */
+interface Kept {
+  /** The eval's id, made by the page: the same form sent twice starts one eval. */
+  readonly id: string;
+  readonly folder: string;
+  /** A folder typed where the change is too large to list every one. */
+  readonly extra: string;
+  readonly values: Readonly<Record<string, string | boolean>>;
+  readonly agents: Readonly<Record<string, RoleAgent>>;
+  /** The sign-in or key picked for a role on a CLI, under "role cli". */
+  readonly picks: Readonly<Record<string, string>>;
+  readonly rubric: boolean | null;
+  readonly sameSolver: boolean;
+}
+
+/** A form nobody has touched. */
+function untouched(): Kept {
+  return { id: crypto.randomUUID(), folder: "", extra: "", values: {}, agents: {}, picks: {}, rubric: null, sameSolver: true };
+}
+
+/** Keep *kept* in the tab; with storage off the form holds it only while it is open. */
+function store(slot: string, kept: Kept): Kept {
+  try {
+    window.sessionStorage.setItem(slot, JSON.stringify(kept));
+  } catch {
+    return kept;
+  }
+  return kept;
+}
+
+/** What the tab kept of this form, or a form nobody has touched. */
+function restore(slot: string): Kept {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(slot) ?? "null") as Partial<Kept> | null;
+    if (saved && typeof saved.id === "string") return { ...untouched(), ...saved };
+  } catch {
+    return untouched();
+  }
+  return store(slot, untouched());
+}
+
+/** The page that starts an eval of one round, for its workflow's owner. */
+export function EvalFormView({ workflowId, roundId }: { workflowId: string; roundId: string }) {
+  return (
+    <WorkflowFolder workflowId={workflowId}>
+      {(folder, userId, failed) => (
+        <div className="mx-auto w-full max-w-3xl">
+          {failed}
+          {folder.owner_id === userId ? (
+            <EvalLoad key={`${userId} ${roundId}`} userId={userId} workflowId={workflowId} roundId={roundId} workflowName={folder.name} />
+          ) : (
+            <div className="p-4">
+              <Failure text="This refinement was not found." />
+            </div>
+          )}
+        </div>
+      )}
+    </WorkflowFolder>
+  );
+}
+
+interface Place {
+  readonly userId: string;
+  readonly workflowId: string;
+  readonly roundId: string;
+  readonly workflowName: string;
+}
+
+/** The form once what it starts from is read, or why it can't be shown. */
+function EvalLoad(place: Place) {
+  const { userId, workflowId, roundId, workflowName } = place;
+  const formKey = refinementKeys.evalForm(userId, workflowId, roundId);
+  const form = useQuery({ queryKey: formKey, queryFn: ({ signal }) => fetchEvalForm(workflowId, roundId, signal) });
+  // The round says which lane it is of, whose settings and saved sign-ins the form starts from.
+  const round = useQuery({
+    queryKey: refinementKeys.round(userId, workflowId, roundId),
+    queryFn: ({ signal }) => fetchRoundPlan(workflowId, roundId, signal),
+    staleTime: Infinity,
+  });
+  const lane = round.data?.lane ?? "";
+  const settings = useQuery({
+    queryKey: [...refinementKeys.settings(userId, workflowId), lane],
+    queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane || undefined, signal),
+    enabled: !round.isPending,
+  });
+  const credentials = useQuery({
+    queryKey: [...refinementKeys.credentials(userId, workflowId), lane],
+    queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane || undefined, signal),
+    enabled: !round.isPending,
+  });
+  useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], formKey);
+  useLiveSubjects([liveSubject.credentials(userId), liveSubject.refinement(workflowId)], refinementKeys.credentials(userId, workflowId));
+
+  const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
+  if (status === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;
+  if (!form.data || round.isPending || settings.isPending) {
+    return (
+      <div className="p-4">
+        {form.isError ? (
+          <Failure text={status === 503 ? UNAVAILABLE : "Could not load this form."} onRetry={() => void form.refetch()} />
+        ) : (
+          <p role="status" className="font-mono text-[11px] text-faint">Loading form…</p>
+        )}
+      </div>
+    );
+  }
+  const level = lane ? settings.data?.lane : settings.data?.workflow;
+  return (
+    <Form
+      userId={userId}
+      workflowId={workflowId}
+      roundId={roundId}
+      workflowName={workflowName}
+      lane={lane}
+      form={form.data}
+      agentSetting={level?.find((setting) => setting.name === "agent" && setting.type === "agent")}
+      credentials={credentials.data}
+      unread={credentials.isError ? () => void credentials.refetch() : null}
+    />
+  );
+}
+
+/** The models a role on *cli* can take: its default, then those the workflow's settings list for that CLI. */
+function setupOf(role: EvalFormRole, saved: RefinementSetting | undefined): RefinementSetting {
+  return {
+    name: role.role,
+    type: "agent",
+    label: role.label,
+    help: "",
+    choices: role.clis.map((cli) => {
+      const listed = saved?.choices.find((choice) => appCli(choice.value) === appCli(cli.value))?.models ?? [];
+      const own = cli.model && !listed.some((model) => model.value === cli.model) ? [{ value: cli.model, efforts: cli.efforts }] : [];
+      return { value: cli.value, label: cli.label, models: [...own, ...listed] };
+    }),
+    value: null,
+    set: false,
+    inheritedFrom: "",
+    withheld: null,
+    text: null,
+  };
+}
+
+/** *cli* with the model and effort a role takes on it unless others are picked. */
+function onCli(role: EvalFormRole, cli: string): RoleAgent {
+  const offered = role.clis.find((each) => each.value === cli);
+  return { cli: offered?.value ?? "", model: offered?.model ?? null, effort: offered?.effort ?? "" };
+}
+
+/** What a role starts with: the builder, the workflow's own agent; every other role, its
+ * default, on the workflow's model where the role has none for that CLI. A role with no default
+ * CLI, the judge, starts unpicked. */
+function firstAgent(role: EvalFormRole, saved: RefinementSetting | undefined): RoleAgent {
+  const pick = saved?.value as AgentPick | undefined;
+  const theirs = pick && role.clis.find((each) => appCli(each.value) === appCli(pick.cli));
+  if (role.role === "builder" && theirs) return { cli: theirs.value, model: pick.model || theirs.model, effort: pick.effort };
+  const start = onCli(role, role.default ?? "");
+  return { ...start, model: start.model ?? (theirs?.value === start.cli ? pick?.model || null : null) };
+}
+
+/** "a skill, a CLI and a model for the judge and a key or sign-in for the review". */
+function listed(items: readonly string[]): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSetting, credentials, unread }: Place & {
+  lane: string;
+  form: EvalForm;
+  /** The workflow's agent setting, at the round's level. */
+  agentSetting: RefinementSetting | undefined;
+  credentials: RefinementCredentials | undefined;
+  /** Read the sign-ins again, when that read failed. */
+  unread: (() => void) | null;
+}) {
+  const slot = `ge.eval-form.v1:${userId}:${workflowId}:${roundId}`;
+  const [kept, setKept] = useState(() => restore(slot));
+  /** Change what is kept. */
+  const change = (patch: Partial<Kept>) => setKept((was) => store(slot, { ...was, ...patch }));
+  const router = useRouter();
+  const client = useQueryClient();
+  const start = useMutation({
+    mutationFn: (sent: EvalStartRequest) => startEval(workflowId, roundId, sent),
+    onSuccess: (evalId) => {
+      // The next start is another eval; what was typed stays.
+      setKept(store(slot, { ...kept, id: crypto.randomUUID() }));
+      void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
+      router.push(evalHref(evalId));
+    },
+    onError: () => void client.invalidateQueries({ queryKey: refinementKeys.evalForm(userId, workflowId, roundId) }),
+  });
+
+  /** What a field holds: what was typed or picked, else what the form offers. */
+  const valueOf = (name: string) => kept.values[name] ?? form.fields.find((field) => field.name === name)?.default ?? "";
+  const visible = form.fields.filter((field) => !field.only_with || valueOf(field.only_with.field) === field.only_with.value);
+  const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
+  const only = form.folders.length === 1 && !form.cut ? form.folders[0] : "";
+  const picked = form.folders.includes(kept.folder) ? kept.folder : only;
+  const folder = (form.cut && kept.extra.trim()) || picked;
+  const rubric = form.rubric.available && (kept.rubric ?? form.rubric.default);
+
+  const builder = form.roles.find((role) => role.role === "builder");
+  const roles = form.roles
+    .filter((role) => role.role !== "review" || reviewed)
+    .map((role) => {
+      const own = (each: EvalFormRole) => kept.agents[each.role] ?? firstAgent(each, agentSetting);
+      const builds = builder ? own(builder) : null;
+      const sameable = role.role === "solver" && builds !== null && role.clis.some((cli) => cli.value === builds.cli);
+      const same = sameable && kept.sameSolver;
+      const agent = same ? builds! : own(role);
+      const key = `${role.role} ${agent.cli}`;
+      const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
+      const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
+      let credential = kept.picks[key] ?? "";
+      if (same) {
+        // The solver that is the builder signs in as the builder does: what is picked, else what is saved for it.
+        const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
+        const saved = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
+        credential = kept.picks[`builder ${agent.cli}`] || saved;
+      }
+      return { role, sameable, same, agent, key, signIn, credential };
+    });
+
+  const missing = [
+    ...(folder ? [] : ["a skill"]),
+    ...roles.flatMap(({ role, agent, signIn, credential }) => {
+      const named = role.label.toLowerCase();
+      if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
+      return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];
+    }),
+  ];
+  const typed = Boolean(kept.extra.trim()) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
+  useLeaveGuard(typed, LEAVE);
+
+  /** The form as the service takes it: only what was changed, and nothing of a field that is not shown. */
+  function sent(): EvalStartRequest {
+    const values: Record<string, string | number | boolean> = {};
+    for (const field of visible) {
+      const value = kept.values[field.name];
+      if (value === undefined || value === "") continue;
+      values[field.name] = field.type === "number" ? Number(value) : value;
+    }
+    return {
+      id: kept.id,
+      commit: form.source.commit ?? "",
+      folder,
+      roles: Object.fromEntries(
+        roles.map(({ role, agent, credential }) => [
+          role.role,
+          { cli: agent.cli, model: agent.model ?? "", effort: agent.effort, ...(credential ? { credential_id: credential } : {}) },
+        ]),
+      ),
+      use_refinement_rubric: rubric,
+      values,
+    };
+  }
+
+  /** A field's own control, by the type its record names. */
+  const control = (field: EvalField) => (
+    <FieldControl
+      key={field.name}
+      field={field}
+      value={valueOf(field.name)}
+      onValue={(value) => change({ values: { ...kept.values, [field.name]: value } })}
+    />
+  );
+  const texts = visible.filter((field) => field.type === "long_text");
+  const limits = visible.filter((field) => field.name.endsWith("_timeout_minutes"));
+  const gates = visible.filter((field) => field.type === "boolean");
+  const rest = visible.filter((field) => !texts.includes(field) && !limits.includes(field) && !gates.includes(field));
+  const startable = form.actions.some((action) => action.id === "start");
+  const error = start.error;
+  let failed: string | null = null;
+  if (error) {
+    const status = error instanceof DatasetRequestError ? error.status : undefined;
+    if (status === 404) failed = "This refinement was not found.";
+    // A press the app says it never sent has its own words; past that, no answer may mean it was made.
+    else failed = pressFailure(error, "eval").startsWith("No answer") ? UNCONFIRMED : pressFailure(error, "eval");
+  }
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (startable && !missing.length && !start.isPending) start.mutate(sent());
+      }}
+    >
+      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <Link className="button-secondary" href={workflowHref(workflowId)}>
+          {workflowName}
+        </Link>
+        <h1 className="min-w-0 flex-1 break-words text-[15px] font-medium">Make an eval</h1>
+        <button
+          type="button"
+          className="button-secondary"
+          onClick={() => {
+            start.reset();
+            setKept(store(slot, untouched()));
+          }}
+        >
+          Start over
+        </button>
+      </header>
+      <div className="space-y-4 p-4">
+        {form.source.repository && form.source.commit ? (
+          <p className="break-words text-[12.5px]">
+            <span className="text-muted">Source</span> {form.source.repository} · commit{" "}
+            <span className="font-mono">{form.source.commit.slice(0, 7)}</span> (from the build)
+          </p>
+        ) : null}
+        {form.newer_round ? (
+          <p className="text-[12px] text-warn">
+            There is a newer refinement of this lane.{" "}
+            <Link className="underline" href={workflowRoundHref(workflowId, form.newer_round)}>Open its plan</Link>. This form starts the one you opened.
+          </p>
+        ) : null}
+        <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => change({ folder: next, extra: "" })} onExtra={(extra) => change({ extra, folder: "" })} />
+        {form.running.length ? (
+          <p className="text-[12px] text-warn">
+            An eval of this refinement is running. <Link className="underline" href={evalHref(form.running[0])}>Open it</Link>
+          </p>
+        ) : null}
+        {texts.map(control)}
+        <div className="space-y-1">
+          <label className="flex items-start gap-2 text-[12.5px]">
+            <input type="checkbox" checked={rubric} disabled={!form.rubric.available} onChange={(event) => change({ rubric: event.target.checked })} />
+            Use the approved refinement as the rubric
+          </label>
+          {form.rubric.available ? null : (
+            <p className="text-[11.5px] text-muted">Not available: the approved plan has no numbered list of changes.</p>
+          )}
+          <p className="text-[11.5px] text-muted">
+            From this refinement: {counted(form.counts.sessions, "session")} · {counted(form.counts.findings, "finding")} ·{" "}
+            {counted(form.counts.causes, "cause")} · {form.counts.worked} that worked
+          </p>
+        </div>
+        <div className="divide-y divide-border">
+          {unread ? <Failure text="Could not load your sign-ins and keys." onRetry={unread} /> : null}
+          {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
+            <div key={role.role}>
+              {sameable ? (
+                <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
+                  <input type="checkbox" checked={same} onChange={(event) => change({ sameSolver: event.target.checked })} />
+                  Solver: same as builder
+                </label>
+              ) : null}
+              {same ? null : (
+                <EvalRoleField
+                  setting={setupOf(role, agentSetting)}
+                  agent={agent}
+                  onAgent={(next) => change({ agents: { ...kept.agents, [role.role]: next } })}
+                  onCli={(cli) => change({ agents: { ...kept.agents, [role.role]: onCli(role, cli) } })}
+                  signIn={signIn}
+                  picked={credential}
+                  onPick={(id) => change({ picks: { ...kept.picks, [key]: id } })}
+                  help={role.role === "judge" ? JUDGE_HELP : undefined}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {rest.map(control)}
+          {form.fields.some((field) => field.name === "type") ? (
+            <p className="text-[11.5px] text-muted sm:col-span-2">Team evals can&apos;t be started here yet.</p>
+          ) : null}
+        </div>
+        <fieldset className="flex flex-wrap gap-4">
+          <legend className="mb-1 text-[12px] text-muted">Gates</legend>
+          {gates.map(control)}
+        </fieldset>
+        <details>
+          <summary className="cursor-pointer text-[12px] text-muted">Time limits</summary>
+          <p className="py-2 text-[11.5px] text-muted">Blank: no limit of its own. The whole eval stops at 4 hours.</p>
+          <div className="grid gap-3 sm:grid-cols-2">{limits.map(control)}</div>
+        </details>
+        {form.refused ? <p className="text-[12.5px] text-err">{form.refused.summary}</p> : null}
+        {startable ? (
+          <div className="space-y-2">
+            <MachineCost id="eval-cost" what="This eval" />
+            {failed ? <p role="alert" className="text-[12px] text-err">{failed}</p> : null}
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="submit" className="button-primary" disabled={missing.length > 0 || start.isPending} aria-describedby="eval-cost">
+                {start.isPending ? "Starting…" : "Start eval"}
+              </button>
+              {missing.length ? <p className="text-[11.5px] text-warn">Choose {listed(missing)}.</p> : null}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+/** Which of the changed skills the eval tests, by plugin. */
+function Skills({ form, folder, extra, onFolder, onExtra }: {
+  form: EvalForm;
+  folder: string;
+  extra: string;
+  onFolder: (folder: string) => void;
+  onExtra: (folder: string) => void;
+}) {
+  if (!form.folders.length && !form.cut) return <p className="text-[12.5px] text-muted">This refinement changed no skill or plugin.</p>;
+  /** A folder's plugin, "" for one that is under none, and its own name. */
+  const named = (path: string) => {
+    const [above, below] = path.includes("/skills/") ? path.split("/skills/") : ["", path.replace(/^skills\//, "")];
+    return { plugin: above.split("/").at(-1) ?? "", name: below };
+  };
+  const plugins = [...new Set(form.folders.map((path) => named(path).plugin))];
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-[12.5px]">Which skill should this eval test?</legend>
+      {form.folders.length > 1 ? (
+        <p className="text-[11.5px] text-muted">This refinement changed {form.folders.length} folders. An eval covers one of them.</p>
+      ) : null}
+      {plugins.map((plugin) => (
+        <div key={plugin} className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {plugin ? <span className="font-mono text-[11px] text-faint">{plugin}</span> : null}
+          {form.folders.filter((path) => named(path).plugin === plugin).map((path) => (
+            <label key={path} className="flex items-center gap-1.5 text-[12.5px]">
+              <input type="radio" name="folder" value={path} checked={!extra && folder === path} onChange={() => onFolder(path)} />
+              {named(path).name}
+            </label>
+          ))}
+        </div>
+      ))}
+      {form.cut ? (
+        <div className="space-y-1">
+          <p className="text-[11.5px] text-muted">This change is too large to list every skill.</p>
+          <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+            Another folder in the repository
+            <input className="input text-[12px]" value={extra} onChange={(event) => onExtra(event.target.value)} />
+          </label>
+        </div>
+      ) : null}
+    </fieldset>
+  );
+}
+
+/** One field of the form, drawn by its type, with its help under it. */
+function FieldControl({ field, value, onValue }: { field: EvalField; value: string | number | boolean; onValue: (value: string | boolean) => void }) {
+  if (field.type === "boolean") {
+    return (
+      <label className="flex items-center gap-1.5 text-[12.5px]">
+        <input type="checkbox" checked={value === true} onChange={(event) => onValue(event.target.checked)} />
+        {field.label}
+      </label>
+    );
+  }
+  const shared = { value: String(value), "aria-label": field.label };
+  let control;
+  if (field.type === "long_text") {
+    control = <textarea {...shared} className="input min-h-16 w-full text-[12px]" onChange={(event) => onValue(event.target.value)} />;
+  } else if (field.type === "choice") {
+    control = (
+      <select {...shared} className="input w-full text-[12px]" onChange={(event) => onValue(event.target.value)}>
+        {field.default === null ? <option value="">Default</option> : null}
+        {field.choices?.map((choice) => (
+          <option key={choice.value} value={choice.value}>{choice.label}</option>
+        ))}
+        {field.name === "type" ? <option value="mac" disabled>MAC team</option> : null}
+      </select>
+    );
+  } else {
+    control = (
+      <input
+        {...shared}
+        type="number"
+        className="input w-full text-[12px]"
+        min={field.minimum}
+        max={field.maximum}
+        placeholder={field.name === "max_tasks" ? "Auto" : undefined}
+        onChange={(event) => onValue(event.target.value)}
+      />
+    );
+  }
+  return (
+    <div className="grid content-start gap-1">
+      <span className="text-[12px] text-muted">{field.label}</span>
+      {control}
+      {field.help ? <span className="text-[11px] text-faint">{field.help}</span> : null}
+    </div>
+  );
+}

@@ -11529,6 +11529,109 @@
         "title": "EvalDecision",
         "type": "object"
       },
+      "EvalRole": {
+        "additionalProperties": false,
+        "description": "What one role of an eval runs on. `credential_id` is the sign-in or key picked\nfor this eval alone: it is kept here and never sent to the service.",
+        "properties": {
+          "cli": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Cli",
+            "type": "string"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "effort": {
+            "default": "",
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cli",
+          "model"
+        ],
+        "title": "EvalRole",
+        "type": "object"
+      },
+      "EvalStart": {
+        "additionalProperties": false,
+        "description": "The eval form as it is sent. `id` is the page's own, the same however often this\nform is sent; `values` holds the form's other fields by name.",
+        "properties": {
+          "commit": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Commit",
+            "type": "string"
+          },
+          "folder": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Folder",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "roles": {
+            "patternProperties": {
+              "^[a-z0-9_-]+$": {
+                "$ref": "#/components/schemas/EvalRole"
+              }
+            },
+            "title": "Roles",
+            "type": "object"
+          },
+          "use_refinement_rubric": {
+            "title": "Use Refinement Rubric",
+            "type": "boolean"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "default": {},
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "commit",
+          "folder",
+          "roles",
+          "use_refinement_rubric"
+        ],
+        "title": "EvalStart",
+        "type": "object"
+      },
       "EvaluationConfigurationRead": {
         "additionalProperties": false,
         "description": "One strict compatibility class for evaluated benchmark trials.",
@@ -55139,6 +55242,134 @@
           }
         },
         "summary": "Save or remove the caller's draft comment on one point of a plan",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/rounds/{round_id}/eval-form": {
+      "get": {
+        "description": "The service's form for the plan, for the workflow's owner alone, who is the one\nan eval spends for.",
+        "operationId": "getEvalForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getevalform",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "What the form that starts an eval of one plan shows",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/rounds/{round_id}/evals": {
+      "post": {
+        "description": "The eval's records once the service takes the form. The picks are stored before\nit is asked, because the eval's job may ask for access before the answer is back.",
+        "operationId": "startRefinementEval",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Startrefinementeval",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Start an eval of one plan on the sign-ins or keys picked for it",
         "tags": [
           "refinement"
         ]

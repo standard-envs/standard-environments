@@ -29,8 +29,10 @@ export function agentText(setting: RefinementSetting, pick: AgentPick): string {
 }
 
 /** The Harness box for the CLI, then one drop-down for its model with the effort beside it, from the record's choices. */
-export function AgentSettingField({ setting, draft, onDraft, onPick }: {
+export function AgentSettingField({ setting, draft, onDraft, onPick, modelRequired = false }: {
   setting: RefinementSetting;
+  /** Whether a model has to be picked, so "CLI's default" is not one of them. */
+  modelRequired?: boolean;
   draft: AgentDraft | null;
   /** A choice that saves nothing yet; null drops it. */
   onDraft: (draft: AgentDraft | null) => void;
@@ -67,7 +69,7 @@ export function AgentSettingField({ setting, draft, onDraft, onPick }: {
           ))}
           {/* A saved CLI the list lacks would otherwise show as another one. */}
           {setting.choices.some((choice) => choice.value === saved.cli) ? null : (
-            <option value={saved.cli} disabled>{`${saved.cli} — not offered`}</option>
+            <option value={saved.cli} disabled>{saved.cli ? `${saved.cli} — not offered` : "Choose a CLI"}</option>
           )}
         </select>
       </div>
@@ -94,7 +96,7 @@ export function AgentSettingField({ setting, draft, onDraft, onPick }: {
             {pick.model && !models.some((model) => model.value === pick.model) ? (
               <DropdownRow label={pick.model} detail="not offered" selected disabled />
             ) : null}
-            {["", ...models.map((model) => model.value)].map((model) => (
+            {[...(modelRequired ? [] : [""]), ...models.map((model) => model.value)].map((model) => (
               <DropdownRow
                 key={model}
                 label={model || CLI_DEFAULT}

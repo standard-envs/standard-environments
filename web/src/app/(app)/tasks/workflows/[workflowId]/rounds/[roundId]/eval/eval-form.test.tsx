@@ -1,0 +1,294 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as tracesApi from "@/data/traces-client";
+import * as identityStore from "@/lib/identity-store";
+import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+
+import { EvalFormView } from "./eval-form";
+
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+
+const USER = identityStore.PRESETS.contributor.userId;
+const WF = "f0000000-0000-4000-8000-000000000001";
+const ROUND = "shop-web-1";
+const AT = "2026-12-23T10:00:00Z";
+
+/** One role of the form as the service lists it. */
+function role(name: string, label: string, preset: string | null) {
+  const cli = (value: string, words: string, model: string | null) => ({ value, label: words, efforts: ["low", "high"], model, effort: model ? "high" : null });
+  return { role: name, label, default: preset, clis: [cli("codex", "Codex", "made-up-codex"), cli("claude-code", "Claude Code", "made-up-claude")] };
+}
+
+/** The form of a refinement that changed one skill, in the service's record format. */
+function formDoc({ folders = ["skills/deploy"], rubric = true } = {}) {
+  const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({ name, type, label, help: "", choices: null, default: fallback, ...extra });
+  return {
+    format: 1,
+    form: {
+      round: ROUND,
+      source: { repository: "acme/toolkit", commit: "abc1234def", pull_request: null },
+      folders,
+      cut: false,
+      rubric: { available: rubric, default: rubric, reason: null },
+      counts: { findings: 6, causes: 2, worked: 4, sessions: 1 },
+      fields: [
+        field("scenarios", "long_text", "Scenarios", null),
+        field("type", "choice", "Task type", "single", { choices: [{ value: "single", label: "Single" }] }),
+        field("max_tasks", "number", "Tasks per source", null, { minimum: 1 }),
+        field("check", "boolean", "Check", true),
+        field("analyze", "boolean", "Analyze", true),
+      ],
+      roles: [role("builder", "Builder", "codex"), role("solver", "Solver", "codex"), role("judge", "Judge", null), role("review", "Review", "claude-code")],
+      runs: [],
+      running: [],
+      newer_round: null,
+      refused: null,
+      actions: [{ id: "start", label: "Start eval", enabled: true, why_not: null, input: [] }],
+    },
+  };
+}
+
+const KEYS = {
+  clis: ["codex", "claude-code"].map((cli) => ({
+    cli,
+    credentials: [
+      { credential_id: `${cli}-mine`, label: "Mine", kind: "api_key" },
+      { credential_id: `${cli}-other`, label: "Other", kind: "api_key" },
+    ],
+    default_id: `${cli}-mine`,
+    default_problem: null,
+  })),
+  choices: [],
+};
+
+type Answer = { status?: number; body: unknown };
+const STARTED: Answer = { body: { evals: [{ id: "eval-1" }] } };
+
+/** The settings' record of the workflow's own agent. */
+const AGENT = {
+  lane: "web", name: "agent", type: "agent", label: "Agent", help: "", set: true, inherited_from: "", withheld: null,
+  value: { cli: "claude", model: "made-up-opus", effort: "" },
+  choices: [{ value: "claude", label: "Claude Code", models: [{ value: "made-up-opus", efforts: ["high"] }] }],
+};
+
+/** Stand in for the app's reads of the form and what it starts from, and its start route. */
+function app(form = formDoc(), settings: object[] = []) {
+  const made = {
+    /** Each start sent. */
+    sent: [] as Record<string, unknown>[],
+    /** What each next start answers, in order; the last one stays. */
+    answers: [STARTED] as Answer[],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), "http://localhost");
+    const workflow = `/refinement/workflows/${WF}`;
+    let answer: Answer;
+    if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
+    else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
+      answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", status: "done", failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
+    } else if (pathname.endsWith(`${workflow}/settings`)) answer = { body: { settings, setting_texts: [] } };
+    else if (pathname.endsWith(`${workflow}/credentials`)) answer = { body: KEYS };
+    else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/evals`) && init?.method === "POST") {
+      made.sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      answer = made.answers.length > 1 ? made.answers.shift()! : made.answers[0];
+    } else throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
+    return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
+  }));
+  return made;
+}
+
+/** Mount the page for the workflow's owner, unless told otherwise. */
+function renderForm(owner = USER) {
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    folder_id: WF, owner_id: owner, name: "shop", created_at: AT, groups: [], refinement: { repository: null },
+  });
+  const { Wrapper } = liveWrapper();
+  return render(<EvalFormView workflowId={WF} roundId={ROUND} />, { wrapper: Wrapper });
+}
+
+/** One role's part of the form. */
+function part(name: string) {
+  return within(screen.getByRole("group", { name }));
+}
+
+/** The Start button, once the form is shown. */
+async function startButton() {
+  return screen.findByRole("button", { name: "Start eval" });
+}
+
+/** Pick a CLI for the judge, which has none to begin with. */
+async function chooseJudge() {
+  await userEvent.selectOptions(part("Judge").getByLabelText("Harness"), "codex");
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  push.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+it("keeps Start off, with why, until the judge has a CLI", async () => {
+  const made = app();
+  renderForm();
+  expect(await startButton()).toBeDisabled();
+  expect(screen.getByText("Choose a CLI and a model for the judge.")).toBeVisible();
+  await chooseJudge();
+  expect(await startButton()).toBeEnabled();
+  expect(made.sent).toEqual([]);
+});
+
+it("picks none of two changed skills, and sends the one picked", async () => {
+  const made = app(formDoc({ folders: ["plugins/notes/skills/draft", "plugins/notes/skills/links"] }));
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  expect(screen.getAllByRole("radio").filter((radio) => (radio as HTMLInputElement).checked)).toEqual([]);
+  expect(await startButton()).toBeDisabled();
+  expect(screen.getByText("Choose a skill.")).toBeVisible();
+  await userEvent.click(screen.getByLabelText("links"));
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0].folder).toBe("plugins/notes/skills/links");
+});
+
+it("sends what the form shows: no sign-in unless one is picked, the solver as the builder", async () => {
+  const made = app();
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other");
+  await userEvent.type(screen.getByLabelText("Scenarios"), "a rollback");
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(push).toHaveBeenCalledWith("/tasks/evals/eval-1"));
+  const codex = { cli: "codex", model: "made-up-codex", effort: "high" };
+  expect(made.sent[0]).toEqual({
+    id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    commit: "abc1234def",
+    folder: "skills/deploy",
+    roles: {
+      builder: { ...codex, credential_id: "codex-other" },
+      solver: { ...codex, credential_id: "codex-other" },
+      judge: codex,
+      review: { cli: "claude-code", model: "made-up-claude", effort: "high" },
+    },
+    use_refinement_rubric: true,
+    values: { scenarios: "a rollback" },
+  });
+});
+
+it("leaves the rubric off, with why, when the plan has no numbered list", async () => {
+  const made = app(formDoc({ rubric: false }));
+  renderForm();
+  await startButton();
+  const box = screen.getByLabelText("Use the approved refinement as the rubric");
+  expect(box).toBeDisabled();
+  expect(box).not.toBeChecked();
+  expect(screen.getByText("Not available: the approved plan has no numbered list of changes.")).toBeVisible();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0].use_refinement_rubric).toBe(false);
+});
+
+it("shows a refusal's sentence, keeps what was typed and sends the same id again", async () => {
+  const made = app();
+  made.answers = [{ status: 409, body: { detail: "the refinement has another commit now." } }, STARTED];
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.type(screen.getByLabelText("Scenarios"), "a rollback");
+  await userEvent.click(await startButton());
+  expect(await screen.findByRole("alert")).toHaveTextContent("The refinement has another commit now.");
+  expect(screen.getByLabelText("Scenarios")).toHaveValue("a rollback");
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(2));
+  expect(made.sent[1].id).toBe(made.sent[0].id);
+});
+
+it("says an unanswered start may have happened, and sends the same id after a reload", async () => {
+  const made = app();
+  made.answers = [{ status: 502, body: {} }, STARTED];
+  const first = renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "We couldn't confirm the start. Press Start again: it won't start a second eval.",
+  );
+  first.unmount();
+  renderForm();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(2));
+  expect(made.sent[1].id).toBe(made.sent[0].id);
+});
+
+it("makes a new id once a start is accepted, and keeps what was typed until Start over", async () => {
+  const made = app();
+  const first = renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.type(screen.getByLabelText("Scenarios"), "a rollback");
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  first.unmount();
+  renderForm();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(2));
+  expect(made.sent[1].id).not.toBe(made.sent[0].id);
+  expect(made.sent[1].values).toEqual({ scenarios: "a rollback" });
+  await userEvent.click(screen.getByRole("button", { name: "Start over" }));
+  expect(screen.getByLabelText("Scenarios")).toHaveValue("");
+});
+
+it("asks before a link takes a person away from typed text", async () => {
+  app();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  renderForm();
+  await startButton();
+  const away = screen.getByRole("link", { name: "shop" });
+  // jsdom does not navigate; a click that is not stopped is the link followed.
+  away.addEventListener("click", (event) => event.preventDefault());
+  fireEvent.click(away);
+  expect(confirm).not.toHaveBeenCalled();
+  await userEvent.type(screen.getByLabelText("Scenarios"), "a rollback");
+  fireEvent.click(away);
+  expect(confirm).toHaveBeenCalledWith("What you typed stays in this tab until you close it. Leave the form?");
+});
+
+it("shows someone the workflow is shared with no form", async () => {
+  app();
+  renderForm("someone-else");
+  expect(await screen.findByRole("alert")).toHaveTextContent("This refinement was not found.");
+  expect(screen.queryByRole("button", { name: "Start eval" })).toBeNull();
+});
+
+it("starts a role that has no model of its own on the workflow's for that CLI, and leaves the judge unpicked", async () => {
+  const form = formDoc();
+  form.form.roles = form.form.roles.map((each) => ({ ...each, clis: each.clis.map((cli) => ({ ...cli, model: null, effort: null })) }));
+  const made = app(form, [AGENT]);
+  renderForm();
+  await startButton();
+  expect(screen.getByText("Choose a CLI and a model for the judge.")).toBeVisible();
+  await chooseJudge();
+  expect(screen.getByText("Choose a CLI and a model for the judge.")).toBeVisible();
+  await userEvent.selectOptions(part("Judge").getByLabelText("Harness"), "claude-code");
+  expect(await startButton()).toBeDisabled();
+  await userEvent.click(part("Judge").getByRole("button", { name: /Choose a model/ }));
+  await userEvent.click(part("Judge").getByRole("option", { name: "made-up-opus" }));
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const opus = { cli: "claude-code", model: "made-up-opus", effort: "" };
+  expect(made.sent[0].roles).toEqual({ builder: opus, solver: opus, judge: opus, review: opus });
+});

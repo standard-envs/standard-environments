@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T03:55:17.362033Z"
+  kind: reread
+  status: pass
+  method: "Decision 16 was read after the last edit and checked against routers/refinement.py and services/refinement_credentials.py. The rest was not checked against the code again."
+  details: "STA-1399: the eval form saves one eval's choices."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T03:55:19.013696Z"
+  kind: reread
+  status: pass
+  method: "The added sentence was read after the last edit and checked against the eval form's two routes. Decisions 1 to 7 were not checked against the code again."
+  details: "STA-1399 adds the eval form's read and start."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1399-eval-form"
+  at: "2026-12-24T03:55:20.677484Z"
+  kind: reread
+  status: pass
+  method: "The added paragraph was read after the last edit and checked against routers/refinement.py and the form page's code. The rest was not read."
+  details: "STA-1399: the eval form page and its two routes."

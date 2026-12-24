@@ -28,8 +28,10 @@ from ge_api.services.refinement_credentials import (
     Lane,
     SettingsRole,
     WorkflowCredentialsRead,
+    forget_eval_choices,
     read_choices,
     save_choice,
+    save_eval_choices,
 )
 from ge_api.services.refinement_jobs import (
     NamedRun,
@@ -38,7 +40,7 @@ from ge_api.services.refinement_jobs import (
     run_names,
 )
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
-from ge_api.services.refinement_roles import RefinementRefused, Text
+from ge_api.services.refinement_roles import RefinementRefused, RoleName, Text
 from ge_api.services.traces import (
     TraceNotFound,
     readable_workflow_owners,
@@ -368,6 +370,7 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
         "revise",
         "approve",
         "send",  # the service starts the master it made due before it answers
+        "evals",
     )
 
 
@@ -907,6 +910,9 @@ async def _eval_press(
     path: str,
     action: str,
     body: dict[str, Any] | None = None,
+    *,
+    claim: OwnedWorkflows | None = None,
+    missing: str = NO_SUCH_EVAL,
 ) -> dict[str, Any]:
     """One press on the caller's own eval, and its pages told once."""
     told = False
@@ -920,12 +926,12 @@ async def _eval_press(
 
     document = await refinement.write(
         user_id,
-        _own(user_id),
+        claim or _own(user_id),
         path,
         body,
         tell,
         unhurried=_starts_work(action, body),
-        missing=NO_SUCH_EVAL,
+        missing=missing,
     )
     # An answer may name no change for an eval, which has no workflow, so the pages
     # are told here, unless the answer's own naming already told them.
@@ -1051,3 +1057,114 @@ async def delete_workflow_database(
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     await session.commit()
+
+
+@router.get(
+    "/workflows/{workflow_id}/rounds/{round_id}/eval-form",
+    response_model=dict[str, Any],
+    summary="What the form that starts an eval of one plan shows",
+)
+async def get_eval_form(
+    round_id: Annotated[str, Depends(_round_id)],
+    workflow: OneWorkflow,
+    principal: CurrentUser,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The service's form for the plan, for the workflow's owner alone, who is the one
+    an eval spends for."""
+    if principal.user_id != workflow.owner_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
+    return await refinement.read(
+        principal.user_id,
+        workflow,
+        f"/v1/rounds/{round_id}/eval-form",
+        missing=NO_SUCH_PLAN,
+    )
+
+
+class EvalRole(BaseModel):
+    """What one role of an eval runs on. `credential_id` is the sign-in or key picked
+    for this eval alone: it is kept here and never sent to the service."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cli: Text
+    model: Text
+    effort: StrictStr = ""
+    credential_id: UUID | None = None
+
+
+class EvalStart(BaseModel):
+    """The eval form as it is sent. `id` is the page's own, the same however often this
+    form is sent; `values` holds the form's other fields by name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    commit: Text
+    folder: Text
+    roles: dict[RoleName, EvalRole]
+    use_refinement_rubric: StrictBool
+    values: dict[str, StrictBool | StrictInt | StrictStr | None] = {}
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/evals",
+    response_model=dict[str, Any],
+    summary="Start an eval of one plan on the sign-ins or keys picked for it",
+    responses=_REFUSED,
+)
+async def start_refinement_eval(
+    workflow_id: UUID,
+    round_id: Annotated[str, Depends(_round_id)],
+    sent: EvalStart,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The eval's records once the service takes the form. The picks are stored before
+    it is asked, because the eval's job may ask for access before the answer is back."""
+    try:
+        await require_owned_folder(session, principal, workflow_id)
+        await save_eval_choices(
+            session,
+            principal.user_id,
+            workflow_id,
+            sent.id,
+            {name: (role.cli, role.credential_id) for name, role in sent.roles.items()},
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await session.commit()
+    form = {
+        **sent.values,
+        "id": str(sent.id),
+        "round": round_id,
+        "commit": sent.commit,
+        "folder": sent.folder,
+        "roles": {
+            name: role.model_dump(exclude={"credential_id"})
+            for name, role in sent.roles.items()
+        },
+        "use_refinement_rubric": sent.use_refinement_rubric,
+    }
+    try:
+        return await _eval_press(
+            principal.user_id,
+            session,
+            refinement,
+            "/v1/evals",
+            "evals",
+            form,
+            claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
+            missing=NO_SUCH_PLAN,
+        )
+    except HTTPException as refused:
+        # A refusal means no eval was made. With no answer one may have been, and its
+        # job still needs what was picked.
+        if refused.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
+            await forget_eval_choices(session, workflow_id, sent.id)
+            await session.commit()
+        raise

@@ -14,12 +14,14 @@ import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fet
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { docsEditorHref, safeDocsEditorReturn } from "@/lib/docs-editor-return";
 import { useIdentity } from "@/lib/identity";
+import { useLeaveGuard } from "@/lib/use-leave-guard";
 import { DocsBlocks, docsImageUrl, docsVideoUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
 import { docsEditorSchema } from "./docs-editor-schema";
 import { forgetDocsRecovery, readDocsRecovery, readPendingDocsSave, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity, trackPendingDocsSave } from "./docs-editor-recovery";
 import { DocsDiagram } from "./docs-diagram";
 
+const LEAVE = "This draft has unsaved changes. Leave the editor?";
 const button = "rounded-md border border-border px-3 py-2 text-sm hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50";
 const input = "mt-1 w-full rounded-md border border-border bg-bg px-3 py-2 text-sm";
 type EditorBlock = PartialBlock<typeof docsEditorSchema.blockSchema, typeof docsEditorSchema.inlineContentSchema, typeof docsEditorSchema.styleSchema>;
@@ -47,28 +49,6 @@ function DocsImagePanel({ blockId }: FilePanelProps) {
   return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={tab} setOpenTab={setTab} defaultOpenTab="Upload" tabs={[{ name: "Upload", tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
 }
 
-/** Guard both browser exits and internal anchor navigation while edits are unsaved. */
-function useUnsavedDocs(dirty: boolean, onLeave?: () => void) {
-  useEffect(/** Guard unsaved documentation during navigation. */ () => {
-    if (!dirty && !onLeave) return;
-    /** Ask the browser to protect an unsaved document on refresh or close. */
-    function unload(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ""; }
-    /** Keep app links from silently discarding unsaved edits. */
-    function navigate(event: MouseEvent) {
-      const anchor = (event.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self") || anchor.getAttribute("href")?.startsWith("#")) return;
-      const destination = new URL(anchor.href, window.location.href);
-      if (destination.protocol !== "http:" && destination.protocol !== "https:") return;
-      if (destination.origin === window.location.origin && destination.pathname === window.location.pathname && destination.search === window.location.search) return;
-      if (dirty && !window.confirm("This draft has unsaved changes. Leave the editor?")) { event.preventDefault(); event.stopPropagation(); return; }
-      onLeave?.();
-    }
-    if (dirty) window.addEventListener("beforeunload", unload);
-    document.addEventListener("click", navigate, true);
-    return /** Remove the registered event listener. */ () => { window.removeEventListener("beforeunload", unload); document.removeEventListener("click", navigate, true); };
-  }, [dirty, onLeave]);
-}
-
 /** Create or import private pages before entering the visual document surface. */
 function NewPage({ returnTo }: { returnTo: string }) {
   const router = useRouter();
@@ -78,7 +58,7 @@ function NewPage({ returnTo }: { returnTo: string }) {
   const [error, setError] = useState("");
   const active = useRef(true);
   const leave = useCallback(/** Keep pending requests from overriding an accepted navigation. */ () => { active.current = false; }, []);
-  useUnsavedDocs(Boolean(title || slug), leave);
+  useLeaveGuard(Boolean(title || slug), LEAVE, leave);
   useEffect(/** Stop pending requests from navigating after unmount or browser history. */ () => {
     active.current = true;
     window.addEventListener("popstate", leave);
@@ -186,7 +166,7 @@ function EditorDocument({ initial, pages, userId, returnTo }: { initial: DocsPag
     resolveFileUrl: /** Resolve authenticated video and image URLs for the editor. */ async (url) => docsVideoUrl(url) ?? docsImageUrl(url) ?? "",
     domAttributes: { editor: { "aria-label": "Documentation content" } },
   });
-  useUnsavedDocs(dirty, leave);
+  useLeaveGuard(dirty, LEAVE, leave);
   useEffect(/** Stop pending uploads after unmount or browser history. */ () => {
     active.current = true; window.addEventListener("popstate", leave);
     return /** Stop tracking this editor after leaving. */ () => { active.current = false; window.removeEventListener("popstate", leave); };

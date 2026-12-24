@@ -836,6 +836,17 @@ workflow used for two repositories is `unknown`, as is whatever GitHub refuses, 
 unanswered or answers in a shape of its own, each a 200. The tokens made to ask are ended
 before the answer. The answer is stored nowhere and no timer asks again.
 
+A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399); no page links
+to it yet. For the workflow's owner alone it reads
+`GET /refinement/workflows/{id}/rounds/{round}/eval-form`, the service's record of what an eval
+of the round can test and with what, and starts one with `POST .../rounds/{round}/evals`
+`{id, commit, folder, roles, use_refinement_rubric, values}`, under the buttons' rule of who
+may. The page makes `id` when the form opens and sends the same one until a start is accepted,
+so pressing again after a lost answer starts no second eval. A role's `credential_id` stays in
+the app, kept under that id (ADR-0092); the service gets the rest. The page reads the form again
+on `refinement:<id>:<round>` and the person's `refinement_evals`, and keeps what was changed on
+it in the tab's storage until Start over or the tab closes.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 
 Group and folder responses omit all CAS digests. Group reads build and encode the
