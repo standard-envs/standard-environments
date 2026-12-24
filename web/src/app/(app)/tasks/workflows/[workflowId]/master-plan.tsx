@@ -43,6 +43,7 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
   runs: readonly WorkflowRun[];
   linked: boolean;
 }) {
+  /** The name of a lane's run among those loaded, else its folder. */
   const named: Named = (lane, folder) => runs.find((run) => run.lane === lane && run.folder === folder)?.name ?? folder;
   const masters = rounds
     .filter((round) => round.kind === "master")
@@ -140,6 +141,8 @@ function Standing({ workflow, group, lanes }: { workflow: RefinementWorkflow; gr
   const apart = group.done
     .filter((member) => lanes.some((lane) => lane.name === member.lane && (lane.grouping === "off" || !lane.on)))
     .map((member) => member.lane);
+  // Review note: with `allIn` and no master asked for, a lane is done, so the service keeps the
+  // button on (`group_actions`); a lane that failed twice holds no master back (`master_due`).
   const allIn = group.done.length > 0 && group.waiting.length + group.review.length + group.missing.length === 0;
   const starting = group.asked && group.note === null;
   return (
