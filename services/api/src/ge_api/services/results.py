@@ -3902,26 +3902,17 @@ def _team_tokens(
 
 
 def _reward_withheld(trial_result: Mapping[str, Any]) -> bool:
-    """Whether Harbor or a verifier explicitly set `reward_valid` to False."""
-    if trial_result.get("reward_valid") is False:
-        return True
-    verifier = trial_result.get("verifier_result")
-    if isinstance(verifier, Mapping) and verifier.get("reward_valid") is False:
-        return True
+    """Whether a record marked `reward_valid: False` holds a reward to withhold.
+    Harbor also computes False where there is no reward: nothing is withheld there."""
     steps = trial_result.get("step_results")
-    if isinstance(steps, list):
-        for step in steps:
-            if not isinstance(step, Mapping):
-                continue
-            if step.get("reward_valid") is False:
-                return True
-            step_verifier = step.get("verifier_result")
-            if (
-                isinstance(step_verifier, Mapping)
-                and step_verifier.get("reward_valid") is False
-            ):
-                return True
-    return False
+    records = [trial_result, *(steps if isinstance(steps, list) else [])]
+    return any(
+        isinstance(record, Mapping)
+        and isinstance(verifier := record.get("verifier_result"), Mapping)
+        and holds_rewards(verifier)
+        and any(mark.get("reward_valid") is False for mark in (record, verifier))
+        for record in records
+    )
 
 
 def _resolve_rubric_metadata(

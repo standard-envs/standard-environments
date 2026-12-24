@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,16 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from harbor.models.agent.context import AgentContext
+from harbor.models.task.id import LocalTaskId
+from harbor.models.trial.config import TaskConfig, TrialConfig
+from harbor.models.trial.result import (
+    AgentInfo,
+    ExceptionInfo,
+    StepResult,
+    TimingInfo,
+    TrialResult,
+)
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import results
@@ -59,6 +70,161 @@ async def test_ingest_records_the_agent_scoring_outcome(
     if kind != "AgentSafetyRefusalError":
         assert stored["exception_type"] is None
         assert rewards == [("reward", 0.0, "scored")]
+
+
+_AT = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+_TIMING = TimingInfo(started_at=_AT, finished_at=_AT)
+_TOKENS = AgentContext(n_input_tokens=10, n_cache_tokens=0, n_output_tokens=5)
+_JUDGE_REFUSED = {
+    "reward": {"status": "errored", "error": "judge refused", "kind": "judge"}
+}
+
+
+def _phase(rewards: dict[str, float] | None, kind: str | None) -> dict[str, Any]:
+    """One trial's or step's phases: *rewards* None is a grader with no reward file."""
+    return {
+        "agent_result": _TOKENS,
+        "agent_execution": _TIMING,
+        "verifier": _TIMING,
+        "verifier_result": None if rewards is None else {"rewards": rewards},
+        "exception_info": kind
+        and ExceptionInfo(
+            exception_type=kind,
+            exception_message="stopped",
+            exception_traceback="",
+            occurred_at=_AT,
+        ),
+    }
+
+
+def _harbor_record(
+    rewards: dict[str, float] | None,
+    kind: str | None,
+    steps: list[StepResult] | None = None,
+) -> dict[str, Any]:
+    """A `result.json` as Harbor dumps it, with the `reward_valid` it computes."""
+    return TrialResult(
+        task_name="task",
+        trial_name="task__1",
+        trial_uri="file:///trial",
+        task_id=LocalTaskId(path=Path("/task")),
+        task_checksum="checksum",
+        config=TrialConfig(task=TaskConfig(path=Path("/task"))),
+        agent_info=AgentInfo(name="claude-code", version="1.0.0"),
+        started_at=_AT,
+        finished_at=_AT,
+        step_results=steps,
+        **_phase(rewards, kind),
+    ).model_dump(mode="json")
+
+
+@pytest.mark.parametrize("rewards", [{}, None], ids=["no-rewards", "no-reward-file"])
+@pytest.mark.parametrize(
+    ("kind", "marker"),
+    [
+        ("AgentTimeoutError", "_ge_timeout_zero"),
+        ("ContextLengthExceededError", "_ge_budget_zero"),
+        ("OutputLengthExceededError", "_ge_budget_zero"),
+    ],
+)
+async def test_ingest_scores_a_spent_budget_with_no_reward_zero(
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    marker: str,
+    rewards: dict[str, float] | None,
+) -> None:
+    """STA-1572: Harbor's `reward_valid: false` says nothing where there is no reward.
+    A grader that times out after the agent's error leaves the no-reward-file record."""
+    payload = _harbor_record(rewards, kind)
+    assert payload["reward_valid"] is False
+
+    stored, rows = await _capture_grade(monkeypatch, payload, results._TrialEvidence())
+
+    assert rows == [("reward", 0.0, "scored")]
+    assert stored["grade_status"] == "complete"
+    assert stored["exception_type"] is None
+    assert stored["harbor_payload"][marker] is True
+
+
+@pytest.mark.parametrize(
+    ("record", "errors", "grade", "expected"),
+    [
+        (({"reward": 1.0}, "NonZeroAgentExitCodeError"), None, "withheld", []),
+        (({}, None), _JUDGE_REFUSED, "errored", [("reward", None, "errored")]),
+        (
+            ({}, "AgentTimeoutError"),
+            _JUDGE_REFUSED,
+            "errored",
+            [("reward", None, "errored")],
+        ),
+    ],
+    ids=["marked-invalid", "judge-refused", "judge-refused-after-timeout"],
+)
+async def test_ingest_gives_no_zero_to_a_held_or_refused_grade(
+    monkeypatch: pytest.MonkeyPatch,
+    record: tuple[dict[str, float], str | None],
+    errors: dict[str, Any] | None,
+    grade: str,
+    expected: list[tuple[str, float | None, str]],
+) -> None:
+    """A reward marked invalid stays withheld; a refusing judge's run is errored."""
+    evidence = results._TrialEvidence(reward_errors=errors)
+
+    stored, rows = await _capture_grade(monkeypatch, _harbor_record(*record), evidence)
+
+    assert (stored["grade_status"], rows) == (grade, expected)
+
+
+async def test_ingest_gives_a_final_step_out_of_budget_no_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the final-step strategy an earlier step's reward blocks the zero: the run
+    fails unscored and keeps that step's row, errored."""
+    steps = [
+        StepResult(step_name="s1", **_phase({"reward": 1.0}, None)),
+        StepResult(step_name="s2", **_phase(None, "AgentTimeoutError")),
+    ]
+
+    stored, rows = await _capture_grade(
+        monkeypatch, _harbor_record(None, None, steps), results._TrialEvidence()
+    )
+
+    assert rows == [("s1/reward", None, "errored")]
+    assert stored["grade_status"] == "errored"
+    assert stored["harbor_payload"]["_ge_attempt_outcome"] == "failed"
+
+
+async def test_ingest_keeps_stored_rows_when_a_replay_has_no_rewards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replay with no rewards and no error deletes no stored rows."""
+    deletes: list[str] = []
+
+    await _capture_grade(
+        monkeypatch,
+        _harbor_record(None, None),
+        results._TrialEvidence(),
+        deletes=deletes,
+    )
+
+    assert deletes == []
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["with-reward", "without"])
+@pytest.mark.parametrize("place", ["trial", "verifier", "step", "step verifier"])
+def test_a_grade_is_withheld_only_where_a_reward_is_there(
+    place: str, held: bool
+) -> None:
+    """At each place the flag is read, it withholds only a reward that is there."""
+    record: dict[str, Any] = {
+        "verifier_result": {"rewards": {"reward": 1.0} if held else {}}
+    }
+    flagged = record["verifier_result"] if "verifier" in place else record
+    flagged["reward_valid"] = False
+
+    trial = {"step_results": [record]} if "step" in place else record
+
+    assert results._reward_withheld(trial) is held
 
 
 @pytest.mark.parametrize(

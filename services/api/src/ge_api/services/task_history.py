@@ -251,12 +251,16 @@ async def read_attempt(
     ]
     details = _object(await document("verifier/reward-details.json"))
     criteria = await document("verifier/criteria.json")
-    values = _object(_object(result.get("verifier_result")).get("rewards"))
+    verifier = _object(result.get("verifier_result"))
+    values = _object(verifier.get("rewards"))
     sidecar = _object(await document("verifier/reward.json"))
     errors = _object(await document("verifier/reward-errors.json"))
     partial = not result.get("id") or not result.get("finished_at")
+    # Ingest reads Harbor's mark on the record or under its verifier, rebuilt below.
+    mark = {"reward_valid": False} if verifier.get("reward_valid") is False else {}
+    marked = result.get("reward_valid") is False or bool(mark)
     withheld = (
-        result.get("reward_valid") is False
+        marked
         or bool(errors)
         or (bool(result) and not values)
         or (bool(values) and bool(sidecar) and values != sidecar)
@@ -314,11 +318,13 @@ async def read_attempt(
         )
         if key in result
     }
+    # Ingest withholds a reward Harbor marked invalid, so it must see that reward.
+    handed = values if marked else rewards
     payload.update(
         trial_name=name,
         _lock_task_digest=executed,
         agent_result=None if parent else agent_result,
-        verifier_result={"rewards": rewards} if rewards else None,
+        verifier_result={"rewards": handed, **mark} if handed else None,
     )
     if parent and isinstance(payload.get("step_results"), list):
         for step in payload["step_results"]:

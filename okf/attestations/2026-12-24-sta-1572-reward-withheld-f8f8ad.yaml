@@ -1,0 +1,51 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:52:53.726495Z"
+  kind: reread
+  status: pass
+  method: "Read the withheld-grade paragraph against results._reward_withheld, _grade_status_and_authority, _ingest_rewards, budget_zero_key and task_history.read_attempt at this head. The rest of the note was not re-read."
+  details: "STA-1572: a grade is withheld only where the trial or a step holds rewards; history import hands ingest the rewards Harbor marked invalid."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:52:56.940177Z"
+  kind: reread
+  status: pass
+  method: "Read the empty_setup_exception bullet against run_group_retries._RetainedTrial.blocks_retry, _retained_trials and the task_image_build_setup_failed row of retry_policy. The rest of the note was not re-read."
+  details: "STA-1572: the image setup retry accepts any unscored grade status, not only withheld."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:52:59.176448Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR and checked its new sentence against task_history.read_attempt. Its other claims were not re-checked against code."
+  details: "STA-1572: history import hands ingest the rewards Harbor marked invalid."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:53:01.794246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for empty_setup, task_image_build_setup, TaskImageBuildSetupError, image setup, reward_valid and withheld grade. Read the two matching passages (temporal-orchestration.md lines 910-920, worker-loop.md 1144-1154), which still hold. The rest was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:53:01.794246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for empty_setup, task_image_build_setup, TaskImageBuildSetupError, image setup, reward_valid and withheld grade. Read the two matching passages (temporal-orchestration.md lines 910-920, worker-loop.md 1144-1154), which still hold. The rest was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:53:01.794246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for empty_setup, task_image_build_setup, TaskImageBuildSetupError, image setup, reward_valid and withheld grade. Read the two matching passages (temporal-orchestration.md lines 910-920, worker-loop.md 1144-1154), which still hold. The rest was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:53:01.794246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for empty_setup, task_image_build_setup, TaskImageBuildSetupError, image setup, reward_valid and withheld grade. Read the two matching passages (temporal-orchestration.md lines 910-920, worker-loop.md 1144-1154), which still hold. The rest was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1572-reward-withheld"
+  at: "2026-12-24T17:53:01.794246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for empty_setup, task_image_build_setup, TaskImageBuildSetupError, image setup, reward_valid and withheld grade. Read the two matching passages (temporal-orchestration.md lines 910-920, worker-loop.md 1144-1154), which still hold. The rest was not read."

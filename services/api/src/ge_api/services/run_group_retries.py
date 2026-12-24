@@ -165,6 +165,7 @@ from ge_api.services.team_submission import (
 from ge_api.services.trial_policy import (
     GRADING_REPLACEMENT_ACTIVE,
     authoritative_trial,
+    grade_status_unscored,
     regrade_evidence,
     rerunnable_trial,
 )
@@ -2030,7 +2031,7 @@ class _RetainedTrial(NamedTuple):
             row.empty_setup_exception is not None
             and self.exception_type == row.empty_setup_exception
             and self.trial_count == 1
-            and self.grade_status == "withheld"
+            and grade_status_unscored(self.grade_status)
             and self.setup_started is True
             and self.has_work is False
             and source.failure_stage == "agent"
