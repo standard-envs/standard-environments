@@ -8,7 +8,7 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import {
-  cancelAction, EVAL, evalDocument, gateRecord, note, seatRecord, stage, stages, TASK, taskRecord, trialRecord,
+  cancelAction, EVAL, evalDocument, gateRecord, mapDocument, note, seatRecord, stage, stages, TASK, taskRecord, trialRecord,
 } from "../eval-records.test-support";
 import { EvalPageView } from "./eval-page";
 
@@ -25,6 +25,7 @@ function app(first: Answer = { body: evalDocument() }) {
     reads: 0,
     presses: 0,
     reasons: { drafts: [], rounds: [] } as unknown,
+    map: { format: 1, map: null } as unknown,
     /** What a cancel answers; by default it is accepted and the next read says so. */
     onCancel: (): Answer | Promise<Answer> => {
       made.read = { body: evalDocument({ cancel_requested_at: "2026-12-23T10:05:00Z" }) };
@@ -40,6 +41,8 @@ function app(first: Answer = { body: evalDocument() }) {
       answer = made.read;
     } else if (pathname.endsWith(`${base}/reasons`)) {
       answer = { body: made.reasons };
+    } else if (pathname.endsWith(`${base}/map`)) {
+      answer = { body: made.map };
     } else if (pathname.endsWith(`${base}/cancel`) && init?.method === "POST") {
       made.presses += 1;
       answer = await made.onCancel();
@@ -112,6 +115,30 @@ it("reads an eval that only mapped as mapped", async () => {
   await open({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
   expect(screen.getByText("Mapped")).toBeInTheDocument();
   expect(screen.getByText("Workflow mapped. No tasks.")).toBeInTheDocument();
+});
+
+it("shows a mapped eval's map, what needs work open, and an agent's words as plain text", async () => {
+  const said = "<img src=x onerror=alert(1)> [docs](http://example.com/x)";
+  const { made, page } = await open({ body: evalDocument({ status: "running", map_only: true, stages: stages() }) });
+  expect(screen.queryByText("No task written yet.")).not.toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  made.read = { body: evalDocument({ status: "done", map_only: true, actions: [] }) };
+  made.map = mapDocument([
+    { section: "processes", subject: "export-worker", detail: said, basis: "observed", support: "adapter_required", found_in: ["event:s1/42"] },
+    { section: "lifecycle", subject: "Lead plans", detail: "The lead writes a plan.", basis: "configured", support: "harness", found_in: [] },
+    // Codes the page has no words for, spelled like members every plain object has.
+    { section: "constructor", subject: "Nightly job", detail: "A job runs at night.", basis: "observed", support: "toString", found_in: [] },
+  ]);
+  act(() => emitChange([NOTICE]));
+  const needs = (await screen.findByText("Needs work (2)")).closest("details") as HTMLElement;
+  expect(needs).toHaveAttribute("open");
+  expect(within(needs).getByText("Needs adapter")).toBeInTheDocument();
+  expect(within(needs).getByText(said)).toBeInTheDocument();
+  expect(screen.getByText("Workflow steps (1)").closest("details")).not.toHaveAttribute("open");
+  expect(within(needs).getByText("toString")).toBeInTheDocument();
+  expect(screen.getByText("constructor (1)")).toBeInTheDocument();
+  expect(page.container.querySelector("img")).toBeNull();
+  expect(screen.queryByRole("link", { name: /docs/ })).not.toBeInTheDocument();
 });
 
 it.each(["queued", "running"])("says Starting for a %s eval until its first stage starts", async (status) => {

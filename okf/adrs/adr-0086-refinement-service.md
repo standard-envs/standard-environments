@@ -50,6 +50,10 @@ nothing else; no record or table holds the answer.
 Since STA-1403 a person also starts a refinement from one run, at
 `/tasks/workflows/<id>/refine`, and the workflow's page lists those: the app sends the run's
 id and times and the linked repository's id and folder from its own rows.
+STA-1442 adds the owner's read of the map an eval made of its workflow, which the page of a
+map-only eval that has ended draws. The app keeps no copy of the record format's definition
+as a file (decision 5); the pages' schemas in `web/src/data/refinement-client.ts` are what it
+keeps of it.
 
 ## Context
 

@@ -74,3 +74,20 @@ export function seatRecord(seat: string, exit: number | string | null, trajector
 export function evalDocument(over: Record<string, unknown> = {}, tasks: unknown[] = [], gates: unknown[] = []) {
   return { format: 1, evals: [evalRecord(over)], tasks, gates };
 }
+
+/** The owner's read of a map-only eval's map, with these facts. */
+export function mapDocument(facts: Record<string, unknown>[]) {
+  return {
+    format: 1,
+    map: {
+      eval: EVAL, events: 240, needs_git_history: false, open_questions: ["No evidence for hooks"], facts,
+      files: { total: 22, cited: 18, uncovered: ["source/0/hooks/late.sh"], left_out: [{ path: "source/0/old.py", reason: "No member runs it." }] },
+      members: [{ name: "lead", cli: "claude", model: "model-a" }],
+      start: {
+        repository: "example-org/notes", start_commit: "a1b2c3d", final_commit: null, compared_commit: "9f8e7d6",
+        opening: { members: ["lead"], message: "Add the export button.", source: null },
+      },
+      gym: null,
+    },
+  };
+}

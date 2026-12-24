@@ -817,6 +817,24 @@ async def get_refinement_eval_reasons(
     )
 
 
+@router.get(
+    "/evals/{eval_id}/map",
+    response_model=dict[str, Any],
+    summary="The map one of the caller's evals made of its team's workflow",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_map(
+    eval_id: EvalId, principal: CurrentUser, refinement: Refinement
+) -> dict[str, Any]:
+    """Its files, members, start, gym, facts and open questions, or a null map."""
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        f"/v1/evals/{eval_id}/map",
+        missing=NO_SUCH_EVAL,
+    )
+
+
 def _task_id(task: str) -> str:
     """A task's id from the eval's record, which can name no other address."""
     if not re.fullmatch(ROUND_ID, task):

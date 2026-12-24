@@ -60,6 +60,8 @@ Evals needs a service that has the eval routes (STA-1411). With an older one, Ev
 Evaluations stays blank and an eval's page reads "Eval not found."
 An eval's reasons and task files, and Accept, Take and Drop, need a service that has those routes
 (STA-1452).
+The map of a map-only eval needs a service with that route (STA-1442). With an older one, the eval's
+page reads "Could not load the map."
 
 1. Check that the VM's runtime account may call the service (`roles/run.invoker`).
 2. Make the key pair in shell variables, so the private key never becomes a file. This
