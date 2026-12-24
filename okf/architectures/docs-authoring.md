@@ -275,7 +275,9 @@ and what the page says when a press gets no answer.
 Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a
 round's plan with Open the plan, its versions and what Compare with marks, who may comment and
 when a comment is saved, what happens to words not yet saved, and what an approved plan and a
-shared reader show.
+shared reader show. Since STA-1422 it also covers the owner's buttons: Send comments, Edit the
+text, Approve and build and Send to the master, what each charges for, and what a refused save
+or an unanswered press shows.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) covers opening a
 workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
 how each kind of value saves and is refused, and what a lane or workflow shows for a value it

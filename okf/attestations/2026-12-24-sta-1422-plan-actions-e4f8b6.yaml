@@ -1,0 +1,28 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1422-plan-actions"
+  at: "2026-12-24T05:38:17.901728Z"
+  kind: reread
+  status: pass
+  method: "The paragraph on the plan page's guide subsection was read after the edit and checked against the four guide blocks this change adds or rewords. The rest was not read."
+  details: "STA-1422: the plan page's guide covers the owner's buttons."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1422-plan-actions"
+  at: "2026-12-24T05:38:19.738837Z"
+  kind: reread
+  status: pass
+  method: "The refinement paragraphs from the two button routes to the plan page were read, and the added one was checked against routers/refinement.py and lib/plan-draft.ts. The rest was not read."
+  details: "STA-1422: the plan page's four presses and the unsaved edit kept in the browser."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1422-plan-actions"
+  at: "2026-12-24T05:38:21.599148Z"
+  kind: reread
+  status: pass
+  method: "Context and Decision 1 to 16 were read. The plan presses call the service, which admits any job by these decisions; no admission code changes. Status, Alternatives and Consequences were not read."
+  details: "STA-1422: no change needed."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1422-plan-actions"
+  at: "2026-12-24T05:38:23.412706Z"
+  kind: reread
+  status: pass
+  method: "The section on the page saying Refinement is unavailable and the table after it were read; its 10 second row was checked against the routes that keep the limit. The rest was not read."
+  details: "STA-1422: no change needed."

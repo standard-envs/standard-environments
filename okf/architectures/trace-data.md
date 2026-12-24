@@ -763,6 +763,14 @@ shows why the service keeps a version or an answer back. Words typed and not sav
 in the browser's storage under the user, the round and the point until they are saved,
 discarded or seen on an approved plan.
 
+The plan page's other presses are the owner's too (STA-1422): `POST .../rounds/{round}/revise`
+with no body, `.../plan` with `{plan, version}`, `.../approve` with `{version}`, and `plan`
+when the text was edited there, and `.../send` with an edited `plan` and its `version`, or
+neither. Revise, approve and send can start a machine, so the app puts no limit of its own on
+their call, as for Refine; saving the plan keeps the ten seconds. After a press the page reads
+the round again. An unsaved edit of the plan stays in the browser's storage under the user and
+the round until it is saved or discarded, or the plan is approved.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 
 Group and folder responses omit all CAS digests. Group reads build and encode the
