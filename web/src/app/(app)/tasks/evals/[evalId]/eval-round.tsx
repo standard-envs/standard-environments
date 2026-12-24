@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { counted } from "@/components/workflow-refinement";
-import type { EvalRound, RoundChecks, RoundTrial } from "@/data/refinement-client";
+import type { EvalReasons, EvalRound, RoundChecks, RoundTrial } from "@/data/refinement-client";
 import { cn, formatSeconds, formatUsd } from "@/lib/utils";
 
 import { plain } from "../../evals-list";
@@ -36,7 +36,13 @@ function ended(trial: RoundTrial | undefined): string {
 }
 
 /** One gate round: its result on one line, and what it ran once opened. A held one starts open. */
-export function RoundLine({ round, label, team }: { round: EvalRound; label: string; team: boolean }) {
+export function RoundLine({ round, label, team, why }: {
+  round: EvalRound;
+  label: string;
+  team: boolean;
+  /** The round's problems and failed criteria in words, once read. */
+  why?: EvalReasons["rounds"][number];
+}) {
   // Review note: a finished round's verdict is saved once and can only turn to rejected later, so a
   // line never becomes held while it is mounted, and its first status says whether it starts open.
   const [open, setOpen] = useState(round.status === "held");
@@ -54,18 +60,34 @@ export function RoundLine({ round, label, team }: { round: EvalRound; label: str
           {" "}<span className="break-all font-mono text-[11px] text-faint">{round.code}</span>
         </>
       ) : null}
-      {open ? <RoundSteps round={round} team={team} /> : null}
+      {open ? <RoundSteps round={round} team={team} why={why} /> : null}
     </li>
   );
 }
 
 /** The round's steps in the order the gate runs them. */
-function RoundSteps({ round, team }: { round: EvalRound; team: boolean }) {
+function RoundSteps({ round, team, why }: { round: EvalRound; team: boolean; why?: EvalReasons["rounds"][number] }) {
   const { checks, coverage } = round;
   const teamTrial = round.trials.find((trial) => trial.agent === "team");
   const agents = team || teamTrial ? ["nop", "oracle", "team"] : ["nop", "oracle"];
   return (
     <div className="mb-2 ml-4 mt-1 space-y-2 border-l border-border pl-3">
+      {why && why.problems.length > 0 ? (
+        <Step name="Problems">
+          {why.problems.map((line, at) => (
+            // Two problems may read the same.
+            <span key={`${at} ${line}`} className="block whitespace-pre-wrap">{line}</span>
+          ))}
+        </Step>
+      ) : null}
+      {why && why.criteria.length > 0 ? (
+        <Step name="Failed criteria">
+          {why.criteria.map((criterion, at) => (
+            // Both reviews can fail a criterion of one name.
+            <span key={`${at} ${criterion.id}`} className="block whitespace-pre-wrap">{`${criterion.id}: ${criterion.explanation}`}</span>
+          ))}
+        </Step>
+      ) : null}
       <Step name="Lint">{lintWords(checks.lint)}</Step>
       <Step name="Task review">{reviewWords(checks.check)}</Step>
       <Scores agents={agents} trials={round.trials} />

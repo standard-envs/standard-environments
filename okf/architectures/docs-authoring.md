@@ -227,7 +227,8 @@ when the conversation owner or credential owner is inactive, which the page show
 Its Evals section (`tasks-evals`, STA-1394) shows only where the refinement service is turned
 on. It covers what a row and each status say, what an eval's page shows while it runs, what a
 gate round shows and what each score is (STA-1397), and who may cancel an eval and what Cancel
-does.
+does. STA-1397 also says what a round's reasons and a draft's missing setup are, what Files shows
+and cuts, and what Accept, Take and Drop do, cost and read afterwards.
 Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403) says who can start
 a refinement from a run, what to fill in and what keeps Start off, what starting one is charged
 to, that it stops at its plan, what a row shows and offers, and who can read the typed text.

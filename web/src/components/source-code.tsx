@@ -10,9 +10,12 @@ const MAX_PREVIEW_CHARACTERS = 10_000;
 export function SourceCode({
   content,
   path,
+  download = true,
 }: {
   content: string;
   path: string;
+  /** Whether a "Raw / download" button is there for a cut preview to point at. */
+  download?: boolean;
 }) {
   const characterLimited = content.length > MAX_PREVIEW_CHARACTERS;
   const lines = useMemo(
@@ -33,8 +36,9 @@ export function SourceCode({
       {truncated && (
         <p role="status" className="border-b border-border px-4 py-2 text-sm text-muted">
           {characterLimited
-            ? "Preview limited to 10,000 characters and 2,000 lines. Use Raw / download for the full file."
-            : "Preview limited to the first 2,000 lines. Use Raw / download for the full file."}
+            ? "Preview limited to 10,000 characters and 2,000 lines."
+            : "Preview limited to the first 2,000 lines."}
+          {download ? " Use Raw / download for the full file." : null}
         </p>
       )}
       <div className="flex max-h-[75vh] overflow-auto font-mono text-[13px] leading-6">

@@ -24,6 +24,7 @@ function app(first: Answer = { body: evalDocument() }) {
     read: first,
     reads: 0,
     presses: 0,
+    reasons: { drafts: [], rounds: [] } as unknown,
     /** What a cancel answers; by default it is accepted and the next read says so. */
     onCancel: (): Answer | Promise<Answer> => {
       made.read = { body: evalDocument({ cancel_requested_at: "2026-12-23T10:05:00Z" }) };
@@ -37,6 +38,8 @@ function app(first: Answer = { body: evalDocument() }) {
     if (pathname.endsWith(base) && (init?.method ?? "GET") === "GET") {
       made.reads += 1;
       answer = made.read;
+    } else if (pathname.endsWith(`${base}/reasons`)) {
+      answer = { body: made.reasons };
     } else if (pathname.endsWith(`${base}/cancel`) && init?.method === "POST") {
       made.presses += 1;
       answer = await made.onCancel();
@@ -159,6 +162,20 @@ it("lists each task tried and not kept, an unknown status in plain words", async
   expect(screen.getByText("No task was kept.")).toBeInTheDocument();
 });
 
+it("leaves a try that was kept out of the ones not kept", async () => {
+  await open({
+    body: evalDocument({
+      status: "passed", actions: [],
+      attempts: [
+        { task: "merge_tickets", status: "retained", reason: null },
+        { task: "close_stale", status: "failed", reason: note("It could not be checked.") },
+      ],
+    }),
+  });
+  const rows = within(screen.getByRole("list", { name: "Tasks not kept" })).getAllByRole("listitem");
+  expect(rows.map((item) => item.textContent)).toEqual(["close_stale failed It could not be checked."]);
+});
+
 it("shows markup in a record's text as the text it is", async () => {
   const markup = '<a href="https://example.com">open</a> **now** [here](https://example.com)';
   await open({
@@ -181,6 +198,16 @@ it("shows a round's verdict once, when the stage still says it runs", async () =
   await open({ body: evalDocument({ stages: running }, [taskRecord()], [gateRecord(1, "accepted")]) });
   const rounds = within(task()).getAllByRole("listitem").map((item) => item.textContent);
   expect(rounds).toEqual(["Round 1 of 3 Accepted"]);
+});
+
+it("gives each round its own reasons, also where two have no number", async () => {
+  const round = (at: number) => gateRecord(at, "held", null, { number: null });
+  const made = app({ body: evalDocument({}, [taskRecord()], [round(1), round(2)]) });
+  const said = (line: string) => ({ task: TASK, task_id: taskRecord().id, number: null, problems: [line], criteria: [] });
+  made.reasons = { drafts: [], rounds: [said("The first stopped."), said("The second stopped.")] };
+  renderEval();
+  expect(await screen.findByText("The second stopped.")).toBeTruthy();
+  expect(screen.getAllByText("The first stopped.")).toHaveLength(1);
 });
 
 it("counts what a draft stopped for setup lacks", async () => {

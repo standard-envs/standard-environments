@@ -1,14 +1,18 @@
-"""Whose evals the app asks the refinement service for, and who hears of a cancel."""
+"""Whose evals the app asks the refinement service for, what is sent for a task, and who
+hears of a press."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
 from test_refinement_presses import Presses, _refuse_connection, world
 from test_refinement_routes import (
+    ADMINS_WORKFLOW,
     OWNER,
     SERVICE_URL,
     SHAREE,
@@ -16,9 +20,11 @@ from test_refinement_routes import (
     UNAVAILABLE,
     WORKFLOW,
     _claim,
+    _workflow,
 )
 
-from ge_api.services import refinement_service
+from ge_api.db.tables import TraceFolderShare
+from ge_api.services import refinement_claim, refinement_service
 from ge_core.ports.identity import Principal
 
 __all__ = ["world"]
@@ -209,3 +215,113 @@ async def test_without_a_service_address_there_is_no_eval_route(
     ]
     assert [a.status_code for a in answers] == [404, 404, 404]
     assert world.calls == []
+
+
+TASK = "5f0e4a52-7c0a-5d52-9b7e-0c3a4f3f1a10"
+FILES = f"{ONE}/tasks/{TASK}/files"
+TARGET = f"{ONE}/target"
+DECIDE = f"{ONE}/tasks/{TASK}/decision"
+ACCEPT = {"action": "accept", "repository": "example-org/notes"}
+GONE = (404, {"error": "file_gone"}, "This file is no longer kept.")
+LOST = (404, {"error": "not_found"}, "Eval not found")
+
+
+@pytest.mark.parametrize(("status", "said", "read"), [GONE, LOST], ids=["gone", "none"])
+async def test_a_file_is_asked_for_by_its_exact_path(
+    world: Presses, status: int, said: dict[str, str], read: str
+) -> None:
+    """Break: a name cut at its "&" or "#", or a lost file read as a lost eval."""
+    world.answer = lambda _request: httpx.Response(status, json=said)
+    name = "tests/a & b #1.py"
+    answer = await world.get(OWNER, FILES, params={"path": name})
+
+    (call,) = world.calls
+    assert call.url.path == f"/v1/evals/{EVAL}/tasks/{TASK}/files"
+    assert dict(call.url.params) == {"path": name}
+    assert (answer.status_code, answer.json()) == (status, {"detail": read})
+
+
+async def test_the_target_claims_the_callers_own_workflows_a_claim_at_a_time(
+    world: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Break: a workflow shared to the caller named as theirs, or an eval out of reach
+    because its workflow is past the first claim."""
+    monkeypatch.setattr(refinement_claim, "WORKFLOWS_PER_CLAIM", 2)
+    world.store.rows += [_workflow(UUID(int=n), OWNER.user_id) for n in (10, 11)]
+    world.store.rows.append(
+        TraceFolderShare(folder_id=ADMINS_WORKFLOW, user_id=OWNER.user_id)
+    )
+    found = {"repository": "example-org/notes", "visibility": "private"}
+    replies = [
+        httpx.Response(404, json={"error": "not_found"}),
+        httpx.Response(200, json=found),
+    ]
+    world.answer = lambda _request: replies.pop(0)
+    answer = await world.get(OWNER, TARGET)
+
+    claimed = [_claim(call)["workflows"] for call in world.calls]
+    assert [len(part) for part in claimed] == [2, 1]
+    assert sorted(claimed[0] + claimed[1]) == sorted(
+        str(one) for one in (WORKFLOW, UUID(int=10), UUID(int=11))
+    )
+    assert (answer.status_code, answer.json()) == (200, found)
+
+
+async def test_a_repository_that_cannot_be_reached_says_why(world: Presses) -> None:
+    """Break: a repository the app no longer reaches read as an outage."""
+    said = {"error": "repository", "summary": "The linked repository can't be reached."}
+    world.answer = lambda _request: httpx.Response(409, json=said)
+    answer = await world.get(OWNER, TARGET)
+    assert (answer.status_code, answer.json()) == (409, {"detail": said["summary"]})
+
+
+async def test_no_other_read_passes_a_409_on(world: Presses) -> None:
+    """Break: every page's read answering 409 where it said refinement was out."""
+    said = {"error": "repository", "summary": "made up"}
+    world.answer = lambda _request: httpx.Response(409, json=said)
+    answer = await world.get(OWNER, TARGET.replace("target", "reasons"))
+    assert answer.status_code == 503
+
+
+@pytest.mark.parametrize("sent", [ACCEPT, {"action": "drop"}], ids=["accept", "drop"])
+async def test_a_decision_goes_as_confirmed_and_the_owners_pages_hear_of_it(
+    world: Presses, sent: dict[str, str]
+) -> None:
+    """Break: a repository other than the confirmed one sent, or a page left unread."""
+    world.answer = lambda _request: httpx.Response(200, json=DOCUMENT)
+    answer = await world.press(OWNER, DECIDE, sent)
+
+    (call,) = world.calls
+    claim = _claim(call)
+    assert (call.method, call.url.path) == (
+        "POST",
+        f"/v1/evals/{EVAL}/tasks/{TASK}/decision",
+    )
+    assert json.loads(call.content) == sent
+    assert (claim["sub"], claim["owner"], claim["may_act"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        True,
+    )
+    assert (answer.status_code, answer.json()) == (200, DOCUMENT)
+    assert world.store.log == ["call", *TOLD]
+
+
+@pytest.mark.parametrize(
+    ("action", "status"),
+    [("accept", 200), ("take", 200), ("drop", 503)],
+)
+async def test_only_a_decision_that_starts_a_machine_is_waited_for(
+    world: Presses, monkeypatch: pytest.MonkeyPatch, action: str, status: int
+) -> None:
+    """Break: an Accept called failed while its machine is being asked for."""
+    monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
+
+    async def slow(_request: httpx.Request) -> httpx.Response:
+        """A service that answers only after the app's limit."""
+        await asyncio.sleep(0.2)
+        return httpx.Response(200, json=DOCUMENT)
+
+    world.answer = slow
+    answer = await world.press(OWNER, DECIDE, {**ACCEPT, "action": action})
+    assert answer.status_code == status

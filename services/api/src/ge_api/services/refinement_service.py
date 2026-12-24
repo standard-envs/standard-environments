@@ -31,6 +31,8 @@ NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
 _CHANGED = "X-Refinement-Changed"
 #: A second line, a traceback, a Windows path or a word that begins as a path does.
 _NOT_A_SENTENCE = re.compile(r"[\r\n\\]|Traceback|(?<!\w)(?:~|\.{1,2})?/\S")
+#: A task's file that is on the list and that the service's bucket no longer has.
+_FILE_GONE = "This file is no longer kept."
 #: What the service calls a claim it refuses: a wrong key, or a wrong clock.
 _CLAIM_CODES = ("claim_refused", "claim_expired")
 
@@ -67,13 +69,16 @@ class RefinementService:
         params: dict[str, str | int | list[str]] | None = None,
         *,
         missing: str | None = None,
+        refusable: bool = False,
     ) -> dict[str, Any]:
         """The records at *path* that *viewer_id* may see of *workflows*, 404 with
-        *missing* for none, or 503; logs why, without address, claim or its text."""
+        *missing* for none, or 503; *refusable* passes a 409's sentence on."""
         try:
             headers = await self._headers(viewer_id, workflows)
             reply = await self._call("GET", path, headers, params=params)
             _refuse_missing(reply, missing)
+            if refusable and reply.status_code == httpx.codes.CONFLICT:
+                raise HTTPException(reply.status_code, _sentence(reply))
             return _records(reply)
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
@@ -194,16 +199,15 @@ def _unavailable(
 
 
 def _refuse_missing(reply: httpx.Response, missing: str | None) -> None:
-    """404 with *missing* for the service's own "not_found": another 404 is a service
-    that doesn't fit."""
+    """404 with *missing* for the service's own "not_found", or for a file that is
+    gone: another 404 is a service that doesn't fit."""
     # Review note: the word in the body is enough. The service's 404s say "not_found"
     # or "unknown_format", and a workflow outside the claim says the first on purpose.
-    if (
-        missing
-        and reply.status_code == httpx.codes.NOT_FOUND
-        and "not_found" in reply.text
-    ):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, missing)
+    if missing and reply.status_code == httpx.codes.NOT_FOUND:
+        if "file_gone" in reply.text:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, _FILE_GONE)
+        if "not_found" in reply.text:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, missing)
 
 
 def _records(reply: httpx.Response) -> dict[str, Any]:

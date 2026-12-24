@@ -11497,6 +11497,38 @@
         "title": "EndpointUpdate",
         "type": "object"
       },
+      "EvalDecision": {
+        "additionalProperties": false,
+        "description": "What the owner decides on a task. `repository` is the one the page showed,\nwhich a drop can leave out.",
+        "properties": {
+          "action": {
+            "enum": [
+              "accept",
+              "take",
+              "drop"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "EvalDecision",
+        "type": "object"
+      },
       "EvaluationConfigurationRead": {
         "additionalProperties": false,
         "description": "One strict compatibility class for evaluated benchmark trials.",
@@ -53785,6 +53817,253 @@
           }
         },
         "summary": "Cancel one of the caller's evals",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/reasons": {
+      "get": {
+        "description": "Each draft's setup lines, and each round's problems and failed criteria.",
+        "operationId": "getRefinementEvalReasons",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementevalreasons",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Why the rounds of one of the caller's evals ended as they did",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/target": {
+      "get": {
+        "description": "The repository as the service knows it now, and whether it is public.",
+        "operationId": "getRefinementEvalTarget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementevaltarget",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The repository can't be reached"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The repository a task of the caller's eval would be published to",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/tasks/{task}/decision": {
+      "post": {
+        "description": "The eval's records with the decision made or under way, or the service's\nsentence.",
+        "operationId": "decideRefinementEvalTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "title": "Task",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Deciderefinementevaltask",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Accept, take or drop one task of the caller's eval",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/evals/{eval_id}/tasks/{task}/files": {
+      "get": {
+        "description": "The task's file names and sizes, or with *path* the file listed under it.",
+        "operationId": "getRefinementEvalFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "title": "Task",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementevalfiles",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The files of one task of the caller's eval, or the text of one",
         "tags": [
           "refinement"
         ]

@@ -187,7 +187,7 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
         </div>
         {loading ? <p className="p-5 text-muted">Loading file…</p>
           : error ? <p role="alert" className="p-5 text-warn">{error.message}</p>
-            : <SourceCode content={content ?? ""} path={path ?? ""} />}
+            : <SourceCode content={content ?? ""} path={path ?? ""} download={Boolean(rawUrl || onDownload)} />}
       </section>
     </div>
   );

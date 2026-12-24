@@ -10,10 +10,12 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import {
   cancelEval,
   type EvalDetail,
+  type EvalReasons,
   type EvalRound,
   type EvalStage,
   type EvalTask,
   fetchEval,
+  fetchEvalReasons,
   type RefinementEval,
   refinementKeys,
 } from "@/data/refinement-client";
@@ -24,6 +26,8 @@ import { cn, formatRelative } from "@/lib/utils";
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
 import { tasksSectionHref } from "../../tasks-sections";
 import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
+import { DANGER, TaskDecision } from "./eval-decision";
+import { TaskFiles } from "./eval-files";
 import { RoundLine } from "./eval-round";
 
 const STAGE_WORDS: Readonly<Record<string, string>> = {
@@ -107,7 +111,7 @@ function EvalView({ userId, evalId }: { userId: string; evalId: string }) {
       <p role="status" className="font-mono text-[11px] text-faint">Loading eval…</p>
     );
   } else {
-    body = <Detail data={data} />;
+    body = <Detail userId={userId} data={data} />;
   }
 
   return (
@@ -127,9 +131,6 @@ function EvalView({ userId, evalId }: { userId: string; evalId: string }) {
     </div>
   );
 }
-
-/** The confirmed press, red as the app's other destructive confirms are. */
-const DANGER = "button-secondary border-err/50 bg-err-dim hover:border-err";
 
 /** Cancel, asked for a second time in place, and why a press got no yes. */
 function CancelEval({ userId, record }: { userId: string; record: RefinementEval }) {
@@ -193,8 +194,16 @@ function CancelEval({ userId, record }: { userId: string; record: RefinementEval
 }
 
 /** What the record says of the eval, under the head of its page. */
-function Detail({ data }: { data: EvalDetail }) {
+function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
   const record = data.eval;
+  const why = useQuery({
+    // Under the eval's key, so a new round's reasons are read with it.
+    queryKey: [...refinementKeys.eval(userId, record.id), "reasons"],
+    queryFn: ({ signal }) => fetchEvalReasons(record.id, signal),
+    // Review note: a draft's lines come out of its rounds (the service builds both from one list),
+    // so an eval with no round has no lines to read.
+    enabled: data.rounds.length > 0,
+  });
   const blocks = taskBlocks(data);
   const about = [
     ...builderWords(record),
@@ -219,7 +228,17 @@ function Detail({ data }: { data: EvalDetail }) {
       ) : null}
       {record.status === "done" && record.mapOnly ? <p className="text-[12.5px] text-muted">Workflow mapped. No tasks.</p> : null}
       {record.stages.length > 0 ? <Stages stages={record.stages} /> : null}
-      {blocks.map((block) => <Task key={block.task?.id ?? block.name} block={block} team={record.type === "mac"} />)}
+      {why.isError ? <Failure text="Could not read the reasons." onRetry={() => void why.refetch()} /> : null}
+      {blocks.map((block) => (
+        <Task
+          key={block.task?.id ?? block.name}
+          userId={userId}
+          evalId={record.id}
+          block={block}
+          team={record.type === "mac"}
+          why={why.data}
+        />
+      ))}
       {record.attempts.length > 0 ? <NotKept attempts={record.attempts} /> : null}
       {isGoing(record) && blocks.length === 0 ? <p className="text-[12.5px] text-muted">No task written yet.</p> : null}
     </>
@@ -243,12 +262,33 @@ function Stages({ stages }: { stages: readonly EvalStage[] }) {
   );
 }
 
-/** One task, how it stands, and its gate rounds. */
-function Task({ block, team }: { block: TaskBlock; team: boolean }) {
+/** One task, how it stands, its gate rounds, its files and what is decided on it. */
+function Task({ userId, evalId, block, team, why }: {
+  userId: string;
+  evalId: string;
+  block: TaskBlock;
+  team: boolean;
+  why?: EvalReasons;
+}) {
   const { task } = block;
   const missing = task?.status === "setup_draft" ? task.missing : null;
   const [words, tone] = task ? (TASK_WORDS[task.status] ?? [plain(task.status), "neutral" as const]) : [null, undefined];
   const of = block.of === null ? "" : ` of ${block.of}`;
+  /** Whether *each*, a task's reasons, is of this block's task: by its id, or its name where neither has one. */
+  const own = (each: { task: string | null; task_id: string | null }) =>
+    task && each.task_id !== null ? each.task_id === task.id : each.task === block.name;
+  // The latest setup round's lines are the draft's.
+  const draft = task?.status === "setup_draft" ? why?.drafts.filter(own).at(-1) : undefined;
+  const lastTeam = block.rounds.at(-1)?.trials.find((trial) => trial.agent === "team");
+  // Review note: `no_score` is a finished run and `grader_errors` may be a finished or a timed-out one, so
+  // neither is said not to have finished; the round's line names them.
+  const unfinished =
+    lastTeam !== undefined && lastTeam.scores.length === 0 && (lastTeam.status === "exception" || lastTeam.status === "timed_out");
+  // The reasons are listed as the rounds are, so rounds of one number, or of none, pair in order.
+  const said = why?.rounds.filter(own) ?? [];
+  /** A round's own reasons: of those with its number, the one as far along as it is among the rounds. */
+  const reasonOf = (round: EvalRound, at: number) =>
+    said.filter((each) => each.number === round.number)[block.rounds.slice(0, at).filter((one) => one.number === round.number).length];
   return (
     <section aria-label={block.name} className="surface-card space-y-1 px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -266,6 +306,7 @@ function Task({ block, team }: { block: TaskBlock; team: boolean }) {
             round={round}
             label={round.number === null ? "A round" : `Round ${round.number}${of}`}
             team={team}
+            why={reasonOf(round, at)}
           />
         ))}
         {block.running !== null ? (
@@ -274,7 +315,33 @@ function Task({ block, team }: { block: TaskBlock; team: boolean }) {
           </li>
         ) : null}
       </ul>
+      {draft ? (
+        <>
+          <Lines title="Missing setup" lines={draft.missing} />
+          <Lines title="Suggested fixes" lines={draft.next} />
+        </>
+      ) : null}
+      {task ? <TaskFiles userId={userId} evalId={evalId} taskId={task.id} /> : null}
+      {task && (task.buttons.length > 0 || task.decision !== null) ? (
+        <TaskDecision userId={userId} evalId={evalId} task={task} team={team} unfinished={unfinished} />
+      ) : null}
     </section>
+  );
+}
+
+/** A draft's lines under their heading, counted; nothing where there are none. */
+function Lines({ title, lines }: { title: string; lines: readonly string[] }) {
+  if (lines.length === 0) return null;
+  return (
+    <div className="text-[12px]">
+      <h3 className="font-medium">{`${title} (${lines.length})`}</h3>
+      <ul aria-label={title} className="space-y-0.5">
+        {lines.map((line, at) => (
+          // Two lines may read the same.
+          <li key={`${at} ${line}`} className="whitespace-pre-wrap break-words">{line}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

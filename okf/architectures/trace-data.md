@@ -706,6 +706,13 @@ anything, both answer 503 with one sentence, and the reason goes to the log; the
 no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty. The
 settings and the key are in [the runbook](../runbooks/refinement-service.md).
 
+One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
+STA-1397 adds `GET /refinement/evals/{id}/reasons`, `.../tasks/{task}/files` (with `?path=` for
+one file's text) and `.../target`, the repository a task would go to and whether it is public.
+`POST /refinement/evals/{id}/tasks/{task}/decision` `{action, repository}` accepts, takes or drops
+a task, for a signed-in browser alone, and then queues the person's `refinement_evals` notice.
+`accept` and `take` start a machine, so the app puts no time limit on the service's answer.
+
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the
 same 404s. The app's `workflow_run_events` are the list: newest first by `at` and then by id,
