@@ -333,8 +333,8 @@ guard, `packages/ge-core/tests/test_control_plane_stores_nothing.py` with its
 `control_plane_allowlist.toml`, fails on the next control-plane whole read, temp tree or
 data-dir path that does not name its host and reason.
 
-For a linked CLI proxy the API creates one private socket directory under
-`GE_DATA_DIR`. The ephemeral Tailscale node holds its state in memory.
+For a linked CLI proxy, and to try a workflow's private database, the API creates one
+private socket directory under `GE_DATA_DIR`. The ephemeral Tailscale node holds its state in memory.
 The API's lease reaper removes the directory when the node exits.
 
 ## Immutability and Copy-on-Write Invariants

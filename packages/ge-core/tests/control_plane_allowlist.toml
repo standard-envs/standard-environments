@@ -689,3 +689,9 @@ function = "_join"
 names = ["tempfile", "data_dir"]
 host = "SCRATCH"
 reason = "One private Unix socket directory under GE_DATA_DIR per userspace connection. The lease reaper removes it at process exit. The node uses in-memory state."
+
+[[allow]]
+module = "services/api/src/ge_api/services/workflow_databases.py"
+names = ["tempfile", "data_dir"]
+host = "SCRATCH"
+reason = "_authorities: libpq takes a CA only as a file, so the certificate an owner pastes is one NamedTemporaryFile under GE_DATA_DIR while one login is tried, removed before the call returns"

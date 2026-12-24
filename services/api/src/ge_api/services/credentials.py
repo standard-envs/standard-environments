@@ -63,6 +63,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     RefinementJobRole,
     UserCredential,
+    WorkflowDatabase,
 )
 from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.task_qa import TaskQaSession
@@ -360,6 +361,7 @@ _SECRET_REFERENCE_COLUMNS = (
     JobLogRedactionContext.secret_ref,
     ModelEndpoint.connector_secret_ref,
     ModelEndpoint.upstream_key_secret_ref,
+    WorkflowDatabase.secret_ref,
 )
 #: Columns that copy a reference another column owns; a migration moves them too.
 _SECRET_REFERENCE_COPIES = (
@@ -373,13 +375,15 @@ _SECRET_OWNER_WRITTEN = {
     PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.minted_at,
 }
 #: Set when a row's material was destroyed on purpose; its reference stays behind.
-_SECRET_OWNER_RETIRED = {
+#: Every table above has an entry, null for one whose rows are deleted instead.
+_SECRET_OWNER_RETIRED: dict[str, sa.SQLColumnExpression[Any]] = {
     UserTailnet.__tablename__: UserTailnet.revoked_at,
     UserCredential.__tablename__: UserCredential.revoked_at,
     JobGatewayRoute.__tablename__: JobGatewayRoute.released_at,
     PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.released_at,
     JobLogRedactionContext.__tablename__: JobLogRedactionContext.purged_at,
     ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
+    WorkflowDatabase.__tablename__: sa.null(),
 }
 #: Rows whose marker a resumed conversation clears again; the sweep keeps their refs.
 # Review finding shown invalid (Code rule 3): a row per table, like the registries

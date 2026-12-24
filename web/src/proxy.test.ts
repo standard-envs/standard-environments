@@ -118,6 +118,8 @@ describe("proxy matcher", () => {
     ["/api/internal/refinement/workflows/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/github-token", false],
     ["/api/internal/refinement/jobs/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/notices", false],
     ["/api/internal/refinement/jobs/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/run", false],
+    ["/api/internal/refinement/jobs/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/database", false],
+    ["/api/internal/refinement/workflows/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/database", true],
     ["/api/internal/refinement/notices", false],
     ["/api/internal/refinement/notices/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10", true],
     ["/api/internal/refinement/workflows/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/notices", true],

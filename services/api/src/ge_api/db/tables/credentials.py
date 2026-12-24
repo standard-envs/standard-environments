@@ -58,6 +58,8 @@ class UserTailnet(Base):
     )
     label: Mapped[str] = mapped_column(sa.Text)
     secret_ref: Mapped[str] = mapped_column(sa.Text, unique=True)
+    #: When this key was saved; null for one saved before STA-1431 kept the date.
+    saved_at: Mapped[datetime | None] = mapped_column(Timestamp)
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 

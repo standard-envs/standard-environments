@@ -4172,6 +4172,9 @@ class TailnetRead(BaseModel):
 
     tailnet_id: UUID
     label: str
+    #: When the key was saved, as Tailscale ends one after 90 days at most; None for one
+    #: saved before the date was kept.
+    saved_at: datetime | None
 
 
 class UserCredentialCreate(BaseModel):

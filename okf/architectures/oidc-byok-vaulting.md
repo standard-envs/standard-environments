@@ -134,12 +134,17 @@ The API pairs visible slugs with the plain list's `owned_by` field when
 needed. Older ID-only snapshots use the provider's family prefixes until
 refresh. Check usage cannot read proxy quotas.
 Only the URL and tailnet ID join the owner's Zero metadata. A composite foreign key
-binds the link to an owner. Settings lists the owner's active network names and IDs.
+binds the link to an owner. Settings lists the owner's active network names and IDs, and
+the day each key was saved (unknown for one saved before 2026-12-23).
 Both create and replace check the submitted network name (120 characters)
 and auth key (4,096 characters) before whitespace cleanup, locking or vault
 writes. These limits apply only to the Tailscale form.
 Replacing an auth key preserves the link. Removal requires unlinking or revoking
-the live proxies first. The secret registry protects active network key references.
+the live proxies first, and removing or changing each workflow's database connection
+that uses the key (STA-1431); the refusal names those workflows. The secret registry
+protects active network key references. It also holds each saved database's password
+(`workflow_databases.secret_ref`); that table has no retired marker, because giving up a
+connection deletes its row.
 A listing retains the first 512 matching IDs within 500 characters including
 the protocol prefix. The CLI reads its role's address and client key through
 `proxy_material`. Private addresses use the [Tailscale path](platform-gateway.md).

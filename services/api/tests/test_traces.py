@@ -32,6 +32,7 @@ from ge_api.db.tables import (
 from ge_api.routers import traces
 from ge_api.services import traces as trace_service
 from ge_api.services.content_store_sweep import digest_check_columns
+from ge_api.services.gateway_cleanup import DISCARD_KEY
 from ge_api.services.live_changes import readable_subjects
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES
 from ge_api.settings import ApiSettings
@@ -368,7 +369,7 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
     lane_rows = [_lane(), _lane(CHILD_ID, LEAD_ID, 1, atif_digest=None)]
     if delete_folder:
         session.scalar.return_value = _folder()
-        session.scalars.side_effect = [[_group()], lane_rows]
+        session.scalars.side_effect = [[_group()], lane_rows, []]
         await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
         table, key, row_id = "trace_folders", "folder_id", FOLDER_ID
     else:
@@ -383,8 +384,31 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
         assert record.count(f"'{digest}'") == 1
     assert "ON CONFLICT (manifest_digest) DO UPDATE SET deleted_at" in record
     assert delete == f"DELETE FROM {table} WHERE {table}.{key} = '{row_id}'"
-    assert "FOR UPDATE" in _sql(session.scalars.await_args.args[0])
+    lanes = next(
+        sql
+        for call in session.scalars.await_args_list
+        if "FROM trace_lanes" in (sql := _sql(call.args[0]))
+    )
+    assert "FOR UPDATE" in lanes
     session.commit.assert_not_awaited()
+
+
+async def test_a_deleted_workflows_database_passwords_leave_the_vault() -> None:
+    """The rows are deleted here, naming their secrets: the folder's cascade would take
+    the rows and leave the passwords stored."""
+    session = AsyncMock(spec=AsyncSession)
+    session.sync_session = SimpleNamespace(info={})
+    session.scalar.return_value = _folder()
+    session.scalars.side_effect = [[], ["file:whole", "file:lane"]]
+
+    await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
+
+    assert _sql(session.scalars.await_args.args[0]) == (
+        "DELETE FROM workflow_databases "
+        f"WHERE workflow_databases.workflow_id = '{FOLDER_ID}' "
+        "RETURNING workflow_databases.secret_ref"
+    )
+    assert session.sync_session.info == {DISCARD_KEY: ["file:whole", "file:lane"]}
 
 
 async def test_share_and_unshare_target_the_exact_folder_and_user() -> None:
@@ -925,7 +949,7 @@ async def _rename(session: AsyncMock) -> None:
 async def _delete_folder(session: AsyncMock) -> None:
     """Delete the owner's folder with one group and its lane."""
     session.scalar.return_value = _folder()
-    session.scalars.side_effect = [[_group()], [_lane()]]
+    session.scalars.side_effect = [[_group()], [_lane()], []]
     await trace_service.delete_trace_folder(session, OWNER, FOLDER_ID)
 
 

@@ -392,6 +392,7 @@ from ge_api.db.tables.trial_records import (
     TrialStep,
 )
 from ge_api.db.tables.user_cli_models import UserCliModels
+from ge_api.db.tables.workflow_databases import WorkflowDatabase
 
 __all__ = [
     "AgentPickCard",
@@ -769,6 +770,7 @@ __all__ = [
     "UserCapability",
     "ValidityGateResult",
     "ValidityGateRun",
+    "WorkflowDatabase",
     "WorkflowRepository",
     "WorkflowRunEvent",
     "WorkflowRunEventCall",

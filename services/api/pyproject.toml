@@ -29,9 +29,11 @@ dependencies = [
     # gitignore matching, so our bundle digest applies the same file filter
     # Harbor does. Same library Harbor uses in publisher/packager.py.
     "pathspec==1.1.1",
-    # Sync driver, used only by alembic: migrations are serial by nature and
-    # async buys nothing while making every op.execute harder to write.
+    # Alembic's driver: migrations are serial, so async buys nothing. It also tries a
+    # workflow's database: libpq connects to a checked address and still checks the name.
     "psycopg[binary]==3.3.4",
+    # The public CAs a saved workflow database's certificate is checked against.
+    "certifi==2026.10.19",
     "rfc8785==0.1.4",
     "temporalio==1.31.0",
     # Style-preserving task.toml edits for the structured draft-config PATCH.

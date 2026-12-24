@@ -47,9 +47,11 @@ from ge_api.db.tables import (
     Analysis,
     PluginRoleSettings,
     PluginSettings,
+    TraceFolder,
     User,
     UserCredential,
     UserPluginPick,
+    WorkflowDatabase,
 )
 from ge_api.db.tables.credentials import UserTailnet
 from ge_api.db.tables.gateway_routes import GatewayCallDeletion
@@ -270,7 +272,10 @@ async def list_tailnets(
         )
         .order_by(UserTailnet.label)
     )
-    return [TailnetRead(tailnet_id=row.tailnet_id, label=row.label) for row in rows]
+    return [
+        TailnetRead(tailnet_id=row.tailnet_id, label=row.label, saved_at=row.saved_at)
+        for row in rows
+    ]
 
 
 async def _owned_tailnet(
@@ -327,9 +332,12 @@ async def save_tailnet(
     previous = row.secret_ref
     row.label = body.label.strip()
     row.secret_ref = await services.secrets.put(body.secret)
+    row.saved_at = datetime.now(UTC)
     session.add(row)
     await session.flush()
-    result = TailnetRead(tailnet_id=row.tailnet_id, label=row.label)
+    result = TailnetRead(
+        tailnet_id=row.tailnet_id, label=row.label, saved_at=row.saved_at
+    )
     await session.commit()
     if previous:
         await destroy_secret(services.secrets, previous)
@@ -354,6 +362,22 @@ async def remove_tailnet(
     if linked:
         raise HTTPException(
             409, "Unlink or revoke the proxy credentials using this Tailscale key first"
+        )
+    workflows = await session.scalars(
+        sa.select(TraceFolder.name)
+        .where(
+            sa.exists().where(
+                WorkflowDatabase.workflow_id == TraceFolder.folder_id,
+                WorkflowDatabase.tailnet_id == tailnet_id,
+            )
+        )
+        .order_by(TraceFolder.name)
+    )
+    if names := ", ".join(workflows):
+        raise HTTPException(
+            409,
+            "Remove the database connection that uses this Tailscale key, or give it "
+            f"another key, in these workflows first: {names}",
         )
     row.revoked_at = datetime.now(UTC)
     ref = row.secret_ref
