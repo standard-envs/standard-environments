@@ -3322,7 +3322,8 @@ masked by the run's credential scrubber. A NUL, an unpaired surrogate or a NaN i
 Postgres never refuses the trial's row (`trial_records.storable`). It adds each artifact whose latest
 manifest row for that service, source and destination says `absent` or `failed`, except the row every
 manifest has for Harbor's own `/logs/artifacts` when it is `absent`.
-A part or row that is not an object, as an uploaded run's file can hold, is skipped.
+A part or row that is not an object, or that holds anything deeper than a list of plain values, as an
+uploaded run's file can, is skipped.
 
 A multi-step task's step healthcheck writes the same start-up entry. A failed one ends the trial, so
 a later step never replaces it.

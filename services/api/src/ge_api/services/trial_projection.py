@@ -162,6 +162,8 @@ async def _readable_payload(
     """The stored trial document, with what the start printed only for the task's author
     or an operator."""
     payload = trial.harbor_payload
+    # Review finding shown invalid: the caller passes only an unredacted trial, so the
+    # viewer is the run's submitter or an admin (`viewer_owns`), who reads all of it.
     if START_REPORT_KEY not in payload:
         return payload
     author = await session.scalar(

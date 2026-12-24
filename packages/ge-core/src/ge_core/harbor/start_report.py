@@ -104,6 +104,16 @@ def _objects(value: Any) -> list[dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
+def _flat(row: Any) -> bool:
+    """A recorded part: plain values and lists of them. A deeper one, which only an
+    upload can hold, would overflow ingest's walk."""
+    return isinstance(row, dict) and not any(
+        isinstance(item, (dict, list))
+        for value in row.values()
+        for item in (value if isinstance(value, list) else [value])
+    )
+
+
 def _never_made(row: dict[str, Any]) -> bool:
     """Harbor's own artifacts folder, absent: every manifest has its row."""
     service = str(row.get("service") or MAIN_SERVICE_NAME)
@@ -150,11 +160,12 @@ def read_start_report(
             grader = trial_dir != agent_trial or path.name != own
             recorded = recorded or not grader
             containers.extend(
-                {**row, "grader": grader} for row in _objects(part.get("containers"))
+                {**row, "grader": grader}
+                for row in filter(_flat, _objects(part.get("containers")))
             )
-            collectors.extend(_objects(part.get("collectors")))
+            collectors.extend(filter(_flat, _objects(part.get("collectors"))))
             # Only the task's own step runs before the agents.
-            if not grader and isinstance(part.get("startup"), dict):
+            if not grader and _flat(part.get("startup")):
                 startup = part["startup"]
     if not recorded:
         return None

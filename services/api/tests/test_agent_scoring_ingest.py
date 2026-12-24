@@ -714,6 +714,33 @@ async def test_ingest_replaces_what_postgres_refuses_in_a_start(
     assert (main["na\ufffdme"], main["service"]) == ("lone ? half", "main")
 
 
+async def test_ingest_drops_a_start_row_that_nests_past_its_walk(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """STA-1574: an uploaded part nested past the stack would end the job's ingest."""
+    trial = tmp_path / "trial-a"
+    trial.mkdir()
+    trial.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
+    deep = "[" * 2000 + "]" * 2000
+    trial.joinpath(".ge-start-trial-a__env.json").write_text(
+        f'{{"containers": [{{"service": "world", "log": ["up"]}}, {{"log": {deep}}}], '
+        f'"collectors": [{{"error": {deep}}}], "startup": {{"error": {deep}}}}}'
+    )
+    [candidate] = results._read_trial_results(
+        tmp_path, expected_platform_job_id=None
+    ).candidates
+    assert isinstance(candidate.result, dict)
+    scrubber, _ = scrubber_for_materials(["made-up-run-key-9f2c41d7"])
+
+    stored, _ = await _capture_grade(
+        monkeypatch, candidate.result, candidate.evidence, scrub=scrubber
+    )
+
+    start = stored["harbor_payload"]["_ge_start"]
+    assert [row["service"] for row in start["containers"]] == ["world"]
+    assert (start["collectors"], start["startup"]) == ([], None)
+
+
 @pytest.mark.parametrize("machines", ["one", "two", "two-stored"])
 async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, machines: str
