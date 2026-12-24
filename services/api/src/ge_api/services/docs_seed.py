@@ -32,6 +32,9 @@ def load_seed_guides(folders: Sequence[Path] = ()) -> list[dict[str, Any]]:
     """Read the starter guides, then each folder's `docs_seed.json` and its files.
     A folder's guide takes the slug and help keys it names from the guides before it."""
     guides: dict[str, dict[str, Any]] = {}
+    # Review (invalid): a folder with no manifest needs no startup check, because the
+    # build that passes the folder owns it and tests that it loads. The order needs no
+    # sort, because `_guide_values` refuses a child listed before its parent.
     for root in (Path(__file__).parents[1], *folders):
         paths: list[str] = json.loads((root / "docs_seed.json").read_text())
         added = [json.loads((root / path).read_text()) for path in paths]
