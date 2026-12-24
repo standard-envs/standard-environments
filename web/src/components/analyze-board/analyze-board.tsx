@@ -342,7 +342,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
 
 /** When a rows page's build was stored, or when a page scored live for this reader was read, and whether its scores are updating. */
 type RowsBuild = { at: string | number; updating: boolean };
-// Review finding (rows with no build time ask at every re-read) is the agreed design (STA-1034): rows scored live for this
+// Review finding (rows with no build time ask at every re-read) shown invalid (STA-1034): rows scored live for this
 // reader name no build, so nothing else tells them of one, and they are read again on an event, a reconnect or the window's focus,
 // never on a timer.
 /** The build *read*'s rows came from, once there are any. */
@@ -425,7 +425,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   }, [boardId, digest, landed, refetchStatus, grant]);
   // Over REST the rows, read again on every rebuild event, tell this board's rebuild: they name another build or stop
   // saying scores are updating. A shared answer still being prepared is stored after that event, so it is not asked for again.
-  // Review finding (no ask when the rows start updating, so no notice then) is the agreed design (STA-1034): one read a rebuild.
+  // Review finding (no ask when the rows start updating, so no notice then) shown invalid (STA-1034): one read a rebuild.
   // A task that leaves the score queue with no figure moved sends no `leaderboard:` event, so a notice asked for then, or drawn
   // from `rows.updating`, would come on and stay on. The rows also do not tell a run in progress from a recalculation. A board
   // the replica delivers shows either notice from its own mark.
