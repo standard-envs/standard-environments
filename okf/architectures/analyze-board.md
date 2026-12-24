@@ -3108,12 +3108,16 @@ calculation times, the default selection and the ten status fields together.
 Only assessments the stand-in may read enter the counts.
 
 An unpublish, archive, deletion start, loss of access or document change
-withdraws the affected grant at commit. When a live public board gets no grant,
+withdraws the affected grant at commit. Since revision `5b0e71c4da92` a public regrade's
+own rows leave the grant in place, and a change only a rebuild made swaps it for a
+`waiting=true` row in that commit; every other change deletes the waiting row too
+([ADR-0061](../adrs/adr-0061-public-analyze-boards.md) lists each). When a live public
+board gets no grant,
 the worker stores a separate `public_analyze_states` row with no relation to
 parts (`waiting=true` when an unbuilt partition falls back to another marked
 partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
 or a hidden-task alias) and deletes it when a grant is written or the board
-stops being live. Since revision `1e2ab0933b2e` pass five deletes that row in the
+stops being live. Since revision `1e2ab0933b2e` pass five deletes a denied row in the
 commit that asks again, so a repeated identical denial is a new row; the
 revision also asked once for every board then stored as denied.
 

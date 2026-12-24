@@ -13,6 +13,7 @@ sources:
   - "services/api/src/ge_api/db/tables/analyze_stats.py"
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261221_public_analyze_stale_states.py"
+  - "services/api/migrations/versions/20261224_public_analyze_rebuild_waits.py"
   - "services/api/tests/test_public_analyze_boards.py"
   - "services/api/tests/test_public_analyze_read.py"
   - "services/zero/src/queries.ts"
@@ -87,11 +88,32 @@ a fresh READ COMMITTED statement. It withdraws affected grants on access or
 document changes and upserts one request per board with a new generation.
 A score or assessment update can leave the last answer in place until replacement.
 
+Revision `5b0e71c4da92` sorts what a change does to the answer, so a rebuild no longer
+looks like a loss of access:
+
+| Change | Grant | Outcome left in that commit |
+|---|---|---|
+| A public regrade's own rows: its job saved or moving status, its trial, its rewards, its run-group execution | stays | none |
+| A rebuild: any write to the three `analyze_*_stats` tables or a stored part other than the mark | deleted | `waiting=true`, copied from the grant |
+| Any other captured change, with or without a rebuild in the same commit | deleted | none; a `waiting=true` row is deleted too |
+
+A regrade counts as public while its job names `retry_of_trial_id`, is not purged and is
+not owner-only. A status step may change only `status`, `submitted_at`,
+`retained_output_ref` and `source_evidence_digest`; any other field withdraws. A new
+source withdraws unless it is written as a regrade or a rebuild, and
+`test_every_captured_table_is_sorted_and_an_unlisted_one_hides` fails until it is listed.
+Rebuild ids go to their own private table, `public_analyze_rebuilds`, because a new
+column on `public_analyze_pending` would have waited for every open writer. The grant
+cannot stay through a rebuild: it carries the board's live parts, and new ones may cover
+a run not every reader may see.
+
 The worker reads requests and computes answers in a read-only repeatable-read
 snapshot. On discovering a new dependency, it first registers the union with
 the old set and updates the request. The resulting wake takes a new snapshot
 that includes changes committed before registration. Even a refused board of
-a live publication keeps its dependencies so it can regain access.
+a live publication keeps its dependencies so it can regain access. A board left waiting
+also keeps the dependencies of its last answer, so losing access to a run that answer
+covered still deletes the waiting row.
 
 A short READ COMMITTED transaction takes the same lock and checks request
 generations and document versions. A main board is current with its stored judge or
@@ -99,10 +121,11 @@ with none. The left-out judge's ids stay registered as inputs, so opening its ru
 rebuilding it moves the generation and asks again. It writes changed answers, removes obsolete
 ones, upserts non-grant rows in `public_analyze_states` (deleting them when a
 grant is written or the board stops being live), and acknowledges the
-generations it served. Pass five withdraws only grants, and since revision
-`1e2ab0933b2e` it deletes each target's `public_analyze_states` row in the commit
+generations it served. Pass five withdraws grants, and since revision
+`1e2ab0933b2e` it deletes each target's denied `public_analyze_states` row in the commit
 that asks again, so the next answer inserts the row even when it repeats the last
-denial. A concurrent source commit either invalidates the
+denial. Since `5b0e71c4da92` a `waiting=true` row stays through that ask unless access
+changed. A concurrent source commit either invalidates the
 worker's snapshot or sees its grant and can withdraw it. A second consumer
 cannot republish an acknowledged generation. Neither path takes source row locks
 after the advisory lock.
@@ -175,8 +198,13 @@ Revision `1e2ab0933b2e` asks once for each board denied before it: under lock
 `(1034, 1)` it deletes every `waiting=false` row and upserts that board's ask with a
 new generation. `waiting=true` rows stay, because their build asks again when it lands.
 After either delete, until the worker's answer commits, an asked board without a grant
-has no `public_analyze_states` row, waiting or not; the delivery change answers such a
-read as pending when it asks for that answer (Delivery, above).
+has no `public_analyze_states` row, unless a rebuild left it waiting; the delivery change
+answers such a read as pending when it asks for that answer (Delivery, above).
+
+A waiting row pass five leaves always has an ask from the same commit, and only the
+worker's next outcome removes that ask. A rebuild that fails before it stores leaves the
+grant alone. When preparing the answer fails, the worker tries again after 1 s, doubling
+to 30 s, and again when it starts; a refusal stores `waiting=false`, which ends the wait.
 
 The lock serializes even unrelated changes. An earlier 2026-12-17 local fixture
 with 835 and 52 registered ids plus 12,000 synthetic ids preferred storing one
