@@ -1092,6 +1092,24 @@ it("renames an owned workflow from its row with the trimmed name", async () => {
   expect(within(renamed).queryByLabelText("Workflow name")).toBeNull();
 });
 
+it("reads a renamed workflow again with no live notice, since its own page takes the name from that read", async () => {
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  const read = vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  vi.spyOn(tracesApi, "renameTraceFolder").mockResolvedValue({ ...FOLDER, name: "Renamed" });
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  fireEvent.change(within(row).getByLabelText("Workflow name"), { target: { value: "Renamed" } });
+  fireEvent.click(within(row).getByRole("button", { name: "Save" }));
+
+  await screen.findByRole("listitem", { name: "Renamed" });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+});
+
 it("shows a refused rename as an alert and keeps its form", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
@@ -1163,6 +1181,9 @@ it("shares a workflow by email, lists recipients and removes one", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Share workflow" });
   expect(await within(dialog).findByText("Reader")).toBeVisible();
   expect(within(dialog).getByText("reader@example.com")).toBeVisible();
+  expect(within(dialog).getByText(/^Share Refactors/)).toHaveTextContent(
+    "They can read its groups, lanes and runs, and its repository, settings and refinement results if it has them. They cannot change anything.",
+  );
   fireEvent.change(within(dialog).getByLabelText("Account email"), {
     target: { value: " new@example.com " },
   });
@@ -1279,7 +1300,7 @@ it("hides an owned workflow's body, stops its reads and removes its row at once 
   fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
   expect(within(row).getByText(/Delete "Refactors"\?/)).toHaveTextContent(
-    'Its runs and saved traces will be deleted. Stored files are removed later by cleanup.',
+    'Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stay active until they expire or you revoke them.',
   );
   fireEvent.click(within(row).getByRole("button", { name: "Keep" }));
   expect(remove).not.toHaveBeenCalled();

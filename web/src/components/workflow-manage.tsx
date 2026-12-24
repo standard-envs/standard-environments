@@ -78,7 +78,7 @@ export function useWorkflowDeletion(
   return { confirming, deleting, error, ask, keep, confirm };
 }
 
-/** Inline form that renames one workflow and updates the cached list row. */
+/** Inline form that renames one workflow, updates its cached list row and re-reads what its own page shows. */
 function WorkflowRenameForm({
   folder,
   userId,
@@ -111,6 +111,7 @@ function WorkflowRenameForm({
       queryClient.setQueryData<TraceFolder[]>(traceKeys.folders(userId), (rows) =>
         rows?.map((row) => (row.folder_id === folder.folder_id ? updated : row)),
       );
+      void queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, folder.folder_id) });
       onRenamed?.(updated);
       onClose();
     } catch (cause) {
@@ -210,8 +211,9 @@ export function WorkflowSharing({
       <div ref={dialog} className="surface-card w-full max-w-lg space-y-4 p-5">
         <h2 id={titleId} className="text-base font-medium">Share workflow</h2>
         <p className="text-sm text-muted">
-          Share {folder.name} and its runs with an existing {SITE_NAME} account. They can read it
-          and its groups, lanes and runs, but cannot change them.
+          Share {folder.name} and its runs with an existing {SITE_NAME} account. They can read its
+          groups, lanes and runs, and its repository, settings and refinement results if it has
+          them. They cannot change anything.
         </p>
         <form onSubmit={submit} className="flex flex-wrap items-end gap-2">
           <label className="grid grow gap-1 text-sm">
@@ -325,7 +327,7 @@ export function WorkflowManage({
       {deletion.confirming && !deletion.deleting ? (
         <div className="flex w-full flex-wrap items-center gap-2 border-t border-border-soft pt-1.5">
           <span className="font-mono text-[11px] text-muted">
-            {`Delete "${folder.name}"? Its runs and saved traces will be deleted. Stored files are removed later by cleanup.`}
+            {`Delete "${folder.name}"? Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stay active until they expire or you revoke them.`}
           </span>
           <Button size="sm" variant="danger" onClick={() => void deletion.confirm()}>
             Delete

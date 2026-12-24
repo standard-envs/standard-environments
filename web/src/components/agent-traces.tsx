@@ -265,13 +265,13 @@ function TraceFolderRow({
     enabled: !deletion.deleting,
   });
   useLiveSubjects([liveSubject.traceFolder(deletion.deleting ? null : folder.folder_id)], key);
-  const refinement = useWorkflowRefinement(folder.folder_id, userId, Boolean(detail.data?.refinement));
+  const refinement = useWorkflowRefinement(folder.folder_id, userId, !deletion.deleting && Boolean(detail.data?.refinement));
   // A deleted or unshared workflow answers 404 before the list's re-read drops its row.
   if (!deletion.deleting && detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
   return (
     <li aria-label={folder.name} className="px-4 py-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
-        <h3 className="text-[13px] font-medium">
+        <h3 className="mr-auto text-[13px] font-medium">
           {detail.data?.refinement ? (
             <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
               {folder.name}
@@ -285,7 +285,6 @@ function TraceFolderRow({
             type="button"
             size="sm"
             aria-expanded={setupOpen}
-            className="ml-auto"
             onClick={() => setSetupOpen((open) => !open)}
           >
             Setup

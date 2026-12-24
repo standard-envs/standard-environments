@@ -230,6 +230,9 @@ fails, and shows a `curl` request that creates a workflow with an SE key (2026-1
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
+Its first paragraph also covers the owner's Actions menu (STA-1244): the rename form, the
+Share dialog, what a person it is shared with can read and which emails are refused, and the
+delete confirmation with what stays afterwards.
 Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) says the link
 shows only where the refinement service is turned on and that only the workflow's owner
 changes it. It covers picking a folder or the whole repository, a file list GitHub cuts

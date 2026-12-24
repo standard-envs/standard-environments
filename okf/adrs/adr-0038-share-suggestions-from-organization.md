@@ -8,6 +8,7 @@ timestamp: "2026-12-12"
 status: stable
 sources:
   - "services/api/src/ge_api/services/benchmark_sharing.py"
+  - "services/api/src/ge_api/services/share_accounts.py"
   - "services/api/src/ge_api/services/organization_access.py"
   - "services/api/src/ge_api/routers/custom_benchmarks.py"
   - "web/src/components/benchmark-sharing.tsx"
@@ -17,6 +18,7 @@ related:
   - "okf/architectures/security-threat-model.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-847"
+  - "https://linear.app/standard-environments/issue/STA-1244"
 ---
 
 # ADR-0038: Share suggestions come from the caller's organization
@@ -52,6 +54,12 @@ organization.
    the 422 "Use the exact email of one active GE account", and a matching one
    is granted. A share manager can therefore test one typed email at a time,
    and each email that matches creates a real grant its recipient sees.
+4. A workflow is shared by exact email too, through the same lookup and with the same
+   422 ([STA-1244](https://linear.app/standard-environments/issue/STA-1244),
+   2026-12-23). Only its owner can share it or read who it is shared with; an operator
+   cannot. No route suggests accounts. An admin's or dev's account is refused with 409,
+   because operators read no other user's traces (STA-1136). A typed email can therefore
+   tell an owner that an account is an operator's, which benchmark sharing does not.
 
 ## Options not taken
 
