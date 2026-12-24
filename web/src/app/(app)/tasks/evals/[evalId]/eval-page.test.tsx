@@ -392,3 +392,11 @@ it("says how a team run ended when nothing else of it was recorded", async () =>
   await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
   expect(screen.getByText("Team run").nextElementSibling).toHaveTextContent("Scored");
 });
+
+it("counts lint findings that come with no rule name, with no colon left over", async () => {
+  const held = gateRecord(1, "held", "A person has to judge this round.", {
+    checks: checks({ lint: { status: "findings", count: 1, rules: [] } }),
+  });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
+  expect(screen.getByText("Lint").nextElementSibling).toHaveTextContent(/^1 finding$/);
+});

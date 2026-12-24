@@ -112,7 +112,8 @@ function Step({ name, children }: { name: string; children: ReactNode }) {
 /** What lint came to, with the rules it found broken. */
 function lintWords({ status, count, rules }: RoundChecks["lint"]): string {
   if (status === "not_run") return "Not run";
-  if (status === "findings") return `${counted(count, "finding")}: ${rules.join(", ")}`;
+  // A rule whose name the service may not show is left out of the list, so it can be empty.
+  if (status === "findings") return [counted(count, "finding"), rules.join(", ")].filter(Boolean).join(": ");
   return status === "clean" ? "Clean" : plain(status);
 }
 
