@@ -364,7 +364,7 @@ def test_pull_archive_explains_how_to_retry_a_prepaid_refusal(tmp_path: Path) ->
     dest = tmp_path / "checkout"
     with (
         _client(b"", status=402) as client,
-        pytest.raises(_push.PushRefused, match="add credit in Settings → Charges"),
+        pytest.raises(_push.PushRefused, match="add credit in Settings → Usage"),
     ):
         _task_archive.pull_archive(
             LOGIN, client, TASK_ID, dest, expected_task_name="acme/widget"

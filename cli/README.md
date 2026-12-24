@@ -414,7 +414,7 @@ is the final part of the run page address. If pull says the run is not saved, wa
 and run it again. The `--root` option defaults to the current
 directory. Move any existing destination away first. The bytes you download count toward
 Artifact downloads. If your prepaid organization runs out of credit, ask an owner to add
-credit in Settings → Charges, then retry.
+credit in Settings → Usage, then retry.
 
 Another program can read the saved `run.json` and its named `atif/` files there. The command
 checks their hashes, retries one changed save, and reports when a run has not ended, is

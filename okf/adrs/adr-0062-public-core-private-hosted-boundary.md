@@ -213,8 +213,8 @@ running product or its data.
    Settings extensions may name a core tab in `before`. Tabs that name the same core tab
    keep registration order. Tabs without `before` follow the core tabs.
    Tests check the relative order of core tabs and the complete Settings order.
-   During STA-1061, the Settings extension modules register Organizations and
-   Charges before Task orgs, and People and Compute usage before Activity.
+   Since STA-1569, a build that adds them registers Organizations and Usage
+   before Task orgs, and People, Charges and Compute usage before Activity.
    Also since STA-1061, neither core nor the public `schema-extensions.ts` and
    `queries-extensions.ts` declare the People, compute usage, charge, organization billing
    and organization invitation tables and queries; a build that has those features supplies
@@ -262,7 +262,7 @@ running product or its data.
    | Ledger, grants and prepaid admission policy | private; a public launch admission hook is added | STA-1051 |
    | Stripe Checkout, webhooks and reversals | private | STA-1052 |
    | Stripe meter delivery for compute and transfer | private | STA-1053 |
-   | Compute usage, Charges and live billing views | private | STA-1054 |
+   | Usage, Charges, Compute usage and live billing views | private | STA-1054 |
    | Owner markup scheduling | private | STA-1055 |
    | WorkOS identity and sessions | private; the identity port stays public | STA-1056 |
    | Hosted signup, invitations and organization administration | private; membership and ownership contracts stay public | STA-1057 |

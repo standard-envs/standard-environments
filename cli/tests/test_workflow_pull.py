@@ -148,7 +148,7 @@ def test_pull_command_reports_credit_refusal(
     result = CliRunner().invoke(app, ["workflow", "pull", run, "--root", str(root)])
     assert result.exit_code == 1
     assert "no prepaid credit left" in result.output
-    assert "Settings → Charges" in result.output
+    assert "Settings → Usage" in result.output
     assert not (root / "review/2026-12-22-120000-12345678").exists()
 
 

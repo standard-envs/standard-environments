@@ -32,7 +32,8 @@ depends_on:
 Accepted 2026-12-08 (STA-65). On 2026-12-24 (STA-1062) the charge rule, the routes and pages that
 show charges, and the alternatives moved out of this repository, to the build that takes payments
 and owns that code. This note keeps the part that code here follows; no code here fills or reads
-the charge tables.
+the charge tables. On 2026-12-24 (STA-1569) that build began showing an account one amount over time,
+in Settings → Usage, and kept the breakdown by run for the platform owner.
 
 ## Decision
 

@@ -24,7 +24,7 @@ PAYMENT_REQUIRED: dict[str, Any] = {
 }
 _DOWNLOAD_REFUSAL = (
     "The organization paying for this download has no prepaid credit left. "
-    "Ask an owner to add credit in Settings → Charges, then retry."
+    "Ask an owner to add credit in Settings → Usage, then retry."
 )
 
 

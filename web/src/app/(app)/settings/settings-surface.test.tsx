@@ -315,6 +315,30 @@ describe("SettingsSurface", () => {
   });
 });
 
+it("offers a build's Usage and balance links to everyone and its Charges link to the owner", async () => {
+  vi.resetModules();
+  vi.doMock("./settings-extensions", () => ({
+    EXTRA_SETTINGS_SECTIONS: [
+      { id: "usage", label: "Usage", audience: "all" },
+      { id: "charges", label: "Charges", audience: "owner" },
+    ],
+  }));
+  try {
+    const { DOCS_TARGETS, docsTargetAccessible } = await import("@/lib/docs-targets");
+    const href = (key: string) => DOCS_TARGETS.find((target) => target.key === key)?.href;
+    for (const key of ["settings-usage", "settings-charges-balance"]) {
+      expect(href(key)).toBe("/settings?section=usage");
+      expect(docsTargetAccessible(key, {})).toBe(true);
+    }
+    expect(href("settings-charges")).toBe("/settings?section=charges");
+    expect(docsTargetAccessible("settings-charges", { isAdmin: true })).toBe(false);
+    expect(docsTargetAccessible("settings-charges", { isOwner: true })).toBe(true);
+  } finally {
+    vi.doUnmock("./settings-extensions");
+    vi.resetModules();
+  }
+});
+
 it("omits documentation links for absent Settings panels, including their nested controls", async () => {
   vi.resetModules();
   vi.doMock("./settings-extensions", () => ({ EXTRA_SETTINGS_SECTIONS: [] }));
@@ -323,7 +347,7 @@ it("omits documentation links for absent Settings panels, including their nested
     const keys = DOCS_TARGETS.map((target) => target.key);
     for (const key of [
       "settings-organizations", "settings-organizations-create", "settings-organizations-invitations",
-      "settings-organizations-members", "settings-charges", "settings-charges-balance",
+      "settings-organizations-members", "settings-usage", "settings-charges", "settings-charges-balance",
       "settings-people", "settings-compute-usage",
     ]) {
       expect(keys).not.toContain(key);
