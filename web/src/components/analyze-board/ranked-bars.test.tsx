@@ -132,6 +132,16 @@ it("reads a measure the build stored sector figures for from them, and asks for 
   expect(ask).not.toHaveBeenCalled();
 });
 
+it("shows the stored chips of one axis, and asks for nothing, when the measure has no figure on the other", () => {
+  const partial = { ...SECTORS, axes: SECTORS.axes.map((axis, i) => (i ? { ...axis, cells: axis.cells.filter((c) => c.key !== "wall_seconds") } : axis)) };
+  const { ask } = page("wall_seconds", model(undefined, partial));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(chips()).toEqual(DOMAINS);
+  fireEvent.click(screen.getByRole("button", { name: "Capability" }));
+  expect(screen.queryByRole("group", { name: "Capability" })).toBeNull();
+  expect(ask).not.toHaveBeenCalled();
+});
+
 it("works out a stored measure's sector median too on a board whose cells hold only means", () => {
   const means = { ...SECTORS, axes: SECTORS.axes.map((axis) => ({ ...axis, cells: axis.cells.map((c) => ({ ...c, value: undefined })) })) };
   const { drawn } = page("wall_seconds", model(undefined, means), model(VALUES, means));

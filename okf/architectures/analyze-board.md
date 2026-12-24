@@ -3423,7 +3423,9 @@ both By task cards fold under Show detailed statistics. The two Ranked cards and
 `sectorRanking` in `board-cards.tsx`: `RankedBars` draws each run group's stored figure over the whole board, and on
 a board with sectors the axis buttons and chips of What the benchmark is made of (`useSectorPick`, one piece for
 all four cards) narrow it to a term, drawn by `termScores`. A term's figure comes from the stored cells where the build
-writes them (`KEYS`), else `foldedAxis` works it out from the task values by the measure's `config_aggregate`. A bar's
+writes them (`KEYS`, the same measures on every axis), else `foldedAxis` works it out from the task values by the
+measure's `config_aggregate`. One stored cell that holds its aggregate, on any axis, makes the measure a stored one: its
+chips never wait for the task values, and an axis where no task has a value of it shows none. A bar's
 hover names the measure with "median" or "mean" (`typicalLabel`), and the card's (i) says it too, as What the
 benchmark is made of does for a median. Ranked took over the card Median wall time per trial (`t-spread`).
 The page's code names no grader criterion or benchmark. Apart from the two first-token

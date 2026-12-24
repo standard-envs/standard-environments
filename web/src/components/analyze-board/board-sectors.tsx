@@ -160,11 +160,12 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
     sector figures shows a loading line in the chips' place until the task values are in; a board with no sectors has neither. */
 export function RankedBars({ v, scope, metric, build, draw }: { v: View; scope: string; metric: string; build: (fit: Fit) => Built; draw: (built: Built) => ReactNode }) {
   const { values } = useContext(LaterValues);
-  // A cell with no `value` was stored before cells held their aggregate (STA-1224), so its measure is worked out too.
+  // The build writes the same measures on every axis, so one cell of this measure means it is stored, and an axis without one has
+  // no figure. A cell with no `value` was stored before cells held their aggregate (STA-1224), so its measure is worked out too.
   // Review finding (a measure on 2 of 36 tasks waits for values that give it no chips) does not hold: a card offers a measure
   // from half of some run group's tasks up, so at 2 or 17 of 36 it is listed as not offered and nothing here is drawn.
   const { axes, waits } = useMemo(() => {
-    const own = mixAxes(v), stored = own.every((axis) => axis.cells.some((c) => c.key === metric && c.value !== undefined));
+    const own = mixAxes(v), stored = !own.length || own.some((axis) => axis.cells.some((c) => c.key === metric && c.value !== undefined));
     return { axes: stored || !values ? own : own.map((axis) => foldedAxis(values, axis, metric)), waits: !stored && !values };
   }, [v, values, metric]);
   const { axis, term, picker } = useSectorPick(v, axes, metric, useDefinitions());

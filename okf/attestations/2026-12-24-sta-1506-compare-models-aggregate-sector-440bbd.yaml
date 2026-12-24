@@ -47,3 +47,17 @@
   status: pass
   method: "After the rebase onto 7c267c4a8, re-read the lines this PR adds (111-112, 2191-2192, 3310, 3324-3325, 3383, 3420-3428, 3495-3497, 3933-3934 and 3937-3943) against foldedAxis and termScores in board-sector-charts.ts, useSectorPick and RankedBars in board-sectors.tsx, typical and sectorRanking in board-cards.tsx, isMedian, typicalLabel, quartiles and metricRows in board-charts.ts, and _trim_hidden_sectors in analyze_stats.py. A diff shows board-sector-charts.ts, board-sectors.tsx, analyze-board.tsx, later-values.tsx, analyze_sectors.py and _trim_hidden_sectors unchanged by the rebase. The rest of the note was not re-read."
   details: "STA-1506 rebased over STA-1518, whose changes to the retries card, Trial outcomes and counted attempts touch none of these lines."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1506"
+  at: "2026-12-24T01:59:26.942641Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Ranked paragraph this commit changes (lines 3420-3430) and lines 2191-2192 against RankedBars and useSectorPick in board-sectors.tsx, foldedAxis in board-sector-charts.ts, and the KEYS loop in analyze_sectors.py, which skips a term with no value on each axis by itself. The rest of the note was not re-read."
+  details: "STA-1506: one stored cell on any axis makes a ranked measure a stored one, so its chips never wait for the task values."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1506"
+  at: "2026-12-24T01:59:28.984491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for public-analysis, highlight, slice and ring. It does not name public-analysis; the slice hits are STA-1061's billing slices and the ring hits are parts of other words. The note was not re-read."
+  details: "STA-1506 makes one test in landing/tests/public-analysis.test.mjs name the hovered slice, which changes nothing this note describes."

@@ -135,7 +135,7 @@ test("on a phone a slice whose name does not fit keeps its share, and a thin one
   }
 });
 
-test("drawn through the real chart module, a hovered slice keeps its own colour and its share's, only growing, as in the app", /** Fails if a hover recolours a shape or a text, or draws no change at all. */ async () => {
+test("drawn through the real chart module, a hovered slice keeps its own colour and its share's, only growing, as in the app", /** Fails if a hover recolours a shape or a text, leaves its slice as it was, or changes another. */ async () => {
   const { use } = await import("echarts/core");
   const { SVGRenderer } = await import("echarts/renderers");
   use([SVGRenderer]);
@@ -143,10 +143,11 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   const { charts } = await capabilityRing(ROW[390]);
   const chart = init(null, null, { renderer: "svg", ssr: true, width: 316, height: 316 });
   chart.setOption({ ...chartOf(charts, "pie").last, animation: false });
-  /** Every fill and every outline drawn, each sorted, as a highlighted slice is drawn last. */
+  const { data } = chartOf(charts, "pie").last.series[0];
+  /** Every fill drawn, sorted, as a highlighted slice is drawn last, and each slice's outline by its colour. */
   const drawn = () => {
     const svg = chart.renderToSVGString();
-    return { fills: (svg.match(/ fill="[^"]*"/g) ?? []).sort(), shapes: (svg.match(/ d="[^"]*"/g) ?? []).sort() };
+    return { fills: (svg.match(/ fill="[^"]*"/g) ?? []).sort(), slices: Object.fromEntries([...svg.matchAll(/ d="([^"]*)" fill="(#[^"]*)"/g)].map(([, d, fill]) => [fill, d])) };
   };
   const still = drawn();
   chart.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: 0 });
@@ -154,10 +155,9 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   chart._onframe();
   const lit = drawn();
   chart.dispose();
-  // Review finding (the changed shape is not tied to slice 0) does not hold: the test names the slice to ECharts, and our option
-  // sets only the colour and the growth.
   assert.deepEqual(lit.fills, still.fills);
-  assert.notDeepEqual(lit.shapes, still.shapes);
+  assert.equal(Object.keys(still.slices).length, data.length);
+  assert.deepEqual(Object.keys(still.slices).filter(fill => lit.slices[fill] !== still.slices[fill]), [data[0].itemStyle.color]);
 });
 
 test("a ring name is measured at the weight it prints, so no word breaks beside the ring", /** Fails if names are measured lighter than they are drawn. */ async () => {
