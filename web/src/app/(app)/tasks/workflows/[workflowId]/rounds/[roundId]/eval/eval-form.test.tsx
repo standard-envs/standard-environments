@@ -27,7 +27,11 @@ function role(name: string, label: string, preset: string | null) {
 function teamDoc(why: string | null = null) {
   return {
     folder: why ? null : "plugins/shop",
-    members: why ? [] : [{ name: "build", cli: "codex", model: "made-up-member", effort: "high", role: "builder", start: "on_message" }],
+    members: why ? [] : [
+      { name: "build", cli: "codex", model: "made-up-member", effort: "high", role: "builder", start: "on_message" },
+      // The engine records a member's CLI as the program it runs, not as a role's CLI is named.
+      { name: "lead", cli: "claude", model: "made-up-lead", effort: "", role: "", start: "now" },
+    ],
     map_only: true,
     reason: why ? { code: "team_not_recorded", summary: why } : null,
   };
@@ -175,6 +179,7 @@ it("maps a team's workflow with the builder alone, once the time limit the run n
   const map = await screen.findByRole("button", { name: "Map the workflow" });
   const member = screen.getByText("made-up-member", { exact: false });
   expect(member).toBeVisible();
+  expect(screen.getByText("made-up-lead", { exact: false })).toHaveTextContent("lead · Claude Code · made-up-lead · starts at once");
   // Who is in the team is listed with the type, not after every other field.
   expect(member.compareDocumentPosition(screen.getByLabelText("Task type")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryAllByRole("group", { name: /^(Solver|Judge|Review)$/ })).toEqual([]);

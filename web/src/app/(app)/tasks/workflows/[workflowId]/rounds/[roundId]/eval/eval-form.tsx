@@ -469,7 +469,7 @@ function Team({ team, clis }: { team: EvalTeam; clis: EvalFormRole["clis"] }) {
         {team.members.map((member, place) => (
           <li key={place} className="break-words">
             <span className="font-mono">{member.name}</span>
-            {[clis.find((cli) => cli.value === member.cli)?.label ?? member.cli, member.model, member.effort, member.role, member.start === "now" ? "starts at once" : "starts on a message"]
+            {[clis.find((cli) => appCli(cli.value) === appCli(member.cli))?.label ?? member.cli,member.model, member.effort, member.role, member.start === "now" ? "starts at once" : "starts on a message"]
               .filter(Boolean)
               .map((part) => ` · ${part}`)
               .join("")}
