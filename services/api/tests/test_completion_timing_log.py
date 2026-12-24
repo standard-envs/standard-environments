@@ -1,5 +1,6 @@
 """Completion previews name their outcome and stage times on the api_request line."""
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime
@@ -19,7 +20,12 @@ from ge_api.deps import (
     get_session,
 )
 from ge_api.performance import TimedFastAPI
-from ge_api.routers import custom_benchmarks, datasets, leaderboard_model_groups
+from ge_api.routers import (
+    custom_benchmarks,
+    datasets,
+    leaderboard_model_groups,
+    round_completion_http,
+)
 from ge_api.routers.round_completion_http import completion_preview
 from ge_api.schemas import (
     DatasetLeaderboardProgressConfigurationRead,
@@ -249,6 +255,34 @@ async def test_a_default_409_completion_refusal_logs_the_same_outcome(
     assert response.status_code == 409
     line = _line(caplog)
     assert line["completion_outcome"] == "refused_credential"
+
+
+@pytest.mark.asyncio
+async def test_a_deadline_hidden_by_another_error_logs_as_a_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog,
+) -> None:
+    """The outcome names the deadline that fired, not the error its clean-up raised."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    monkeypatch.setattr(round_completion_http, "ROUND_COMPLETION_DEADLINE_SECONDS", 0)
+
+    async def read(*_: object, **__: object) -> None:
+        """Wait for the deadline, then fail in the clean-up."""
+        try:
+            await asyncio.Event().wait()
+        finally:
+            raise ConnectionError("lost")
+
+    monkeypatch.setattr(datasets, "publication_exists", read)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app()), base_url="http://test"
+    ) as client:
+        response = await client.get(
+            f"/datasets/{ID}/leaderboard/completion",
+            params={"config_digest": "digest"},
+        )
+    assert response.status_code == 503
+    assert _line(caplog)["completion_outcome"] == "refused_deadline"
 
 
 @pytest.mark.asyncio

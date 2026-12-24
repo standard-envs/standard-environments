@@ -2540,7 +2540,9 @@ its Previous action. A run group seen settling after the page's first answer can
 in-flight member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
 Leaderboard reads have no deadline (until 2026-10-27 a ten-second one returned 503 with
-Retry-After: 1). Round completion keeps its 30-second deadline.
+Retry-After: 1). Round completion keeps its 30-second deadline, which answers 503 with
+Retry-After: 1 also when the read's clean-up fails after it fired (a rollback in the
+pool's ping, 2026-12-24); the API then logs that error's type.
 A saved group's read (`group_id` named, no `revision`) answers from the page its last
 board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one row read
 plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits

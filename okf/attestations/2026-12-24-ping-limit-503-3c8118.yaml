@@ -1,0 +1,32 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/ping-limit-503"
+  at: "2026-12-24T21:22:55.090675Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on read deadlines against round_read in routers/round_completion_http.py; the branch's tests answer 503 for a failed clean-up on all four completion routes. The rest of the note was not read."
+  details: "The completion deadline answers 503 also when the read's clean-up fails after it fired, and the API logs that error's type."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/ping-limit-503"
+  at: "2026-12-24T21:22:58.089787Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph that names routers/round_completion_http.py against that file: the deadline and the 409/503 shapes still live there and the 503's body is unchanged. The rest of the note was not read."
+  details: "No text changed; the 503 now also covers a deadline hidden by a failed clean-up."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/ping-limit-503"
+  at: "2026-12-24T21:23:55.882940Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched each body for deadline, round completion, Retry-After, 503 and round_read: only analyze-board.md has hits, and none says what round completion answers when its deadline fires. The notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/ping-limit-503"
+  at: "2026-12-24T21:23:55.882940Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched each body for deadline, round completion, Retry-After, 503 and round_read: only analyze-board.md has hits, and none says what round completion answers when its deadline fires. The notes were not re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/ping-limit-503"
+  at: "2026-12-24T21:23:55.882940Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched each body for deadline, round completion, Retry-After, 503 and round_read: only analyze-board.md has hits, and none says what round completion answers when its deadline fires. The notes were not re-read."

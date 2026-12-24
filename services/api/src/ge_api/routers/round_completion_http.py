@@ -4,6 +4,7 @@ and how a refusal or outage is answered."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
@@ -28,6 +29,8 @@ from ge_api.services.round_completion import (
     RoundCompletionRefused,
 )
 
+logger = logging.getLogger(__name__)
+
 #: Round completion replays a round on the caller's credentials, so it keeps the 30 s
 #: deadline it had before the leaderboard deadline was removed.
 ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
@@ -47,13 +50,23 @@ class RoundReadRefusal(HTTPException):
     """A refusal mapped by round_read, distinct from other HTTP errors."""
 
 
+def _deadline_exceeded() -> HTTPException:
+    """The 503 that asks the caller to retry a read that ran out of time."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="round completion query exceeded its deadline",
+        headers={"Retry-After": "1"},
+    )
+
+
 async def round_read[ResultT](
     read: Callable[[], Awaitable[ResultT]],
 ) -> ResultT:
     """Run `read` under the completion deadline, answering a refusal with 409 and a
     timeout or unreadable bundle with 503."""
+    deadline = asyncio.timeout(ROUND_COMPLETION_DEADLINE_SECONDS)
     try:
-        async with asyncio.timeout(ROUND_COMPLETION_DEADLINE_SECONDS):
+        async with deadline:
             return await read()
     except CampaignHoldsRound as exc:
         # The panel links to the campaign that already fills this round.
@@ -72,11 +85,7 @@ async def round_read[ResultT](
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     except TimeoutError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="round completion query exceeded its deadline",
-            headers={"Retry-After": "1"},
-        ) from exc
+        raise _deadline_exceeded() from exc
     except RegradeEligibilityUnavailable as exc:
         # An unreadable task bundle is an outage to retry, never a rerun of the task.
         raise HTTPException(
@@ -84,6 +93,15 @@ async def round_read[ResultT](
             detail=str(exc),
             headers={"Retry-After": "5"},
         ) from exc
+    except Exception as exc:
+        # The deadline cancels a statement whose rollback can then fail, as in the
+        # pool's ping, and that error arrives here in place of the timeout.
+        if not deadline.expired():
+            raise
+        logger.warning(
+            "round completion deadline hidden by an error type=%s", type(exc).__name__
+        )
+        raise _deadline_exceeded() from TimeoutError()
 
 
 _OUTCOME_TYPES: tuple[tuple[type[BaseException], str], ...] = (
