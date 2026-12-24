@@ -207,15 +207,21 @@ def admitted_model(model: str, ran: str) -> tuple[str, str | None]:
     return f"{prefix}{slash}{ran}", name.removeprefix(f"{ran}-")
 
 
+def runs_own_command(member: dict[str, Any]) -> bool:
+    """Whether a member's CLI starts on the command its task gives it."""
+    return bool(member.get("command")) and member["cli"] not in _HEADLESS
+
+
 def launched_reasoning(
-    member: dict[str, Any], ran: str, passed: str | None
+    member: dict[str, Any], ran: str, passed: str | None, *, served: bool = False
 ) -> str | None:
-    """The effort a member's CLI starts with on the model that *ran*: the one Harbor's
-    class *passed*, else the one in its own command, for a CLI that runs it."""
-    if passed or not member.get("command") or member["cli"] in _HEADLESS:
+    """The effort a member's CLI starts with on the model that *ran*: what Harbor
+    *passed*, or what its own command passes, given the model's *served* name or not."""
+    if not runs_own_command(member):
         return passed
-    level = member.get("reasoning") or admitted_model(member["model"], ran)[1]
-    return used_reasoning({**member, "reasoning": level})
+    level = passed or used_reasoning(member) or admitted_model(member["model"], ran)[1]
+    model = ran if served else member["model"]
+    return used_reasoning({**member, "model": model, "reasoning": level})
 
 
 def _profile_key(runtime: dict[str, Any]) -> str:

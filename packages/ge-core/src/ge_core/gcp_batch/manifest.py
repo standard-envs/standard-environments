@@ -316,8 +316,8 @@ class SecretPayload(BaseModel):
         raw = self.model_dump_json().encode()
         plain = self.team_roles is not None and self.team_roles.roster is not None
         # Review finding (limit the size or number packed at once) shown invalid: no
-        # incident asks for a cap (Code rule 12). The saved logins measured were 9 to
-        # 11 KB; four teams of 40 such seats at once took 71 MiB (2026-12-24).
+        # incident asks for a cap (Code rule 12). A real CLI login was not measured;
+        # with made-up ones of 4,000 bytes, four teams of 40 at once took 46 MiB.
         return lzma.compress(raw) if plain else raw
 
     def check_team(self, job_id: UUID, team: TeamExecutionDescriptor | None) -> None:
