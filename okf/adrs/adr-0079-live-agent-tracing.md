@@ -74,7 +74,8 @@ and trace-to-skill without slowing the single-process API.
    - `POST /settings/api-keys` accepts an optional `workflow_id` owned by the caller
      (verified under `FOR KEY SHARE`; unowned or missing ids return 404). Keys are still
      created only from a signed-in browser session, by a contributor, an admin or a dev
-     (a lab account gets 403), and shown once (ADR-0013).
+     (a lab account gets 403), and shown once (ADR-0013). They have no expiry and last
+     until revoked (2026-12-24), so traces do not stop on a date.
    - The mapping is set at creation and does not change afterwards. Deleting the
      workflow clears `workflow_id` to `NULL` so the key continues working as an ordinary
      SE key.

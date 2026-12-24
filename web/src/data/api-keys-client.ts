@@ -91,15 +91,18 @@ export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
   return z.array(apiKeyWireSchema).parse(await apiKeysRequest("", { signal })).map(fromWire);
 }
 
-/** Creates a key; the response is the only time its secret is shown. */
+/** Creates a key; the response is the only time its secret is shown. A workflow's key takes no
+ * `expiresInDays` (null): it lasts until revoked. */
 export async function createApiKey(
   label: string,
-  expiresInDays: number,
+  expiresInDays: number | null,
   workflowId?: string | null,
 ): Promise<CreatedApiKey> {
-  const body = workflowId === undefined || workflowId === null
-    ? { label, expires_in_days: expiresInDays }
-    : { label, expires_in_days: expiresInDays, workflow_id: workflowId };
+  const body = {
+    label,
+    ...(expiresInDays === null ? {} : { expires_in_days: expiresInDays }),
+    ...(workflowId === undefined || workflowId === null ? {} : { workflow_id: workflowId }),
+  };
   const payload = await apiKeysRequest("", {
     method: "POST",
     headers: { "content-type": "application/json" },

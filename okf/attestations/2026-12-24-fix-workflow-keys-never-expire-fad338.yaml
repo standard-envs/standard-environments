@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/workflow-keys-never-expire"
+  at: "2026-12-24T22:05:18.897365Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0013 decision 2, the replayed-session alternative and the consequences, ADR-0079's key mapping section and trace-data's Create workflow paragraph against create_api_key, issue_own_key, mint_se_key, ApiKeyCreate, WorkflowSetupPanel and migration c3d58f1a7e40. The rest of the three notes was not re-read."
+  details: "A key made for a workflow has no expiry; the one-time migration clears it on live workflow keys made for 90 days."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/workflow-keys-never-expire"
+  at: "2026-12-24T22:05:18.897365Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0013 decision 2, the replayed-session alternative and the consequences, ADR-0079's key mapping section and trace-data's Create workflow paragraph against create_api_key, issue_own_key, mint_se_key, ApiKeyCreate, WorkflowSetupPanel and migration c3d58f1a7e40. The rest of the three notes was not re-read."
+  details: "A key made for a workflow has no expiry; the one-time migration clears it on live workflow keys made for 90 days."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/workflow-keys-never-expire"
+  at: "2026-12-24T22:05:18.897365Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0013 decision 2, the replayed-session alternative and the consequences, ADR-0079's key mapping section and trace-data's Create workflow paragraph against create_api_key, issue_own_key, mint_se_key, ApiKeyCreate, WorkflowSetupPanel and migration c3d58f1a7e40. The rest of the three notes was not re-read."
+  details: "A key made for a workflow has no expiry; the one-time migration clears it on live workflow keys made for 90 days."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/workflow-keys-never-expire"
+  at: "2026-12-24T22:05:20.165679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check. Searched each for key expiry, 90 days and the setup panel; no line describes a workflow key's lifetime. Not re-read."
+  details: "Workflow keys no longer expire; nothing in these notes changes."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/workflow-keys-never-expire"
+  at: "2026-12-24T22:05:20.165679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check. Searched each for key expiry, 90 days and the setup panel; no line describes a workflow key's lifetime. Not re-read."
+  details: "Workflow keys no longer expire; nothing in these notes changes."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "claude/workflow-keys-never-expire"
+  at: "2026-12-24T22:05:20.165679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check. Searched each for key expiry, 90 days and the setup panel; no line describes a workflow key's lifetime. Not re-read."
+  details: "Workflow keys no longer expire; nothing in these notes changes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/workflow-keys-never-expire"
+  at: "2026-12-24T22:05:20.165679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check. Searched each for key expiry, 90 days and the setup panel; no line describes a workflow key's lifetime. Not re-read."
+  details: "Workflow keys no longer expire; nothing in these notes changes."

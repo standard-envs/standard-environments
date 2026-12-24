@@ -1122,8 +1122,8 @@ disk directory pickers). `CreateWorkflowForm` and `WorkflowSetupPanel`
 (`web/src/components/workflow-keys.tsx`) let any signed-in user create a
 workflow via `POST /trace-folders` (`createTraceFolder`). For write-capable
 accounts (`capabilitiesFor(identity).canWrite`), creating a workflow also calls
-`POST /settings/api-keys` with `workflow_id` (label trimmed to 100 chars, 90-day
-expiry); a failed key creation keeps the workflow and shows the error in its
+`POST /settings/api-keys` with `workflow_id` (label trimmed to 100 chars, no
+expiry since 2026-12-24, ADR-0013); a failed key creation keeps the workflow and shows the error in its
 setup panel so the owner can retry. Each owned workflow row shows its copyable
 workflow id, live keys (filtered from `useApiKeys(userId)` by `workflowId`, with
 no extra request per row), inline key-creation form (for write-capable

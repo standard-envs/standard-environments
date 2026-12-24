@@ -28,7 +28,6 @@ import { TraceDropZone } from "./trace-drop-zone";
 import { useWorkflowDeletion, WorkflowManage } from "./workflow-manage";
 import {
   CreateWorkflowForm,
-  DEFAULT_KEY_DAYS,
   MAX_KEY_LABEL_LENGTH,
   OneTimeKeyNotice,
   WorkflowSetupPanel,
@@ -118,9 +117,9 @@ export function AgentTraces() {
   }
 
   /** Mint a key in the slot already taken: its secret stays there, or its error frees it. */
-  async function mintKey(workflow: TraceFolder, label: string, expiresInDays: number): Promise<boolean> {
+  async function mintKey(workflow: TraceFolder, label: string): Promise<boolean> {
     try {
-      const created = await createKey.mutateAsync({ label, expiresInDays, workflowId: workflow.folder_id });
+      const created = await createKey.mutateAsync({ label, expiresInDays: null, workflowId: workflow.folder_id });
       // Review note (#4291): leaving Workflows before this runs drops the secret, as leaving Settings,
       // API keys mid-create does. Only the mounted section holds a one-time secret, so the owner makes
       // another key and revokes the unused one.
@@ -156,7 +155,7 @@ export function AgentTraces() {
     setCreatedWorkflow(workflow);
     if (canWrite) {
       setSlot({ step: "creating", workflowId: null, newWorkflowId: workflow.folder_id });
-      await mintKey(workflow, Array.from(workflow.name.trim()).slice(0, MAX_KEY_LABEL_LENGTH).join("") || "workflow", DEFAULT_KEY_DAYS);
+      await mintKey(workflow, Array.from(workflow.name.trim()).slice(0, MAX_KEY_LABEL_LENGTH).join("") || "workflow");
     } else freeSlot();
     return true;
   }
@@ -174,7 +173,7 @@ export function AgentTraces() {
         keyBusy={slot.step !== "idle"}
         keyPending={slot.step === "creating" && (slot.workflowId ?? slot.newWorkflowId) === workflowId}
         keyError={keyError?.workflowId === workflowId ? keyError.message : null}
-        onCreateKey={async (label, days) => takeSlot(workflowId) && mintKey(workflow, label, days)}
+        onCreateKey={async (label) => takeSlot(workflowId) && mintKey(workflow, label)}
         onClose={onClose}
       />
     );

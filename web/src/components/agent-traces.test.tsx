@@ -689,7 +689,7 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
   await waitFor(() => expect(createFolder).toHaveBeenCalledWith("My research"));
-  await waitFor(() => expect(createKey).toHaveBeenCalledWith("My research", 90, created.folder_id));
+  await waitFor(() => expect(createKey).toHaveBeenCalledWith("My research", null, created.folder_id));
 
   const panel = await screen.findByRole("region", { name: "Workflow setup" });
   expect(within(panel).getByText(created.folder_id)).toBeVisible();
@@ -796,7 +796,7 @@ it("lists only this workflow's live keys behind Setup and lets the owner create 
   const createBtn = within(row).getByRole("button", { name: "Create key" });
   fireEvent.click(createBtn);
 
-  await waitFor(() => expect(createKey).toHaveBeenCalledWith("ci-box", 90, FOLDER.folder_id));
+  await waitFor(() => expect(createKey).toHaveBeenCalledWith("ci-box", null, FOLDER.folder_id));
   expect(within(await findKeyNotice("Refactors")).getByText("ge-sk-new999.secret")).toBeVisible();
   // One unacknowledged secret at a time.
   expect(createBtn).toBeDisabled();
@@ -1008,7 +1008,7 @@ it("refuses a key from another panel while a workflow is being created", async (
   await act(async () => { folder.resolve(created); });
 
   expect(within(await findKeyNotice("Second")).getByText("ge-sk-Second.secret")).toBeVisible();
-  expect(createKey.mock.calls).toEqual([["Second", 90, created.folder_id]]);
+  expect(createKey.mock.calls).toEqual([["Second", null, created.folder_id]]);
   expect(create).toBeDisabled();
 });
 
@@ -1366,7 +1366,7 @@ it("hides an owned workflow's body, stops its reads and removes its row at once 
   fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
   expect(within(row).getByText(/Delete "Refactors"\?/)).toHaveTextContent(
-    'Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stay active until they expire or you revoke them.',
+    'Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stay active until you revoke them.',
   );
   fireEvent.click(within(row).getByRole("button", { name: "Keep" }));
   expect(remove).not.toHaveBeenCalled();
