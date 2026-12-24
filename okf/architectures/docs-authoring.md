@@ -156,7 +156,8 @@ Its `cli-workflow-check` paragraph (STA-1275) says what `status --check` asks th
 CLI, the lines it prints, when it exits 1 and what it does not check, and `cli-workflow-run-page`
 says which run `Run page` links and when it reads `none yet`.
 Its `cli-workflow-lane*` paragraphs (STA-1456) say how `connect --lane` saves a lane, which name a
-new run takes, which runs keep theirs and how `done` picks one.
+new run takes, which runs keep theirs and how `done` picks one; `cli-workflow-create-p` names the
+Setup panel's Lane or process name.
 Its `cli-workflow-environment-*` blocks (STA-1272) cover a machine with no login: the three
 variables, which key and address are used together, `connect` without a login, and the Codex and
 Antigravity flags and Codex setting that decide whether the variables are seen.

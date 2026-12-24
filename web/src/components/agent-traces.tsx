@@ -166,6 +166,7 @@ export function AgentTraces() {
     const { folder_id: workflowId } = workflow;
     return (
       <WorkflowSetupPanel
+        key={workflowId}
         workflow={workflow}
         apiKeys={apiKeys}
         canWrite={canWrite}

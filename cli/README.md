@@ -410,8 +410,10 @@ Removing the file restores project and environment lookup without that cutoff.
 
 In a connected project, run `se workflow pull <run-id> --root <directory>` to save an
 ended run under `<directory>/<lane>/<folder>`; `se workflow done` prints `<run-id>`, which
-is the final part of the run page address. If pull says the run is not saved, wait a moment
-and run it again. The `--root` option defaults to the current
+is the final part of the run page address. The Workflows page groups runs by lane; to list
+one lane's runs, send a key to `GET /workflows/<workflow-id>/runs?lane=<name>`, whose
+`run_id`s are what `pull` takes; it returns the newest 50, and `before=<run_id>` goes on
+from there. If pull says the run is not saved, wait a moment and run it again. The `--root` option defaults to the current
 directory. Move any existing destination away first. The bytes you download count toward
 Artifact downloads. If your prepaid organization runs out of credit, ask an owner to add
 credit in Settings → Usage, then retry.

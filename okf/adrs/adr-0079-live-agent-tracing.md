@@ -180,6 +180,7 @@ and trace-to-skill without slowing the single-process API.
      puts the workflow ID, and a new run takes `SE_WORKFLOW_LANE`, else the project file's
      lane, else the CLI file's, else `default`. A session keeps the lane a file or the default
      gave its run, so an edit cannot split it; the variable applies to the process that has it.
+     The Setup panel's optional Lane or process name writes the option into its command.
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
      `/clear`, ending only at `se workflow done`. After `done`, later batches keep
