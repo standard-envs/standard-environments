@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1565-terminal"
+  at: "2026-12-24T18:16:33.106454Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on team_execution_contracts and LineupPlan against team_contract.py (_Workflow, TeamExecutionContract, authored_workflow, effective_contract) and ge_cli_core/team.py (LineupPlan.targets). The rest of the ADR was not re-read."
+  details: "The authored check accepts terminal; the operator contract does not carry it."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/sta-1565-terminal"
+  at: "2026-12-24T18:16:36.544855Z"
+  kind: reread
+  status: pass
+  method: "Read How each agent signs in and the new section against team-harness bc746a4 (README, group/spec.py, harbor/plain.py) and team_contract.py. The rest of the ADR was not re-read."
+  details: "New section on terminal, a task's own program that starts its agents' CLIs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1565-terminal"
+  at: "2026-12-24T18:16:38.701295Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the trial guide's Team row and the paragraphs on validate-and-push against the changed guide files. The rest of the note was not re-read."
+  details: "Names the new paragraph and what the two trial paragraphs add."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1565-terminal"
+  at: "2026-12-24T18:16:41.057505Z"
+  kind: reread
+  status: pass
+  method: "Read The class bullet of A team as an ordinary task against LocalHarborRunner's seats file (adapters/local_runner.py) and authored_workflow. The rest of the note was not re-read."
+  details: "The seats file's team also carries terminal."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1565-terminal"
+  at: "2026-12-24T18:16:43.091739Z"
+  kind: reread
+  status: pass
+  method: "Read the first paragraph of Hosted team-harness evidence against team_evidence.py (_parse_messages, _parse_agent_folder, _classify), and ran parse_team_evidence with and without messages.json. The rest of the note was not re-read."
+  details: "A task with its own terminal has no message list, so its working seats have no message count."

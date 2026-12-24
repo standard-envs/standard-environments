@@ -90,6 +90,8 @@ class _Workflow(_Frozen):
     task: str | None = None
     timeout_sec: int | None = None
     plugins: tuple[_Plugin, ...] = ()
+    #: The task's own program that every agent's CLI starts through, and its arguments.
+    terminal: tuple[str, ...] = ()
 
 
 class TeamExecutionContract(TeamExecutionIdentity):
