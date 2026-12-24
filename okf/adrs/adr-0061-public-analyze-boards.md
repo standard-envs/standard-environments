@@ -115,20 +115,19 @@ cannot stay through a rebuild: it carries the board's live parts, and new ones m
 a run not every reader may see.
 
 The worker reads requests and computes answers in a read-only repeatable-read
-snapshot. Since STA-1542 (2026-12-24) each pass first registers the asked boards' new
-dependencies in a short commit of its own, under the same lock. A dependency that appears
-between that commit and the snapshot is registered with the old set and updates the
-request, and the resulting wake takes a new snapshot that includes changes committed
-before registration. Finding them only inside the pass put a board's answer off for as long
-as finished regrades kept bringing new ones. This holds only while the listing is short. It
-took 0.02 to 0.15 s on a scratch database but 9 to 15 s in production on 2026-12-24, and new
-trials that keep arriving within that time still put the answer off. With a 10 s listing and a
-regrade about every 7 s, 5 of 21 passes stored an answer. Even a refused board of
+snapshot. On discovering a new dependency, it first registers the union with
+the old set and updates the request. The resulting wake takes a new snapshot
+that includes changes committed before registration. Even a refused board of
 a live publication keeps its dependencies so it can regain access. A board left waiting
 also keeps the dependencies of its last answer, so losing access to a run that answer
 covered still deletes the waiting row. The worker never starts a wait for a board that
 holds neither a grant nor a waiting row, because a loss of access leaves neither and an
 open page keeps its charts through a wait; such a board gets `waiting=false`.
+
+New trials can still put an answer off for long. A pass that finds one stores nothing for that
+board, and listing the dependencies took 9 to 15 s in production on 2026-12-24. Registering
+them in a listing of its own before each pass was built and taken out again (STA-1542): it
+doubled that listing, and with 5 s added to each listing the first answer came later.
 
 One order a page cannot tell from a rebuild: access is lost, the worker stores a new
 answer, a rebuild swaps that answer for a wait, and the page sees only where that ends. It
@@ -142,13 +141,15 @@ A short READ COMMITTED transaction takes the same lock and checks each request's
 number per board in a private table of its own, `public_analyze_access`. Pass five moves it
 with every withdrawal and every rebuild and leaves it only for a change recorded as neither,
 so a source nobody has sorted moves it. It moves for each new request too, so an answer read
-for a request since served and removed matches none. A board with no row there has not moved
-since that revision, and its first number counts as a move. An answer is stored while
-`access` has not moved, even when a newer change to scores waits; before, any newer
-change threw it away, so a board whose scores kept changing faster than a pass had no
-answer until they stopped. The request is removed only when its generation is also the
-one read, and one that stays keeps every dependency it had, because a slower worker may
-still hold an answer that relied on them.
+for a request since served and removed matches none. No real sequence was found that
+needs that last move, because a board's covered runs stay registered while the board is
+unchanged; it is there so that the rule does not depend on that list being complete. A
+board with no row there has not moved since that revision, and its first number counts as
+a move. An answer is stored while `access` has not moved, even when a newer change to
+scores waits; before, any newer change threw it away, so a board whose scores kept
+changing faster than a pass had no answer until they stopped. The request is removed only
+when its generation is also the one read, and one that stays keeps every dependency it
+had, because a slower worker may still hold an answer that relied on them.
 
 `access` is not a column on the request, because adding one needs an exclusive lock on a table
 each pass reads for as long as it calculates. Beside a 10 s read, 21 of 102 tries of 2 s got

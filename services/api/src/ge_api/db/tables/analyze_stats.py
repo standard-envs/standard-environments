@@ -276,6 +276,8 @@ class PublicAnalyzeAccess(Base):
     """A number per board that moves with each new ask, and with each change that may
     take the answer away or rebuilds the board; a row outlives its ask and its board."""
 
+    # Review finding (rows are never deleted) shown invalid: board ids are random, so a
+    # kept row never meets a new board, and a foreign key would lock the boards.
     __tablename__ = "public_analyze_access"
     board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     access: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity())

@@ -460,22 +460,16 @@ async def test_drain_never_publishes_over_a_new_generation(
     )
     events: list[str] = []
     writes: list[tuple[str, str, Any, Any]] = []
-    watcher = AsyncMock(spec=AsyncSession)
     snapshot = AsyncMock(spec=AsyncSession)
     publish = AsyncMock(spec=AsyncSession)
     watched = [source, main, judge]
     if case in {"pruned input", "waiting", "figures moved"}:
         watched.append(obsolete)
-    watcher.scalars.return_value = [main]
-    watcher.execute.return_value = [(source_id, main) for source_id in watched]
 
     @asynccontextmanager
     async def begin():
-        """Model the watching step, the read snapshot and the final transaction."""
+        """Model the independent read snapshot and final READ COMMITTED transaction."""
         if not events:
-            events.append("watch")
-            yield watcher
-        elif events == ["watch"]:
             events.append("read")
             yield snapshot
         else:
@@ -535,8 +529,7 @@ async def test_drain_never_publishes_over_a_new_generation(
 
     async def answers(session, ids):
         """Measure the calculation boundary and inject a transient read failure."""
-        assert session is snapshot and events == ["watch", "read"]
-        assert set(ids) == {main}
+        assert session is snapshot and events == ["read"] and set(ids) == {main}
         events.append("compute")
         if case == "failure":
             raise RuntimeError("transient")
@@ -551,15 +544,14 @@ async def test_drain_never_publishes_over_a_new_generation(
     if case.startswith("new input"):
         deps.add(new)
     live_inputs = {} if case == "not live" else {main: deps}
-    # The watching step finds nothing new, so an unwatched input came in after it.
     monkeypatch.setattr(
-        board_keys, "public_inputs", AsyncMock(side_effect=[{}, live_inputs])
+        board_keys, "public_inputs", AsyncMock(return_value=live_inputs)
     )
     factory = MagicMock(spec=async_sessionmaker, begin=begin)
     if case == "failure":
         with pytest.raises(RuntimeError, match="transient"):
             await board_keys.drain_public_asks(factory)
-        assert events == ["watch", "read", "compute"]
+        assert events == ["read", "compute"]
         assert not writes
         return
     lines: list[tuple[Any, ...]] = []
@@ -590,7 +582,7 @@ async def test_drain_never_publishes_over_a_new_generation(
     ]
     ops = [(op, table) for op, table, _, _ in writes]
     if case == "new input":
-        assert events == ["watch", "read", "write", "locked"]
+        assert events == ["read", "write", "locked"]
         assert ("insert", "public_analyze_inputs") in ops
         assert ("delete", "public_analyze_inputs") not in ops
         ins_stmt = next(
@@ -606,9 +598,9 @@ async def test_drain_never_publishes_over_a_new_generation(
             for _, table in ops
         )
     elif case == "new input, access moved":
-        assert events == ["watch", "read", "write", "locked"] and not ops
+        assert events == ["read", "write", "locked"] and not ops
     elif case == "not live":
-        assert events == ["watch", "read", "write", "locked"]
+        assert events == ["read", "write", "locked"]
         assert ("delete", "public_analyze_inputs") in ops
         assert ("insert", "public_analyze_inputs") not in ops
         assert ("delete", "public_analyze_boards") in ops
@@ -620,7 +612,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         )
         assert ops[-1] == ("delete", "public_analyze_asks")
     else:
-        assert events == ["watch", "read", "compute", "write", "locked"]
+        assert events == ["read", "compute", "write", "locked"]
         if lost or case in {"already served", "replaced judge"}:
             assert not ops
         elif case == "figures moved":
@@ -865,38 +857,6 @@ def test_pass_five_drops_stale_states_and_asks_denied_boards_once(
         "SELECT board_id FROM denied ON CONFLICT (board_id) "
         "DO UPDATE SET generation = excluded.generation"
     )
-
-
-@pytest.mark.parametrize("fresh", [True, False])
-async def test_a_pass_watches_new_inputs_before_it_reads(
-    fresh: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An input a finished regrade brings is watched under the pass-five lock, in its
-    own commit before the snapshot; with nothing new, no lock is taken."""
-    main, known, regrade = uuid4(), uuid4(), uuid4()
-    session = AsyncMock(spec=AsyncSession)
-    session.scalars.return_value = [main]
-    ran: list[Any] = []
-
-    async def execute(statement: Any) -> list[tuple[Any, ...]]:
-        """Record each statement; the board watches one input already."""
-        ran.append(statement)
-        selects_watched = "SELECT public_analyze_inputs.source_id" in str(statement)
-        return [(known, main)] if selects_watched else []
-
-    session.execute.side_effect = execute
-    found = {main: {known, regrade} if fresh else {known}}
-    monkeypatch.setattr(board_keys, "public_inputs", AsyncMock(return_value=found))
-    factory = MagicMock(spec=async_sessionmaker)
-    factory.begin.return_value.__aenter__.return_value = session
-    await board_keys._watch_new_inputs(factory)
-    if not fresh:
-        assert len(ran) == 1
-        return
-    _, lock, watch = ran
-    assert "pg_advisory_xact_lock" in str(lock)
-    assert str(watch).startswith("INSERT INTO public_analyze_inputs")
-    assert list(watch.compile().params.values()) == [[regrade], [main]]
 
 
 #: What a change to each captured table does to a stored answer. A public regrade's or

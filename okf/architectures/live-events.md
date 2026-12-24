@@ -564,9 +564,9 @@ The same wake also serves `public_analyze_asks` through a separate `serve_asks`
 consumer in `page_key_asks` (STA-1034, revision `1034ad5e001a`). Pass five of
 [ADR-0054](../adrs/adr-0054-deferred-settlement-lock-order.md) records changes to
 coverage, access, marks, score queues, grades and reports. An insert or generation
-update wakes the worker. A pass registers new inputs before its snapshot; one found after
-that requests a fresh snapshot. A request a newer score change moved during the pass gets
-its answer stored and stays for the next pass, which that change's own wake starts (STA-1542).
+update wakes the worker. Registering a new input requests a fresh snapshot. A request a
+newer score change moved during the pass gets its answer stored and stays for the next
+pass, which that change's own wake starts (STA-1542).
 A failed transaction leaves work for failure backoff, restart or reconnect.
 [ADR-0061](../adrs/adr-0061-public-analyze-boards.md) describes the publication race.
 Since STA-1034-P2Z the answer reaches a published benchmark's page through Zero, not an

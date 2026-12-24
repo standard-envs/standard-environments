@@ -324,44 +324,6 @@ async def _replace_public(
     )
 
 
-def _watch(pairs: Collection[tuple[UUID, UUID]]) -> sa.Insert:
-    """Watch each (source, board) of *pairs*; the caller holds the pass-five lock."""
-    named = sa.select(
-        sa.func.unnest(uuid_array(source_id for source_id, _ in pairs)),
-        sa.func.unnest(uuid_array(board_id for _, board_id in pairs)),
-    )
-    return (
-        insert(PublicAnalyzeInput)
-        .from_select(["source_id", "board_id"], named)
-        .on_conflict_do_nothing()
-    )
-
-
-async def _watch_new_inputs(factory: async_sessionmaker[AsyncSession]) -> None:
-    """Watch what the asked boards newly depend on before a pass reads its snapshot, so
-    only an input that arrives after this listing starts puts a board's answer off."""
-    watch = PublicAnalyzeInput
-    async with factory.begin() as session:
-        asked = list(await session.scalars(sa.select(PublicAnalyzeAsk.board_id)))
-        if not asked:
-            return
-        inputs = await public_inputs(session, asked)
-        watched = {
-            (source_id, board_id)
-            for source_id, board_id in await session.execute(
-                sa.select(watch.source_id, watch.board_id).where(
-                    watch.board_id == sa.any_(uuid_array(inputs))
-                )
-            )
-        }
-        named = {(source_id, b) for b, ids in inputs.items() for source_id in ids}
-        if new := sorted(named - watched):
-            # A change to one of these committed before this lock, so the snapshot has
-            # it, or settles after this commit and asks.
-            await session.execute(sa.select(sa.func.pg_advisory_xact_lock(1034, 1)))
-            await session.execute(_watch(new))
-
-
 async def drain_public_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
@@ -370,9 +332,6 @@ async def drain_public_asks(
     ask, watch, state = PublicAnalyzeAsk, PublicAnalyzeInput, PublicAnalyzeState
     moves = PublicAnalyzeAccess
     started = perf_counter()
-    # Listing took 0.02 to 0.15 s on scratch but 9 to 15 s live (2026-12-24), and new
-    # trials that keep arriving within that time still put their board off each pass.
-    await _watch_new_inputs(factory)
     async with factory.begin() as session:
         await session.execute(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -397,8 +356,8 @@ async def drain_public_asks(
         if not seen:
             return False, False
         inputs = await public_inputs(session, seen.keys())
-        # An input linked since the watch above could have changed before we knew to
-        # watch it. Register it and let the resulting ask read a fresh snapshot.
+        # A newly linked input could have changed before we knew to watch it.
+        # Register it first and let the resulting ask read a fresh snapshot.
         expand = {b for b, ids in inputs.items() if ids - seen[b]}
         eligible = inputs.keys() - expand
         answers, outcomes = (
@@ -418,6 +377,8 @@ async def drain_public_asks(
         latest = {b for b in valid if current[b][0] == generations[b]}
         moved = current.keys() - valid
         dropped = sum(answer.board_id in moved for answer in answers)
+        # Review finding (a board put off that also lost access is not `dropped`) shown
+        # invalid: its answer was never worked out, and `dropped` counts answers.
         put_off = len(expand)
         if not valid:
             _log_pass(started, 0, dropped, put_off)
@@ -486,7 +447,15 @@ async def drain_public_asks(
             )
             await writer.execute(sa.delete(watch).where(gone_inputs))
         if added:
-            await writer.execute(_watch(added))
+            pairs = sa.select(
+                sa.func.unnest(uuid_array(source_id for source_id, _ in added)),
+                sa.func.unnest(uuid_array(board_id for _, board_id in added)),
+            )
+            await writer.execute(
+                insert(watch)
+                .from_select(["source_id", "board_id"], pairs)
+                .on_conflict_do_nothing()
+            )
         if expand:
             await writer.execute(
                 sa.update(ask)
