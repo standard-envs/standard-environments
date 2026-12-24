@@ -152,6 +152,8 @@ def write_config() -> Path:
 def include(config: Path) -> tuple[Path, bool]:
     """Put our Include of *config* on top of ~/.ssh/config, keeping its link, mode and
     other bytes. Return that file and whether it changed."""
+    # Review note: `ssh` reads the account's own home even when HOME differs, so
+    # `setup ssh` prints the path that was written.
     path = Path.home() / ".ssh" / "config"
     try:
         target = path.resolve()
@@ -167,6 +169,8 @@ def include(config: Path) -> tuple[Path, bool]:
         if before.startswith(block):
             return path, False
         # A global option above the Include would win over ours, so ours moves up.
+        # Review note: an Include of another `se` folder stays below and changes
+        # nothing, as `ssh` takes the first value it reads.
         content = block + before.replace(block, b"")
         _workflow_state.replace_file(target, content, mode=mode)
     except (OSError, RuntimeError) as exc:
@@ -443,8 +447,8 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
                 if not data:
                     break
                 loop.call_soon_threadsafe(in_queue.put_nowait, data)
-        except OSError:
-            pass
+        except (OSError, RuntimeError):
+            pass  # RuntimeError: the input came after the event loop had closed.
         finally:
             with suppress(RuntimeError):
                 loop.call_soon_threadsafe(in_queue.put_nowait, None)
@@ -548,6 +552,7 @@ async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) 
         ) as ws:
             return await _relay_stream(ws, stdin_fd, stdout_fd)
     except asyncio.CancelledError:
+        # Review note: `ssh` does not read this code; it ends with 255 by itself.
         return 0
     except InvalidStatus as exc:
         if exc.response.status_code == 403:

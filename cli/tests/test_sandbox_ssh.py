@@ -8,6 +8,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -701,6 +702,32 @@ def test_relay_stream_closes_cleanly_on_ok_and_errors_on_abnormal_close() -> Non
     assert _read_all_and_close(out_r) == b""
 
 
+def test_relay_stream_stays_silent_on_input_after_it_has_returned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A last byte from `ssh` prints no traceback once the event loop is closed."""
+    errors: list[BaseException | None] = []
+    monkeypatch.setattr(
+        threading, "excepthook", lambda args: errors.append(args.exc_value)
+    )
+    before = set(threading.enumerate())
+    in_r, in_w, out_w, out_r = _open_pipes()
+    try:
+        assert (
+            asyncio.run(_sandbox_ssh._relay_stream(_FakeWebSocket([]), in_r, out_w))
+            == 0
+        )
+        os.write(in_w, b"late")
+        for thread in set(threading.enumerate()) - before:
+            thread.join(5)
+    finally:
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+        os.close(out_r)
+    assert errors == []
+
+
 def test_ssh_connect_cli_reports_refused_handshake_on_stderr_and_deletes_keys(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -850,6 +877,7 @@ def test_connect_cleans_key_dir_on_signal_during_setup(
         "    assert len(keys) == 1, keys\n"
         f"    if {int(first)}:\n"
         f"        os.kill(os.getpid(), {int(first)})\n"
+        # Review note: reached only when the signal is lost, and the test then fails.
         "        time.sleep(2)\n"
         "    raise SystemExit(3)\n"
         "_sandbox_ssh._run_quiet = fake_run\n"
@@ -1097,7 +1125,8 @@ def test_connect_refuses_host_key_with_line_break(
         },
     )
     ssh_dir = tmp_path / "se config" / "ssh"
-    sock_dir = Path("/tmp") / f"se-t-{os.getpid()}-nl"
+    sock_dir = tmp_path / "sock"
+    monkeypatch.setattr(_sandbox_ssh, "_MAX_SOCKET_BYTES", 1000)
 
     def fake_run(
         argv: list[str],
