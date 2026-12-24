@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Connect the app to the refinement service"
-description: "The app's three settings for the refinement service, how to make, install and replace the key it signs with, and what to read when a page says refinement is unavailable."
+description: "The app's five settings for the refinement service, how to make, install and replace the key it signs with, and what to read when a page says refinement is unavailable."
 tags: [runbook, workflows, secrets, authorization]
 timestamp: "2026-12-22"
 status: draft
@@ -16,6 +16,10 @@ sources:
   - resource: "infra/main-vm/compose.yaml"
   - resource: "infra/main-vm/env.example"
   - resource: ".env.local.example"
+  - resource: "services/api/src/ge_api/services/google_callers.py"
+  - resource: "services/api/src/ge_api/routers/internal_refinement.py"
+  - resource: "infra/refinement/main.tf"
+  - resource: "infra/refinement/outputs.tf"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0093-workflow-run-ended-event.md"
@@ -42,6 +46,8 @@ key were run on 2026-12-22.
 | `GE_API_REFINEMENT_SERVICE_URL` | the service's address | the app shows no refinement, and its routes answer 404 |
 | `GE_API_REFINEMENT_CLAIM_PRIVATE_KEY` | the app's Ed25519 key, a PEM on one line with `\n` escapes | with an address set, every call answers 503 |
 | `GE_API_REFINEMENT_SERVICE_AUDIENCE` | the audience Google's token is made for, which is the service's own address on Cloud Run | no Google token is sent. That is right for a local service only; the app logs a warning when it starts with an `https` address |
+| `GE_API_REFINEMENT_SERVICE_ACCOUNT` | the Google account the refinement service runs as, `ge-refinement@general-envs-poc-20260824.iam.gserviceaccount.com` (infra/refinement, the service account); it must differ from the job's, or the API does not start | the app's refinement routes answer 404 to the service and its jobs, so nothing starts |
+| `GE_API_REFINEMENT_JOB_ACCOUNT` | the Google account the refinement jobs run as, `ge-refinement-job@general-envs-poc-20260824.iam.gserviceaccount.com` (`deploy.job_account`, infra/refinement) | the same 404, so nothing starts |
 
 In production they are rows of `ge-main-control-plane-env`
 ([main VM, step 2](main-vm.md#2-fill-the-secrets)). The workers read the same file, so
@@ -72,7 +78,7 @@ Evaluations stays blank and an eval's page reads "Eval not found."
    name=GE_API_REFINEMENT_CLAIM_PRIVATE_KEY
    if old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)" && [ -n "$old" ]; then
      new="$(printf '%s\n' "$old" | grep -v "^$name="
-            printf '%s=%s\n' "$name" "$(printf '%s\n' "$key" | awk '{printf "%s\\n", $0}')")"
+            printf '%s=%s\n' "$name" "$(printf '%s\n' "$key" | awk 'NR>1{printf "\\n"} {printf "%s", $0}')")"
      diff <(printf '%s\n' "$old" | cut -d= -f1 | sort) <(printf '%s\n' "$new" | cut -d= -f1 | sort)
      printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=- &&
        unset key old new
@@ -81,7 +87,9 @@ Evaluations stays blank and an eval's page reads "Eval not found."
    fi
    ```
 
-5. Add the audience and the address the same way, then
+5. Add the two accounts and the audience the same way as step 4. Before each one, set `name`
+   and `key` again: step 4 unsets `key`, and an empty `key` stores an empty value. A one-line
+   value goes in as it is. Add the address last, the same way, then
    [rerun the boot script](main-vm.md#3-rerun-the-boot-script).
 
 ### The day the address is set
