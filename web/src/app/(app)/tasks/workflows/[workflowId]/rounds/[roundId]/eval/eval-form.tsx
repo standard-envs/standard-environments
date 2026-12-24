@@ -169,6 +169,8 @@ function EvalLoad(place: Place) {
 }
 
 /** The models a role on *cli* can take: its default, then those the workflow's settings list for that CLI. */
+// appCli knows each CLI the service offers a role (codex, claude-code, agy), so here and in firstAgent
+// two unknown names are never compared as equal.
 function setupOf(role: EvalFormRole, saved: RefinementSetting | undefined): RefinementSetting {
   return {
     name: role.role,
@@ -305,6 +307,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
     if (team) values.type = "mac";
     return {
       id: kept.id,
+      // An empty commit is never sent: the service refuses an unpublished build, so its form has no Start.
       commit: form.source.commit ?? "",
       folder,
       roles: Object.fromEntries(
@@ -370,7 +373,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
         {form.source.repository && form.source.commit ? (
           <p className="break-words text-[12.5px]">
             <span className="text-muted">Source</span> {form.source.repository} · commit{" "}
-            <span className="font-mono">{form.source.commit.slice(0, 7)}</span> (from the build)
+            <span className="font-mono">{form.source.commit.slice(0, 7)}</span>
           </p>
         ) : null}
         {form.newer_round ? (
