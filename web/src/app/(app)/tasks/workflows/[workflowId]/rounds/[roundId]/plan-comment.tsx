@@ -61,6 +61,8 @@ export function PointComments({
     // One point's saves go one after another, so an older text never lands last.
     scope: { id: `plan-comment ${roundId} ${item}` },
     mutationFn: (text: string) => savePlanComment(workflowId, roundId, item, text),
+    // Review note: saves queue per point, not per round. Two points' answers cross only if the first
+    // outlasts the typing and saving of the second; both texts are saved, and a reload shows them.
     onSuccess: (plan, text) => {
       typed.saved(item, text);
       client.setQueryData(refinementKeys.round(userId, workflowId, roundId), plan);

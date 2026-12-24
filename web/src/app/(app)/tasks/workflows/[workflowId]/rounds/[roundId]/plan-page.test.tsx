@@ -52,6 +52,7 @@ interface Shape {
 
 /** One round's document in the service's record format. */
 function roundDoc({ status = "plan_ready", texts = [planText()], points, withheld = {}, approved = null, problem = null, failure = null, actions = [commentAction()], comments = [] }: Shape = {}) {
+  /** A note as the service shapes one, or none. */
   const note = (summary: string | null | undefined) => (summary ? { code: "made_up", summary } : null);
   return {
     format: 1,
@@ -402,6 +403,7 @@ it("compares versions point by point, and shows an older one read-only", async (
   const user = userEvent.setup();
   const older = "Intro.\n### R1 Retry\nSame.\n### R2 Name\nOld words.\n### R4 Gone\nLeft behind.";
   const newer = "Intro.\n### R2 Name\nNew words.\n### R1 Retry\nSame.\n### R3 Added\nFresh.";
+  /** A point as a record lists it. */
   const at = (item: string, line: number) => ({ item, line, heading: item });
   app({ body: roundDoc({
     texts: [older, newer],
@@ -561,6 +563,7 @@ it("removes a saved comment when its box is emptied, and sends nothing for an un
 
 // Break: the line under a box calling saved words unsaved until the browser's copy of them is dropped.
 it("never says Not saved yet while there is nothing to save, not for one commit", async () => {
+  /** A round holding *text* as the saved draft on R1. */
   const saved = (text: string) => roundDoc({ comments: [{ id: "C1", state: "draft", item: "R1", text }] });
   const made = app({ body: saved("old") });
   let odd = 0;

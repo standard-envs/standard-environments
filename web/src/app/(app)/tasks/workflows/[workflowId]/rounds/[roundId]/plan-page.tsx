@@ -65,6 +65,7 @@ function RoundView({
     staleTime: Infinity,
   });
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId)], key);
+  /** Read the round again. */
   const retry = () => void round.refetch();
   const status = round.error instanceof DatasetRequestError ? round.error.status : undefined;
   const data = status === 404 ? undefined : round.data;
@@ -172,6 +173,8 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
       {data.approved !== null ? <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p> : null}
       {mode === "write" && unsent.length > 0 ? (
         <p className="text-[12.5px]">
+          {/* Review note: the first draft is enough. The service holds a point's name back from no ordinary
+              heading, so each draft has its box, and points of one name share one draft and one box. */}
           <button
             type="button"
             className="text-accent underline underline-offset-2"

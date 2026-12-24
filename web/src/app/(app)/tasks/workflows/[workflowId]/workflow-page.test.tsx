@@ -718,6 +718,7 @@ it.each([
 // Break: a plan with no way to it from its run, or a link to one no planner has started on.
 it("links each round whose planner has started to its plan", async () => {
   app();
+  /** A round's steps, with its plan at *plan*. */
   const at = (plan: string) => [stage("plan", 1, plan), stage("build", 2, "waiting"), stage("pull_request", 3, "waiting")];
   service(doc({
     runs: [record("nightly", { refined: true, refined_by: "loop", rounds: ["r1", "r2", "r3"], round: "r3" })],

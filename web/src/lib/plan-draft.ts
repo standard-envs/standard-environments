@@ -85,8 +85,11 @@ export function useTypedComments(userId: string, roundId: string) {
   return {
     /** The points with something typed. */
     items: [...held.keys()],
+    /** What is typed on *item*, if anything. */
     of: (item: string) => held.get(item),
+    /** Hold *text* for *item*; *saved* is what typing started from. */
     type: (item: string, text: string, saved: string) => update(item, (now) => ({ text, base: now?.base ?? saved })),
+    /** Let go of what is typed on *item*, on the page and in the browser. */
     drop: (item: string) => update(item, () => null),
     /** Remove the copy kept in the browser; the page goes on showing the text. */
     forget: (item: string) => keep(userId, roundId, item, null),
@@ -95,7 +98,9 @@ export function useTypedComments(userId: string, roundId: string) {
       const kept = readKept(userId, roundId, item);
       if (kept) update(item, () => kept);
     },
+    /** Note that this page sent *text* for *item*. */
     sending: (item: string, text: string) => setSent((now) => new Set(now).add(`${item}\n${text}`)),
+    /** Whether this page sent *text* for *item*. */
     wasSent: (item: string, text: string) => sent.has(`${item}\n${text}`),
     /** *text* is now the saved comment: forget it, or count what was typed since from there. */
     saved: (item: string, text: string) =>

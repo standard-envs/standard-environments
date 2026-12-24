@@ -12,6 +12,7 @@ import { type CommentMode, type CommentPlace, PointComments } from "./plan-comme
 
 /** A plan's links come from a model: one whose address the renderer dropped is shown as its words. */
 const LINKS = {
+  /** A link, or its words alone where it has no address. */
   a: ({ children, href }: ComponentPropsWithoutRef<"a">) =>
     href ? <MarkdownLink href={href}>{children}</MarkdownLink> : <span>{children}</span>,
 };
@@ -56,10 +57,13 @@ export function PlanPoints({
     ? [...new Set([...comments.flatMap((comment) => comment.item ?? []), ...typed.items])].filter((item) => !here.has(item))
     : [];
   const unnamed = newest ? comments.filter((comment) => comment.item === null) : [];
+  /** The comments on the point *item*. */
   const on = (item: string) => comments.filter((comment) => comment.item === item);
 
   return (
     <>
+      {/* Review note: not a caption about figures (Web UI rule 2). It is what the comparison found when
+          nothing differs, and the ticket's plan names this line. */}
       {comparison && comparison.changes.size === 0 && comparison.removed.length === 0 ? (
         <p className="text-[11.5px] text-muted">No text changes since version {older?.version}.</p>
       ) : null}
