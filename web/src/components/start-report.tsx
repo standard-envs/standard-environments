@@ -2,8 +2,6 @@ import type { ReactNode } from "react";
 
 import type { GateStart } from "@/contracts";
 
-const NOT_KEPT = "Last lines only; the rest is not kept.";
-
 /** What a run's start did: its containers, the step before the agents and the files for
  * the grader. */
 export function StartReport({ start }: { start: GateStart }) {
@@ -11,14 +9,13 @@ export function StartReport({ start }: { start: GateStart }) {
   return (
     <div className="space-y-3 text-left font-mono text-[11px]">
       <Part title="Containers" empty={containers.length === 0}>
-        {containers.map((row) => (
+        {containers.map((row, index) => (
           <Item
-            key={`${row.grader}-${row.service}`}
+            key={index}
             name={row.grader ? `${row.service} (grader)` : row.service}
             ok={row.up}
             status={containerStatus(row)}
             log={row.log}
-            note={NOT_KEPT}
           />
         ))}
       </Part>
@@ -29,7 +26,6 @@ export function StartReport({ start }: { start: GateStart }) {
             ok={startup.passed}
             status={startup.passed ? "passed" : (startup.error ?? "failed")}
             log={startup.log}
-            note={NOT_KEPT}
           />
         ) : null}
       </Part>
@@ -41,11 +37,10 @@ export function StartReport({ start }: { start: GateStart }) {
             ok={!row.error && row.exitCode === 0}
             status={row.error ?? `exit ${row.exitCode}`}
             log={row.log}
-            note={row.error ? NOT_KEPT : "Last lines only; the whole output is in the trial's trial.log."}
           />
         ))}
         {missingFiles.map((path) => (
-          <Item key={path} name={path} ok={false} status="missing" log={[]} note="" />
+          <Item key={path} name={path} ok={false} status="missing" log={[]} />
         ))}
       </Part>
     </div>
@@ -75,13 +70,11 @@ function Item({
   ok,
   status,
   log,
-  note,
 }: {
   name: string;
   ok: boolean;
   status: string;
   log: readonly string[];
-  note: string;
 }) {
   return (
     <div>
@@ -90,12 +83,9 @@ function Item({
         <span className={ok ? "text-ok" : "text-err"}>{status}</span>
       </div>
       {!ok && log.length ? (
-        <>
-          <p className="mt-1 text-faint">{note}</p>
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-bg p-2 text-muted">
-            {log.join("\n")}
-          </pre>
-        </>
+        <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-bg p-2 text-muted">
+          {log.join("\n")}
+        </pre>
       ) : null}
     </div>
   );

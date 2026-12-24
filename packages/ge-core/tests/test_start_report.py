@@ -3,28 +3,34 @@
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from harbor.environments.base import ExecResult, HealthcheckError
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig, HealthcheckConfig
 from harbor.models.trial.paths import TrialPaths
+from harbor.trial.trial import Trial
 
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
+from ge_core.harbor.start_report import read_start_report
 
 
-def environment(tmp_path: Path, task_toml: str = "") -> GuardedDockerEnvironment:
-    """The guarded environment of a task with an `observer` beside `main`."""
+def environment(
+    tmp_path: Path, task_toml: str = "", session_id: str = "trial__env"
+) -> GuardedDockerEnvironment:
+    """The guarded environment of a task with an `observer` beside `main`, under the
+    name Harbor gives the task's own."""
     root = tmp_path / "task"
-    (root / "environment").mkdir(parents=True)
+    (root / "environment").mkdir(parents=True, exist_ok=True)
     (root / "environment" / "Dockerfile").write_text("FROM alpine\n")
     (root / "task.toml").write_text(task_toml)
     trial = TrialPaths(tmp_path / "trial")
-    trial.trial_dir.mkdir()
+    trial.trial_dir.mkdir(exist_ok=True)
     return GuardedDockerEnvironment(
         environment_dir=root / "environment",
         environment_name="report",
-        session_id="report",
+        session_id=session_id,
         trial_paths=trial,
         task_env_config=EnvironmentConfig(),
     )
@@ -32,7 +38,7 @@ def environment(tmp_path: Path, task_toml: str = "") -> GuardedDockerEnvironment
 
 def report(env: GuardedDockerEnvironment) -> dict:
     """What the agent environment wrote into the trial folder."""
-    path = env.trial_paths.trial_dir / ".ge-start-environment.json"
+    path = env.trial_paths.trial_dir / ".ge-start-trial__env.json"
     return json.loads(path.read_text())
 
 
@@ -215,3 +221,34 @@ async def test_a_declared_collector_keeps_its_exit_and_message(tmp_path, monkeyp
             "log": ["Incomplete observer export. Missing x"],
         }
     ]
+
+
+async def test_a_grader_built_from_the_same_folder_leaves_the_tasks_record(
+    tmp_path, monkeypatch
+):
+    """A separate verifier with no `tests` Dockerfile runs in the task's own environment
+    folder and trial folder; each instance keeps its own record."""
+    grader_id = Trial._separate_verifier_session_id(
+        SimpleNamespace(config=SimpleNamespace(trial_name="trial")), "trial"
+    )
+
+    async def start(_self, force_build):
+        """A start that works."""
+
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    for session_id, service in (("trial__env", "world"), (grader_id, "main")):
+        env = environment(tmp_path, session_id=session_id)
+        row = json.dumps({"Service": service, "State": "running"})
+        compose(monkeypatch, env, {"ps": ExecResult(stdout=row, return_code=0)})
+        await env.start(False)
+    compose(monkeypatch, env, {"exec": ExecResult(stdout="grader\n", return_code=0)})
+    await env.run_healthcheck(HealthcheckConfig(command="true"))
+
+    read = read_start_report(tmp_path / "trial", tmp_path / "trial")
+
+    assert read is not None
+    assert [(row["service"], row["grader"]) for row in read["containers"]] == [
+        ("world", False),
+        ("main", True),
+    ]
+    assert read["startup"] is None

@@ -955,7 +955,6 @@ export interface ForkUpdatePlan {
   readonly files: readonly { readonly path: string; readonly source: ForkUpdateSource }[];
 }
 
-/** What the gate row recorded for its no-op and oracle rungs and the canary. */
 /** What a run's start did, part by part; *log* holds the last lines of what was not up. */
 export interface GateStart {
   readonly containers: readonly {
@@ -982,6 +981,7 @@ export interface GateStart {
   readonly missingFiles: readonly string[];
 }
 
+/** What the gate row recorded for its no-op and oracle rungs and the canary. */
 export interface TaskGateEvidence {
   readonly nopReward: number | null;
   readonly oracleReward: number | null;

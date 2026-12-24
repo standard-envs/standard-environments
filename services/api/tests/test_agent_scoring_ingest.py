@@ -630,10 +630,12 @@ async def _capture_grade(
     return stored, rewards
 
 
-def _write_start(trial: Path, role: str, containers: list[dict[str, Any]]) -> None:
+def _write_start(
+    trial: Path, session_id: str, grader: bool, containers: list[dict[str, Any]]
+) -> None:
     """One environment's recorded start, as the Docker environment writes it."""
-    trial.joinpath(f".ge-start-{role}.json").write_text(
-        json.dumps({"containers": containers})
+    trial.joinpath(f".ge-start-{session_id}.json").write_text(
+        json.dumps({"containers": containers, "grader": grader})
     )
 
 
@@ -662,8 +664,10 @@ async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
         agent.joinpath("artifacts").mkdir(parents=True)
         agent.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
     log = [f"login refused for {key}"]
-    _write_start(agent, "environment", [{"service": "world", "log": log}])
-    _write_start(grader, "tests", [{"service": "main", "log": []}])
+    _write_start(agent, "trial-a__env", False, [{"service": "world", "log": log}])
+    _write_start(
+        grader, "trial-a__verifier__trial", True, [{"service": "main", "log": []}]
+    )
     agent.joinpath("artifacts/manifest.json").write_text(
         json.dumps(
             [

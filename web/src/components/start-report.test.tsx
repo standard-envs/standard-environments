@@ -34,7 +34,7 @@ describe("StartReport", () => {
     expect(part("Before the agents").getByText("waiting for rex")).toBeTruthy();
     expect(part("Files for the grader").getByText("exit 1")).toBeTruthy();
     expect(part("Files for the grader").getByText("/app/report.md")).toBeTruthy();
-    expect(part("Files for the grader").getByText(/whole output is in the trial's trial\.log/)).toBeTruthy();
+    expect(part("Files for the grader").getByText("cp: denied")).toBeTruthy();
   });
 
   it("shows no output under a part that worked and says when nothing was recorded", () => {

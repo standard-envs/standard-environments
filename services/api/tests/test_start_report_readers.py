@@ -113,4 +113,4 @@ async def test_the_draft_gate_gives_the_start_to_its_author(
 
 def test_no_trial_file_listing_serves_the_report_file() -> None:
     """The file holds unscrubbed log lines, so its name is one no listing includes."""
-    assert not _listable(report_path(Path("trial"), "steps/a/environment").name)
+    assert not _listable(report_path(Path("trial"), "trial-a__env").name)

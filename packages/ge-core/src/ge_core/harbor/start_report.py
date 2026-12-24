@@ -26,9 +26,10 @@ START_REPORT_KEY = "_ge_start"
 _PREFIX = ".ge-start-"
 
 
-def report_path(trial_dir: Path, role: str) -> Path:
-    """One environment's report file, so a grader's never overwrites the agent's."""
-    return trial_dir / f"{_PREFIX}{role.replace('/', '-')}.json"
+def report_path(trial_dir: Path, session_id: str) -> Path:
+    """One environment instance's report file, named by its Harbor session: a grader
+    can share the task's folders, so no folder tells them apart."""
+    return trial_dir / f"{_PREFIX}{session_id.replace('/', '-')}.json"
 
 
 def last_lines(chunks: Iterable[str]) -> list[str]:
@@ -120,12 +121,14 @@ def read_start_report(
             if not isinstance(part, dict):
                 continue
             recorded = True
-            grader = not path.name.endswith("environment.json")
+            grader = bool(part.get("grader"))
             containers.extend(
                 {**row, "grader": grader} for row in part.get("containers") or []
             )
             collectors.extend(part.get("collectors") or [])
-            startup = part.get("startup") or startup
+            # Only the task's own step runs before the agents.
+            if not grader:
+                startup = part.get("startup") or startup
     if not recorded:
         return None
     return {

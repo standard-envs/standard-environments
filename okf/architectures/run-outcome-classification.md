@@ -3298,8 +3298,10 @@ regrade.
 ## What a run's start did (2026-12-24, STA-1574)
 
 Our Docker environment class (`packages/ge-core/src/ge_core/harbor/guarded_environment.py`) records a
-run's start beside the trial, one hidden file per environment (`.ge-start-<folder>.json`, so no listing
-or download of trial files serves it). The file holds three things:
+run's start beside the trial, one hidden file per environment (`.ge-start-<session id>.json`, so no
+listing or download of trial files serves it). A separate grader can share the task's folders, so the
+file marks itself the grader's when its Harbor session is not `<trial>__env`. The file holds three
+things:
 
 - each Compose service from one `ps` after the start, one that failed or was cancelled included, with
   the last 20 log lines of a service that is neither running (healthy, or with no health check) nor
@@ -3308,7 +3310,8 @@ or download of trial files serves it). The file holds three things:
   its time limit included;
 - each declared `[[verifier.collect]]` command's exit or error and last 20 lines.
 
-Recording changes nothing Harbor raises or returns, and a failure to record is only logged. The rest
+Only the task environment's start-up step is shown; a grader's own is not. Recording changes nothing
+Harbor raises or returns, and a failure to record is only logged. The rest
 of a container's log and of the start-up step's output is not kept. A collector that exits nonzero has
 its whole output in `trial.log`.
 
