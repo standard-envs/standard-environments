@@ -1,0 +1,32 @@
+- note: "okf/architectures/lane-contract.md"
+  by: "claude/agent7-harbor-reporting-off"
+  at: "2026-12-24T04:40:29.069906Z"
+  kind: reread
+  status: pass
+  method: "Read only the text this PR adds, against ge_cli_core/__init__.py, supervisor.main (its Popen passes no env), harbor_process._launch_checks_tail, LocalHarborRunner._child_env, docker_client_environment, _harbor.bootstrap_env and operator_exec._create, and Harbor's telemetry._telemetry_disabled. The rest of both notes was not re-read. No Batch VM or team operator was run."
+  details: "Harbor's usage reports are off: a new section in the lane contract and the docker create variable in the team operator paragraph."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/agent7-harbor-reporting-off"
+  at: "2026-12-24T04:40:29.069906Z"
+  kind: reread
+  status: pass
+  method: "Read only the text this PR adds, against ge_cli_core/__init__.py, supervisor.main (its Popen passes no env), harbor_process._launch_checks_tail, LocalHarborRunner._child_env, docker_client_environment, _harbor.bootstrap_env and operator_exec._create, and Harbor's telemetry._telemetry_disabled. The rest of both notes was not re-read. No Batch VM or team operator was run."
+  details: "Harbor's usage reports are off: a new section in the lane contract and the docker create variable in the team operator paragraph."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/agent7-harbor-reporting-off"
+  at: "2026-12-24T04:40:31.836140Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check. Searched ADR-0030 for _harbor, bootstrap, supervisor, the gate, import side effects, environment, HARBOR and telemetry, and read its STA-804 passage and the standalone --judge sentence; searched compute-usage-metering for lane-contract, HARBOR, telemetry, usage report and environment variable; searched live-events for test_local_runner and _await_terminal and read pytest_isolation.await_terminal. The rest of the three notes was not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/agent7-harbor-reporting-off"
+  at: "2026-12-24T04:40:31.836140Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check. Searched ADR-0030 for _harbor, bootstrap, supervisor, the gate, import side effects, environment, HARBOR and telemetry, and read its STA-804 passage and the standalone --judge sentence; searched compute-usage-metering for lane-contract, HARBOR, telemetry, usage report and environment variable; searched live-events for test_local_runner and _await_terminal and read pytest_isolation.await_terminal. The rest of the three notes was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/agent7-harbor-reporting-off"
+  at: "2026-12-24T04:40:31.836140Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check. Searched ADR-0030 for _harbor, bootstrap, supervisor, the gate, import side effects, environment, HARBOR and telemetry, and read its STA-804 passage and the standalone --judge sentence; searched compute-usage-metering for lane-contract, HARBOR, telemetry, usage report and environment variable; searched live-events for test_local_runner and _await_terminal and read pytest_isolation.await_terminal. The rest of the three notes was not read."

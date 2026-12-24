@@ -112,12 +112,13 @@ supervisor gets this, gcpbatch's VM and the docker lane's worker host alike.
 ## Harbor's usage reports are off on every lane (2026-12-24)
 
 Harbor posts usage events to its makers unless `HARBOR_TELEMETRY` says off. Importing
-`ge_cli_core` sets it to `0` where it is unset or empty (`harbor_telemetry_env`), so the docker
-lane's supervisor, which the Batch VM runs too, hands `0` to Harbor and to the checks tail.
-That supervisor's environment is an allowlist, so another value in the worker's shell does not
-reach Harbor. `se`'s gate (`bootstrap_env`) and the team operator's `docker create` build an
-environment from nothing and add the same function's value, and on `se` a non-empty value the
-user set stays.
+`ge_cli_core` sets it to `0` where it is unset or empty (`harbor_telemetry_env`), and processes
+started from there inherit it. The docker lane's supervisor, which the Batch VM runs too,
+imports it before it starts Harbor and the checks tail. Its environment is an allowlist
+(`LocalHarborRunner._child_env`) that does not copy the variable from the worker's shell; a job
+secret of that name that a task's `[environment.env]` asks for is copied, and a non-empty one is
+kept. `se`'s gate (`bootstrap_env`) and the team operator's `docker create` build an environment
+from nothing and add the function's value, so a non-empty value the `se` user set stays.
 
 The full design of that lane is in [Two-VM GCP Batch](two-vm-gcp-batch.md).
 
