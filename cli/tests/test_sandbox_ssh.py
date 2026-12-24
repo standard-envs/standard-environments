@@ -334,6 +334,17 @@ def _read_all_and_close(fd: int) -> bytes:
     return b"".join(chunks)
 
 
+def _fake_openssh(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    """Stand in for `ssh-keygen`, and for `ssh-add` with an agent that answers."""
+    if argv[0] == "ssh-keygen":
+        key_path = Path(argv[argv.index("-f") + 1])
+        key_path.write_text("PRIV")
+        Path(f"{key_path}.pub").write_text("ssh-ed25519 AAAAPUB\n")
+    else:
+        assert argv[0] == "ssh-add", argv
+    return subprocess.CompletedProcess(argv, 0, "", "")
+
+
 def _mock_connect_server(
     monkeypatch: pytest.MonkeyPatch,
     rows: list[dict[str, Any]],
@@ -787,38 +798,44 @@ def test_sandbox_ssh_imports_without_fcntl() -> None:
 
 
 @pytest.mark.parametrize(
-    "signals",
+    ("first", "during_cleanup"),
     [
-        [signal.SIGTERM],
-        *(
-            [[signal.SIGHUP], [signal.SIGHUP, signal.SIGTERM]]
-            if hasattr(signal, "SIGHUP")
-            else []
-        ),
+        (signal.SIGTERM, 0),
+        (signal.SIGHUP, 0),
+        (signal.SIGINT, 0),
+        (signal.SIGHUP, signal.SIGTERM),
+        (signal.SIGHUP, signal.SIGINT),
+        (signal.SIGINT, signal.SIGHUP),
+        (0, signal.SIGTERM),
     ],
-    ids=["sigterm", "sighup", "sighup-then-sigterm"]
-    if hasattr(signal, "SIGHUP")
-    else ["sigterm"],
 )
 def test_connect_cleans_key_dir_on_signal_during_setup(
-    tmp_path: Path, signals: list[signal.Signals]
+    tmp_path: Path, first: int, during_cleanup: int
 ) -> None:
-    """TERM, HUP, or back-to-back signals during `connect()` setup leave no key."""
+    """A signal in `connect()` setup, or one more while the key goes, leaves no key."""
     ssh_dir = tmp_path / "ssh"
-    sock_dir = Path("/tmp") / f"se-t-{os.getpid()}-sig-{int(signals[0])}"
+    sock_dir = tmp_path / "sock"
     cfg_home = tmp_path / "cfg"
     cfg_home.mkdir()
     (cfg_home / _push.CONFIG_NAME).write_text(
         json.dumps({"url": "https://se.example/api/ge", "key": "k"})
     )
     child = (
-        "import os, signal, subprocess, time\n"
+        "import os, shutil, signal, subprocess, time\n"
         "from pathlib import Path\n"
         "from ge_cli import _sandbox, _sandbox_ssh\n"
         f"ssh_dir = Path({str(ssh_dir)!r})\n"
         f"sock_dir = Path({str(sock_dir)!r})\n"
         f"cfg_home = Path({str(cfg_home)!r})\n"
-        f"sigs = {[int(s) for s in signals]!r}\n"
+        # The run itself may be a background job that ignores these.
+        "for name in ('SIGTERM', 'SIGINT', 'SIGHUP'):\n"
+        "    signal.signal(getattr(signal, name), signal.SIG_DFL)\n"
+        "_sandbox_ssh._MAX_SOCKET_BYTES = 1000\n"
+        "remove = shutil.rmtree\n"
+        "def signalled_remove(*args, **kwargs):\n"
+        f"    os.kill(os.getpid(), {int(during_cleanup)})\n"
+        "    remove(*args, **kwargs)\n"
+        "shutil.rmtree = signalled_remove\n"
         "def fake_run(argv, *, env=None, start_new_session=False):\n"
         "    if argv[0] == 'ssh-keygen':\n"
         "        p = Path(argv[argv.index('-f') + 1])\n"
@@ -831,9 +848,10 @@ def test_connect_cleans_key_dir_on_signal_during_setup(
         f"        return [{{'sandbox_id': {FIRST!r}, 'name': 'box'}}]\n"
         "    keys = list(ssh_dir.glob('se-ssh-*/id_ed25519'))\n"
         "    assert len(keys) == 1, keys\n"
-        "    for sig in sigs:\n"
-        "        os.kill(os.getpid(), sig)\n"
-        "    time.sleep(2)\n"
+        f"    if {int(first)}:\n"
+        f"        os.kill(os.getpid(), {int(first)})\n"
+        "        time.sleep(2)\n"
+        "    raise SystemExit(3)\n"
         "_sandbox_ssh._run_quiet = fake_run\n"
         "_sandbox.request = fake_req\n"
         "_sandbox_ssh.connect('box.sandbox', ssh_dir=ssh_dir, "
@@ -843,8 +861,62 @@ def test_connect_cleans_key_dir_on_signal_during_setup(
     res = subprocess.run(
         [sys.executable, "-c", child], env=env, capture_output=True, text=True
     )
-    assert res.returncode == 128 + int(signals[0]), res.stderr
+    assert res.returncode == (128 + first if first else 3), res.stderr
     assert list(ssh_dir.glob("se-ssh-*")) == []
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGINT])
+@pytest.mark.parametrize("moment", ["setup", "relay"])
+def test_connect_keeps_ignoring_a_signal_its_caller_ignores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moment: str, sig: signal.Signals
+) -> None:
+    """Under `nohup`, or in a script's background job, the session goes on."""
+    _mock_connect_server(monkeypatch, [{"sandbox_id": FIRST, "name": "box"}])
+    monkeypatch.setattr(_sandbox_ssh, "_MAX_SOCKET_BYTES", 1000)
+    parse = _sandbox_ssh._parse_connection
+
+    def parse_connection(raw: Any) -> tuple[str, str, str, str]:
+        """Send the signal while the private key is on disk."""
+        if moment == "setup":
+            os.kill(os.getpid(), sig)
+        return parse(raw)
+
+    class _SignalledWs(_FakeWebSocket):
+        """Send the signal between two frames of output."""
+
+        async def _iterate(self) -> AsyncIterator[bytes | str]:
+            """Deliver the head, then the tail once a handler had time to run."""
+            yield b"head-"
+            if moment == "relay":
+                os.kill(os.getpid(), sig)
+                await asyncio.sleep(0.05)
+            yield b"tail"
+
+    @asynccontextmanager
+    async def fake_ws(url: str, **kwargs: Any) -> AsyncIterator[_FakeWebSocket]:
+        """Yield the socket that sends the signal."""
+        yield _SignalledWs([])
+
+    monkeypatch.setattr(_sandbox_ssh, "_run_quiet", _fake_openssh)
+    monkeypatch.setattr(_sandbox_ssh, "_parse_connection", parse_connection)
+    monkeypatch.setattr(ws_client, "connect", fake_ws)
+    in_r, in_w, out_w, out_r = _open_pipes()
+    before = signal.signal(sig, signal.SIG_IGN)
+    try:
+        code = _sandbox_ssh.connect(
+            "box.sandbox",
+            socket_dir=tmp_path / "sock",
+            stdin_fd=in_r,
+            stdout_fd=out_w,
+        )
+    finally:
+        signal.signal(sig, before)
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+        output = _read_all_and_close(out_r)
+    assert code == 0
+    assert output == b"head-tail"
 
 
 def test_connect_delivers_last_output_when_server_closes_during_upload(
@@ -1233,6 +1305,36 @@ def test_connect_sweeps_old_key_dirs_and_reports_socks_proxy_cleanly(
     assert not old_dir.exists()
     assert young_dir.exists()
     assert link_dir.is_symlink() and target.exists()
+
+
+def test_connect_checks_the_shared_socket_dir_before_it_stops_an_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An agent in an unsafe folder is not ours, so its recorded number stays alone."""
+    _mock_connect_server(monkeypatch, [{"sandbox_id": FIRST, "name": "box"}])
+    ssh_dir = tmp_path / "ssh"
+    ssh_dir.mkdir()
+    sock_dir = tmp_path / "sock"
+    sock_dir.mkdir()
+    sock_dir.chmod(0o755)
+    record = ssh_dir / "gone.json"
+    record.write_text(
+        json.dumps(
+            {
+                "sandbox_id": SECOND,
+                "pid": 4242,
+                "socket": str(sock_dir / "gone.agent"),
+                "url": "https://se.example/api/ge",
+            }
+        )
+    )
+    killed: list[int] = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(_sandbox_ssh, "_run_quiet", _fake_openssh)
+    monkeypatch.setattr(_sandbox_ssh, "_MAX_SOCKET_BYTES", 1000)
+    with pytest.raises(_push.PushRefused, match="unsafe permissions"):
+        _sandbox_ssh.connect("box.sandbox", ssh_dir=ssh_dir, socket_dir=sock_dir)
+    assert killed == []
 
 
 def test_connect_refuses_shared_socket_dir_with_wrong_owner_or_open_mode(

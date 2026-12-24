@@ -181,8 +181,8 @@ def run(sandbox_id: str, command: list[str]) -> int:
     config = str(write_config())
     # `ssh` also reads options after the host name, until `--`.
     argv = ["ssh", "-F", config, f"{sandbox_id}.sandbox", "--", *command]
-    # Review note: return `subprocess.run(argv).returncode` directly as in
-    # part A without remapping negative signal exit codes.
+    # Review note: only a killed `ssh` gives a negative code, and `se` still ends
+    # non-zero on it (-15 becomes 241), so the code is passed on as it is.
     return subprocess.run(argv).returncode
 
 
@@ -512,6 +512,12 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
             await ws.close()
 
 
+def _signals_to_handle() -> list[signal.Signals]:
+    """TERM, INT and HUP, without any our caller set to be ignored, as `nohup` does."""
+    found = [getattr(signal, name, None) for name in ("SIGTERM", "SIGINT", "SIGHUP")]
+    return [s for s in found if s and signal.getsignal(s) != signal.SIG_IGN]
+
+
 async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) -> int:
     """Connect to the sandbox SSH WebSocket and relay until either side closes."""
     import websockets.asyncio.client as ws_client
@@ -520,8 +526,8 @@ async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) 
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
     installed: list[signal.Signals] = []
-    for sig in (signal.SIGTERM, signal.SIGINT, getattr(signal, "SIGHUP", None)):
-        if sig is not None and task is not None:
+    for sig in _signals_to_handle():
+        if task is not None:
             with suppress(NotImplementedError, ValueError):
                 loop.add_signal_handler(sig, task.cancel)
                 installed.append(sig)
@@ -549,12 +555,6 @@ async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) 
                 "Could not reach the sandbox over SSH. Try again. (HTTP 403)"
             ) from exc
         raise _push.PushRefused(f"SSH relay failed: {exc}") from exc
-    except ImportError as exc:
-        if "socks" in str(exc).lower():
-            raise _push.PushRefused(
-                "SOCKS proxies are not supported for sandbox SSH."
-            ) from exc
-        raise
     except (WebSocketException, OSError) as exc:
         raise _push.PushRefused(f"SSH relay failed: {exc}") from exc
     finally:
@@ -570,7 +570,7 @@ def _relay_websocket(url: str, ticket: str, stdin_fd: int, stdout_fd: int) -> in
 
 @contextmanager
 def _cleanup_on_signal() -> Iterator[Callable[[], None]]:
-    """Exit on SIGTERM/SIGHUP so keys clean up, ignoring repeat signals once begun."""
+    """Exit on a signal so keys clean up, ignoring repeat signals once begun."""
     previous: list[tuple[int, Any]] = []
 
     def ignore_further() -> None:
@@ -584,10 +584,9 @@ def _cleanup_on_signal() -> Iterator[Callable[[], None]]:
         ignore_further()
         raise SystemExit(128 + signum)
 
-    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
-        if sig is not None:
-            with suppress(OSError, ValueError):
-                previous.append((int(sig), signal.signal(sig, stop)))
+    for sig in _signals_to_handle():
+        with suppress(OSError, ValueError):
+            previous.append((int(sig), signal.signal(sig, stop)))
     try:
         yield ignore_further
     finally:
@@ -615,6 +614,8 @@ def connect(
     active_ssh_dir = (ssh_dir or folder()).absolute()
     active_sock_dir = (socket_dir or _socket_folder(active_ssh_dir)).absolute()
     _ensure_private_dir(active_ssh_dir, strict=False)
+    # Before pruning, which trusts an agent that answers in this folder.
+    _ensure_private_dir(active_sock_dir, strict=active_sock_dir != active_ssh_dir)
     _prune_stale_key_dirs(active_ssh_dir)
     login = _load_login(config_home)
     rows = _sandbox.request("GET", "/sandboxes", login=login)
@@ -660,9 +661,6 @@ def connect(
             )
             certificate, url, ticket, host_key = _parse_connection(conn)
             _write_private_text(Path(f"{key_path}-cert.pub"), f"{certificate}\n")
-            _ensure_private_dir(
-                active_sock_dir, strict=active_sock_dir != active_ssh_dir
-            )
             host_entry = f"[{host}]:{port}" if port != 22 else host
             with _file_lock(lock_path):
                 _workflow_state.replace_file(
