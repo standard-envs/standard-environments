@@ -22,6 +22,7 @@ import {
   TaskGateEvidence,
   TaskPageSection,
   TaskRunsSection,
+  TaskStartSheet,
 } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
@@ -322,8 +323,8 @@ export function Workbench({
   const gateOfferable =
     task?.gate.some((check) => check.offerable) ?? false;
 
-  // The `files` and `runs` sections read apart from the workspace; opened on one, the page is timed by it.
-  useMarkContent(!error && !isLoading && !!task && openView !== "files" && openView !== "runs");
+  // The `start`, `files` and `runs` sections read apart from the workspace; opened on one, that read times the page.
+  useMarkContent(!error && !isLoading && !!task && openView !== "files" && openView !== "runs" && openView !== "start");
 
   if (error) {
     return (
@@ -568,6 +569,9 @@ export function Workbench({
                 />
               </TaskPageSection>
             ) : null}
+            <TaskPageSection id="start" label="Start sheet" root={definitionPane} lazy focused={openView === "start"}>
+              <TaskStartSheet task={task} devUserId={identity.userId} marks={openView === "start"} />
+            </TaskPageSection>
             <TaskPageSection id="environment" label="Environment" root={definitionPane} focused={openView === "environment"}>
               <TaskEnvironment task={task} />
             </TaskPageSection>

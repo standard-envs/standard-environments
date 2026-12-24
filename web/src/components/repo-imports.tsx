@@ -7,9 +7,10 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
+import { StartSheet } from "@/components/start-sheet";
 import { Button } from "@/components/ui/button";
 import {
   fetchRepoImports,
@@ -476,6 +477,7 @@ export function RepoImportCell({
             {importSummary(newest)}
           </span>
           <ImportFolders item={newest} />
+          <ImportStartSheets item={newest} />
         </span>
       ) : imports.data ? (
         <span className="text-faint">not imported yet</span>
@@ -639,6 +641,7 @@ function RepoBenchmarkSource({
                         {item.state === "running" ? "importing · " : ""}
                         {importSummary(item)}
                         <ImportFolders item={item} />
+                        <ImportStartSheets item={item} />
                       </td>
                       <td className="py-1 text-right">
                         {canWrite && item.state === "done" && !isCurrent ? (
@@ -685,6 +688,34 @@ function ImportFolders({ item }: { readonly item: RepoImport }) {
           </li>
         ))}
       </ul>
+    </details>
+  );
+}
+
+/** The start sheet of each task an import brought in, one opened at a time by its folder. */
+function ImportStartSheets({ item }: { readonly item: RepoImport }) {
+  const tasks = item.tasks.flatMap((task) => (task.task_id ? [{ path: task.path, taskId: task.task_id }] : []));
+  if (tasks.length === 0) return null;
+  return (
+    <details className="mt-1 text-left">
+      <summary className="cursor-pointer text-faint">
+        {tasks.length === 1 ? "Start sheet" : `Start sheets of ${tasks.length} tasks`}
+      </summary>
+      <ul className="mt-1 grid gap-0.5">
+        {tasks.map((task) => <li key={task.path}><ImportStartSheet path={task.path} taskId={task.taskId} /></li>)}
+      </ul>
+    </details>
+  );
+}
+
+/** One imported task's start sheet, read only once its folder is opened. */
+function ImportStartSheet({ path, taskId }: { readonly path: string; readonly taskId: string }) {
+  const { identity } = useIdentity();
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-mono text-[10.5px]">{path}</summary>
+      {open ? <StartSheet taskId={taskId} devUserId={identity.userId} /> : null}
     </details>
   );
 }
