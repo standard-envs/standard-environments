@@ -204,6 +204,7 @@ def test_the_tasks_own_terminal_reaches_the_launch() -> None:
     ((_, roster),) = LineupPlan(authored_workflow(team), swap).targets()
     assert roster["terminal"] == ["/opt/pane", "--quiet"]
     assert "terminal" not in authored_workflow(_team())
+    assert _contracts(team) == _contracts(_team())
     with pytest.raises(ValueError):
         authored_workflow(team | {"terminal": "/opt/pane --quiet"})
 
