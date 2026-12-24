@@ -1075,6 +1075,8 @@ When `main` moves, or releases overlap, mid-chain:
   runs one at a time and keeps every waiting run (`queue: max`, up to 100). A migration
   waits for a running `apply` to finish, so it never changes the schema under one. A
   waiting rollback also keeps its place; cancel the runs ahead of it if it cannot wait.
+  An `apply` waiting for `beast` while it is offline holds migrations too, until it is
+  cancelled or `beast` returns.
   Deploy's `billing` job (`billing-job-image`) queues alone, where GitHub keeps one waiting
   run and cancels it when the next arrives. Runs that decide there is nothing to do skip
   the mutation jobs.
@@ -1144,10 +1146,11 @@ repository head and `0 pending` or by its pending job deciding nothing changed, 
 by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job
 skipped). Never infer a no-op from the release's own paths: `pending` diffs everything since
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
-following a run that is still going. Check that the release's Deploy `apply`, `terraform` and
-`gateway` jobs ran: an older release published close behind it can replace any of them
+following a run that is still going. Check that the release's Deploy `terraform` and
+`gateway` jobs ran: an older release published close behind it can replace either of them
 while it waits (the job shows `cancelled` with no steps), leaving production without the
-newer commit. The healer repairs eligible CI and Build runs and may dispatch landing, but
+newer commit's change there. `apply` is never replaced; in an older release it skips its
+steps when a newer release or migration already covers it. The healer repairs eligible CI and Build runs and may dispatch landing, but
 does not repair cancelled release jobs; cut a new release of the newest built commit.
 
 A release of a commit that lacks a migration already on `main` is refused by

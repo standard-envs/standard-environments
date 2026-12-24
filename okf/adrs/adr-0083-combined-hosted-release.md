@@ -32,9 +32,8 @@ describes the release path during the transition.
 
 ## Decision
 
-1. Releases run one at a time — a newer run replaces a waiting one and loses no
-   change because each run ships everything since the last applied one — and a
-   public-only change never waits on the private repo.
+1. Releases run one at a time in one queue. Each run ships everything since the
+   last applied one, and a public-only change never waits on the private repo.
 2. Private changes take priority in the next release, and the pipeline skips both
    rebuild and deployment for a repository unchanged since the last released pair.
 3. If a private update fails, production keeps shipping with the last good private

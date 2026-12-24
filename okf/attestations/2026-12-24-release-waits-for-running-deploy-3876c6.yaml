@@ -26,3 +26,17 @@
   status: pass
   method: "Read lines 160-205 against migrate-database.yml's migrate job and deploy.yml's Resolve step. The rest was not re-read."
   details: "The queue sentences name the shared production-deploy queue (STA-1553)."
+- note: "okf/adrs/adr-0083-combined-hosted-release.md"
+  by: "claude/release-waits-for-running-deploy"
+  at: "2026-12-24T15:16:05.876134Z"
+  kind: reread
+  status: pass
+  method: "Read lines 30-42 and 68-90 against both workflows' concurrency blocks. The rest was not re-read."
+  details: "Decision 1 no longer says a newer run replaces a waiting one (STA-1553)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-waits-for-running-deploy"
+  at: "2026-12-24T15:16:07.184591Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1066-1092 and 1138-1160 against deploy.yml's apply, billing, gateway and terraform concurrency groups and skip steps, and the production environment's settings, which name no reviewer. The rest was not re-read."
+  details: "The release-tracing paragraph says apply is never replaced, and the overlap list says an apply waiting for beast holds migrations (STA-1553)."

@@ -393,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--summary", required=True, type=Path)
     build.add_argument("--cancel-older", action="store_true")
     check_head = commands.add_parser(
-        "check-head", help="exit 1 when the release needs another database head"
+        "check-head", help="exit 3 when the release needs another database head"
     )
     check_head.add_argument("--target", type=Path, required=True)
     check_head.add_argument("--current", type=Path, required=True)
@@ -463,7 +463,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if refusal:
         print(refusal, file=sys.stderr)
-        return 1
+        # Not 1, which a crash also returns: Deploy skips an older release on this.
+        return 3
     return 0
 
 

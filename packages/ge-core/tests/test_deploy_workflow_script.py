@@ -129,7 +129,7 @@ def test_a_rollback_to_another_database_head_is_refused_with_the_runbook(
         ["check-head", "--target", str(target), "--current", str(current)]
     )
 
-    assert status == 1
+    assert status == 3
 
 
 def test_a_rollback_on_the_same_database_head_is_allowed() -> None:
@@ -1360,6 +1360,7 @@ def _release_until_billing_repoint(
     items: list[dict[str, str]] | None = None,
     event: str = "workflow_run",
     paused: str = "false",
+    decide: str = f'exec python3 {ROOT}/scripts/deploy_decide.py "$@"',
 ) -> tuple[subprocess.CompletedProcess, str, str]:
     """Run *job* from Resolve to the billing repoint: GITHUB_ENV passes between steps;
     steps gated on SUPERSEDED skip; returns the last step, GITHUB_ENV, gcloud calls."""
@@ -1378,8 +1379,7 @@ def _release_until_billing_repoint(
         "flock": "exit 0",
         "gh": "exit 1",
         "uv": 'case "$*" in *schema_revision*) echo head-b ;;\n'
-        "*deploy_decide.py*) shift 4; "
-        f'exec python3 {ROOT}/scripts/deploy_decide.py "$@" ;;\n'
+        f"*deploy_decide.py*) shift 4; {decide} ;;\n"
         "*) exit 1 ;; esac",
     }
     for name, body in tools.items():
@@ -1499,6 +1499,23 @@ def test_a_release_behind_a_finished_newer_migration_is_skipped(
     assert (done.returncode == 0) == deferred, done.stderr
     assert "the database is at head-b" in done.stderr
     assert env == ("SUPERSEDED=true\n" if deferred else "") and calls == ""
+
+
+@pytest.mark.parametrize("job", ["apply", "billing"])
+def test_a_head_check_that_crashes_fails_the_release(tmp_path: Path, job: str) -> None:
+    """Only a real head mismatch skips an older release; a broken check stays red."""
+    (tmp_path / "repo").mkdir()
+    repo = _repo(tmp_path / "repo")
+    older = _commit(repo, "services/api/a.py")
+    migrated = _commit(repo, "services/api/migrations/versions/b.py")
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    built = {"commit": older, "alembic_head": "head-a", "billing_job": image}
+
+    done, env, calls = _release_until_billing_repoint(
+        job, repo, built, f"echo {migrated} && exit 0", decide="exit 1"
+    )
+
+    assert (done.returncode, env, calls) == (1, "", "")
 
 
 def test_resolve_hands_the_migrated_commit_to_the_billing_repoint(
