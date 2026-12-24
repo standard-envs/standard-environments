@@ -848,6 +848,7 @@ the rules of the build's retry. `GET .../rounds/{round_id}/patch`, offered where
 `kept.patch` is true, passes the service's text on to the owner alone as a file download,
 answers 404 for anyone else or where there is none, and 503 when the service gives no
 usable answer.
+
 A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399). The Build card
 of the round's plan links to it as Make an eval, for the owner, while the form's read below offers
 `start`; the card asks when it is shown and on the round's notices, and draws no link when that read
