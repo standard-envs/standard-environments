@@ -72,6 +72,5 @@ of its own.
 
 - The sheet does not repeat launch's GPU and kernel, model and gateway, privileged grader or
   credit checks. Launch still makes them, so a sheet with no fix is not a promise of a start.
-- After a plain push, the task page and a repo import cannot name a launcher that was never
-  uploaded.
+- A stored version's sheet cannot name a launcher that a plain push never uploaded.
 - A draft has no sheet until it is a task version.
