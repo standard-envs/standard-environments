@@ -41,6 +41,7 @@ sources:
   - resource: "services/api/src/ge_api/services/refinement_service.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
   - resource: "services/api/src/ge_api/services/run_end_calls.py"
+  - resource: "services/api/src/ge_api/services/workflow_events.py"
   - resource: "services/api/src/ge_api/services/trace_reads.py"
   - resource: "packages/ge-core/src/ge_core/gateway_key_runs.py"
   - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
@@ -54,6 +55,7 @@ sources:
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
+  - resource: "web/src/components/workflow-keys.tsx"
   - resource: "web/src/data/traces-client.ts"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
@@ -543,6 +545,35 @@ After `/clear`, a new session starts a new run.
 reopening only when `done` is false; after `done`, resuming stays closed until the
 next prompt starts a new run (or, for `SE_WORKFLOW_RUN`, keeps sending late batches
 without `reopen`). Ending on the page sets no local flag.
+
+A forked Claude Code or Grok session has its own id and a log that opens with a copy
+of the parent's turns. The uploader finds where the copy ends once, before the reader
+runs, and saves that byte as `copy_end` with the cursor there. Step numbers and tokens
+cover only the fork's own turns, and a replay from the start goes back to `copy_end`
+(or, in a run cut after it, to that run's `start_offset`).
+The parent's turns stay out whether or not `se` ever sent the parent session.
+
+- Claude Code (`_claude_copy_end`): copied lines keep their dates, so the copy ends at
+  the first line dated at or after the fork's start. `launch_hook` takes that time before it detaches and passes it as
+  `--at=<time>`; only a `SessionStart` with source `fork` saves it, as `fork_at`. While
+  the log holds only copied lines, nothing is sent. The copied turns' dates stay in
+  `carried`, so a summary the fork writes after a switch is still held back when it can
+  repeat the parent's private work. If that hook never came, came from
+  an `se` that passes no time, or its time is damaged or in the future, the whole log
+  is sent, the parent's turns included.
+- Grok (`_grok_copy_end`): `agent-host/sessions/<session>/grok-fork` names the parent.
+  The copy is the whole lines at the start that both logs share, up to the size recorded
+  at the first prompt `se` saw. A fork made during a turn also holds the reply the
+  parent was writing, which can differ from the parent's log; it is known by its tool
+  call ids. The fork waits for that prompt or its end. If the mark
+  or the parent's log is missing or unreadable, the whole log is sent.
+
+A resume is not a fork and sends what it did before. State is kept per run and lane, so
+a Claude Code fork resumed under another run name or lane sends its whole log there.
+Pi's reader skips its fork's copy, and Codex's reader the parent history a sub-agent's
+log can open with, as above. A forked session copied nothing into its log in Codex
+0.179.0 and Antigravity 1.6.3; Codex's older, non-paginated logs were not checked.
+
 Blank run and lane values count as unset. `SE_WORKFLOW_LANE` selects
 the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
 
@@ -571,19 +602,35 @@ not found. `workflow_repositories` keeps one row per workflow and cascades from 
 `trace_folders` and `repo_sources`.
 
 The app passes on what the refinement service knows (STA-1380,
-[ADR-0086](../adrs/adr-0086-refinement-service.md)) through three routes of its own:
-`GET /refinement/workflows` for every workflow the caller may read,
-`GET /refinement/workflows/{id}` for one, and `GET /refinement/workflows/{id}/events` for
-its events, a page at a time. `_read_access` decides first, so a workflow the caller can't
-read answers 404 and the service is never asked. Each call carries a signed claim with the
-caller, the owner and the workflows; only the owner's says they may act. The list makes one
-call for each owner and each 200 of their workflows, one after another, and answers with
-the service's documents as they came. A page of events is asked for by the id of the event
-it comes after (`before`) and a count (`limit`); one the service refuses answers 422. If
-the service fails, is slow or refuses anything else, all three answer 503 with one
-sentence, and the reason goes to the log; the list makes no further call. They answer 404
-while `GE_API_REFINEMENT_SERVICE_URL` is empty. The settings and the key are in
-[the runbook](../runbooks/refinement-service.md).
+[ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:
+`GET /refinement/workflows` for every workflow the caller may read and
+`GET /refinement/workflows/{id}` for one. `_read_access` decides first, so a workflow the
+caller can't read answers 404 and the service is never asked. Each call carries a signed
+claim with the caller, the owner and the workflows; only the owner's says they may act. The
+list makes one call for each owner and each 200 of their workflows, one after another, and
+answers with the service's documents as they came. If the service fails, is slow or refuses
+anything, both answer 503 with one sentence, and the reason goes to the log; the list makes
+no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty. The
+settings and the key are in [the runbook](../runbooks/refinement-service.md).
+
+`GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
+[ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the
+same 404s. The app's `workflow_run_events` are the list: newest first by `at` and then by id,
+50 to a page, and `next` is the id to pass as `before` for the page after. Each event has its
+run, its `delivery` (`waiting`, `retrying`, `delivered` or `refused`, with a sentence and never
+the code) and its `result`, which is what the service's record says came of it. The service is
+asked once, for the records of the page's events. An event it has no record of has a null
+`result`. So has one it refused: a record under that id would be of other facts.
+
+- **Searches:** `run` is text in the run's lane or name, `from` and `to` are times, and
+  `outcome` is what the row shows. `not_delivered` is the app's own answer, `refused` is either
+  side's and the others are the service's. For those the app reads the service's own search on
+  until the page is full or it has no more.
+- **The service doesn't answer:** the rows still come, with `results` as `unavailable` in place
+  of `ok`. A search for an outcome that only the service knows answers 503.
+- **`before` is no event of this workflow:** 422.
+- **Not in the list:** calls to the end route that were refused or repeated. `kind` is `event`
+  on every row, so that they can come later as another kind.
 
 Two routes press a button (STA-1393): `POST /refinement/workflows/{id}/switch` with a lane
 and `on`, and `POST /refinement/workflows/{id}/settings/{name}` with a value and, for a
@@ -601,6 +648,14 @@ name; a run with no record says its end hasn't reached the service, unless the s
 nothing about the workflow at all. It reads the folder, its runs and
 `GET /refinement/workflows/{id}`, each under the rules above, re-reads the last on
 `refinement:<id>` and the other two on `trace_folder:<id>`, and changes nothing.
+
+The page's second view, Event log (`?view=log`, STA-1421), reads
+`GET /refinement/workflows/{id}/events` with the search fields the reader picks, `from` as
+the start of their first day and `to` as the start of the day after their last, and asks on
+with the answer's `next`. It says an event's result is unknown only where `results` is
+`unavailable` and the delivery was tried. It re-reads on `refinement:<id>` and
+`trace_folder:<id>`. Its search and loaded pages are not kept in the page's address, as the
+runs list's are not.
 
 A fourth read, `GET /refinement/workflows/{id}/settings` with an optional `lane` (STA-1396),
 passes on the service's settings records under the same rules as the other three. Only the
@@ -856,9 +911,39 @@ launch switch or saved conversations. Both use the API's folder permissions
 on every lane. After the first successful folder list read, the section shows
 the upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the list,
 even when the list is empty. A failed first read shows an alert with Retry.
-The target folder selector includes only folders the caller owns (`owner_id === userId`)
-plus a "New folder…" option (or a direct "New folder name" field when the caller owns
-none), keeping shared folders read-only; a blank new folder name shows an inline alert
+The page labels trace folders as "workflows" (while keeping "folder" for local
+disk directory pickers). `CreateWorkflowForm` and `WorkflowSetupPanel`
+(`web/src/components/workflow-keys.tsx`) let any signed-in user create a
+workflow via `POST /trace-folders` (`createTraceFolder`). For write-capable
+accounts (`capabilitiesFor(identity).canWrite`), creating a workflow also calls
+`POST /settings/api-keys` with `workflow_id` (label trimmed to 100 chars, 90-day
+expiry); a failed key creation keeps the workflow and shows the error in its
+setup panel so the owner can retry. Each owned workflow row shows its copyable
+workflow id, live keys (filtered from `useApiKeys(userId)` by `workflowId`, with
+no extra request per row), inline key-creation form (for write-capable
+accounts; others read "Only accounts that can write can create a key."), step 1 install-only Claude Code setup prompt (running `uv tool
+install standardenvs==<version>` from `WORKFLOW_CLI_VERSION`, `claude plugin
+marketplace add standard-envs/live-traces`, and `claude plugin install
+live-traces`, never containing or asking for the key), and step 2 terminal
+connect commands (derived from `window.location.origin` + `API_BASE_URL`, with a
+line saying `se auth` asks for an API key, from Settings → API keys or this
+workflow's, and `se workflow connect` asks for this workflow's) behind
+a `Setup` toggle; the panel opens automatically right after creation. Each copy
+button says "Copied", or "Copy failed" when the clipboard cannot be written.
+`AgentTraces` owns one key slot: idle, creating (a workflow, or a key for one
+workflow) or shown. The slot is taken before the first request, and `Create
+workflow` and `Create key` are disabled until it is idle again. While a new
+workflow's first key is made, its name form and its panel both read "Creating…".
+The new secret
+is held in component state and drawn once in a notice at the top of the section,
+outside every panel, so closing a panel or losing a row to a 404 does not remove
+it; **I have copied it** does, and so does a reload or leaving the Workflows
+section. The latest attempt's error shows in its own workflow's panel and clears
+when an attempt starts. Shared rows show no `Setup` toggle, workflow id, or
+keys.
+The target workflow selector includes only workflows the caller owns (`owner_id === userId`)
+plus a "New workflow…" option (or a direct "New workflow name" field when the caller owns
+none), keeping shared workflows read-only; a blank new workflow name shows an inline alert
 and sends nothing. Dropping files or directories (capturing every `webkitGetAsEntry` / `getAsFile` item synchronously before awaiting filesystem reads) or using the
 button-styled "Choose trace files" / "Choose trace folder" pickers uploads immediately
 through `uploadTraceGroup` (`web/src/data/traces-client.ts`): it strips one shared outer
