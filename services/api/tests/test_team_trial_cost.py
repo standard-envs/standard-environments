@@ -30,6 +30,7 @@ from ge_api.services.retained_job_metrics import (
     project_retained_job_metrics,
 )
 from ge_core.harbor.trajectory_metrics import (
+    METRIC_FIELDS,
     MISSING_INVENTORY,
     RETAINED_METRICS_KEY,
     with_measured_trial_cost,
@@ -60,10 +61,10 @@ def _no_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class _ReplaySession(_MockIngestSession):
-    """The mock session, also giving a replay the costs in the stored row's payload."""
+    """The mock session, also giving a replay the amounts in the row's payload."""
 
     async def execute(self, stmt: Any, params: Any = None) -> Any:
-        """Add the two costs which the real query reads from the payload."""
+        """Add the amounts which the real query reads from the payload."""
         result = await super().execute(stmt, params)
         previous = getattr(result, "one_or_none", lambda: None)()
         if hasattr(previous, "harbor_root_cost"):
@@ -72,7 +73,8 @@ class _ReplaySession(_MockIngestSession):
             payload = stored["harbor_payload"]
             previous.harbor_root_cost = payload.get("agent_result", {}).get("cost_usd")
             retained = payload.get(RETAINED_METRICS_KEY) or {}
-            previous.known_cost = retained.get("known_cost_usd")
+            for _, field in METRIC_FIELDS:
+                setattr(previous, f"known_{field}", retained.get(f"known_{field}"))
         return result
 
 
@@ -1020,7 +1022,7 @@ async def test_a_row_the_run_does_not_expect_keeps_its_sum_partial(
     job = await _job_update(candidate, reported=_CLAUDE, unread=_trial_row(0.5))
     assert job["cost_usd"] == pytest.approx(sum(_ALL_PRICED.values()) + 0.5)
     assert not _reads_whole(job)
-    assert "n_input_tokens" not in job  # nor are its tokens added to the run's
+    assert job["n_input_tokens"] is None  # nor are its tokens added to the run's
 
 
 async def test_a_regrades_gateway_reading_is_not_the_run_cost(tmp_path: Path) -> None:

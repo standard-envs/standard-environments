@@ -19,7 +19,9 @@ from test_team_trial_cost import (
     _ingest_row,
     _job_update,
     _no_lookups,  # noqa: F401 - the autouse fixture skips the other ingest writes
+    _replay,
     _ReplaySession,
+    _run_update,
 )
 
 from ge_api.services import results
@@ -189,12 +191,17 @@ async def test_a_gateways_count_is_a_team_total_only_from_the_known_amount_up(
     assert _tokens(row)[:2] == (total, known)
 
 
-@pytest.mark.parametrize("files", [True, False], ids=["replay", "result-only"])
-async def test_a_replay_or_regrade_clears_a_false_token_total(
-    tmp_path: Path, files: bool
+@pytest.mark.parametrize(
+    ("hub", "files", "known"),
+    [(None, True, _TRACED), (None, False, _TRACED), (tuple(_SEATS), False, _ALL)],
+    ids=["replay", "result-only", "whole-then-result-only"],
+)
+async def test_a_replay_that_shows_no_whole_count_keeps_the_most_known(
+    tmp_path: Path, hub: Collection[str] | None, files: bool, known: tuple[int, ...]
 ) -> None:
-    """A stored sum of some seats goes when its result comes again, files or not."""
-    candidate = _candidate(tmp_path, hub=None)
+    """A stored total goes when its result comes again without every seat's count, and
+    what the first read knew stays, files or not."""
+    candidate = _candidate(tmp_path, hub=hub)
     session = _ReplaySession()
     await _ingest_row(candidate, session)
     [stored] = session.trials.values()
@@ -204,8 +211,7 @@ async def test_a_replay_or_regrade_clears_a_false_token_total(
     )
     assert tuple(row[field] for field in _FIELDS) == (None, None, None)
     summary = row["harbor_payload"][RETAINED_METRICS_KEY]
-    known = tuple(summary[f"known_{kind}"] for kind in _KINDS)
-    assert known == (_TRACED if files else _SEATS["orchestrator"])
+    assert tuple(summary[f"known_{kind}"] for kind in _KINDS) == known
 
 
 @pytest.mark.parametrize(
@@ -237,6 +243,24 @@ async def test_a_metered_run_without_transcripts_keeps_the_gateways_cost(
     candidate = _candidate(tmp_path, hub=None, untraced=tuple(_SEATS))
     job = await _job_update(candidate, reported=None, gateway=0.9)
     assert (job.get("cost_usd"), PARTIAL_TRIAL_COST_KEY in job) == (0.9, False)
+
+
+async def test_a_team_run_that_read_no_trial_has_no_token_total() -> None:
+    """The run's row holds Harbor's sum by then, which may miss seats."""
+    job = await _run_update([], 0, candidates=[], expected_trials=1)
+    assert [job[field] for field in _FIELDS] == [None, None, None]
+
+
+async def test_files_that_come_later_add_tokens_and_leave_the_cost_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read without them knew Harbor's tokens and no cost, which is not $0."""
+    candidate = _candidate(tmp_path, hub=None, harbor=(500, 300, 90))
+    first = await _ingest_row(replace(candidate, evidence=results._TrialEvidence()))
+    trial, run = await _replay(monkeypatch, candidate, first["harbor_payload"])
+    for summary in (trial, run):
+        assert summary["known_cost_usd"] is None
+        assert [summary[f"known_{kind}"] for kind in _KINDS] == [540, 310, 90]
 
 
 async def test_the_cost_backfill_leaves_a_teams_tokens_as_ingested(

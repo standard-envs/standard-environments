@@ -3120,12 +3120,12 @@ names a seat, and every seat that worked or left a trace, each with input or out
 traces' totals when `untraced_seats` is 0; the gateway's when it metered the run, which has no cached
 count. A source with a total below an amount already known is passed over. When none is left, all three
 columns are null and `_ge_retained_metrics.known_*` keeps the largest of the hub's, the traces' and the
-recorded amount (the gateway's where Harbor recorded none), so the trial page reads `X · partial`. The
-job stores the sum of its trials' totals when it read every trial and each has one, and no total
-otherwise. `backfill_cost_metrics` leaves a team trial's tokens as ingest stored them.
+recorded amount (the gateway's where Harbor recorded none), and of what an earlier read of the trial
+stored there, so the trial page reads `X · partial`. `_project_team_run` stores the sum of the trials'
+totals on the job when it read every trial and each has one, and no total otherwise.
+`backfill_cost_metrics` leaves a team trial's tokens as ingest stored them.
 Two limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the
-seat's whole count is 0, and a replay that carries only `result.json` marks a whole count as partial,
-or as unknown when that file has no counts.
+seat's whole count is 0, and a replay that carries only `result.json` marks a whole count as partial.
 
 A `team-harness` trial's Harbor cost adds up only the seats that report one to Harbor, and the hub's
 total skips calls it has no price for, so neither is the trial's cost by itself (STA-1077).
@@ -3180,8 +3180,9 @@ and the limit counts a retry's estimate.
 receipt skips ingest and runs this instead: it makes the summary of a trial stored without one from its
 traces, and leaves the row's cost as it is. Such a team trial can still show a token-price estimate
 where the hub counted every call, or a total that misses seats. A team trial whose first read had no
-files has a summary that holds only an amount (`missing_trajectory_inventory`). The replay adds its
-traces and keeps the larger of the two known amounts, as partial, because the row has no total.
+files has a summary that holds only amounts (`missing_trajectory_inventory`). The replay adds its
+traces and keeps the larger of the two known costs, and of each known token count, as partial, because
+the row has no total. A cost neither read knew stays unknown.
 Three limits: a replay that carries only `result.json` marks a whole hub total as partial, because
 nothing stored shows that the hub counted every call. It also keeps a total that an older version took
 from transcripts or the gateway when the hub knew of more, because the larger amount was not stored.

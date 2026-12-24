@@ -19,3 +19,10 @@
   status: pass
   method: "Read the team token, team cost and project_retained_job_metrics paragraphs of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again. Checked the token paragraph and the changed cost sentences against every_seat in team_evidence.py, _team_tokens and the summary it keeps in results.py, and the retained_rows and gateway_cost conditions in retained_job_metrics.py. The rest of the note was not re-read."
   details: "A hub count that names no seat is never whole, and a gateway total becomes the job's cost only when each trial has a usage summary (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-24T01:11:33.257180Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph and the _backfill_replayed_usage paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' after the rebase onto f03c0b041. Checked them against every_seat and counts_tokens in team_evidence.py, _known_tokens, _team_tokens and the unread branch of _backfill_replayed_usage in results.py, and the token columns of _project_team_run in retained_job_metrics.py. The rest of the note was not re-read."
+  details: "A replay keeps the token amounts an earlier read stored, a team run has no token total unless every trial was read and has one, and files that come later leave an unknown cost unknown (STA-1077)."

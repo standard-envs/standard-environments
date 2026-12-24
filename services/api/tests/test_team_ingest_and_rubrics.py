@@ -52,6 +52,7 @@ from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.gcp_batch.operator_exec import OperatorLaunch
 from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.harbor.team_contract import effective_contract
+from ge_core.harbor.trajectory_metrics import METRIC_FIELDS
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
@@ -1278,7 +1279,7 @@ class _MockIngestSession:
                 harbor_step_costs=None,
                 harbor_step_count=0,
                 harbor_root_cost=None,
-                known_cost=None,
+                **{f"known_{field}": None for _, field in METRIC_FIELDS},
                 ledger_trial_id=tid if tid in self.costs else None,
             )
             return SimpleNamespace(one_or_none=lambda: prev)
