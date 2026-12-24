@@ -29,11 +29,13 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
 )
 from ge_core.models.credential import (
+    CredentialKind,
     CredentialProvider,
 )
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
+    CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCatalog,
     ModelCredentialRef,
@@ -165,6 +167,7 @@ class _Pool:
         self.sync("invented/one", "invented/two")
         self.out = 0
         self.most = 0
+        self.key: object | None = None
 
     def sync(self, *ids: str) -> None:
         """Store OpenRouter's row as a sync that listed *ids* writes it."""
@@ -190,6 +193,7 @@ class _Session:
         self.info: dict[str, object] = {}
         self.loaded: dict[object, object] = {}
         self.held = self.running = False
+        self.breaks: Exception | None = None
 
     async def __aenter__(self) -> _Session:
         """Open the session, which takes no connection."""
@@ -206,21 +210,36 @@ class _Session:
     async def get(
         self, table: type, key: object, *, populate_existing: bool = False
     ) -> object | None:
-        """The one stored row; every other table is empty."""
+        """OpenRouter's row and the pool's key; every other table is empty."""
         if key in self.loaded and not populate_existing:
             return self.loaded[key]
+        await self._run()
+        if table is UserCredential:
+            return self.pool.key
+        if table is not PlatformCatalog or key != "openrouter":
+            return None
+        self.loaded[key] = self.pool.row
+        return self.pool.row
+
+    async def scalar(self, statement: object) -> None:
+        """No stored list of a key's own."""
+        del statement
+        await self._run()
+
+    async def _run(self) -> None:
+        """One statement, on a connection the session takes if it holds none."""
         assert not self.running, "two statements at once on one session"
         if not self.held:
             self.held = True
             self.pool.out += 1
             self.pool.most = max(self.pool.most, self.pool.out)
         self.running = True
-        await asyncio.sleep(0)
-        self.running = False
-        if table is not PlatformCatalog or key != "openrouter":
-            return None
-        self.loaded[key] = self.pool.row
-        return self.pool.row
+        try:
+            await asyncio.sleep(0)
+        finally:
+            self.running = False
+        if self.breaks is not None:
+            raise self.breaks
 
     async def commit(self) -> None:
         """Give the connection back."""
@@ -309,14 +328,72 @@ async def test_a_keys_list_and_the_public_one_take_turns_on_one_session(
     catalogs = platform_catalogs.catalogs_on_session(
         _service(pool, _Gateway()), pool, session
     )
-    own = StoredAccountCatalogs(session).read(
-        MODEL_PROVIDERS["openrouter"],
-        cast(ModelCredentialRef, SimpleNamespace(credential_id=uuid4())),
-    )
-    reads = [_names(catalogs), own]
+    reads = [_names(catalogs), _account_read(session, uuid4())]
     await asyncio.gather(*(reads if public_first else reversed(reads)))
 
     assert pool.most == 1
+
+
+def _account_read(session: _Session, credential_id: object):
+    """A page's read of one OpenRouter key's own list on *session*."""
+    return StoredAccountCatalogs(session).read(
+        MODEL_PROVIDERS["openrouter"],
+        cast(ModelCredentialRef, SimpleNamespace(credential_id=credential_id)),
+    )
+
+
+async def test_a_saved_keys_list_keeps_its_turn_for_every_statement() -> None:
+    """The key's row and its list are two statements, and the public list's read,
+    waiting for its turn, may start between them on no account."""
+    pool = _Pool()
+    pool.key = SimpleNamespace(
+        credential_id=uuid4(),
+        user_id="contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+    )
+    session = pool()
+    await session.get(UserCredential, uuid4())
+    catalogs = platform_catalogs.catalogs_on_session(
+        _service(pool, _Gateway()), pool, session
+    )
+
+    own, public = await asyncio.gather(
+        _account_read(session, pool.key.credential_id), _names(catalogs)
+    )
+
+    assert own is not None
+    assert own.reason is CatalogUnavailableReason.LISTING
+    assert public == _LISTED
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("saved_key", [False, True])
+async def test_a_read_that_did_not_finish_gives_its_turn_back(
+    saved_key: bool, cancelled: bool
+) -> None:
+    """After a failed or cancelled read, the next one on the session still gets its
+    turn; it would wait for ever if the turn were kept."""
+    pool = _Pool()
+    session = pool()
+    await session.get(UserCredential, uuid4())
+    catalogs = platform_catalogs.catalogs_on_session(
+        _service(pool, _Gateway()), pool, session
+    )
+    session.breaks = None if cancelled else ConnectionError("dropped")
+    reading = asyncio.create_task(
+        _account_read(session, uuid4()) if saved_key else _names(catalogs)
+    )
+    await asyncio.sleep(0)
+    assert session.running
+    if cancelled:
+        reading.cancel()
+    with pytest.raises(asyncio.CancelledError if cancelled else ConnectionError):
+        await reading
+    session.breaks = None
+
+    async with asyncio.timeout(0.5):
+        assert await _names(catalogs) == _LISTED
 
 
 async def test_a_list_written_during_a_request_reaches_its_next_read() -> None:

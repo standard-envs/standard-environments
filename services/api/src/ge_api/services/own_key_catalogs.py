@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -24,6 +23,7 @@ from ge_core.ports.model_gateway import (
     FreshnessRequirement,
     ModelCatalog,
 )
+from ge_core.thread_work import gather_to_end
 
 __all__ = ["lists_models", "own_key_catalogs"]
 
@@ -42,15 +42,13 @@ async def _listings(
     pairs: Sequence[tuple[UserCredential, ModelProvider]],
 ) -> dict[UUID, ModelCatalog]:
     """Reads each key's listing through its provider's own-key row, all keys at once."""
-    listings = await asyncio.gather(
-        *(
-            catalogs.own_key_catalog(
-                row.id,
-                credential=credential_ref(credential),
-                freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
-            )
-            for credential, row in pairs
+    listings = await gather_to_end(
+        catalogs.own_key_catalog(
+            row.id,
+            credential=credential_ref(credential),
+            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
         )
+        for credential, row in pairs
     )
     return {
         credential.credential_id: listing

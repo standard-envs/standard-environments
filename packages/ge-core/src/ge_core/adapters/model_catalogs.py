@@ -7,7 +7,6 @@ with reasons only from ``CatalogUnavailableReason``.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
@@ -43,6 +42,7 @@ from ge_core.ports.model_gateway import (
     ModelPrice,
 )
 from ge_core.ports.secrets import SecretStore
+from ge_core.thread_work import gather_to_end
 
 __all__ = [
     "FrozenProviderCatalog",
@@ -555,15 +555,13 @@ class ModelCatalogService:
             if only is None or provider.id in only
         )
         held = credentials or {}
-        results = await asyncio.gather(
-            *(
-                self.catalog(
-                    provider.id,
-                    credential=held.get(provider.id),
-                    freshness=freshness,
-                )
-                for provider in providers
+        results = await gather_to_end(
+            self.catalog(
+                provider.id,
+                credential=held.get(provider.id),
+                freshness=freshness,
             )
+            for provider in providers
         )
         return {
             provider.id: catalog

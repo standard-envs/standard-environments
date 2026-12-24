@@ -41,6 +41,7 @@ from ge_core.credentials.usage import (
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.secrets import SecretNotFound, SecretStore
+from ge_core.thread_work import gather_to_end
 
 #: How many provider calls one click runs at once. The vault holds a handful.
 USAGE_FANOUT = 4
@@ -265,7 +266,7 @@ async def check_credential_usage(
             versions[credential_id],
         )
 
-    reports = list(await asyncio.gather(*(one(item) for item in prepared)))
+    reports = await gather_to_end(one(item) for item in prepared)
     return _with_assigned_spend(reports, links)
 
 

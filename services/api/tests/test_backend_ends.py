@@ -20,9 +20,25 @@ def _schedule_end(monkeypatch, end):
     monkeypatch.setattr(session, "_ends", set())
     monkeypatch.setattr(session, "_end_backend", end)
     record = SimpleNamespace(info={session._BACKEND_KEY: (42, datetime.now(UTC))})
-    session._end_dropped_backends(engine)(None, record, None)
+    session._end_dropped_backends(engine)(Mock(), record, None)
     (task,) = session._ends
     return engine, creator, task
+
+
+async def test_our_end_is_dropped_before_the_backend_is_ended(monkeypatch):
+    """The pool's close waits for an answer that an ended backend never sends, so the
+    connection is already dropped when the listener returns."""
+    monkeypatch.setattr(session, "_ends", set())
+    monkeypatch.setattr(session, "_end_backend", AsyncMock())
+    connection = Mock()
+    backend = (42, datetime.now(UTC))
+    session._end_dropped_backends(Mock())(
+        connection, SimpleNamespace(info={session._BACKEND_KEY: backend}), None
+    )
+    connection.driver_connection.terminate.assert_called_once_with()
+    session._end_backend.assert_not_awaited()
+    await asyncio.gather(*session._ends)
+    session._end_backend.assert_awaited_once()
 
 
 async def test_disposal_waits_for_the_scheduled_backend_end(monkeypatch):

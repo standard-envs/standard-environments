@@ -1,5 +1,6 @@
 """Vault usage belongs to the credential inputs that began the provider check."""
 
+import asyncio
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -684,6 +685,49 @@ async def test_check_usage_isolates_refresh_store_and_provider_failures(
     assert by_id[provider_error.credential_id].read == UsageRead(
         UsageStatus.UNAVAILABLE, "The provider did not answer."
     )
+
+
+@pytest.mark.anyio
+async def test_no_sign_in_is_still_read_when_the_check_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-1547: a commit lost with its connection fails the check, and by then no
+    other sign-in's read runs on with the request's session."""
+    rows = [
+        _make_usage_credential(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            label=label,
+            secret_ref=f"vault://{label}",
+        )
+        for label in ("lost", "second", "third")
+    ]
+    session, store, read = AsyncMock(), AsyncMock(), []
+    # The list's own commit, then one for each sign-in.
+    session.commit.side_effect = [None, ConnectionError("dropped"), None, None]
+    store.get.side_effect = lambda ref: ref
+    monkeypatch.setattr(usage, "list_credentials", AsyncMock(return_value=rows))
+    monkeypatch.setattr(
+        usage,
+        "refresh_subscription_credential_if_due",
+        AsyncMock(side_effect=rows),
+    )
+
+    async def read_usage(_provider, _kind, secret, **_kwargs) -> UsageRead:
+        """The provider's answer, some steps after the first sign-in's failure."""
+        for _ in range(5):
+            await asyncio.sleep(0)
+        read.append(secret)
+        return UsageRead(UsageStatus.OK, "ok")
+
+    monkeypatch.setattr(usage, "read_usage", read_usage)
+
+    with pytest.raises(ConnectionError, match="dropped"):
+        await usage.check_credential_usage(
+            session, store, user_id="owner", http=AsyncMock()
+        )
+
+    assert read == ["vault://second", "vault://third"]
 
 
 @pytest.mark.anyio

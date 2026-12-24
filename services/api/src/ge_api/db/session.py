@@ -393,12 +393,15 @@ def _end_dropped_backends(engine: AsyncEngine) -> Callable[..., None]:
     """Listen for `invalidate` and end the backend of each connection the pool drops."""
 
     def listener(
-        _dbapi_connection: Any, record: Any, _exc: BaseException | None
+        dbapi_connection: Any, record: Any, _exc: BaseException | None
     ) -> None:
-        """Schedule the end of this connection's backend, if `connect` recorded one."""
+        """Drop our end and schedule the backend's, if `connect` recorded one."""
         backend = record.info.get(_BACKEND_KEY)
         if backend is None:
             return
+        # The pool's close would wait, without a limit, for an answer to its cancel that
+        # a backend ended here never sends, so our end is dropped first.
+        dbapi_connection.driver_connection.terminate()
         # Review finding (PR 1243, no running loop) stands as designed: for this async
         # engine SQLAlchemy fires `invalidate` only from code inside the loop (explicit
         # invalidate, pre-ping, a statement error, a failed checkin reset); garbage

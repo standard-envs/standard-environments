@@ -416,6 +416,9 @@ Restoring an earlier entered balance requires another check. Within one input
 version, the stored answer keeps the latest recorded check start time. A platform
 OAuth refresh keeps the fingerprint and the answer. Revoked rows are skipped.
 A provider that fails stays in the list as `unavailable` and does not drop the others.
+A database failure while a sign-in is refreshed or loaded can fail the whole check; that
+answer comes once every other read has ended (`gather_to_end`), because those reads use
+the request's session (STA-1547).
 
 An allowance save takes the secret registry lock in shared mode, then the
 authenticated owner's usage lock, then its credential rows. Saves for different

@@ -7,9 +7,13 @@ import os
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
-from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+import pytest
+
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelSurface
 from ge_core.adapters.model_catalogs import (
+    ModelCatalogService,
     build_model_catalog_service,
     rank_and_filter_models,
 )
@@ -18,6 +22,7 @@ from ge_core.ports.model_gateway import (
     CatalogModel,
     ModelPrice,
 )
+from ge_core.thread_work import gather_to_end
 
 #: Every CLI home in these tests lives under pytest's basetemp, never the OS default.
 _ROOT: list[Path] = []
@@ -340,3 +345,64 @@ def test_the_service_builds_no_source_for_a_user_listed_row() -> None:
         if MODEL_PROVIDERS[row.provider_id].harness is not None
     }
     assert not listed & set(service._sources)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_a_surfaces_lists_have_all_ended_when_one_fails(cancelled: bool) -> None:
+    """STA-1547: the lists share a request's session, so a failure or a cancelled
+    request is raised once no read runs on, and it is the first failure by time."""
+    ended: list[str] = []
+
+    def source(provider_id: str, steps: int) -> SimpleNamespace:
+        """A list that fails after *steps*, or that long after a cancel reaches it."""
+
+        async def list_models(credential, freshness) -> None:
+            """Wait, then fail as a statement does."""
+            del credential, freshness
+            try:
+                if cancelled:
+                    await asyncio.Event().wait()
+            finally:
+                for _ in range(steps):
+                    await asyncio.sleep(0)
+                ended.append(provider_id)
+            raise ConnectionError(provider_id)
+
+        return SimpleNamespace(list_models=list_models)
+
+    service = ModelCatalogService(
+        {"openrouter": source("openrouter", 5), "deepseek": source("deepseek", 1)},
+        {pid: MODEL_PROVIDERS[pid] for pid in ("openrouter", "deepseek")},
+    )
+    reading = asyncio.create_task(service.catalogs(ModelSurface.RUN))
+    if cancelled:
+        await asyncio.sleep(0.01)
+        reading.cancel()
+    with pytest.raises(asyncio.CancelledError if cancelled else ConnectionError) as end:
+        await reading
+
+    assert ended == ["deepseek", "openrouter"]
+    assert cancelled or str(end.value) == "deepseek"
+
+
+async def test_a_second_cancel_reaches_a_read_still_ending_after_the_first() -> None:
+    """A dropped connection may never finish closing; the read that closes it then ends
+    at the next cancel, so the wait for it must pass that one on too."""
+    steps: list[str] = []
+
+    async def closing() -> None:
+        """Wait on a statement, then on a close that nothing answers."""
+        for step in ("statement", "close"):
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                steps.append(step)
+        raise asyncio.CancelledError
+
+    reading = asyncio.create_task(gather_to_end([asyncio.Event().wait(), closing()]))
+    for ended in (["statement"], ["statement", "close"]):
+        await asyncio.sleep(0.01)
+        reading.cancel()
+        await asyncio.sleep(0.01)
+        assert steps == ended
+    assert reading.cancelled()
