@@ -920,3 +920,66 @@ def test_extension_spawns_hook_in_ctx_cwd_and_skips_missing_cwd(
         "turn_end",
     ]
     assert [row["cwd"] for row in rows] == [str(project_b)] * 3
+
+
+@pytest.mark.parametrize(
+    ("answers", "steps", "told", "calls"),
+    [
+        (["fail", "rule"], "ppp", [False, True, False], 2),
+        (["fail", "fail", "rule"], "pppp", [False] * 4, 2),
+        (["empty", "rule"], "ppp", [False] * 3, 1),
+        (["rule", "rule"], "ppcp", [True, False, True], 2),
+    ],
+    ids=["retry-once", "stop-after-two", "nothing-to-say", "again-after-compaction"],
+)
+def test_extension_asks_for_the_start_rule_until_the_hook_answers(
+    answers: list[str],
+    steps: str,
+    told: list[bool],
+    calls: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed first call is asked once more; an answer, even empty, is final."""
+    from ge_cli import _workflow_cli
+
+    project = tmp_path / "project"
+    project.mkdir()
+    rule = {"message": {"customType": "se-workflow", "content": "x", "display": False}}
+    bodies = {"fail": "exit 1", "empty": "exit 0", "rule": f"echo '{json.dumps(rule)}'"}
+    log = tmp_path / "calls"
+    log.write_text("")
+    stub = tmp_path / "stub.sh"
+    stub.write_text(
+        f"pwd >> {shlex.quote(str(log))}\n"
+        f"case $(wc -l < {shlex.quote(str(log))} | tr -d ' ') in\n"
+        + "".join(f"{n}) {bodies[a]};;\n" for n, a in enumerate(answers, 1))
+        + "esac\n"
+    )
+    command = f"sh {shlex.quote(str(stub))}"
+    monkeypatch.setattr(_workflow_cli, "hook_command", lambda cli: command)
+    row = _workflow_cli.WORKFLOW_CLIS["pi"]
+    assert row.add_hooks is not None
+    ext = tmp_path / "se-workflow.ts"
+    ext.write_text(row.add_hooks()[1])
+    ctx = {"cwd": str(project), "file": str(project / "s.jsonl"), "id": SESSION}
+    driver = tmp_path / "driver.mjs"
+    driver.write_text(
+        f"import ext from {json.dumps(ext.as_uri())};\n"
+        f"const c = {json.dumps(ctx)};\n"
+        "const ctx = { cwd: c.cwd, sessionManager: {\n"
+        "  getSessionFile: () => c.file, getSessionId: () => c.id } };\n"
+        "const on = {};\n"
+        "ext({ on(name, fn) { on[name] = fn; } });\n"
+        "const told = [];\n"
+        f"for (const step of {json.dumps(steps)}) {{\n"
+        "  if (step === 'c') on.session_compact({}, ctx);\n"
+        "  else told.push(on.before_agent_start({}, ctx) ?? null);\n"
+        "}\n"
+        "console.log(JSON.stringify(told));\n"
+    )
+    run = subprocess.run(
+        ["node", str(driver)], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert json.loads(run.stdout) == [rule if yes else None for yes in told]
+    assert log.read_text().splitlines() == [str(project)] * calls

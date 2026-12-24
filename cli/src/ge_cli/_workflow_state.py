@@ -155,6 +155,10 @@ class Settings:
         except (KeyError, ValueError):
             return True
 
+    def has_key(self, workflow: str) -> bool:
+        """Whether *workflow* has an inline or a saved key."""
+        return self.has_inline_key(workflow) or key_path(workflow).is_file()
+
     @property
     def seat(self) -> str | None:
         """A terminal seat overrides this CLI's default."""

@@ -400,7 +400,9 @@ see it in the terminal: run `se workflow done --cli <cli>` when the work is
 finished or the user says to stop, not before and not after every answer, and
 do not end a shared `SE_WORKFLOW_RUN` unless asked. Grok ignores passive hook
 output, so `se workflow connect --cli grok` prints one line with the same words
-to add to `AGENTS.md`. If nobody runs `done`, the lead session and its subagents
+to add to `AGENTS.md`. Claude Code gets the instruction through its plugin; for
+another CLI connected with an earlier version, run `connect` with `--cli` again.
+If nobody runs `done`, the lead session and its subagents
 share one run that ends with the lead and reopens on resume; after `done`,
 resuming leaves the run closed until your next prompt. After `/clear`, a new
 session starts a new run. A fork (`--fork-session` or `/branch`) is a session of its
@@ -519,7 +521,8 @@ extension runs that hook command detached at session start, after each model or
 tool turn, and at shutdown, so finished replies reach the run page about a second
 later. Before the first prompt of a session (and again after compaction), it calls
 `workflow hook pi --session-start` with a 2-second limit to inject the run-end
-instruction as a hidden message. A long command shows once it finishes. Quitting
+instruction as a hidden message. If that call fails, the next prompt tries once
+more. A long command shows once it finishes. Quitting
 or `/new` sends the last steps and ends the run; resuming or `--continue` reopens it. A fork or clone does not
 resend records copied from the parent before its new session header. If a turn
 crosses a tracing switch, replies and tool results after the switch are skipped

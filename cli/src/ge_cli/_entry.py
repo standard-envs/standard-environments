@@ -288,14 +288,13 @@ def launch_hook(
         reads = session_start or (capture_pos and cli in POS_CAPTURE)
         raw = _read_stdin_bytes() if reads else None
         if session_start and raw is not None:
-            uploads = True
-            with suppress(Exception):
-                from ge_cli._workflow_cli import session_start_output
+            from ge_cli import _workflow_cli as registry
 
-                line, uploads = session_start_output(cli, raw)
-                if line:
+            with suppress(Exception):
+                if line := registry.session_start_output(cli, raw):
                     print(line, flush=True)
-            if not uploads:
+            row = registry.WORKFLOW_CLIS.get(cli or registry.DEFAULT_CLI)
+            if row and not row.session_start_uploads:
                 return
         pos, generation, reset = (
             _capture_hook(cli, raw)

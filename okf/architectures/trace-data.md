@@ -1493,12 +1493,15 @@ or lists the choices if several are open. A lane override narrows the search.
 A run name joins the run that already has it, even one that has ended, and that run stays ended
 until a batch with `reopen: true` arrives, so a new run needs a new name.
 
-When called with `--session-start`, `se workflow hook <cli> --session-start` cleans
-`SE_WORKFLOW_*` for shared-server CLIs, reads the full stdin payload, emits the CLI's quiet
-context JSON for `run_end_instruction(cli)` (never for Grok, sub-agents, named runs, off projects,
-or missing keys/connections), and forwards the original bytes to the detached uploader when
-`session_start_uploads` is true (`False` for Pi, where `before_agent_start` runs
-`--session-start` with a 2-second limit and resets on `session_compact`).
+`se workflow hook <cli> --session-start` drops `SE_WORKFLOW_*` where any hook of a
+shared-server CLI does, reads the full stdin payload, finds the project with `hook_cwd()`, and
+prints the CLI's context JSON for `run_end_instruction(cli)`. It prints nothing for Grok,
+sub-agents, named runs, projects that are off or unconnected, or a workflow without a key
+(`Settings.has_key()`, the uploader's own check). It pipes the original bytes to the detached
+uploader when `session_start_uploads` is true. That is `False` for Pi, whose `session_start`
+event already wakes it: there `before_agent_start` runs `--session-start` with a 2-second
+limit, asks once more at the next prompt if the call failed, and asks again after
+`session_compact`.
 `se workflow connect --cli grok` prints the same words for `AGENTS.md`.
 
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one

@@ -17,8 +17,7 @@ from ge_cli import _entry, _push
 from ge_cli import _workflow_state as state
 
 WORKFLOW = "12345678-1234-4234-8234-123456789abc"
-SHARED_CODEX = "/opt/codex app-server --listen unix:// --managed-daemon"
-SEAT_CODEX = "/opt/codex --no-daemon"
+OTHER_WORKFLOW = "87654321-4321-4321-8321-cba987654321"
 
 
 def _make_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -356,3 +355,57 @@ def test_session_start_replaces_existing_entry_in_place(
             ]
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("key_for", "told"), [(WORKFLOW, True), (OTHER_WORKFLOW, False)]
+)
+def test_inline_key_counts_only_for_the_connected_workflow(
+    key_for: str,
+    told: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A CLI default's key for another workflow cannot send this project's run."""
+    _make_home(tmp_path, monkeypatch)
+    state.key_path(WORKFLOW).unlink()
+    settings_file = tmp_path / ".claude" / "standardenvs.json"
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.write_text(
+        json.dumps({"workflow_id": key_for, "api_key": "made-up-inline-key"})
+    )
+    raw = json.dumps(_payload("claude-code", tmp_path)).encode("utf-8")
+    out, seen = _run_hook("claude-code", raw, monkeypatch, capsys)
+    assert ("se workflow done --cli claude-code" in out) is told
+    assert seen == [raw]
+
+
+def test_antigravity_finds_the_project_named_in_the_event(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Antigravity runs hooks beside hooks.json, so the event names the project."""
+    _make_home(tmp_path, monkeypatch)
+    elsewhere = tmp_path / ".gemini" / "config"
+    elsewhere.mkdir(parents=True)
+    monkeypatch.chdir(elsewhere)
+    raw = json.dumps(_payload("antigravity", tmp_path)).encode("utf-8")
+    out, seen = _run_hook("antigravity", raw, monkeypatch, capsys)
+    assert "se workflow done --cli antigravity" in out
+    assert seen == [raw]
+
+
+def test_pi_start_call_wakes_no_uploader_in_an_unconnected_project(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Pi's own session_start event already woke it, whatever this call finds."""
+    project = _make_home(tmp_path, monkeypatch)
+    (project / ".se" / "workflow.json").unlink()
+    raw = json.dumps(_payload("pi", tmp_path)).encode("utf-8")
+    out, seen = _run_hook("pi", raw, monkeypatch, capsys)
+    assert out == ""
+    assert seen == []

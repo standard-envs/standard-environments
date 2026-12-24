@@ -24,6 +24,7 @@ from ge_cli._entry import (
     cli_settings_home,
     cli_transcript_rel,
     confined_file_size,
+    hook_cwd,
 )
 from ge_cli_core.antigravity_session import (
     project_antigravity_session,
@@ -184,32 +185,27 @@ def _pi_message_json(text: str) -> str:
     )
 
 
-def session_start_output(cli: str | None, raw: bytes) -> tuple[str | None, bool]:
-    """Return `(json_line, should_upload)` for this CLI's session-start call."""
+def session_start_output(cli: str | None, raw: bytes) -> str | None:
+    """Return the run-end instruction as this CLI's hook JSON, or None for silence."""
     from ge_cli import _workflow_state as state
 
     adapter = WORKFLOW_CLIS.get(DEFAULT_CLI if cli is None else cli)
-    if adapter is None:
-        return None, True
-    uploads = adapter.session_start_uploads
-    if adapter.format_session_start is None or state.run_name():
-        return None, uploads
+    if adapter is None or adapter.format_session_start is None or state.run_name():
+        return None
     event = json.loads(raw)
-    if not isinstance(event, dict):
-        return None, uploads
     accepted = adapter.accept_hook(event)
-    if accepted is None:
-        return None, uploads
-    agent = accepted.wake.get("agent")
-    if agent and agent != accepted.session_id:
-        return None, uploads
+    project_cwd = hook_cwd(event, adapter.cwd_key)
+    if accepted is None or project_cwd is None:
+        return None
+    if accepted.wake.get("agent") not in (None, "", accepted.session_id):
+        return None
     settings = state.Settings.read(adapter)
-    connection = state.connection(Path.cwd(), settings)
-    if not settings.key and not state.key_path(connection.workflow).is_file():
-        return None, uploads
+    connection = state.connection(project_cwd, settings)
+    if not settings.has_key(connection.workflow):
+        return None
     if settings.periods(connection.project).off:
-        return None, uploads
-    return adapter.format_session_start(run_end_instruction(adapter.name)), uploads
+        return None
+    return adapter.format_session_start(run_end_instruction(adapter.name))
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -1053,38 +1049,41 @@ function send(event: string, reason: string | undefined, ctx: SessionContext): v
   }
 }
 
-function startRule(ctx: SessionContext): Record<string, unknown> | undefined {
+// Undefined when the hook failed, null when it had nothing to say.
+function startRule(ctx: SessionContext): Record<string, unknown> | null | undefined {
   const body = payloadFor("session_start", "startup", ctx);
   if (!body) return undefined;
   try {
     const out = spawnSync(`${__PI_COMMAND__} --session-start`, {
+      cwd: ctx.cwd,
       shell: true,
       input: body,
       encoding: "utf8",
       timeout: 2000,
       stdio: ["pipe", "pipe", "ignore"],
     });
-    if (out.error || out.status !== 0 || !out.stdout?.trim()) return undefined;
-    const parsed: unknown = JSON.parse(out.stdout);
-    return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, unknown>)
-      : undefined;
+    if (out.error || out.status !== 0) return undefined;
+    return out.stdout.trim() ? JSON.parse(out.stdout) : null;
   } catch {
     return undefined;
   }
 }
 
 export default function seWorkflow(pi: ExtensionAPI): void {
-  let lastSession: string | undefined;
+  let handled: string | undefined;
+  let failed: string | undefined;
   pi.on("session_start", (event, ctx) => send("session_start", event.reason, ctx));
   pi.on("session_compact", () => {
-    lastSession = undefined;
+    handled = failed = undefined;
   });
   pi.on("before_agent_start", (_event, ctx) => {
     const id = ctx.sessionManager.getSessionId();
-    if (lastSession === id) return undefined;
-    lastSession = id;
-    return startRule(ctx);
+    if (handled === id) return undefined;
+    const rule = startRule(ctx);
+    // Ask only once more after a failure: each one can delay a prompt by 2 seconds.
+    if (rule !== undefined || failed === id) handled = id;
+    failed = id;
+    return rule ?? undefined;
   });
   pi.on("turn_end", (_event, ctx) => send("turn_end", undefined, ctx));
   pi.on("session_shutdown", (event, ctx) =>

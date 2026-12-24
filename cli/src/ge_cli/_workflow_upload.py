@@ -654,7 +654,7 @@ def upload(
     # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
     # Binding that key to one project would require reconnecting each checkout.
     # Code rule 14 reserves that new refusal for the principal.
-    if not settings.has_inline_key(workflow) and not state.key_path(workflow).is_file():
+    if not settings.has_key(workflow):
         return
     periods = settings.periods(project)
     off = periods.off
