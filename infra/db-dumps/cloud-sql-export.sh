@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Submit two independent SQL exports; verify once at the operator's completion checkpoint.
+# Submit three independent SQL exports; verify once at the operator's completion checkpoint.
 
 set -euo pipefail
 export CLOUDSDK_CORE_DISABLE_PROMPTS=1
@@ -12,9 +12,9 @@ die() {
 
 mode=${1-}
 case "$mode:$#" in
-  submit:6|verify:9) shift ;;
+  submit:6|verify:10) shift ;;
   *) die "usage: $0 submit SOURCE_PROJECT BACKUP_PROJECT BUCKET EXPORT_ACCOUNT READER_ACCOUNT
-       $0 verify SOURCE_PROJECT BACKUP_PROJECT BUCKET EXPORT_ACCOUNT READER_ACCOUNT RUN_ID GE_OPERATION GATEWAY_OPERATION" ;;
+       $0 verify SOURCE_PROJECT BACKUP_PROJECT BUCKET EXPORT_ACCOUNT READER_ACCOUNT RUN_ID GE_OPERATION GATEWAY_OPERATION REFINEMENT_OPERATION" ;;
 esac
 source_project=$1
 backup_project=$2
@@ -37,9 +37,11 @@ if [[ $mode == verify ]]; then
   run_id=$6
   ge_operation=$7
   gateway_operation=$8
+  refinement_operation=$9
   [[ $run_id =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}$ ]] || die "invalid export run ID"
-  [[ $ge_operation =~ $operation_id && $gateway_operation =~ $operation_id && $ge_operation != "$gateway_operation" ]] ||
-    die "pass the two distinct operation IDs from submission"
+  [[ $ge_operation =~ $operation_id && $gateway_operation =~ $operation_id && $refinement_operation =~ $operation_id &&
+    $ge_operation != "$gateway_operation" && $ge_operation != "$refinement_operation" && $gateway_operation != "$refinement_operation" ]] ||
+    die "pass the three distinct operation IDs from submission"
 fi
 
 source_flags=("--project=$source_project" "--account=$export_account")
@@ -102,9 +104,12 @@ if [[ $mode == submit ]]; then
   printf 'run_id=%s\n' "$run_id"
   submit_database ge-dev-pg ge
   submit_database ge-litellm-poc-pg litellm
-  printf 'Both exports submitted; verify after completion.\n'
+  # Last: each person's schema there is closed to other logins, so this export may fail alone.
+  submit_database ge-refinement-pg refinement
+  printf 'All exports submitted; verify after completion.\n'
 else
   verify_database ge-dev-pg ge "$ge_operation"
   verify_database ge-litellm-poc-pg litellm "$gateway_operation"
+  verify_database ge-refinement-pg refinement "$refinement_operation"
   printf 'All exports verified\n'
 fi

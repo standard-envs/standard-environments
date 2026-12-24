@@ -1,5 +1,5 @@
 locals {
-  source_instances = toset(["ge-dev-pg", "ge-litellm-poc-pg"])
+  source_instances = toset(["ge-dev-pg", "ge-litellm-poc-pg", "ge-refinement-pg"])
 }
 
 data "google_sql_database_instance" "source" {
@@ -34,7 +34,7 @@ resource "google_storage_bucket" "exports" {
   }
 }
 
-# Non-parallel exports need only object create, even if both instances share an account.
+# Non-parallel exports need only object create, even if instances share an account.
 resource "google_storage_bucket_iam_member" "exporter" {
   for_each = toset([for instance in data.google_sql_database_instance.source : instance.service_account_email_address])
   bucket   = google_storage_bucket.exports.name

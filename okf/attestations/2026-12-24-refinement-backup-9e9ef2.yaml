@@ -26,3 +26,31 @@
   status: unknown
   method: "Dependency-only: Searched both notes for alert, refinement and the four alerts' names, and read the matching lines; not otherwise re-read."
   details: "Named because gcp-control-plane.md changed. No text change: neither speaks of the database servers' alerts."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:57:31.574282Z"
+  kind: reread
+  status: pass
+  method: "Read the Independent Cloud SQL exports section, with its two new parts, against infra/db-dumps/cloud-sql-export.sh, infra/cloud-sql-backups/main.tf and infra/refinement/grant_refinement.sql, and ran the two parts' commands on scratch Postgres 18 servers. The rest was not re-read."
+  details: "The export pass has a third database, refinement; how to try its export with a made-up person, and how to restore it with make_owner."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:57:32.966924Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the independent exports in each note against infra/db-dumps/cloud-sql-export.sh. The rest was not re-read."
+  details: "The export pass covers three databases."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:57:32.966924Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the independent exports in each note against infra/db-dumps/cloud-sql-export.sh. The rest was not re-read."
+  details: "The export pass covers three databases."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:57:34.394038Z"
+  kind: reread
+  status: pass
+  method: "Read the export sentence of the Cloud SQL section against infra/db-dumps/cloud-sql-export.sh, and the refinement database paragraph against infra/refinement/README.md. The rest was not re-read."
+  details: "The independent exports include the refinement database."

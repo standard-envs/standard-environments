@@ -98,7 +98,10 @@ psql "$server dbname=postgres" -c 'SELECT datname, datallowconn, pg_get_userbyid
 These steps ran on a scratch Postgres only, never yet on Cloud SQL. There `template1` may belong to Google
 as well: the `REVOKE` then only warns, and the script names `template1`.
 
-It accepts three starting states only: a new database, exactly what an earlier run made, or exactly
+Before the first person's data is in the database,
+[try one export](../../okf/runbooks/nightly-database-dumps.md#refinement-try-one-export-with-a-made-up-person).
+
+The script accepts three starting states only: a new database, exactly what an earlier run made, or exactly
 what its version from before jobs had logins made, with people already in it.
 `check_roles.sql` lists that state: what each role may do, every membership to and from it, who owns
 the database, its schemas and the functions, every grant on them, any other right these roles were

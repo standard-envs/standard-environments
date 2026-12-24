@@ -21,7 +21,12 @@ ARGS = [
     "reader@example.com",
 ]
 RUN_ID = "20261205T110000Z-" + "a" * 32
-OPERATIONS = ["operation-ge-dev-pg", "operation-ge-litellm-poc-pg"]
+DATABASES = {
+    "ge-dev-pg": "ge",
+    "ge-litellm-poc-pg": "litellm",
+    "ge-refinement-pg": "refinement",
+}
+OPERATIONS = [f"operation-{instance}" for instance in DATABASES]
 VERIFY_ARGS = ["verify", *ARGS, RUN_ID, *OPERATIONS]
 OP_FORMAT = "json(name,status,error,operationType,targetId,targetProject,exportContext)"
 
@@ -54,6 +59,7 @@ case "$1 $2" in
     instance=${4#operation-}
     database=ge
     if [[ $instance == ge-litellm-poc-pg ]]; then database=litellm; fi
+    if [[ $instance == ge-refinement-pg ]]; then database=refinement; fi
     status=DONE
     errors='{}'
     uri="gs://backup-bucket/$instance/$database/$FAKE_RUN_ID.sql.gz"
@@ -62,6 +68,10 @@ case "$1 $2" in
       operation-error) errors='{"errors":[{"code":"FAILED"}]}' ;;
       second-operation-error)
         if [[ $database == litellm ]]; then
+          errors='{"errors":[{"code":"FAILED"}]}'
+        fi ;;
+      third-operation-error)
+        if [[ $database == refinement ]]; then
           errors='{"errors":[{"code":"FAILED"}]}'
         fi ;;
       wrong-uri) uri="gs://backup-bucket/wrong.sql.gz" ;;
@@ -95,7 +105,7 @@ esac
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
             "FAKE_CALLS": str(log),
             "FAKE_CASE": case,
-            "FAKE_RUN_ID": args[6] if len(args) == 9 and args[0] == "verify" else "",
+            "FAKE_RUN_ID": args[6] if len(args) == 10 and args[0] == "verify" else "",
         }
         result = subprocess.run(
             ["bash", str(SCRIPT), *args],
@@ -121,8 +131,12 @@ esac
         ["verify", *ARGS[:4], "Export@EXAMPLE.com", RUN_ID, *OPERATIONS],
         ["submit", "123456789", *ARGS[1:]],
         ["verify", *ARGS, "not-a-run-id", *OPERATIONS],
-        ["verify", *ARGS, RUN_ID, OPERATIONS[0], OPERATIONS[0]],
-        ["verify", *ARGS, RUN_ID, "--bad-flag", OPERATIONS[1]],
+        ["verify", *ARGS, RUN_ID, *OPERATIONS[:2]],
+        ["verify", *ARGS, RUN_ID, OPERATIONS[0], OPERATIONS[0], OPERATIONS[2]],
+        ["verify", *ARGS, RUN_ID, OPERATIONS[0], OPERATIONS[1], OPERATIONS[0]],
+        ["verify", *ARGS, RUN_ID, OPERATIONS[0], OPERATIONS[1], OPERATIONS[1]],
+        ["verify", *ARGS, RUN_ID, "--bad-flag", *OPERATIONS[1:]],
+        ["verify", *ARGS, RUN_ID, *OPERATIONS[:2], "--bad-flag"],
     ],
 )
 def test_refuses_invalid_or_same_project_arguments_before_cloud_calls(export, args):
@@ -153,8 +167,8 @@ def test_refuses_missing_project_number_before_bucket_lookup(export):
     assert calls[0][:2] == ["projects", "describe"]
 
 
-def test_submit_exports_both_databases_without_waiting(export):
-    """Submit two unique objects and print IDs; no polling or success claim."""
+def test_submit_exports_every_database_without_waiting(export):
+    """Submit three unique objects and print IDs; no polling or success claim."""
     result, calls = export()
     assert result.returncode == 0, result.stderr
     assert calls[0] == [
@@ -177,15 +191,13 @@ def test_submit_exports_both_databases_without_waiting(export):
         "iamConfiguration.uniformBucketLevelAccess.enabled)",
     ]
     exports = calls[2:]
-    assert len(exports) == 2
+    assert len(exports) == 3
     run_id = next(
         line.split("=", 1)[1]
         for line in result.stdout.splitlines()
         if line.startswith("run_id=")
     )
-    for call, instance, database in zip(
-        exports, ["ge-dev-pg", "ge-litellm-poc-pg"], ["ge", "litellm"], strict=True
-    ):
+    for call, (instance, database) in zip(exports, DATABASES.items(), strict=True):
         uri = f"gs://backup-bucket/{instance}/{database}/{run_id}.sql.gz"
         assert call == [
             "sql",
@@ -215,8 +227,8 @@ def test_verify_checks_each_operation_once_then_the_exact_object(export):
     result, calls = export(VERIFY_ARGS)
     assert result.returncode == 0, result.stderr
     expected = []
-    for operation, instance, database in zip(
-        OPERATIONS, ["ge-dev-pg", "ge-litellm-poc-pg"], ["ge", "litellm"], strict=True
+    for operation, (instance, database) in zip(
+        OPERATIONS, DATABASES.items(), strict=True
     ):
         expected.extend(
             [
@@ -242,7 +254,7 @@ def test_verify_checks_each_operation_once_then_the_exact_object(export):
             ]
         )
     assert calls[2:] == expected
-    assert result.stdout.count("generation=100 bytes=50 crc32c=AAAAAA==") == 2
+    assert result.stdout.count("generation=100 bytes=50 crc32c=AAAAAA==") == 3
     assert "All exports verified" in result.stdout
 
 
@@ -268,6 +280,7 @@ def test_submit_failure_does_not_retry_or_claim_success(export):
         "empty-object",
         "missing-generation",
         "second-operation-error",
+        "third-operation-error",
     ],
 )
 def test_verify_failure_never_reports_an_unverified_export(export, case):
@@ -277,10 +290,9 @@ def test_verify_failure_never_reports_an_unverified_export(export, case):
     descriptions = [
         call for call in calls if call[:3] == ["sql", "operations", "describe"]
     ]
-    assert len(descriptions) == (2 if case == "second-operation-error" else 1)
-    assert result.stdout.count("generation=") == (
-        1 if case == "second-operation-error" else 0
-    )
+    verified = {"second-operation-error": 1, "third-operation-error": 2}.get(case, 0)
+    assert len(descriptions) == verified + 1
+    assert result.stdout.count("generation=") == verified
     assert "All exports verified" not in result.stdout
     assert not any(
         "wait" in call or "export" in call or "delete" in call for call in calls

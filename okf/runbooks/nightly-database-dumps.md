@@ -298,9 +298,10 @@ backup bucket name, location, storage class, soft-delete period, dedicated
 existing authorized export operator IAM member and independent backup-reader IAM member. The
 root refuses a same-project destination. Its bucket prevents public access,
 uses uniform bucket-level access, forbids forced destruction and has no
-automatic object-deletion lifecycle or retention lock. The two SQL instance
+automatic object-deletion lifecycle or retention lock. The three SQL instance
 service accounts are resolved from the source instances, deduplicated and
-granted bucket-scoped object creation only. The root grants no source-project
+granted bucket-scoped object creation only. A plan fails while one of the three
+instances doesn't exist. The root grants no source-project
 IAM or export authority: Dave uses an existing trusted operator authorized
 to export those databases. Treat direct Cloud SQL export authority as
 database-read authority; the script's destination checks are not an IAM
@@ -341,13 +342,13 @@ Use separate, already-authenticated gcloud accounts in a configuration
 without credential overrides or impersonation. The script passes explicit
 project and account flags, checks the bucket's owning project number against
 the selected backup project's number, and refuses an unverified or nonprivate
-bucket. It submits nonparallel native SQL exports of `ge-dev-pg/ge` and
-`ge-litellm-poc-pg/litellm` directly to the independent bucket, named by
+bucket. It submits nonparallel native SQL exports of `ge-dev-pg/ge`,
+`ge-litellm-poc-pg/litellm` and `ge-refinement-pg/refinement` directly to the independent bucket, named by
 instance/database and a UTC timestamp plus unique ID. There is no same-project
 staging bucket, overwrite, deletion or new lock. Submission prints the
-run ID and both operation IDs and exits; it does not wait or report a
-successful backup. A failed second submission leaves the first operation
-and any resulting object in place. Record the IDs before leaving; if
+run ID and the three operation IDs and exits; it does not wait or report a
+successful backup. A failed submission leaves the earlier operations
+and any resulting objects in place. Record the IDs before leaving; if
 interrupted, the operation may continue.
 
 After the operator has confirmed completion (for example from a Cloud SQL
@@ -358,7 +359,7 @@ checkpoint once, using the same destination and logged IDs:
 infra/db-dumps/cloud-sql-export.sh verify \
   <source-project-id> <backup-project-id> <backup-bucket> \
   <export-account-email> <backup-reader-account-email> \
-  <run-id> <ge-operation-id> <gateway-operation-id>
+  <run-id> <ge-operation-id> <gateway-operation-id> <refinement-operation-id>
 ```
 
 Verification describes each operation once and requires DONE with no
@@ -373,7 +374,7 @@ logbook. An isolated import of each dump, schema/row checks and the gateway's
 decryption checks from the [clone drill](cloud-sql-clone-drill.md) are required
 before counting the new path as recoverable. Treat the dump contents as sensitive;
 storage encryption at rest does not replace restricted IAM or independent key recovery.
-The exports contain the two application databases, not other instance databases, IAM users, credential
+The exports contain the three application databases, not other instance databases, roles, IAM users, credential
 and key versions, or the continuous PITR logs.
 
 Dave chooses the export cadence, retention/storage costs and workload
@@ -382,6 +383,91 @@ instance resources; avoid backup overlap and check capacity before starting.
 No nightly launch agent or production Mac dependency is added. A recurring
 cloud execution, if approved, must be hosted independently of the Mac.
 See [Cloud SQL export permissions](https://docs.cloud.google.com/sql/docs/postgres/import-export/import-export-sql#required_roles_and_permissions_for_exporting_from_cloud_sql_for_postgresql).
+
+### `refinement`: try one export with a made-up person
+
+Do this once, before the first person's data is in the database. Each person's schema is closed to
+every other login, and Google's pages on exports and database users (read on 2026-12-24) don't say which
+rights its export has. On a scratch Postgres a login with only `cloudsqlsuperuser` couldn't dump such a schema. An empty database proves nothing:
+it has no such schema yet, so its export would pass and then fail from the first person on.
+
+Open the way to the server and set `server` as in
+[Close the database, once](../../infra/refinement/README.md#close-the-database-once). Then make the person:
+
+```sh
+owner=t2s_$(openssl rand -hex 16)
+psql "$server dbname=refinement" -v ON_ERROR_STOP=1 -v owner="$owner" <<'SQL'
+SET ROLE cloudsqlsuperuser; SET ROLE t2s_maker;
+SELECT t2s_shared.make_owner(:'owner');
+SET ROLE :"owner";
+CREATE TABLE :"owner".export_test AS SELECT 1 AS n;
+SQL
+```
+
+Submit one export pass and verify it, as above. If `verify` fails for `ge-refinement-pg/refinement`,
+this database has no off-site copy: read the operation's error and find another way before anyone's data
+is in it. Remove the person in either case:
+
+```sh
+psql "$server dbname=refinement" -v ON_ERROR_STOP=1 -v owner="$owner" <<'SQL'
+SET ROLE cloudsqlsuperuser; SET ROLE t2s_maker;
+SELECT t2s_shared.drop_owner(:'owner');
+SQL
+```
+
+### Restore an export of `refinement`
+
+The file has schemas, tables, rows and grants, and no role. Each person's roles must be there first, and
+`make_owner` makes them. The jobs' logins aren't needed: the service makes one for each new job. These
+steps ran on a scratch Postgres 18 only, with a superuser's dump in place of Google's file. They use
+`psql`, because the import has to go on after the errors named in step 3. `gcloud sql import` was not tried.
+
+Restore into a new server, before the service uses it. Do all of
+[Close the database, once](../../infra/refinement/README.md#close-the-database-once) there first, which also
+sets `server`. Unpack the export to `refinement.sql`.
+
+1. Make each person's roles, and lend yourself their rights for the import:
+
+   ```sh
+   owners=$(sed -nE 's/^CREATE SCHEMA (t2s_[0-9a-f]{32});$/\1/p' refinement.sql)
+   for owner in $(echo "$owners"); do
+     psql "$server dbname=refinement" -v ON_ERROR_STOP=1 -v owner="$owner" <<'SQL'
+   SET ROLE cloudsqlsuperuser; SET ROLE t2s_maker;
+   SELECT t2s_shared.make_owner(:'owner');
+   GRANT :"owner" TO SESSION_USER WITH INHERIT TRUE;
+   SQL
+   done
+   ```
+
+2. Import the file:
+
+   ```sh
+   psql "$server dbname=refinement" -f refinement.sql > /dev/null 2> import.log
+   ```
+
+3. Look for other errors than the two expected ones. The schemas and `t2s_shared`'s functions exist already,
+   and nobody but `t2s_maker` may change who can call those functions. This must print nothing:
+
+   ```sh
+   grep -E 'ERROR|FATAL' import.log | grep -vE 'already exists|permission denied for function'
+   ```
+
+4. Give the rights back:
+
+   ```sh
+   for owner in $(echo "$owners"); do
+     psql "$server dbname=refinement" -v ON_ERROR_STOP=1 -v owner="$owner" <<'SQL'
+   SET ROLE cloudsqlsuperuser; SET ROLE t2s_maker;
+   REVOKE :"owner" FROM SESSION_USER;
+   SQL
+   done
+   ```
+
+5. Run `grant_refinement.sql` once more, as in the README. It compares every role and grant with the expected
+   state and stops at any difference, also at a right that step 4 left.
+6. Compare the number of rows in each table with the source, if it is still there.
+
+`import.log` can quote rows. Protect both files like the export, and delete them afterwards.
 
 ## Cost
 

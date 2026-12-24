@@ -232,7 +232,7 @@ gcloud sql instances list --project=$P --account=$A --filter="name~drill" --form
 
 The in-project clone drill does not prove recovery from another project.
 The [independent export proposal](nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
-describes the separate bucket, operator-owned Terraform and the two logical
+describes the separate bucket, operator-owned Terraform and the three logical
 database exports. Dave must provision the independently owned destination
 and obtain a verified isolated import before this recovery path is accepted.
 

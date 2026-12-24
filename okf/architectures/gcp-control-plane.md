@@ -156,7 +156,7 @@ Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
 
 The separate [Cloud SQL export proposal](../runbooks/nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
-exports the app and gateway databases to an independently owned project.
+exports the app, gateway and refinement databases to an independently owned project.
 It has no provisioned resources yet and no Deploy apply path; Dave supplies
 the project, bucket, state backend and scoped IAM.
 

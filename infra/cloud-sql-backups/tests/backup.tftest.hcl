@@ -27,6 +27,14 @@ override_data {
   }
 }
 
+override_data {
+  target          = data.google_sql_database_instance.source["ge-refinement-pg"]
+  override_during = plan
+  values = {
+    service_account_email_address = "refinement-sql@example.iam.gserviceaccount.com"
+  }
+}
+
 run "separate_project_and_create_only_writers" {
   command = plan
 
@@ -45,11 +53,12 @@ run "separate_project_and_create_only_writers" {
 
   assert {
     condition = (
-      toset(keys(data.google_sql_database_instance.source)) == toset(["ge-dev-pg", "ge-litellm-poc-pg"]) &&
+      toset(keys(data.google_sql_database_instance.source)) == toset(["ge-dev-pg", "ge-litellm-poc-pg", "ge-refinement-pg"]) &&
       alltrue([for instance in data.google_sql_database_instance.source : instance.project == "source-project"]) &&
       toset([for binding in google_storage_bucket_iam_member.exporter : binding.member]) == toset([
         "serviceAccount:ge-sql@example.iam.gserviceaccount.com",
         "serviceAccount:gateway-sql@example.iam.gserviceaccount.com",
+        "serviceAccount:refinement-sql@example.iam.gserviceaccount.com",
       ]) &&
       alltrue([for binding in google_storage_bucket_iam_member.exporter : binding.role == "roles/storage.objectCreator" && binding.bucket == "test-backup-bucket"])
     )
@@ -112,6 +121,14 @@ run "shared_instance_identity_gets_one_binding" {
 
   override_data {
     target          = data.google_sql_database_instance.source["ge-litellm-poc-pg"]
+    override_during = plan
+    values = {
+      service_account_email_address = "ge-sql@example.iam.gserviceaccount.com"
+    }
+  }
+
+  override_data {
+    target          = data.google_sql_database_instance.source["ge-refinement-pg"]
     override_during = plan
     values = {
       service_account_email_address = "ge-sql@example.iam.gserviceaccount.com"
