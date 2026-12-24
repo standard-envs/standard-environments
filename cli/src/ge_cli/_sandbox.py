@@ -154,7 +154,6 @@ def find(
     rows: list[dict[str, Any]] | None = None,
     login: _push.Login | None = None,
     client: httpx.Client | None = None,
-    id_only_for_uuid: bool = False,
 ) -> dict[str, Any]:
     """The live sandbox with this id, else this name, ignoring case and `.sandbox`."""
     wanted = name.lower().removesuffix(".sandbox")
@@ -163,8 +162,9 @@ def find(
         if rows is None
         else rows
     )
-    matches = [row for row in items if row["sandbox_id"] == wanted]
-    if not matches and not (id_only_for_uuid and _uuid_str(wanted) is not None):
+    if _uuid_str(wanted) is not None:
+        matches = [row for row in items if row["sandbox_id"] == wanted]
+    else:
         matches = [row for row in items if row["name"].lower() == wanted]
     if not matches:
         raise _push.PushRefused(f"no sandbox named {wanted}")
@@ -224,11 +224,12 @@ def _format_remaining(
 
 
 def _uuid_str(value: str) -> str | None:
-    """Return canonical lowercase UUID text when *value* parses as a UUID."""
+    """Return *value* when it matches the canonical lowercase UUID shape."""
     try:
-        return str(UUID(value))
+        parsed = str(UUID(value))
     except ValueError:
         return None
+    return parsed if parsed == value else None
 
 
 def _print_table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> None:
@@ -304,15 +305,10 @@ def inspect(
     with _errors():
         login = _push.load_login()
         with _push.client() as http:
-            rows = request("GET", "/sandboxes", login=login, client=http)
-            candidate = name.lower().removesuffix(".sandbox")
-            try:
+            sandbox_id = _uuid_str(name.lower().removesuffix(".sandbox"))
+            if sandbox_id is None:
+                rows = request("GET", "/sandboxes", login=login, client=http)
                 sandbox_id = str(find(name, rows=rows)["sandbox_id"])
-            except _push.PushRefused as exc:
-                parsed = _uuid_str(candidate)
-                if parsed is None or not str(exc).startswith("no sandbox named "):
-                    raise
-                sandbox_id = parsed
             detail = request(
                 "GET", f"/sandboxes/{sandbox_id}", login=login, client=http
             )
@@ -459,7 +455,7 @@ def rm(
             )
         login = _push.load_login()
         with _push.client() as http:
-            row = find(name, login=login, client=http, id_only_for_uuid=True)
+            row = find(name, login=login, client=http)
             if not force and not _confirm_delete(row["name"]):
                 raise typer.Exit(1)
             answered = request(

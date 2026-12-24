@@ -697,3 +697,106 @@ def test_ls_formats_fractional_prices_up_to_four_decimals(
     assert "0.125 " in res.output
     assert "0.004 " in res.output
     assert "0.00 " in res.output
+
+
+def test_canonical_id_only_rule_for_inspect_ttl_exec_and_ssh_connect(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Canonical IDs match IDs only; `inspect` goes straight to detail without list."""
+    ended_id = SECOND
+    live_imposter = _sandbox_row(sandbox_id=FIRST, name=ended_id)
+    ended_detail = _sandbox_row(
+        sandbox_id=ended_id,
+        name="actual-ended",
+        state="ended",
+        ended_at=datetime.now(UTC),
+    )
+
+    def inspect_handler(request: httpx.Request) -> httpx.Response:
+        """Forbid `/sandboxes` list when `inspect` receives a canonical UUID."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == f"/sandboxes/{ended_id}":
+            return httpx.Response(200, json=ended_detail)
+        raise AssertionError(path)
+
+    seen = _mock_http(monkeypatch, inspect_handler)
+    res_ins = CliRunner().invoke(app, ["sandbox", "inspect", ended_id])
+    assert res_ins.exit_code == 0, res_ins.output
+    assert "actual-ended" in res_ins.output
+    assert seen == [("GET", f"/sandboxes/{ended_id}", {})]
+
+    def live_only_handler(request: httpx.Request) -> httpx.Response:
+        """Allow only `GET /sandboxes` and fail on any detail/ttl/connection call."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandboxes":
+            return httpx.Response(200, json=[live_imposter])
+        raise AssertionError((request.method, path))
+
+    seen_ttl = _mock_http(monkeypatch, live_only_handler)
+    res_ttl = CliRunner().invoke(app, ["sandbox", "ttl", ended_id])
+    assert res_ttl.exit_code == 2
+    assert f"no sandbox named {ended_id}" in res_ttl.stderr
+    assert seen_ttl == [("GET", "/sandboxes", {})]
+
+    ran: list[list[str]] = []
+    monkeypatch.setattr(_sandbox_ssh.subprocess, "run", lambda argv: ran.append(argv))
+    seen_exec = _mock_http(monkeypatch, live_only_handler)
+    res_exec = CliRunner().invoke(app, ["sandbox", "exec", ended_id, "--", "true"])
+    assert res_exec.exit_code == 2
+    assert f"no sandbox named {ended_id}" in res_exec.stderr
+    assert seen_exec == [("GET", "/sandboxes", {})]
+    assert ran == []
+
+    seen_conn = _mock_http(monkeypatch, live_only_handler)
+    res_conn = CliRunner().invoke(
+        app,
+        [
+            "sandbox",
+            "ssh-connect",
+            "--dir",
+            str(sandbox_env / "ssh"),
+            "--socket-dir",
+            str(sandbox_env / "sock"),
+            f"{ended_id}.sandbox",
+        ],
+    )
+    assert res_conn.exit_code == 2
+    assert f"no sandbox named {ended_id}" in res_conn.stderr
+    assert seen_conn == [("GET", "/sandboxes", {})]
+
+
+def test_noncanonical_uuid_spellings_and_32_hex_name_behave_as_names(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """32-hex names work everywhere (including `rm`); brace/URN forms are names."""
+    hex32 = "a" * 32
+    hex_row = _sandbox_row(sandbox_id=FIRST, name=hex32)
+    deleted: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve live list, detail, and record delete for FIRST."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandboxes":
+            return httpx.Response(200, json=[hex_row])
+        if path == f"/sandboxes/{FIRST}" and request.method == "GET":
+            return httpx.Response(200, json=hex_row)
+        if path == f"/sandboxes/{FIRST}/delete" and request.method == "POST":
+            deleted.append(FIRST)
+            return httpx.Response(202, json=hex_row)
+        raise AssertionError((request.method, path))
+
+    _mock_http(monkeypatch, handler)
+    res_ls = CliRunner().invoke(app, ["sandbox", "inspect", hex32])
+    assert res_ls.exit_code == 0 and FIRST in res_ls.output
+
+    res_rm_hex = CliRunner().invoke(app, ["sandbox", "rm", "-f", hex32])
+    assert res_rm_hex.exit_code == 0, res_rm_hex.output
+    assert deleted == [FIRST]
+
+    for bad_spelling in (f"{{{FIRST}}}", f"urn:uuid:{FIRST}"):
+        seen = _mock_http(monkeypatch, handler)
+        res_bad = CliRunner().invoke(app, ["sandbox", "rm", "-f", bad_spelling])
+        assert res_bad.exit_code == 2
+        assert f"no sandbox named {bad_spelling.lower()}" in res_bad.stderr
+        assert seen == [("GET", "/sandboxes", {})]
+        assert deleted == [FIRST]
