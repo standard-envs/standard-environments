@@ -169,6 +169,14 @@ running product or its data.
    records use with no price or charge, and omitting `transfer_accounting` records
    bytes with no price or charge.
 
+   `create_app(guide_folders=...)` adds a build's own in-app guides to the checked-in ones
+   (STA-1062), so the guide for a page only that build registers lives beside the page.
+   Each folder holds a `docs_seed.json` manifest and the guide files it lists. **Import initial
+   guides** and **Update from repo** read the checked-in guides first and then each folder. A
+   folder's guide replaces an earlier one with the same slug and takes the help keys it
+   names from the others, so a guide can sit in both repositories while it moves. With no
+   folder only the checked-in guides are read.
+
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
    surface with an extension module (`settings-extensions.ts`,
    `settings-surface-extensions.tsx`, `credentials-extensions.tsx`, `tasks-extensions.ts`,

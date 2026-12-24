@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1062-guide-folders"
+  at: "2026-12-24T06:21:22.438762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for create_app, guide_folders, docs_seed, app.state, docs/seed, Update from repo and load_seed. Only live-events.md and task-qa.md matched, both on app.state.stream_shutdown, which this change leaves alone. The rest of each note was not read."
+  details: "services/api/src/ge_api/main.py gained create_app(guide_folders=) and stores it on app.state.guide_folders for the two guide import routes; startup, shutdown, middleware and routers are unchanged."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "claude/sta-1062-guide-folders"
+  at: "2026-12-24T06:21:22.438762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for create_app, guide_folders, docs_seed, app.state, docs/seed, Update from repo and load_seed. Only live-events.md and task-qa.md matched, both on app.state.stream_shutdown, which this change leaves alone. The rest of each note was not read."
+  details: "services/api/src/ge_api/main.py gained create_app(guide_folders=) and stores it on app.state.guide_folders for the two guide import routes; startup, shutdown, middleware and routers are unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1062-guide-folders"
+  at: "2026-12-24T06:21:22.438762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for create_app, guide_folders, docs_seed, app.state, docs/seed, Update from repo and load_seed. Only live-events.md and task-qa.md matched, both on app.state.stream_shutdown, which this change leaves alone. The rest of each note was not read."
+  details: "services/api/src/ge_api/main.py gained create_app(guide_folders=) and stores it on app.state.guide_folders for the two guide import routes; startup, shutdown, middleware and routers are unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1062-guide-folders"
+  at: "2026-12-24T06:21:22.438762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for create_app, guide_folders, docs_seed, app.state, docs/seed, Update from repo and load_seed. Only live-events.md and task-qa.md matched, both on app.state.stream_shutdown, which this change leaves alone. The rest of each note was not read."
+  details: "services/api/src/ge_api/main.py gained create_app(guide_folders=) and stores it on app.state.guide_folders for the two guide import routes; startup, shutdown, middleware and routers are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1062-guide-folders"
+  at: "2026-12-24T06:21:22.438762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for create_app, guide_folders, docs_seed, app.state, docs/seed, Update from repo and load_seed. Only live-events.md and task-qa.md matched, both on app.state.stream_shutdown, which this change leaves alone. The rest of each note was not read."
+  details: "services/api/src/ge_api/main.py gained create_app(guide_folders=) and stores it on app.state.guide_folders for the two guide import routes; startup, shutdown, middleware and routers are unchanged."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1062-guide-folders"
+  at: "2026-12-24T06:21:22.438762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the six notes for create_app, guide_folders, docs_seed, app.state, docs/seed, Update from repo and load_seed. Only live-events.md and task-qa.md matched, both on app.state.stream_shutdown, which this change leaves alone. The rest of each note was not read."
+  details: "services/api/src/ge_api/main.py gained create_app(guide_folders=) and stores it on app.state.guide_folders for the two guide import routes; startup, shutdown, middleware and routers are unchanged."

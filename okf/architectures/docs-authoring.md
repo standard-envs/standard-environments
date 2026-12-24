@@ -616,8 +616,14 @@ guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/s
 the path that does. It creates missing guides, appends a new draft revision where a file differs,
 writes nothing for an unchanged guide, and moves target keys between guides in either manifest
 order, releasing a key held by a page outside the files. **Update and publish** also publishes
-those guides in the same transaction, so one invalid guide changes nothing. Earlier drafts
-stay in History. Import and both update actions retire no guide whose file was removed. An
+those guides in the same transaction, so one invalid guide changes nothing. Both routes also
+read the guides in the folders the app was built with (`create_app(guide_folders=...)`,
+[ADR-0062](../adrs/adr-0062-public-core-private-hosted-boundary.md)): `load_seed_guides` puts a
+folder's guide in the place of a checked-in one with the same slug, adds its other guides at the
+end, and leaves each help key with the folder's guide that names it. A parent must still come
+before its child in that order. A folder carries no media of its own, so its guides may only name
+files in `docs_seed/media`. Earlier drafts stay in History. Import and both update actions retire
+no guide whose file was removed. An
 installation that imported such a guide keeps its page, published if it was, and no docs route
 unpublishes or deletes a page. The Registry guide's file was removed on 2026-11-13 with the
 Registry page (#1791), so an installation that imported that guide still has its page.
