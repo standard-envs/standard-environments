@@ -159,4 +159,5 @@ it. With none sent, it is the one whose level the pattern does not know. A call 
 not come down to one model is refused. A public proxy key of an ordinary run skips this route.
 
 Each 403 of `/cli-proxy` itself is logged at INFO as `cli proxy refused: check=...`, with what
-is known by then of the credential, operation, launch, seat and issued models, but no key.
+is known by then of the credential, operation, launch, seat and issued models. A key is never
+in it, nor the model name the caller sent, as a key can stand in its place.

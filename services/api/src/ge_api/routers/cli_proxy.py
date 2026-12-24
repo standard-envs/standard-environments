@@ -112,18 +112,8 @@ class _AuthorizedGrant:
     use: ProxyUse
 
 
-class _OtherModel(ValueError):
-    """The body names a model the grant does not hold; its argument is that name."""
-
-
-def _reason(exc: Exception, issued: Iterable[str]) -> str:
+def _reason(exc: Exception) -> str:
     """Our own fixed text, or only the type of an error that may quote its input."""
-    if isinstance(exc, _OtherModel):
-        # A key can stand where the model goes, so show only an issued model's family.
-        name = str(exc.args[0])
-        families = {model.rsplit("/", 1)[-1].split("-")[0] for model in issued}
-        shown = name.split("-")[0] in families
-        return f"other model {name!r}" if shown else "other model"
     fixed = type(exc) in (ValueError, CredentialShapeRejected)
     return str(exc) if fixed else type(exc).__name__
 
@@ -145,7 +135,7 @@ def _refused(
         "subject": use and use.subject,
         "seat": use and use.seat,
         "issued": use and ",".join(use.models),
-        "reason": reason and _reason(reason, use.models if use else ()),
+        "reason": reason and _reason(reason),
     }
     shown = " ".join(f"{name}={value}" for name, value in facts.items() if value)
     logger.info("cli proxy refused: check=%s %s", check, shown)
@@ -340,7 +330,8 @@ def _scan_top_level_model(
                         raise ValueError("ambiguous model field")
                 elif previous == b":" and field:
                     if value not in models:
-                        raise _OtherModel(value)
+                        # Never the sent name: a key can stand where the model goes.
+                        raise ValueError("other model")
                     found = _SentModel(value, start, end)
                 elif previous == b":" and beside:
                     effort = value

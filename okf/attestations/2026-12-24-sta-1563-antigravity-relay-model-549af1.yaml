@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched for cli-proxy, relay, exact model, ProxyUse and api_proxy, and read lines 85-98 and 264-310. The rest was not read."
   details: "One test seat was added; a grant still names one exact model, and that name still goes upstream."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1563-antigravity-relay-model"
+  at: "2026-12-24T17:37:10.852563Z"
+  kind: reread
+  status: pass
+  method: "Read the relay section (lines 146-163) against cli_proxy.py lines 115-143, 300-381 and 556-628 and every _refused call after the log sentence changed. The other sections were not read again."
+  details: "The refusal line no longer shows the model name a caller sent."

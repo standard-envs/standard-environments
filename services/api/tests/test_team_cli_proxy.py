@@ -2023,14 +2023,22 @@ async def test_the_level_picks_among_an_ordinary_runs_models(body, model):
 @pytest.mark.parametrize(
     "sent,change,check,reason",
     [
-        ("gemini-4-neon-low", None, "model in the body", "'gemini-4-neon-low'"),
-        # A key put where the model goes is not a model's name, so it is not shown.
+        # A key can stand where the model goes, so no sent name is shown, real or not.
+        ("gemini-4-neon-low", None, "model in the body", "reason=other model"),
+        ("claude-opus-4-6", None, "model in the body", "reason=other model"),
         ("sk-live-0123456789", None, "model in the body", "reason=other model"),
-        ("o4Zk0123456789abcdef", None, "model in the body", "reason=other model"),
+        ("gemini-sk-live-0123456789", None, "model in the body", "reason=other model"),
         ("gemini-4-neon-high", "stopped", "running job", None),
         ("gemini-4-neon-high", "token", "grant", "reason=InvalidSignatureError"),
     ],
-    ids=["other-model", "key-as-model", "key-like-o4", "stopped-job", "bad-token"],
+    ids=[
+        "sibling-model",
+        "other-family",
+        "key-as-model",
+        "key-with-a-model-prefix",
+        "stopped-job",
+        "bad-token",
+    ],
 )
 async def test_a_refusal_logs_its_check_and_no_key(
     monkeypatch, caplog, sent, change, check, reason
@@ -2054,5 +2062,6 @@ async def test_a_refusal_logs_its_check_and_no_key(
     if change != "token":  # An unverified token's own claims are not repeated.
         assert f"subject={job.job_id} seat=agy issued=gemini-4-neon-high" in line
     assert reason is None or reason in line
-    secrets = (*token.split("."), "client-secret", "sk-live", "o4Zk")
+    secrets = (*token.split("."), "client-secret", "sk-live")
     assert not any(part in line for part in secrets)
+    assert sent == "gemini-4-neon-high" or sent not in line
