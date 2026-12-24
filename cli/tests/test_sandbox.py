@@ -2323,10 +2323,19 @@ def test_create_json_names_ssh_and_refusal_while_waiting_says_it_may_run(
 def test_create_prints_commands_that_pick_out_the_new_sandbox(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another live `my-team` makes the name ambiguous to `ssh` and `rm`."""
+    """A second `my-team` can appear mid-build, so no earlier list clears the name."""
     folder, server = _launch_setup(tmp_path, monkeypatch)
-    server.rows = [_sandbox_row(), server.row()]
     create = ["sandbox", "create", str(folder)]
+
+    def _twin_during_build(request: httpx.Request) -> httpx.Response:
+        """Nothing is listed as a create starts; both rows are once it builds."""
+        if request.url.path.endswith("/sandbox-workspace"):
+            server.rows = []
+        elif request.url.path.endswith("/images"):
+            server.rows = [_sandbox_row(), server.row()]
+        return server(request)
+
+    _mock_http(monkeypatch, _twin_during_build)
 
     def _picks_new(said: str, pattern: str) -> None:
         """The CLI's own lookup takes what was printed to the new sandbox."""
