@@ -1,0 +1,49 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1545-key-slots"
+  at: "2026-12-24T19:13:37.579438Z"
+  kind: reread
+  status: pass
+  method: "Read the row 'Per-user model listing, usage checks and key validation' against routers/settings.py (_LISTING_PROCESS_SLOTS, _LISTINGS_PER_PERSON, get_credential_models, the _USAGE_ slots); test_credential_models_api.py covers the number per person, the waiting requests' reads and the second person's turn. The figures are from a local stand. The rest of the note was not re-read."
+  details: "STA-1545 (2026-12-24): four account listings at a time per user instead of one; the row says what the listing limits are for."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1545-key-slots"
+  at: "2026-12-24T19:13:40.761049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for credentials/{id}/models, get_credential_models, per-credential, semaphore, in-flight, at a time, usage check, model listing, account listing and slot. The hits are other limits (upload slots, trace saves, task preparation, file and chunk reads); harbor-harness-matrix.md names the route and which keys the selector asks for, which did not change, and not how many run at once. The notes were not re-read."
+  details: "STA-1545 (2026-12-24): routers/settings.py lets one user run four account listings at a time instead of one."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "claude/sta-1545-key-slots"
+  at: "2026-12-24T19:13:40.761049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for credentials/{id}/models, get_credential_models, per-credential, semaphore, in-flight, at a time, usage check, model listing, account listing and slot. The hits are other limits (upload slots, trace saves, task preparation, file and chunk reads); harbor-harness-matrix.md names the route and which keys the selector asks for, which did not change, and not how many run at once. The notes were not re-read."
+  details: "STA-1545 (2026-12-24): routers/settings.py lets one user run four account listings at a time instead of one."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1545-key-slots"
+  at: "2026-12-24T19:13:40.761049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for credentials/{id}/models, get_credential_models, per-credential, semaphore, in-flight, at a time, usage check, model listing, account listing and slot. The hits are other limits (upload slots, trace saves, task preparation, file and chunk reads); harbor-harness-matrix.md names the route and which keys the selector asks for, which did not change, and not how many run at once. The notes were not re-read."
+  details: "STA-1545 (2026-12-24): routers/settings.py lets one user run four account listings at a time instead of one."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1545-key-slots"
+  at: "2026-12-24T19:13:40.761049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for credentials/{id}/models, get_credential_models, per-credential, semaphore, in-flight, at a time, usage check, model listing, account listing and slot. The hits are other limits (upload slots, trace saves, task preparation, file and chunk reads); harbor-harness-matrix.md names the route and which keys the selector asks for, which did not change, and not how many run at once. The notes were not re-read."
+  details: "STA-1545 (2026-12-24): routers/settings.py lets one user run four account listings at a time instead of one."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1545-key-slots"
+  at: "2026-12-24T19:13:40.761049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for credentials/{id}/models, get_credential_models, per-credential, semaphore, in-flight, at a time, usage check, model listing, account listing and slot. The hits are other limits (upload slots, trace saves, task preparation, file and chunk reads); harbor-harness-matrix.md names the route and which keys the selector asks for, which did not change, and not how many run at once. The notes were not re-read."
+  details: "STA-1545 (2026-12-24): routers/settings.py lets one user run four account listings at a time instead of one."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-1545-key-slots"
+  at: "2026-12-24T19:13:40.761049Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for credentials/{id}/models, get_credential_models, per-credential, semaphore, in-flight, at a time, usage check, model listing, account listing and slot. The hits are other limits (upload slots, trace saves, task preparation, file and chunk reads); harbor-harness-matrix.md names the route and which keys the selector asks for, which did not change, and not how many run at once. The notes were not re-read."
+  details: "STA-1545 (2026-12-24): routers/settings.py lets one user run four account listings at a time instead of one."

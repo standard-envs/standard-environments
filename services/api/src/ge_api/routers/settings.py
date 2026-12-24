@@ -224,15 +224,18 @@ _VALIDATION_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
     WeakValueDictionary()
 )
 
-#: 424, Codex security: one in-flight account listing per principal and four per
-#: process; ticket 41 removed the per-principal window (Code rules 12, 13).
+#: Account listings at once on the process: with no slots, 39 lists together made
+#: another person's read wait 664 ms, with them 187 (medians, 2026-12-24, STA-1545).
 _LISTING_PROCESS_SLOTS = asyncio.Semaphore(4)
+#: And per person, whose later lists wait here, not in the process's queue: there,
+#: 13 of them kept another person's list waiting 268 ms, not 167 (same runs).
+_LISTINGS_PER_PERSON = 4
 _LISTING_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
     WeakValueDictionary()
 )
 
-#: Same shape as a model listing: one in-flight usage check per principal,
-#: four on the process.
+#: One in-flight usage check per principal, since each asks the provider, and four
+#: on the process.
 _USAGE_PROCESS_SLOTS = asyncio.Semaphore(4)
 _USAGE_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = WeakValueDictionary()
 
@@ -771,7 +774,7 @@ async def get_credential_models(
     """The BYOK picker's per-credential listing (424): fetched once per
     credential instead of embedded per agent in the roster."""
     tenant_slot = _LISTING_TENANT_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
+        principal.user_id, asyncio.Semaphore(_LISTINGS_PER_PERSON)
     )
     # Queue before the first read: a parked request holds no pool connection
     # (Codex security, PR 423 r6); the session checks one out lazily.
