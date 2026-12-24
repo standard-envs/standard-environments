@@ -6,10 +6,12 @@ from typing import Any
 
 import httpx
 
+from ge_core.ports.identity import ProfileUnavailable
+
 _MAX_BODY = 1_000_000
 
 
-class WorkOSUnavailable(Exception):
+class WorkOSUnavailable(ProfileUnavailable):
     """WorkOS did not answer, or answered with more than the body limit."""
 
 

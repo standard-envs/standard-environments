@@ -33,6 +33,7 @@ from ge_api.services.workos_http import WorkOSUnavailable
 from ge_api.services.workos_invitations import Invitation
 from ge_api.services.workos_users import WorkOSUsers
 from ge_core.config import IdentitySettings
+from ge_core.ports.identity import ProfileUnavailable
 
 IDENTITY = IdentitySettings(
     workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
@@ -490,8 +491,9 @@ async def test_recover_missing_profiles_releases_failed_claim_and_continues(
     assert released == []
 
 
+@pytest.mark.parametrize("error", [WorkOSUnavailable, ProfileUnavailable])
 async def test_sync_identities_persists_cursor_before_raising_profile_error(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, error: type[ProfileUnavailable]
 ) -> None:
     """`sync_identities` runs invitations and stores cursor before raising."""
     state = PeopleDirectoryState(
@@ -519,12 +521,12 @@ async def test_sync_identities_persists_cursor_before_raising_profile_error(
     monkeypatch.setattr(
         DatabasePrincipalRepository,
         "recover_missing_profiles",
-        AsyncMock(side_effect=WorkOSUnavailable("users 503")),
+        AsyncMock(side_effect=error("users 503")),
     )
     store_mock = AsyncMock(return_value=identity_sync.InvitationSnapshotOutcome.STORED)
     monkeypatch.setattr(identity_sync, "store_directory_state", store_mock)
 
-    with pytest.raises(WorkOSUnavailable):
+    with pytest.raises(error):
         await sync_identities(
             sessions,
             IDENTITY,

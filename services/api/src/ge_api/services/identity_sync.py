@@ -14,7 +14,6 @@ from ge_api.services.people import (
     begin_invitation_snapshot,
     store_directory_state,
 )
-from ge_api.services.workos_http import WorkOSUnavailable
 from ge_api.services.workos_invitations import (
     InvitationRefused,
     InvitationsUnavailable,
@@ -24,6 +23,7 @@ from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import IdentitySettings
+from ge_core.ports.identity import ProfileUnavailable
 
 #: `ApiSettings.identity_sync_interval_seconds`, used when a caller does not pass one.
 _SYNC_INTERVAL = ApiSettings.model_fields["identity_sync_interval_seconds"].default
@@ -93,13 +93,13 @@ async def sync_identities(
     deleted = await lifecycle.drain(feed.fetch)
     revoked = await lifecycle.drain_revocations(feed.fetch_revocations)
     repository = DatabasePrincipalRepository(
-        sessions, workos_users=WorkOSUsers(api_key, provider)
+        sessions, profiles=WorkOSUsers(api_key, provider)
     )
-    profile_error: WorkOSUnavailable | None = None
+    profile_error: ProfileUnavailable | None = None
     filled = 0
     try:
         filled = await repository.recover_missing_profiles()
-    except WorkOSUnavailable as exc:
+    except ProfileUnavailable as exc:
         logger.warning(
             "identity sync failed to recover profiles after %s",
             type(exc).__name__,
