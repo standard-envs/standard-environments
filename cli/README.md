@@ -373,7 +373,7 @@ does not depend on it.
 
 `status` also prints `Run page:` with the run's name. In a shell where a CLI names
 its session, such as the agent's own commands, it is that session's run. Elsewhere
-it is the run named by `SE_WORKFLOW_RUN`, or else the run of the last batch sent
+it is the run named by `SE_WORKFLOW_RUN`, or else the run of the last batch tracing sent
 (in `SE_WORKFLOW_LANE` when that is set). It reads `none yet` until the server has
 stored a batch of that run, while the connection is refused (such as no key), or
 when `se` cannot tell which run is this shell's. After `done` it still shows the

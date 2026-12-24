@@ -248,7 +248,7 @@ The uploader keeps the `run_id` of each stored batch's reply in the session's fi
 user's `workflows/sessions` folder, and `status` prints `Run page:` from it and the resolved
 address, without its `/api/ge`. `page_run` takes the run of the session the shell names (`done`'s
 picker with `own`, which never picks by name or another session's open run), else
-`SE_WORKFLOW_RUN`'s, else that of the last batch. It prints `none yet` with no stored ID, a
+`SE_WORKFLOW_RUN`'s, else that of tracing's last batch. It prints `none yet` with no stored ID, a
 refused endpoint, or when that picker refuses (no run of the session, or more than one). The
 session comes first because hooks in a shared Codex or Antigravity process drop `SE_WORKFLOW_RUN`
 (below), which a shell may still hold.

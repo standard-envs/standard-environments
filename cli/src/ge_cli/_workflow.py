@@ -117,7 +117,7 @@ def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
     try:
         with _push.client() as client:
             response = client.get(url, headers=state.workflow_headers(key))
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+    except (httpx.HTTPError, httpx.InvalidURL, ImportError, OSError, ValueError) as exc:
         raise _push.PushRefused(f"Could not reach {address}.") from exc
 
     status = response.status_code

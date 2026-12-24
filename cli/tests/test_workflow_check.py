@@ -391,3 +391,22 @@ def test_status_links_a_run_whose_only_reply_was_to_a_recovery(
     assert _page("lost") in output
     assert "Last batch: 1 at " in output
     assert "Last error: none" in output
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [("https_proxy", "ftp://proxy.invalid:1"), ("SSL_CERT_FILE", "/nonexistent.pem")],
+)
+def test_status_check_fails_when_no_http_client_can_be_made(
+    settings: Path,
+    claude: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    value: str,
+) -> None:
+    """A proxy or certificate variable httpx refuses is a failed check, not a crash."""
+    monkeypatch.setenv(name, value)
+    result = _status("--check")
+    assert result.exit_code == 1, result.output
+    assert "Server check: failed: Could not reach " in result.output
+    assert "Last error: none\n" in result.output
