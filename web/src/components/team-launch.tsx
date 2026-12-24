@@ -31,7 +31,7 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
   }, [onLaunchingChange]);
   const selected = readiness.data?.lanes.find((lane) => lane.provider === (provider || readiness.data?.lanes[0]?.provider));
   const failures = Object.values(results).some((result) => result.error);
-  const available = Boolean(selected?.ready && selected.supportsTeamHarness);
+  const available = Boolean((selected?.ready || selected?.canPrepare) && selected.supportsTeamHarness);
 
   /** Keep successful groups visible and retry failed requests with their original keys. */
   async function submit() {
@@ -106,7 +106,9 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
     </div>
     {readiness.error && <p role="alert" className="text-err">Could not load execution lanes. <Button type="button" size="sm" onClick={() => void readiness.refetch()}>Retry lanes</Button></p>}
     {selected && !selected.supportsTeamHarness && <p role="status" className="text-warn">This lane does not support team launches yet.</p>}
-    {selected && selected.supportsTeamHarness && !selected.ready && <p role="status" className="text-warn">{selected.reason ?? "This lane is not ready."}</p>}
+    {selected && selected.supportsTeamHarness && !selected.ready && <p role="status" className="text-warn">
+      {selected.canPrepare ? `${selected.label} prepares automatically` : selected.reason ?? "This lane is not ready."}
+    </p>}
     {tasks.map((task) => results[task.id] && <p key={task.id}>
       {task.title}: {results[task.id].groupId
         ? <a className="text-accent underline" href={`${sourceHref(source)}?view=runs&group=${results[task.id].groupId}`}>{results[task.id].groupId}</a>
