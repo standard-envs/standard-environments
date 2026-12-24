@@ -117,9 +117,11 @@ async def test_a_start_harbor_cuts_off_at_its_limit_is_still_recorded(
 ):
     """Harbor cancels `start` at the build limit; the containers are read first."""
     env = environment(tmp_path)
+    started = asyncio.Event()
 
     async def start(_self, force_build):
         """A service that never becomes healthy."""
+        started.set()
         await asyncio.Event().wait()
 
     monkeypatch.setattr(DockerEnvironment, "start", start)
@@ -132,8 +134,11 @@ async def test_a_start_harbor_cuts_off_at_its_limit_is_still_recorded(
         },
     )
 
-    with pytest.raises(TimeoutError):
-        await asyncio.wait_for(env.start(False), timeout=0.05)
+    running = asyncio.create_task(env.start(False))
+    await started.wait()
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
 
     assert [c["service"] for c in report(env)["containers"]][-1] == "observer"
 
