@@ -334,6 +334,54 @@ def build_model_gateway(settings: Settings, secrets: SecretStore) -> ModelGatewa
     )
 
 
+def build_litellm_gateway(
+    settings: Settings, secrets: SecretStore
+) -> tuple[LiteLlmProxyClient | None, GatewayRouteLifecycle | None]:
+    """The LiteLLM proxy client and route lifecycle the meter settings name, if any."""
+    gateway_route_lifecycle = None
+    litellm_proxy = None
+    if settings.meter.litellm_base_url and settings.meter.litellm_master_key:
+        if not isinstance(secrets, ReservedSecretStore):
+            raise TypeError("LiteLLM routing requires a reserved secret store")
+        identity_token_provider = (
+            CloudRunIdentityTokenProvider(
+                settings.meter.litellm_identity_token_audience,
+                credentials_file=settings.meter.litellm_identity_credentials_file,
+            )
+            if settings.meter.litellm_identity_token_audience
+            else None
+        )
+        litellm_proxy = LiteLlmProxyClient(
+            base_url=settings.meter.litellm_base_url,
+            master_key=settings.meter.litellm_master_key,
+            runtime_base_url=settings.meter.litellm_runtime_base_url,
+            identity_token_provider=identity_token_provider,
+        )
+        gateway_route_lifecycle = LiteLlmRouteLifecycle(
+            proxy=litellm_proxy,
+            secrets=secrets,
+            retired_proxies=[
+                LiteLlmProxyClient(
+                    base_url=gateway.base_url,
+                    master_key=gateway.master_key,
+                    runtime_base_url=gateway.runtime_base_url,
+                    identity_token_provider=(
+                        CloudRunIdentityTokenProvider(
+                            gateway.identity_token_audience,
+                            credentials_file=(
+                                settings.meter.litellm_identity_credentials_file
+                            ),
+                        )
+                        if gateway.identity_token_audience
+                        else None
+                    ),
+                )
+                for gateway in settings.meter.litellm_retired_gateways
+            ],
+        )
+    return litellm_proxy, gateway_route_lifecycle
+
+
 @dataclass(frozen=True, slots=True)
 class Services:
     """Every port, built once.
@@ -383,47 +431,7 @@ def build_services(
     gcpbatch = build_gcp_batch_runner(resolved, handles=handle_store)
     if gcpbatch is not None:
         runners[RunnerEnvironment.GCPBATCH.value] = gcpbatch
-    gateway_route_lifecycle = None
-    litellm_proxy = None
-    if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
-        if not isinstance(secrets, ReservedSecretStore):
-            raise TypeError("LiteLLM routing requires a reserved secret store")
-        identity_token_provider = (
-            CloudRunIdentityTokenProvider(
-                resolved.meter.litellm_identity_token_audience,
-                credentials_file=resolved.meter.litellm_identity_credentials_file,
-            )
-            if resolved.meter.litellm_identity_token_audience
-            else None
-        )
-        litellm_proxy = LiteLlmProxyClient(
-            base_url=resolved.meter.litellm_base_url,
-            master_key=resolved.meter.litellm_master_key,
-            runtime_base_url=resolved.meter.litellm_runtime_base_url,
-            identity_token_provider=identity_token_provider,
-        )
-        gateway_route_lifecycle = LiteLlmRouteLifecycle(
-            proxy=litellm_proxy,
-            secrets=secrets,
-            retired_proxies=[
-                LiteLlmProxyClient(
-                    base_url=gateway.base_url,
-                    master_key=gateway.master_key,
-                    runtime_base_url=gateway.runtime_base_url,
-                    identity_token_provider=(
-                        CloudRunIdentityTokenProvider(
-                            gateway.identity_token_audience,
-                            credentials_file=(
-                                resolved.meter.litellm_identity_credentials_file
-                            ),
-                        )
-                        if gateway.identity_token_audience
-                        else None
-                    ),
-                )
-                for gateway in resolved.meter.litellm_retired_gateways
-            ],
-        )
+    litellm_proxy, gateway_route_lifecycle = build_litellm_gateway(resolved, secrets)
     return Services(
         settings=resolved,
         storage=storage,
@@ -448,6 +456,7 @@ __all__ = [
     "build_identity_provider",
     "build_job_queue",
     "build_job_runner",
+    "build_litellm_gateway",
     "build_model_gateway",
     "build_object_storage",
     "build_secret_store",

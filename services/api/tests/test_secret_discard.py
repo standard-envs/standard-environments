@@ -394,9 +394,7 @@ async def test_gc_tries_every_secret_and_reports_a_refused_one(
 
     monkeypatch.setattr(cli, "get_settings", Mock())
     monkeypatch.setattr(cli, "build_secret_store", Mock(return_value=vault))
-    monkeypatch.setattr(
-        cli, "build_services", Mock(return_value=Mock(gateway_route_lifecycle=None))
-    )
+    monkeypatch.setattr(cli, "build_litellm_gateway", Mock(return_value=(None, None)))
     monkeypatch.setattr(cli, "settings_secret_refs", Mock(return_value=()))
     monkeypatch.setattr(cli, "session_scope", scope)
     args = cli.build_parser().parse_args(["credentials", "gc", *argv])

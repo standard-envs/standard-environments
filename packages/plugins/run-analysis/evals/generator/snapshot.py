@@ -28,8 +28,9 @@ from ge_api.db.tables import Analysis, JobSubmission, RunGroup, User
 from ge_api.plugin_inputs import RESPONSES_FILE, StagingTarget, run_reads, stage_plugin_run, staging_target
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.settings import get_api_settings
-from ge_core.adapters.factory import build_services
+from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.bundle import skill_reference_parts
+from ge_core.config import get_settings
 from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, encode_layer_manifest, read_layer_manifest
 from ge_core.plugin_exec import stage_run_files, staged_input_digest
 from ge_core.plugin_script import load
@@ -412,7 +413,7 @@ async def fetch_inputs(folder: Path) -> None:
     """Write a snapshotted case's staged files to its local inputs/ by its pointer, changing
     nothing the snapshot committed."""
     pointer = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))
-    storage = build_services().storage
+    storage = build_object_storage(get_settings())
     await _write_files(storage, pointer["manifest"], pointer["prefix"], folder / generate.LOCAL_INPUTS)
     generate.mark_fetched(folder)
 
@@ -451,7 +452,7 @@ async def trim(folder: Path, keep: int) -> None:
     every = {m["trial_id"] for key, value in staged.items() if key.startswith("/rounds/") for m in value["members"]}
     for run in [path for path in local.rglob("*") if path.is_dir() and path.name in every - trials]:
         shutil.rmtree(run)
-    storage = build_services().storage
+    storage = build_object_storage(get_settings())
     prefix = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))["prefix"]
     files = sorted(path for path in local.rglob("*") if path.is_file())
     leaves = tuple([await _stored_leaf(storage, prefix, local, file) for file in files])
