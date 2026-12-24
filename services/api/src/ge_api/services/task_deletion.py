@@ -10,6 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import Base
 from ge_api.db.tables import (
@@ -26,6 +27,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identities
 from ge_api.services.fork_run_returns import undo_return
@@ -414,6 +416,8 @@ async def remove_version(
     """Delete one version and the rows that only exist because of it, without
     committing; with *removed*, `mark_removed` marks its boards after the last."""
     task_id, family = task.task_id, (task.org, task.name)
+    # Read before the version leaves its runs, which show again once it has.
+    unhidden = await _hidden_beside(session, [task_id])
     # A benchmark also holds a version one of its launches pinned; read it before
     # `_shrink_run_groups` deletes that pin, or nothing could find the benchmark again.
     listed = list(
@@ -496,20 +500,46 @@ async def remove_version(
     # Its runs went in their own commit, while it was still listed or pinned; the boards
     # that held it now compare without it, as a member removal recalculates.
     if removed is None:
-        await mark_removed(session, [(listed, task_id, family)])
+        await mark_removed(session, [(listed, task_id, family, unhidden)])
     else:
-        removed.append((listed, task_id, family))
+        removed.append((listed, task_id, family, unhidden))
 
 
-#: A removed version's benchmarks, id and family, which its boards are marked from.
-Removed = tuple[list[CustomBenchmark], UUID, tuple[str, str]]
+async def _hidden_beside(
+    session: AsyncSession, task_ids: list[UUID]
+) -> set[tuple[str, str]]:
+    """The other tasks of the runs that the unapproved versions among *task_ids* hide
+    (`unapproved_group`), whose counts change once those versions leave the runs."""
+    pinned, version = aliased(RunGroupTask), aliased(Task)
+    rows = await session.execute(
+        sa.select(Task.org, Task.name)
+        .join(RunGroupTask, RunGroupTask.task_id == Task.task_id)
+        .join(pinned, pinned.group_id == RunGroupTask.group_id)
+        .join(version, version.task_id == pinned.task_id)
+        .where(
+            version.task_id.in_(task_ids),
+            version.generated_origin == GENERATED_ORIGIN_UNAPPROVED,
+            Task.task_id.not_in(task_ids),
+        )
+        .distinct()
+    )
+    return {(org, name) for org, name in rows.all()}
+
+
+#: A removed version's benchmarks, id and family, which its boards are marked from, and
+#: the tasks of the runs it hid.
+Removed = tuple[list[CustomBenchmark], UUID, tuple[str, str], set[tuple[str, str]]]
 
 
 async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> None:
     """Project the queued family rows once, as a repoint's do before its first mark,
     then mark each benchmark that held a removed version, in id order."""
+    from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
+
+    unhidden = set[tuple[str, str]]().union(*(row[3] for row in removed))
     held: dict[UUID, tuple[CustomBenchmark, dict[UUID, tuple[str, str]]]] = {}
-    for listed, task_id, family in removed:
+    for listed, task_id, family, _ in removed:
         for benchmark in listed:
             held.setdefault(benchmark.benchmark_id, (benchmark, {}))[1][task_id] = (
                 family
@@ -517,10 +547,16 @@ async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> Non
 
     # Code rule 2 gives every function a docstring, a nested one included.
     async def mark() -> None:
-        """Mark each benchmark that held a removed version, in id order."""
+        """Mark each benchmark that held a removed version, in id order, then recount
+        the tasks of the runs these versions hid."""
         for benchmark_id in sorted(held):
             benchmark, changed = held[benchmark_id]
             await mark_member_boards(session, benchmark, changed, cause="removal")
+        # No job of these tasks changed, so nothing queues them. One call for all: it
+        # costs about the same for one task. Before campaigns, as in a score commit.
+        if unhidden:
+            await refresh_publication_run_counts(session, families=unhidden)
+            await refresh_canonical_task_counts(session, families=unhidden)
 
     await project_then_mark(session, mark, sorted(held))
 
@@ -620,9 +656,11 @@ async def lock_versions(
         .order_by(RunGroup.group_id)
         .with_for_update()
     )
-    # Then the member rows and keys the removal's deletes write (`lock_order.py`).
+    # Then the member rows and keys the removal's deletes write (`lock_order.py`), and
+    # the member rows its recount of the runs it unhides writes.
+    unhidden = await _hidden_beside(session, task_ids)
     await lock_task_writes(
         session,
         tasks=[*task_ids, *rewired],
-        families=[(org, name) for org, name, _ in versions],
+        families=[*((org, name) for org, name, _ in versions), *sorted(unhidden)],
     )

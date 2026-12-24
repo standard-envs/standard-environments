@@ -17,6 +17,7 @@ from ge_api.services import (
     campaign_cells,
     canonical_task_counts,
     comparison_verdicts,
+    publication_ranking,
     run_ends,
 )
 from ge_api.services import score_projection as sp
@@ -223,6 +224,7 @@ class _Stages:
             (run_ends, "run_families", self.run_families),
             (run_ends, "ask_settled_now", self.ask),
             (analyze_stats, "lock_family_owners", self.lock_owners),
+            (publication_ranking, "lock_publications", self.lock_publications),
             (campaign_cells, "follow_queued_jobs", self.follow_jobs),
             (comparison_verdicts, "follow_comparisons", self.follow_comparisons),
         ):
@@ -278,6 +280,12 @@ class _Stages:
         """Record the boards whose owners are locked."""
         self.calls.append(("lock_owners", set(boards)))
 
+    async def lock_publications(self, _s: Any, families: Any) -> None:
+        """Record the families whose publications are locked, or fail as asked."""
+        self.calls.append(("lock_publications", set(families)))
+        if (error := self.options.get("publication_error")) is not None:
+            raise error
+
     async def mark_skipped(self, _s: Any, skipped: Any) -> int:
         """Count the skipped families as the test says were left unmarked."""
         self.calls.append(("mark_skipped", dict(skipped)))
@@ -316,8 +324,8 @@ ROWS = [_row(1, A, J1), _row(2, B), _row(3, B, J2)]
 async def test_the_stages_take_their_locks_in_order_and_follow_what_projected(
     monkeypatch,
 ) -> None:
-    """Families, run turns, run decisions, owners, then each family's projection, the
-    settled asks and the campaign and comparison follows, each stage taken once."""
+    """Families, run turns, run decisions, owners, publications, then each family's
+    projection, the settled asks and the two follows, each stage taken once."""
     marks = {A: {A}, B: {B, C}}
     stages = _Stages(monkeypatch, ROWS, marks=marks)
 
@@ -333,6 +341,7 @@ async def test_the_stages_take_their_locks_in_order_and_follow_what_projected(
         "decide",
         "run_families",
         "lock_owners",
+        "lock_publications",
         "project",
         "project",
         "ask_settled_now",
@@ -449,6 +458,47 @@ async def test_skipped_families_are_marked_once_and_followed_when_marked(
     assert stages.args("lock_owners") == [({A, S},)]
     assert stages.args("follow_jobs") == [({J1, J2}, followed)]
     assert stages.names.index("lock_owners") < stages.names.index("mark_skipped")
+
+
+async def test_a_drain_locks_every_publication_it_recounts_before_its_first_recount(
+    monkeypatch,
+) -> None:
+    """Skipped and planned families lock their publications together: task by task,
+    two commits holding one publication each could wait for the other's."""
+    stages = _Stages(monkeypatch, ROWS, skipped={S: [9]})
+
+    assert await stages.drain() == 0
+
+    assert stages.args("lock_publications") == [({A, B, S},)]
+    held = stages.names.index("lock_publications")
+    assert stages.names.index("lock_owners") < held < stages.names.index("mark_skipped")
+
+
+async def test_a_drain_of_one_family_leaves_its_publications_to_the_recount(
+    monkeypatch,
+) -> None:
+    """One recount locks its publications sorted by itself, so a commit on one task,
+    which most are, runs no extra statement."""
+    stages = _Stages(monkeypatch, [_row(1, A, J1)])
+
+    assert await stages.drain() == 0
+
+    assert stages.args("project") == [(A,)]
+    assert stages.args("lock_publications") == []
+
+
+async def test_a_failed_publication_lock_still_projects_every_family(
+    monkeypatch,
+) -> None:
+    """The early lock only sets the order: when it fails, each family still projects
+    and its own recount asks for its rows."""
+    error = RuntimeError("lock timeout")
+    stages = _Stages(monkeypatch, ROWS, publication_error=error)
+
+    assert await stages.drain() == 0
+
+    assert stages.args("project") == [(A,), (B,)]
+    assert sp.FAILED_KEY not in stages.session.info
 
 
 async def test_a_settled_ask_another_path_recorded_joins_this_drains_plan(

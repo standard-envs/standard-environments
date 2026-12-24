@@ -664,6 +664,8 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
             return _result([(previous,)])
         if sql.startswith("SELECT tasks.superseded_by_task_id"):
             return _result([(successor,)])
+        if sql.startswith("SELECT DISTINCT tasks.org"):
+            return _result([("o", "beside")])
         return _result([])
 
     monkeypatch.setattr(task_deletion, "lock_task_identities", AsyncMock())
@@ -680,7 +682,8 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
         (removed, "UPDATE"),
         (successor, "KEY SHARE"),
     ]
-    held = dict(tasks=[removed, previous], families=[("o", "t")])
+    # The recount of the runs an unapproved version hid writes those rows too.
+    held = dict(tasks=[removed, previous], families=[("o", "t"), ("o", "beside")])
     assert seen[-1] == f"lock_task_writes {held}"
 
 

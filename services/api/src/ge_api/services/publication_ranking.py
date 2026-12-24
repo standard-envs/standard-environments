@@ -154,6 +154,83 @@ async def _write_locked_counts(session: AsyncSession, locked: list[UUID]) -> int
     return int(getattr(changed, "rowcount", 0) or 0)
 
 
+async def _publications_counting(
+    session: AsyncSession, families: Iterable[tuple[str, str]]
+) -> set[UUID]:
+    """The publications whose counts read *families*, over fork returns both ways."""
+    ordered = sorted(set(families))
+    if not ordered:
+        return set()
+    orgs = text_array(org for org, _ in ordered)
+    names = text_array(name for _, name in ordered)
+    pinned = sa.orm.aliased(Task)
+    parent = sa.orm.aliased(Task)
+    fork = sa.orm.aliased(Task)
+    direct = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
+        .where(in_arrays((pinned.org, pinned.name), orgs, names))
+    )
+    via_fork = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .join(parent, parent.task_id == CanonicalDatasetTask.task_id)
+        .join(
+            TaskRunReturn,
+            sa.and_(
+                TaskRunReturn.parent_org == parent.org,
+                TaskRunReturn.parent_name == parent.name,
+            ),
+        )
+        .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
+        .where(in_arrays((fork.org, fork.name), orgs, names))
+    )
+    via_returned_child = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .join(fork, fork.task_id == CanonicalDatasetTask.task_id)
+        .join(TaskRunReturn, TaskRunReturn.fork_task_id == fork.task_id)
+        .where(
+            in_arrays(
+                (TaskRunReturn.parent_org, TaskRunReturn.parent_name),
+                orgs,
+                names,
+            )
+        )
+    )
+    found = await session.scalars(sa.union(direct, via_fork, via_returned_child))
+    return set(found.all())
+
+
+async def _lock_publication_rows(
+    session: AsyncSession, dataset_ids: Iterable[UUID]
+) -> list[UUID]:
+    """Lock the publication rows of *dataset_ids* in id order; returns those found."""
+    ordered_ids = sorted(dataset_ids)
+    # Lock only affected publication rows in deterministic order to avoid deadlocks, and
+    # FOR NO KEY UPDATE, so the foreign-key check of a rebuild's header write passes.
+    return list(
+        (
+            await session.scalars(
+                sa.select(CanonicalDatasetPublication.dataset_id)
+                .where(
+                    CanonicalDatasetPublication.dataset_id
+                    == sa.any_(uuid_array(ordered_ids))
+                )
+                .order_by(CanonicalDatasetPublication.dataset_id.asc())
+                .with_for_update(key_share=True)
+            )
+        ).all()
+    )
+
+
+async def lock_publications(
+    session: AsyncSession, families: Iterable[tuple[str, str]]
+) -> None:
+    """Lock every publication a recount of *families* writes in one sorted pass, for a
+    commit that recounts them one by one."""
+    if dataset_ids := await _publications_counting(session, families):
+        await _lock_publication_rows(session, dataset_ids)
+
+
 async def refresh_publication_run_counts(
     session: AsyncSession,
     *,
@@ -172,64 +249,11 @@ async def refresh_publication_run_counts(
             .distinct()
         )
         family_set.update((org, name) for org, name in resolved.all())
-    if family_set:
-        ordered = sorted(family_set)
-        orgs = text_array(org for org, _ in ordered)
-        names = text_array(name for _, name in ordered)
-        pinned = sa.orm.aliased(Task)
-        parent = sa.orm.aliased(Task)
-        fork = sa.orm.aliased(Task)
-        direct = (
-            sa.select(CanonicalDatasetTask.dataset_id)
-            .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
-            .where(in_arrays((pinned.org, pinned.name), orgs, names))
-        )
-        via_fork = (
-            sa.select(CanonicalDatasetTask.dataset_id)
-            .join(parent, parent.task_id == CanonicalDatasetTask.task_id)
-            .join(
-                TaskRunReturn,
-                sa.and_(
-                    TaskRunReturn.parent_org == parent.org,
-                    TaskRunReturn.parent_name == parent.name,
-                ),
-            )
-            .join(fork, fork.task_id == TaskRunReturn.fork_task_id)
-            .where(in_arrays((fork.org, fork.name), orgs, names))
-        )
-        via_returned_child = (
-            sa.select(CanonicalDatasetTask.dataset_id)
-            .join(fork, fork.task_id == CanonicalDatasetTask.task_id)
-            .join(TaskRunReturn, TaskRunReturn.fork_task_id == fork.task_id)
-            .where(
-                in_arrays(
-                    (TaskRunReturn.parent_org, TaskRunReturn.parent_name),
-                    orgs,
-                    names,
-                )
-            )
-        )
-        found = await session.scalars(sa.union(direct, via_fork, via_returned_child))
-        target_ids.update(found.all())
+    target_ids |= await _publications_counting(session, family_set)
     if not target_ids:
         return 0
 
-    ordered_ids = sorted(target_ids)
-    # Lock only affected publication rows in deterministic order to avoid deadlocks, and
-    # FOR NO KEY UPDATE, so the foreign-key check of a rebuild's header write passes.
-    locked = list(
-        (
-            await session.scalars(
-                sa.select(CanonicalDatasetPublication.dataset_id)
-                .where(
-                    CanonicalDatasetPublication.dataset_id
-                    == sa.any_(uuid_array(ordered_ids))
-                )
-                .order_by(CanonicalDatasetPublication.dataset_id.asc())
-                .with_for_update(key_share=True)
-            )
-        ).all()
-    )
+    locked = await _lock_publication_rows(session, target_ids)
     return await _write_locked_counts(session, locked)
 
 

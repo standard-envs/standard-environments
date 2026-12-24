@@ -1719,6 +1719,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # so `tasks` statement triggers cannot deadlock with the drain.
     from ge_api.services.canonical_task_counts import lock_canonical_members
     from ge_api.services.comparison_verdicts import follow_comparisons
+    from ge_api.services.publication_ranking import lock_publications
     from ge_api.services.run_ends import (
         ask_settled_now,
         run_families,
@@ -1804,6 +1805,10 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # It restarts whole and sorted, so it cannot deadlock, and rows stamped here would
     # leave the skipped and asked marks below without their owner locks.
     await lock_family_owners(session, boards)
+    # The loop recounts task by task, so two commits could each hold a publication the
+    # other needs; after a failure here each recount locks again and stamps its own.
+    if len(planned := {*plans, *skipped}) > 1:
+        await _isolated(session, partial(lock_publications, session, planned))
     unmarked = await _mark_skipped(session, skipped) if skipped else 0
     failed += unmarked
     projected = tally.projected
