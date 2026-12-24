@@ -39,7 +39,8 @@ links:
 Accepted (`STA-931`, parent `STA-66`). On 2026-12-24 (STA-1062) the formula, the API and the page
 for running charges moved out of this repository, to the build that takes payments and owns that
 code. This note keeps the part that code here follows; decisions 1 and 2 below are in use, and no
-code here prices an open attempt.
+code here prices an open attempt. On 2026-12-24 (STA-1569) that build made Settings → Charges the
+platform owner's page; an account's Settings → Usage shows no running charge.
 
 ## Date
 
