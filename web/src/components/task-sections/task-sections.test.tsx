@@ -14,6 +14,9 @@ import { queryKeys } from "@/data/hooks";
 import * as download from "@/lib/download";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import * as trialStream from "@/data/trial-stream";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useZeroRunsByFamily } from "@/lib/zero-reads";
+import type { ZeroRunRow } from "@/lib/zero-run-types";
 
 import {
   TaskEnvironment,
@@ -25,6 +28,10 @@ import {
 
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroRunsByFamily: vi.fn(),
+}));
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "efcb7487-750b-4d3a-acb5-336c5d0268b5";
@@ -924,4 +931,123 @@ describe("TaskRunsSection", () => {
 
     expect(await screen.findByText("$0.5000 · partial")).toBeVisible();
   });
+});
+
+describe("TaskRunsSection follows its task's runs", () => {
+  const family = vi.mocked(useZeroRunsByFamily);
+  const [, apiRun] = runs().items;
+
+  afterEach(() => family.mockReset());
+
+  /** A run-group run as `runs.byFamily` syncs it. Its trial is stored as it ends, just before its status says so. */
+  function familyRow(status: "running" | "succeeded", { grades = [] as string[], cost = 0.1, stored = status === "succeeded" } = {}): ZeroRunRow {
+    const done = status === "succeeded";
+    const outcomes = stored ? { [apiRun.trialId]: { configuration: DIGEST, eligible: true, graded: true, solved: true, reward: 1, grades } } : {};
+    return {
+      jobId: JOB_ID, submittedAt: Date.parse("2026-08-22T11:59:00Z"), statusRank: done ? 3 : 2, hasReward: done, bestReward: done ? 1 : null, graded: done,
+      row: { job_id: JOB_ID, task_id: TASK_ID, task_org: "mercor", task_name: "apex-0001", task_version: 1, status, cost_usd: cost, trial_ids: stored ? [apiRun.trialId] : [], trial_outcomes: outcomes },
+      outcomeParts: [],
+    };
+  }
+
+  /** The section with the family feed answering *first*; the returned call delivers the feed's next answer. */
+  function follow(first: ZeroRunRow[], client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+    family.mockReturnValue(first);
+    const section = () => <QueryClientProvider client={client}><TaskRunsSection task={task()} devUserId={USER} /></QueryClientProvider>;
+    const view = render(section());
+    return (next: ZeroRunRow[]) => { family.mockReturnValue(next); view.rerender(section()); };
+  }
+
+  it("reads the list again when a run group's run finishes, so its row shows", async () => {
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValueOnce(NO_RUNS).mockResolvedValue({ items: [apiRun] });
+    const deliver = follow([familyRow("running")]);
+    await screen.findByText("No visible runs");
+
+    deliver([familyRow("running", { stored: true })]);
+    await act(async () => {});
+    expect(load).toHaveBeenCalledTimes(1);
+    deliver([familyRow("succeeded")]);
+
+    expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(family).toHaveBeenCalledWith("mercor/apex-0001", true);
+  });
+
+  it("reads again after a list read already under way when a run finishes during it", async () => {
+    const first = Promise.withResolvers<TaskRuns>();
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockReturnValueOnce(first.promise).mockResolvedValue({ items: [apiRun] });
+    const deliver = follow([familyRow("running")]);
+
+    deliver([familyRow("succeeded")]);
+    await act(async () => first.resolve(NO_RUNS));
+
+    expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the list again when a finished run is regraded", async () => {
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValueOnce({ items: [apiRun] }).mockResolvedValue({ items: [{ ...apiRun, reward: 0.5 }] });
+    const deliver = follow([familyRow("succeeded")]);
+    await screen.findByText("1.00");
+    expect(load).toHaveBeenCalledTimes(1);
+
+    deliver([familyRow("succeeded", { grades: ["0.5"] })]);
+
+    expect(await screen.findByText("0.50")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads nothing while a run in flight changes, or the feed repeats itself", async () => {
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
+    const deliver = follow([familyRow("running")]);
+    await screen.findByText("No visible runs");
+
+    deliver([familyRow("running", { cost: 0.4 })]);
+    deliver([familyRow("running", { cost: 0.4 })]);
+    await act(async () => {});
+
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads once when the feed's first answer names a finished run the cached list lacks", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    client.setQueryData(queryKeys.taskRuns(TASK_ID, USER), NO_RUNS);
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [apiRun] });
+
+    follow([familyRow("succeeded")], client);
+
+    expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([["answers", []], ["is awaited", ZERO_PENDING]] as const)("holds no stream subject while the replica %s", async (_case, answer) => {
+    installFakeEventSource();
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [apiRun] });
+    family.mockReturnValue(answer as ReturnType<typeof useZeroRunsByFamily>);
+
+    render(<TaskRunsSection task={task()} devUserId={USER} />, { wrapper: liveWrapper().Wrapper });
+    await screen.findByRole("link", { name: "Open codex run" });
+    await act(async () => {});
+
+    expect(streamSubjects()).toEqual([]);
+  });
+
+  it.each([["no replica answers", undefined], ["the replica's read was revoked", { zeroReadRevokedAt: 1 }]])(
+    "re-reads on the viewer's runs alone while %s, and on no other task's event", async (_case, answer) => {
+      installFakeEventSource();
+      const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
+      family.mockReturnValue(answer);
+      render(<TaskRunsSection task={task()} devUserId={USER} />, { wrapper: liveWrapper().Wrapper });
+      await waitFor(() => expect(streamSubjects()).toEqual([`user_runs:${USER}`]));
+      await screen.findByText("No visible runs");
+      await act(async () => markReady());
+      const before = load.mock.calls.length;
+
+      await act(async () => emitChange(["job:11111111-1111-4111-8111-111111111111", "trial:22222222-2222-4222-8222-222222222222", "run_group:33333333-3333-4333-8333-333333333333"]));
+      expect(load).toHaveBeenCalledTimes(before);
+
+      load.mockResolvedValue({ items: [apiRun] });
+      act(() => emitChange([`user_runs:${USER}`]));
+      expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
+    });
 });

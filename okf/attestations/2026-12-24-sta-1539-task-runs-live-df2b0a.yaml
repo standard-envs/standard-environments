@@ -1,0 +1,21 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1539-task-runs-live"
+  at: "2026-12-24T06:08:50.842406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for task-sections, TaskRunsSection, task page, Runs list, live-events and reload; not read in full."
+  details: "STA-1539 adds one hook call to TaskRunsSection in task-sections.tsx; no claim of this note found about it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1539-task-runs-live"
+  at: "2026-12-24T06:08:53.058845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for runs-hooks, Runs list, task page, byFamily and reload, and read the matching lines; not read in full."
+  details: "STA-1539 adds useLiveTaskRuns to runs-hooks.ts; the hooks this note describes are unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1539-task-runs-live"
+  at: "2026-12-24T06:08:55.230760Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed. Read the note's header and searched it for live-events and reload; not read in full."
+  details: "STA-1539 adds one user rule to live-events.md about a task page's Runs list; docs persistence is unaffected."

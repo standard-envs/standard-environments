@@ -10,9 +10,9 @@
 import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { afterCurrentQueryReads, liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useZeroActiveRuns, useZeroConnected, useZeroJobs, useZeroReplica, useZeroRunList, useZeroRunsByIds } from "@/lib/zero-reads";
+import { useZeroActiveRuns, useZeroConnected, useZeroJobs, useZeroReplica, useZeroRunList, useZeroRunsByFamily, useZeroRunsByIds } from "@/lib/zero-reads";
 import type { ZeroRunCursor, ZeroRunRow } from "@/lib/zero-run-types";
 
 import { cancelRun, retryAgentRun } from "./client";
@@ -32,8 +32,10 @@ import {
   type RunPage,
   type RunQuery,
   type RunSort,
+  type RunStatus,
   type RunTrialSummary,
 } from "./runs-client";
+import type { TaskRuns } from "./dataset-client";
 import { createRunTrialSummaryLoader } from "./run-trial-summary-loader";
 import { queryKeys } from "./hooks";
 import { humanReviewKeys } from "./human-reviews-client";
@@ -61,6 +63,39 @@ export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
     client.invalidateQueries({ queryKey: humanReviewKeys.trial("", "").slice(0, 1) }),
     client.invalidateQueries({ queryKey: [taskRoot], predicate: ({ queryKey }) => queryKey[3] === taskRuns }),
   ]).then(() => undefined);
+}
+
+/** A `runs.byFamily` row's public json, as far as a task's run list reads it. */
+type FamilyRunJson = { status: RunStatus; trial_ids?: readonly string[]; trial_outcomes?: unknown };
+
+/** Re-read a task's run list as a run of its family finishes or is regraded; where no replica answers,
+ *  as the viewer's own runs change. */
+export function useLiveTaskRuns(task: { id: string; org: string; name: string }, devUserId: string): void {
+  const client = useQueryClient();
+  const answer = useZeroRunsByFamily(`${task.org}/${task.name}`, true);
+  const rows = Array.isArray(answer) ? (answer as readonly ZeroRunRow[]) : undefined;
+  // Trial rows are written as a run ends, so a run in flight, its stage and its cost change nothing listed.
+  const finished = rows && JSON.stringify(rows.flatMap((row) => {
+    const run = row.row as FamilyRunJson;
+    return isActiveRunStatus(run.status) ? [] : [[row.jobId, run.trial_ids ?? [], run.trial_outcomes, row.outcomeParts]];
+  }));
+  const seen = useRef<string>(undefined);
+  useEffect(() => {
+    if (finished === undefined || seen.current === finished) return;
+    const first = seen.current === undefined;
+    seen.current = finished;
+    const filter = { queryKey: queryKeys.taskRuns(task.id, devUserId), exact: true };
+    void afterCurrentQueryReads(client, filter, async () => {
+      // The first answer is news only where it names a trial the list read lacks.
+      if (first) {
+        const listed = client.getQueryData<TaskRuns>(filter.queryKey)?.items.map((run) => run.trialId);
+        const trials = (JSON.parse(finished) as [string, string[]][]).flatMap(([, ids]) => ids);
+        if (!listed || trials.every((id) => listed.includes(id))) return;
+      }
+      await client.invalidateQueries(filter, { cancelRefetch: false });
+    });
+  }, [finished, client, task.id, devUserId]);
+  useLiveSubjects(rows || answer === ZERO_PENDING ? [] : [liveSubject.userRuns(devUserId)], queryKeys.taskRuns(task.id, devUserId));
 }
 
 /** Cache completed details by viewer and share serial bounded reads across mounted tables. */
