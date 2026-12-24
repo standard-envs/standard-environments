@@ -19,7 +19,7 @@ import httpx
 import typer
 from pydantic import ValidationError
 
-from ge_cli import COMMAND, _gateway_trace, _push, _sandbox_ssh, _sandbox_template
+from ge_cli import COMMAND, _gateway_trace, _push, _sandbox_ssh
 from ge_cli_core.harness_package import local_files, pack
 from ge_cli_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
@@ -44,7 +44,6 @@ setup_app = typer.Typer(
 app.add_typer(setup_app, name="setup")
 secret_app = typer.Typer(help="Manage sandbox secrets.", no_args_is_help=True)
 app.add_typer(secret_app, name="secret")
-app.add_typer(_sandbox_template.app, name="template")
 
 _COLLECTION_PATHS = frozenset({"/sandboxes", "/sandbox-setups", "/sandbox-sizes"})
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")

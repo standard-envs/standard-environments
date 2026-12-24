@@ -7,9 +7,7 @@ from typing import Annotated, Any
 
 import typer
 
-from ge_cli import COMMAND, _push
-
-# `_sandbox` hangs this file on its own command, so it is imported inside functions.
+from ge_cli import COMMAND, _push, _sandbox
 
 app = typer.Typer(help="Manage sandbox templates (saved setups).", no_args_is_help=True)
 _TargetArgument = Annotated[
@@ -31,8 +29,6 @@ def _pick(
     target: str, rows: list[dict[str, Any]], missing: str = "no template"
 ) -> dict[str, Any]:
     """The one row with this id, else this name, ignoring case."""
-    from ge_cli import _sandbox
-
     wanted = target.lower()
     by_id = _sandbox._uuid_str(wanted) is not None
     matches = [row for row in rows if row["setup_id" if by_id else "name"] == wanted]
@@ -57,8 +53,6 @@ def template_ls(
     as_json: _JsonOption = False,
 ) -> None:
     """List the templates you can use, newest first."""
-    from ge_cli import _sandbox
-
     with _sandbox._errors():
         organization = _sandbox._organization(org)
         rows = _sandbox.request("GET", "/sandbox-setups")
@@ -92,8 +86,6 @@ def template_ls(
 @app.command("inspect")
 def template_inspect(target: _TargetArgument, as_json: _JsonOption = False) -> None:
     """Show one template, its latest build and whether it is ready to launch."""
-    from ge_cli import _sandbox
-
     with _sandbox._errors():
         login = _push.load_login()
         with _push.client() as http:
@@ -154,8 +146,6 @@ def template_rm(
     as_json: _JsonOption = False,
 ) -> None:
     """Delete a template; running sandboxes stay."""
-    from ge_cli import _sandbox
-
     with _sandbox._errors():
         if not force and not _sandbox._is_tty():
             raise _push.PushRefused(
