@@ -266,10 +266,10 @@ def test_snapshot_entry_limit_counts_repeated_trial_ids(
     assert refused.value.detail == "Comparison exceeds the snapshot size limit"
 
 
-def _literal_sql(statement: Any, values: Any) -> str:
+def _literal_sql(statement: Any, values: Any = None) -> str:
     """Compile a captured query with its caller and trial IDs visible."""
     return str(
-        statement.params(values).compile(
+        statement.params(values or {}).compile(
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
     )

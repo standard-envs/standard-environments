@@ -31,7 +31,6 @@ extraction is a pure function of a document we already load.
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -107,7 +106,11 @@ from ge_api.services.reward_rules import (
     reward_rows,
     row_of,
 )
-from ge_api.services.run_group_visibility import BoundViewer
+from ge_api.services.run_group_visibility import (
+    BoundViewer,
+    bound_ids,
+    viewer_statement,
+)
 from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     family_task_ids,
@@ -1427,15 +1430,15 @@ def _direct_trial_summary_grant(
     return sa.or_(plain, direct_group)
 
 
-def _visible_summaries_query(viewer: QueryViewer | None, ids: Any) -> sa.Select[Any]:
-    """The summaries of *ids* an admin or a visitor reads, which need no lineage."""
+def _visible_summaries_query(viewer: QueryViewer | None) -> sa.Select[Any]:
+    """The bound trials' summaries an admin or visitor reads, which need no lineage."""
     # An alias: the visibility rules below query `job_submissions` themselves.
     job = sa.orm.aliased(JobSubmission)
     return (
         sa.select(*_trial_summary_columns(job))
         .join(job, job.job_id == Trial.job_id)
         .where(
-            Trial.trial_id == sa.any_(ids),
+            Trial.trial_id == sa.any_(bound_ids("trial_ids")),
             Trial.job_id.in_(
                 sa.select(JobSubmission.job_id).where(
                     JobSubmission.kind == HARBOR_RUN_KIND,
@@ -1448,9 +1451,9 @@ def _visible_summaries_query(viewer: QueryViewer | None, ids: Any) -> sa.Select[
     )
 
 
-def _direct_summaries_query(viewer: QueryViewer, ids: Any) -> sa.Select[Any]:
-    """The summaries of *ids* a direct grant opens, with a NULL row for each trial only
-    the lineage and organization rules can settle."""
+def _direct_summaries_query(viewer: QueryViewer) -> sa.Select[Any]:
+    """The bound trials' summaries a direct grant opens, with a NULL row for each trial
+    only the lineage and organization rules can settle."""
     checked_job = sa.orm.aliased(JobSubmission)
     checked = (
         sa.select(
@@ -1459,7 +1462,7 @@ def _direct_summaries_query(viewer: QueryViewer, ids: Any) -> sa.Select[Any]:
         )
         .join(checked_job, checked_job.job_id == Trial.job_id)
         .where(
-            Trial.trial_id == sa.any_(ids),
+            Trial.trial_id == sa.any_(bound_ids("trial_ids")),
             checked_job.kind == HARBOR_RUN_KIND,
             checked_job.purged_at.is_(None),
             authoritative_trial(Trial),
@@ -1479,9 +1482,10 @@ def _direct_summaries_query(viewer: QueryViewer, ids: Any) -> sa.Select[Any]:
     )
 
 
-def _scoped_summaries_query(viewer: QueryViewer, ids: Any) -> sa.Select[Any]:
-    """The summaries of *ids* every rule opens, lineage and organization included, each
-    set built for the requested trials' jobs alone."""
+def _scoped_summaries_query(viewer: QueryViewer) -> sa.Select[Any]:
+    """The bound trials' summaries every rule opens, lineage and organization included,
+    each set built for the requested trials' jobs alone."""
+    ids = bound_ids("trial_ids")
     candidate_jobs = (
         sa.select(Trial.job_id.label("job_id"))
         .where(Trial.trial_id == sa.any_(ids), Trial.job_id.is_not(None))
@@ -1508,17 +1512,6 @@ def _scoped_summaries_query(viewer: QueryViewer, ids: Any) -> sa.Select[Any]:
     )
 
 
-@functools.cache
-def _summaries_statement(
-    build: Callable[[Any, Any], sa.Select[Any]], viewer: BoundViewer | None
-) -> sa.Select[Any]:
-    """*build*'s statement for one kind of viewer, built once: rebuilding it per read
-    left garbage whose collection stopped every request for seconds (STA-1351)."""
-    # Query text with parameters: no reader, id or row is held, so Code rule 13 does
-    # not bar it (as `_shared_grants_statement`).
-    return build(viewer, sa.bindparam("trial_ids", type_=sa.ARRAY(sa.Uuid)))
-
-
 async def read_trial_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
@@ -1534,9 +1527,9 @@ async def read_trial_summaries(
         # owner-only run opens to its submitter alone, so the admin statement binds it.
         values["viewer_id"] = principal.user_id
 
-    async def read(build: Callable[[Any, Any], sa.Select[Any]]) -> list[Any]:
+    async def read(build: Callable[..., sa.Select[Any]]) -> list[Any]:
         """Run one reused statement with this reader's id and trials."""
-        return list(await session.execute(_summaries_statement(build, viewer), values))
+        return list(await session.execute(viewer_statement(build, viewer), values))
 
     if viewer is None or viewer.is_admin:
         rows = await read(_visible_summaries_query)

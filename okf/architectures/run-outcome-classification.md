@@ -1808,7 +1808,7 @@ every membership set the fallback builds to the requested trials' jobs: `shared_
 runs, the shared runs its lineage walk is checked against, and `organization_run`'s runs. Before, each
 request listed every run the reader could open. An admin or a visitor gets one statement with no lineage,
 and an empty batch sends none.
-Each statement is built once per kind of reader (`_summaries_statement`, `functools.cache`) and every
+Each statement is built once per kind of reader (`viewer_statement` in `run_group_visibility.py`) and every
 call binds its own reader id and trial ids (`viewer_id`, `trial_ids`), so no request rebuilds the SQL.
 Each summary also carries `imported`, the facts its run row carries for an import; it is null
 for a hosted trial.
