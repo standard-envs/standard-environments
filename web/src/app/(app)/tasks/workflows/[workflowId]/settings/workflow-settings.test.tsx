@@ -262,6 +262,19 @@ it("marks a saved model the list lacks as picked and not offered", async () => {
   expect(picked).toBeDisabled();
 });
 
+it("still offers the CLI's default among an agent's models", async () => {
+  const user = userEvent.setup();
+  app();
+  service([agent()]);
+  renderPage();
+  const row = await field("agent");
+
+  await user.click(row.getByRole("button", { name: "Model: model-a1" }));
+
+  const models = within(row.getByRole("listbox", { name: "Model results" }));
+  expect(models.getByRole("option", { name: /CLI's default/ })).toBeEnabled();
+});
+
 it("offers the default back for the workflow's own value, and marks a value that is only the default", async () => {
   app();
   service([

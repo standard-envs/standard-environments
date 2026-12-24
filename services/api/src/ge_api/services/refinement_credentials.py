@@ -343,8 +343,7 @@ async def save_eval_choices(
     picks: Mapping[str, tuple[str, UUID | None]],
 ) -> None:
     """Keep *owner*'s picks for one eval; a role with none uses the workflow's again.
-    A press refused later keeps them, even over those of the eval already made: they
-    are the same owner's."""
+    Picks of a refused press stay, even over an eval already made: the same owner's."""
     checked: list[tuple[dict[str, object], UUID | None]] = []
     for role, (named, credential_id) in picks.items():
         cli = _app_cli(named, role)

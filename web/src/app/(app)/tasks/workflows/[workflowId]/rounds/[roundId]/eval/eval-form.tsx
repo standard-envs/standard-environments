@@ -168,8 +168,8 @@ function EvalLoad(place: Place) {
   );
 }
 
-// appCli knows each CLI the service offers a role (codex, claude-code, agy), so here and in firstAgent
-// two unknown names are never compared as equal.
+// Review note: appCli knows each CLI the service offers a role (codex, claude-code, agy), so here, in
+// firstAgent and in Team two unknown names are never compared as equal.
 /** The models a role on *cli* can take: its default, then those the workflow's settings list for that CLI. */
 function setupOf(role: EvalFormRole, saved: RefinementSetting | undefined): RefinementSetting {
   return {

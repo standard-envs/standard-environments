@@ -1125,9 +1125,8 @@ async def start_refinement_eval(
     session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
-    """The eval's records once the service takes the form. The picks are stored before
-    it is asked, because the eval's job may ask for access before the answer is back.
-    They stay whatever it answers: an eval of this id may already be there."""
+    """The eval's records once the service takes the form. The picks are stored first,
+    as its job may ask at once, and stay whatever it answers: the eval may be there."""
     try:
         await require_owned_folder(session, principal, workflow_id)
         await save_eval_choices(
@@ -1143,6 +1142,8 @@ async def start_refinement_eval(
         # Review note: a sentence, as this route's other refusals are; no code is read.
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.commit()
+    # Review note: `values` is the owner's own, who may set `map_only` outright as well;
+    # the service checks what it is sent.
     form = {
         **sent.values,
         "id": str(sent.id),

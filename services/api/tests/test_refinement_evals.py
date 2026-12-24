@@ -505,6 +505,7 @@ async def test_a_refused_start_takes_back_no_pick_of_a_later_one(
     sent = _sent(builder=_role("codex", builds))
 
     async def refused_after_another(_request: httpx.Request) -> httpx.Response:
+        """Take a later press of the same form, then refuse this one."""
         form.answer = lambda _later: httpx.Response(200, json=DOCUMENT)
         later = await form.press(OWNER, START, sent)
         assert later.status_code == 200, later.text
