@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _push, _sandbox_ssh
+from ge_cli import _push, _sandbox, _sandbox_ssh
 from ge_cli.main import app
 
 MINIMAL = '[sandbox]\nname="build"\nsize="large"\n'
@@ -902,6 +903,7 @@ class _Secrets:
         self.preview = preview
         self.created: list[dict[str, Any]] = []
         self.replaced: list[tuple[str, str]] = []
+        self.deleted: list[str] = []
         self.status: dict[str, tuple[int, Any]] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -927,6 +929,12 @@ class _Secrets:
             body = json.loads(request.content)
             self.replaced.append((path.split("/")[2], body["value"]))
             return httpx.Response(200, json=_entry(name="x"))
+        if path.startswith("/sandbox-secrets/") and request.method == "DELETE":
+            code = self.status.get("DELETE")
+            if code:
+                return _refused(code)
+            self.deleted.append(path.split("/")[2])
+            return httpx.Response(204)
         raise AssertionError(f"{request.method} {path}")
 
 
@@ -1404,6 +1412,225 @@ def test_secret_org_not_an_id(
     assert res.exit_code == 2
     assert "--org takes the organization's id" in res.stderr
     assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
+THEIRS = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+
+def _both(name: str) -> dict[str, Any]:
+    """A preview holding *name* as your own secret and as the organization's."""
+    return _preview(
+        _entry(name=name, owner_key=f"org_member:{ORG}", secret_id=THEIRS),
+        _entry(name=name),
+    )
+
+
+@pytest.mark.parametrize(("flags", "deleted"), [([], SECRET), (["--org", ORG], THEIRS)])
+def test_secret_rm_deletes_only_the_named_owner(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    deleted: str,
+) -> None:
+    """`--org` picks the organization's secret, and its absence picks yours."""
+    store, _ = _secret(monkeypatch, _both("X"))
+    res = CliRunner().invoke(app, ["sandbox", "secret", "rm", "X", "--force", *flags])
+    assert res.exit_code == 0, res.output
+    assert store.deleted == [deleted]
+    assert res.stdout == "deleted X\n"
+
+
+@pytest.mark.parametrize(
+    ("custom", "deleted", "said"),
+    [(False, SECRET, "GITHUB"), (True, THEIRS, "GH_TOKEN")],
+)
+def test_secret_rm_names_what_it_deletes(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    custom: bool,
+    deleted: str,
+    said: str,
+) -> None:
+    """A variable finds its preset, unless a secret has that very name."""
+    extra = [_entry(name="GH_TOKEN", secret_id=THEIRS)] if custom else []
+    store, _ = _secret(monkeypatch, _preview(_entry(name="GITHUB"), *extra))
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "rm", "GH_TOKEN", "--json"], input="y\n"
+    )
+    assert res.exit_code == 0, res.output
+    assert f"Delete your secret {said}? Sandboxes" in res.stderr
+    assert store.deleted == [deleted]
+    assert json.loads(res.stdout) == {
+        "name": said,
+        "action": "deleted",
+        "organization_id": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("flags", "whose"), [([], "your"), (["--org", ORG], "the organization's")]
+)
+def test_secret_rm_asks_first_and_no_keeps_it(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    whose: str,
+) -> None:
+    """The question says running sandboxes lose it; anything but yes deletes nothing."""
+    store, _ = _secret(monkeypatch, _both("X"))
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    res = CliRunner().invoke(app, ["sandbox", "secret", "rm", "X", *flags], input="\n")
+    assert res.exit_code == 1, res.output
+    assert res.stderr == (
+        f"Delete {whose} secret X? Sandboxes that use it, running ones too, "
+        "lose it. [y/N]: "
+    )
+    assert store.deleted == [] and res.stdout == ""
+
+
+def test_secret_rm_without_a_terminal_needs_force(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With nobody to ask it stops before any call."""
+    store, seen = _secret(monkeypatch, _preview(_entry(name="X")))
+    res = CliRunner().invoke(app, ["sandbox", "secret", "rm", "X"])
+    assert res.exit_code == 2
+    assert "pass --force to delete" in res.stderr
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("name", "flags", "said"),
+    [
+        ("OPENAI_API_KEY", [], "OPENAI_API_KEY is managed in Settings > Credentials"),
+        (
+            "OPENAI_API_KEY",
+            ["--org", ORG],
+            "the organization has no sandbox secret named OPENAI_API_KEY",
+        ),
+        ("NOPE", [], "you have no sandbox secret named NOPE"),
+    ],
+)
+def test_secret_rm_deletes_nothing_it_does_not_own(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    flags: list[str],
+    said: str,
+) -> None:
+    """A provider key and an unknown name are refused, and nothing is deleted."""
+    provider = _entry(name="OPENAI_API_KEY", source="provider", secret_id=None)
+    store, _ = _secret(monkeypatch, _preview(provider))
+    res = CliRunner().invoke(app, ["sandbox", "secret", "rm", name, "--force", *flags])
+    assert res.exit_code == 2
+    assert said in res.stderr
+    assert store.deleted == []
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "said"),
+    [
+        (404, "no such sandbox secret or workspace", "X was already gone"),
+        (503, "write failed", "HTTP 503; X may be deleted"),
+        (200, b"<html>", "answer could not be read; X may be deleted"),
+        (409, "held by the server", "held by the server"),
+    ],
+)
+def test_secret_rm_refusals(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    body: Any,
+    said: str,
+) -> None:
+    """A delete that did not answer 204 never says `deleted`."""
+    store, _ = _secret(monkeypatch, _preview(_entry(name="X")))
+    store.status["DELETE"] = (status, body)
+    res = CliRunner().invoke(app, ["sandbox", "secret", "rm", "X", "--force"])
+    assert res.exit_code == 2
+    assert said in res.stderr
+    assert "deleted X" not in res.output
+
+
+def test_secret_rm_lost_answer_names_the_list_to_check(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dropped connection may have deleted it; `--org` is in the command to check."""
+    preview = _both("X")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the list and drop the delete."""
+        if request.method == "DELETE":
+            raise httpx.ReadError("dropped")
+        return httpx.Response(200, json=preview)
+
+    _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "rm", "X", "--force", "--org", ORG]
+    )
+    assert res.exit_code == 2
+    assert "The connection was lost; X may be deleted" in res.stderr
+    assert f"`se sandbox secret ls --org {ORG}`" in res.stderr
+
+
+def test_secret_ls_table(sandbox_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One line per entry: owner, what the agent gets, hosts and where it lives."""
+    provider = _entry(name="OPENAI_API_KEY", source="provider", secret_id=None)
+    proxy = _entry(
+        name="OPENAI_PROXY",
+        source="proxy",
+        secret_id=None,
+        kind="plain",
+        hosts=[],
+    )
+    proxy.update(label="work key", available=False)
+    theirs = _entry(
+        name="GITHUB", owner_key=f"org_member:{ORG}", hosts=["a.io", "b.io"]
+    )
+    preview = _preview(proxy, provider, theirs)
+    _, seen = _secret(monkeypatch, preview)
+    res = CliRunner().invoke(app, ["sandbox", "secret", "ls", "--org", ORG])
+    assert res.exit_code == 0, res.output
+    rows = [re.split(r" {2,}", line) for line in res.stdout.splitlines()]
+    assert rows == [
+        ["NAME", "OWNER", "AGENT GETS", "HOSTS", "NOTE"],
+        ["GITHUB", "organization", "a made-up value", "a.io,b.io"],
+        [
+            "OPENAI_API_KEY",
+            "you",
+            "a made-up value",
+            "api.example.com",
+            "from Settings > Credentials",
+        ],
+        [
+            "OPENAI_PROXY",
+            "you",
+            "the value itself",
+            "-",
+            "from Settings > Credentials (work key); not available to a sandbox",
+        ],
+    ]
+    assert seen == [("GET", "/sandbox-secrets", {"organization_id": ORG})]
+
+    res = CliRunner().invoke(app, ["sandbox", "secret", "ls", "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout) == preview["entries"]
+
+
+def test_secret_ls_empty_and_a_bodyless_read(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No secrets is one line; only a DELETE may answer without a body."""
+    store, _ = _secret(monkeypatch, _preview())
+    res = CliRunner().invoke(app, ["sandbox", "secret", "ls"])
+    assert res.exit_code == 0, res.output
+    assert res.stdout == "No secrets.\n"
+
+    _mock_http(monkeypatch, lambda request: httpx.Response(204))
+    res = CliRunner().invoke(app, ["sandbox", "secret", "ls"])
+    assert res.exit_code == 2
+    assert "invalid JSON from server" in res.stderr
 
 
 def _write_setup_folder(folder: Path, toml: str = MINIMAL) -> None:
