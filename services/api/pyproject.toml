@@ -15,7 +15,7 @@ dependencies = [
     "mcp==2.3.0",
     "fastapi==0.163.2",
     "uvicorn[standard]==0.52.3",
-    "sqlalchemy[asyncio]==2.0.52",
+    "sqlalchemy[asyncio]==2.0.58",
     "asyncpg==0.31.0",
     # Opens Cloud SQL inside the process with an IAM login, so no proxy runs beside it.
     "cloud-sql-python-connector==1.22.0",

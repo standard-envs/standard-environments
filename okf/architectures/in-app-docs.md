@@ -90,9 +90,9 @@ Focused database tests cover this round trip, model/schema parity, immutable rec
 page and contribution revision ownership, publication autoflush, nested threads,
 proposal base kinds, accepted result/status coupling, rejection reasons and notification
 audiences. Decision tests reject invalid inserts and updates after valid outcome controls.
-SQLAlchemy 2.0.52 recognizes a phantom `spac` token in the rejection regex during text
-construction, but PostgreSQL compilation has no bound parameters and fresh migrations
-execute the unchanged POSIX expression successfully.
+SQLAlchemy 2.0.52 recognized a phantom `spac` token in the rejection regex during text
+construction and 2.0.58 does not; PostgreSQL compilation has no bound parameters on either,
+and fresh migrations execute the unchanged POSIX expression successfully.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Page API authorization is covered below; browser behavior belongs to later rollout steps.
