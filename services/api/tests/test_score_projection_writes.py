@@ -113,14 +113,19 @@ async def _project(
     *,
     stored: Any = (),
     jobs: list[UUID] | None = None,
+    hits: Any = (),
 ) -> Any:
-    """Run `project_family` over a computed *projection*, its lock, compute, deletes and
-    writes logged in order; the stored outcomes' digests read back as *stored*."""
+    """Run `project_family` over a computed *projection*, its steps logged in order, the
+    stored digests read as *stored*; (step, table) pairs in *hits* touch one row."""
     log: list[Any] = []
     session = _db(scalars={DIGESTS: stored})
-    session.execute = AsyncMock(
-        side_effect=lambda statement: log.append(("delete", statement.table.name))
-    )
+
+    async def delete(statement: Any) -> Any:
+        """Log the table one delete reaches and give its row count."""
+        log.append(("delete", statement.table.name))
+        return SimpleNamespace(rowcount=int(log[-1] in hits))
+
+    session.execute = AsyncMock(side_effect=delete)
 
     async def lock(_session: Any, families: Any) -> None:
         """Log the families the projection locks."""
@@ -131,9 +136,10 @@ async def _project(
         log.append(("compute", org, name, scope))
         return projection
 
-    async def write(_session: Any, model: Any, rows: Any) -> None:
-        """Log the table and rows one projection write receives."""
+    async def write(_session: Any, model: Any, rows: Any) -> int:
+        """Log the table and rows one projection write receives and give its count."""
         log.append(("write", model.__tablename__, rows))
+        return int(log[-1][:2] in hits)
 
     monkeypatch.setattr(score_projection, "lock_families", lock)
     monkeypatch.setattr(score_projection, "compute_family", compute)
@@ -182,6 +188,28 @@ async def test_the_replaced_digests_are_the_stored_outcomes_non_empty_ones(
     assert run.result.replaced == {"d1", "d2"}
     assert run.result.outcomes is projection.outcomes
     assert run.result.metric_values is projection.metric_values
+
+
+@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
+@pytest.mark.parametrize("step", ["delete", "write"])
+async def test_a_projection_names_each_table_it_changed(monkeypatch, step, model):
+    """A table is moved when a delete or a write touched a row of it, and a projection
+    that touched none moved nothing."""
+    name = model.__tablename__
+    run = await _project(monkeypatch, _projection(), hits={(step, name)})
+    assert run.result.moved == {name}
+    assert (await _project(monkeypatch, _projection())).result.moved == set()
+
+
+async def test_a_write_returns_how_many_rows_the_database_changed():
+    """Rows equal to the stored ones are left out by the statement, so its count, not
+    the number of rows proposed, says whether a table moved."""
+    session = _db()
+    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=0))
+    row = {D: _row(JobOutcome, job_id=D)}
+    assert await score_projection._write_projection(session, JobOutcome, row) == 0
+    session.execute.return_value = SimpleNamespace(rowcount=1)
+    assert await score_projection._write_projection(session, JobOutcome, row) == 1
 
 
 async def test_stale_rows_are_deleted_by_the_values_the_projection_keeps(monkeypatch):
@@ -652,7 +680,7 @@ async def test_a_change_naming_no_job_projects_the_whole_family(monkeypatch, at)
     ]
 
 
-async def test_changes_return_each_familys_rewritten_configuration_digests(monkeypatch):
+async def test_changes_carry_each_familys_rewritten_configuration_digests(monkeypatch):
     """A family's digests are those its rows now hold and those its projection replaced;
     an outcome with no digest adds none."""
     _changes(
@@ -668,9 +696,13 @@ async def test_changes_return_each_familys_rewritten_configuration_digests(monke
             )
         },
     )
-    assert await score_projection.project_changes(
+    found = await score_projection.project_changes(
         _db(), [("org", "a", A), ("org", "b", B)]
-    ) == {("org", "a"): {"d1", "d2", "d3"}, ("org", "b"): set()}
+    )
+    assert {family: projection.digests for family, projection in found.items()} == {
+        ("org", "a"): {"d1", "d2", "d3"},
+        ("org", "b"): set(),
+    }
 
 
 def _unscored(monkeypatch: pytest.MonkeyPatch, *found: set[Any]) -> list[Any]:

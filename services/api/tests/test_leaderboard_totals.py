@@ -752,8 +752,13 @@ def test_named_families_are_totalled_in_one_statement(families, slots):
 def _drain(monkeypatch, marked: list) -> AsyncMock:
     """Stub every step of `_project_and_mark` but the totals call, which it returns;
     each `mark_family_boards` call returns the next owner mapping in *marked*."""
+    projection = score_projection.FamilyProjection(
+        {}, {}, {}, {}, replaced=frozenset({"d1"})
+    )
     monkeypatch.setattr(
-        score_projection, "project_changes", AsyncMock(return_value={FAMILY: {"d1"}})
+        score_projection,
+        "project_changes",
+        AsyncMock(return_value={FAMILY: projection}),
     )
     monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
     monkeypatch.setattr(
@@ -784,7 +789,7 @@ def _plan(**decided) -> score_projection._Plan:
     """A decided plan for one queued row of FAMILY."""
     job = uuid4()
     return score_projection._Plan(
-        [SimpleNamespace(job_id=job, queue_id=1)], {job}, **decided
+        [SimpleNamespace(job_id=job, queue_id=1, drain_only=False)], {job}, **decided
     )
 
 

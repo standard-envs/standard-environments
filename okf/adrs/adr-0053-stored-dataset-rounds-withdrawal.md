@@ -29,6 +29,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1018"
   - "https://linear.app/standard-environments/issue/STA-1019"
   - "https://linear.app/standard-environments/issue/STA-1287"
+  - "https://linear.app/standard-environments/issue/STA-1537"
 ---
 
 # ADR-0053: Withdraw stored dataset rounds in the write transaction and fence concurrent rebuilds
@@ -116,6 +117,10 @@ revocation—including a trial's first inclusion.
    treats a changed job as a removal when it holds a trial and is private, owner-only or linked
    to a draft, or when its last trial went. Changed 2026-12-24 (STA-1533): a job that never
    showed a trial, such as a launch, is no longer one, since it has nothing to withdraw.
+   Since STA-1537 (2026-12-24) a drain of metric re-reads leaves a published header unmarked when
+   it moved nothing the rounds are built from. `withdrawal_seq` does not move when a trial is made
+   public, so it does not fence that skip: `_settled_headers` skips no header that is marked or
+   lacks an eligible trial of the re-read jobs.
 4. **Live wake, backfill parity, and REST defense-in-depth.** `AFTER UPDATE OF published ON
    stored_dataset_rounds` fires `pg_notify('ge_live_changes', 'leaderboard:' || NEW.dataset_id)`
    when `OLD.published IS DISTINCT FROM NEW.published`. The migration backfill sets `published =

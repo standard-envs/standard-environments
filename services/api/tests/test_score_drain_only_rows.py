@@ -46,15 +46,17 @@ async def test_one_drain_only_family_waits_for_the_drain() -> None:
 
 
 async def test_the_queue_read_selects_the_fields_routing_reads() -> None:
-    """The mocked rows above carry `drain_only` and `in_commit`; the real read must
-    select both, or `project_pending` fails reading them."""
+    """The mocked rows above carry `drain_only` and `in_commit`, and the drain reads
+    `queued_at`; the real read must select all three, or reading them fails."""
     session = MagicMock(info={})
     session.flush = AsyncMock()
     session.execute = AsyncMock(return_value=MagicMock(all=list))
     await score_projection.project_pending(session)
 
     [statement] = [c.args[0] for c in session.execute.await_args_list]
-    assert {"drain_only", "in_commit"} <= set(statement.selected_columns.keys())
+    assert {"drain_only", "in_commit", "queued_at"} <= set(
+        statement.selected_columns.keys()
+    )
 
 
 async def test_drain_only_rows_project_inline_without_a_starter() -> None:

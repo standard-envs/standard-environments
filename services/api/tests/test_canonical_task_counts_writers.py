@@ -91,7 +91,7 @@ async def test_score_projection_project_and_mark_refreshes_canonical_task_counts
 
     refresh.assert_awaited_once_with(session, families={("org", "main")})
     published.assert_awaited_once_with(session, families={("org", "main")})
-    marked.assert_awaited_once_with(session, run, jobs=set())
+    marked.assert_awaited_once_with(session, run, jobs=set(), settled=None)
 
 
 @pytest.mark.asyncio

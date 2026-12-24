@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T12:23:51.374342Z"
+  kind: reread
+  status: pass
+  method: "Read 'The rounds header (2026-11-23)', the leave_to_drain and drain_only lines of the drain section and the run_ends.py paragraph against _project_and_mark, project_family, mark_family_boards, _settled_headers and _rebuild_step at this change. The rest of the note was not re-read."
+  details: "A drain of metric re-reads leaves a dataset's rounds header unmarked when it moved nothing the rounds are built from."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T12:23:52.938890Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR before the edit and Decision item 3 again after it. Compared item 3 with _settled_headers, _moved, clear_mark and the withdrawal_seq writers; the other items were read, not compared with the code."
+  details: "Decision item 3 says when a drain of metric re-reads leaves the header unmarked and why withdrawal_seq does not fence that."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T12:23:54.457009Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for drain, mark_family_boards, stored_dataset_rounds, project_family, score_projection, rounds header, dataset round, stored rounds and re-read, and read the start of each hit: none says when a dataset's rounds are marked. The rest of the body was not read."
+  details: "Named because analyze-board.md changed. No text change here."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T14:27:59.599948Z"
+  kind: reread
+  status: unknown
+  method: "Read the paragraph 'A drain of metric re-reads' in 'The rounds header (2026-11-23)' again after the edit, against _project_and_mark, REREADS_FLAGGED_AT, _settled_headers, ROUND_FIELDS, ROUND_EXCLUDED_PATHS and store_task_totals at this change. The rest of the note was not re-read."
+  details: "Rows migration e7b30c5d92f1 flagged by time count as ordinary rows for the rounds rule; a dataset without stored totals gets none from a re-read.\nRetraction: Withdrawn: one line of the paragraph was rewrapped after the reading this stamp names."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1537-reread-rounds"
+  at: "2026-12-24T14:51:48.544132Z"
+  kind: reread
+  status: pass
+  method: "At 14:51Z, after the last edit of the note, read the paragraph 'A drain of metric re-reads' in 'The rounds header (2026-11-23)' beside the condition in _project_and_mark, REREADS_FLAGGED_AT and ROUND_EXCLUDED_PATHS. _settled_headers, ROUND_FIELDS and store_task_totals were read earlier in this change, before the edit. The rest of the note was not re-read."
+  details: "Rows migration e7b30c5d92f1 flagged by time count as ordinary rows for the rounds rule; a dataset without stored totals gets none from a re-read."

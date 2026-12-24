@@ -4110,6 +4110,27 @@ async def _dataset_header_boards(
     return found
 
 
+async def _settled_headers(
+    session: AsyncSession, dataset_ids: Collection[UUID], trials: Collection[UUID]
+) -> set[UUID]:
+    """The published rounds headers of these datasets that store all of *trials*; not a
+    marked one, over which a pass still running may store what it read before them."""
+    header = StoredDatasetRounds
+    marked = sa.exists().where(
+        AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == MARK
+    )
+    found = await session.scalars(
+        sa.select(header.board_id).where(
+            header.dataset_id == sa.any_(uuid_array(dataset_ids)),
+            header.published,
+            header.public_rows,
+            header.trial_ids.contains(uuid_array(trials)),
+            ~marked,
+        )
+    )
+    return set(found)
+
+
 #: Every kind of stored board; a new kind is one row here.
 BOARD_OWNERS = (
     BoardOwner(
@@ -4354,6 +4375,7 @@ async def mark_family_boards(
     changes: Sequence[tuple[str, str, Iterable[str]]] = (),
     jobs: Iterable[UUID] | None = None,
     held_only: bool = False,
+    settled: Collection[UUID] | None = None,
 ) -> dict[tuple[str, UUID], set[Family]]:
     """Mark boards (a score mark with *changes*) of these families or returned forks'
     parents that may count *jobs*, only held if *held_only*; returns owner families."""
@@ -4406,6 +4428,13 @@ async def mark_family_boards(
                 marks = await marks_of(session, [b for v in boards.values() for b in v])
                 boards = {
                     o: [b for b in found if b in marks and marks[b][1] == SCORE]
+                    for o, found in boards.items()
+                }
+            if settled is not None and kind.kind == "dataset":
+                # *settled*: the trials of re-reads that moved nothing rounds read.
+                same = await _settled_headers(session, holders, settled)
+                boards = {
+                    o: [b for b in found if b not in same]
                     for o, found in boards.items()
                 }
         # A score mark reaches only the setups that saved a changed family.
