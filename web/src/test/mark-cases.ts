@@ -10,7 +10,7 @@ function queryRows(page: string, marks: readonly [0 | 1, 0 | 1, 0 | 1, 0 | 1]): 
   return QUERY_STATES.map((state, index) => ({ page, state, marks: marks[index]! }));
 }
 
-// Review finding (rows' arrange functions lack docstrings) shown invalid: as in main's tables, the table's covers its rows.
+// Review finding (rows' arrange functions lack docstrings) shown invalid: as in main's tables, each table's docstring covers its rows.
 /** The rows of a list that marks once its one read is on screen, arranged by its own test. */
 function listRows(page: string): MarkCase[] {
   return [["list pending", 0], ["list read failed", 0], ["list read", 1]].map(([state, marks]) => ({ page, state: state as string, marks: marks as 0 | 1 }));
