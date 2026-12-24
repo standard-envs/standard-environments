@@ -29,6 +29,8 @@ def _pick(
     target: str, rows: list[dict[str, Any]], missing: str = "no template"
 ) -> dict[str, Any]:
     """The one row with this id, else this name, ignoring case."""
+    # Review (stored name compared as sent), invalid: the server saves only names
+    # that pass `SandboxSection.name`, which allows no capital letter.
     wanted = target.lower()
     by_id = _sandbox._uuid_str(wanted) is not None
     matches = [row for row in rows if row["setup_id" if by_id else "name"] == wanted]
@@ -101,6 +103,8 @@ def template_inspect(target: _TargetArgument, as_json: _JsonOption = False) -> N
     if as_json:
         typer.echo(json.dumps(setup, indent=2))
         return
+    # Review (bare field reads), invalid: a stored manifest is a dumped
+    # `SandboxSection` with every field, and a build's `error` key is always sent.
     revision = setup["revision"]
     manifest = revision["manifest"]
     access = manifest["access"]
