@@ -349,10 +349,10 @@ the commit (see "Marks and the rebuild"). The writers:
   counts, so the page's counts and the runs it names come from one read. A page is written
   only when either moved, under its group's lock; when the runs moved, its `page_id`,
   evidence parts and keys move in the same commit, so a reader who may not see a counted run
-  is refused the page. A page marked, replaced or deleted since the count is left alone, and
-  one missing an evidence part is marked for a rebuild. `computed_at` stays. An owner whose
-  groups are all marked, unbuilt or legacy sends no such read, and an owner with no stored
-  totals keeps its counts until a later pass. A creator's own private run outside their
+  is refused the page ("Which runs a page names" under "Reading a board"). A page marked,
+  replaced or deleted since the count is left alone, and one missing an evidence part is
+  marked for a rebuild. `computed_at` stays. An owner whose groups are all marked,
+  unbuilt or legacy sends no such read, and an owner with no stored totals keeps its counts until a later pass. A creator's own private run outside their
   dataset group may ask for no pass, so that group's count waits for the dataset's next one.
   A score mark's `changes` digests may name a job the board cannot count, which is harmless:
   `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
@@ -1011,10 +1011,11 @@ their samples in parts instead. Before the pages, `project_queued` also runs
 family whose stored usage still lists a receipt from an execution that never started its agent.
 Since 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
-`leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in
-any partition: counted, unresolved or selected; for an all-runs group, every run the owner
-sees, as its exclusions count them all, kept current by `_recount_groups`), `page_id` (a UUID of the partition and the sorted
-trial, run, named-run and task ids it covers, so changed coverage changes it),
+`leaderboard_sort.sort_rows`), `named_run_group_ids` (every run of the benchmark the owner
+sees, as the page's exclusions count them all, kept current by `_recount_groups`; until
+2026-12-24 a group over selected runs named only its counted, unresolved and selected ones),
+`page_id` (a UUID of the partition and the sorted trial, run, named-run and task ids it
+covers, so changed coverage changes it),
 `page_trial_ids` (every trial in the page's `items` and `incomplete` evidence, counted or
 not; the page check reads it, falling back to `trial_ids` for an older row, while
 `trial_ids` stays the board's counted trials so the board refuses nobody for an uncounted sample),
@@ -2010,6 +2011,15 @@ combined `StoredCoverage` union (`_union_coverage`, using each row's `trial_ids`
 missing or refused (STA-1229). It does not compare task versions: the stored page
 is the owner's build, so a regrade on a task version the owner cannot read does not count
 on it, on any lane, even for a reader who may read that version.
+
+**Which runs a page names.** A saved group's page names every run its owner sees
+(`_named_runs`), also when the group compares selected runs only, because "Run group not
+selected" counts the attempts of the others (STA-1532). So a reader who may not see one of
+the owner's runs, whether private, on a draft or on a generated task not yet approved, gets
+the group's page, and the groups summary, by a live read that counts only their own runs,
+on every lane. The owner and a reader who sees every run keep the stored page. A live
+published benchmark's owner page leaves such runs out, so its readers keep it too. A page
+stored with the shorter list gets the full one at its owner's next pass.
 
 Round completion on a Standard saved group reads that group's stored page in
 `analyze_group_stats` too (2026-11-27, `round_completion._gap_page`): every row and the

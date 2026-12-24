@@ -1702,7 +1702,7 @@ async def _refresh_group(
     if pages:
         summary = await read_saved_groups(session, benchmark, owner, summary_only=True)
         position = [g.group_id for g in saved_groups(listed)].index(group.group_id)
-        named = await _named_runs(session, benchmark, owner, group, pages)
+        named = await _named_runs(session, benchmark, owner)
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, owner),
         runs=True,
@@ -1855,31 +1855,13 @@ async def _listed_task_ids(
 
 
 async def _named_runs(
-    session: AsyncSession,
-    benchmark: CustomBenchmark,
-    owner: Principal | None,
-    group: LeaderboardComparisonGroup,
-    pages: Sequence[BenchmarkLeaderboardPage],
+    session: AsyncSession, benchmark: CustomBenchmark, owner: Principal | None
 ) -> list[UUID]:
-    """The viewer's runs the group's pages name (counted, unresolved or selected); an
-    all-runs group names every run they see, as its exclusions count them all."""
-    if group.run_group_ids is None:
-        return sorted(
-            await session.scalars(
-                sa.select(RunGroup.group_id).where(*visible_run_scope(benchmark, owner))
-            )
-        )
-    named = {
-        *group.run_group_ids,
-        *(r for page in pages for r in page.unresolved_group_ids),
-        *(r for page in pages for p in page.partitions for r in p.run_group_ids),
-    }
+    """The runs a benchmark group's pages name: every run the viewer sees, as the pages'
+    exclusions count them all, those a group over selected runs leaves out too."""
     return sorted(
         await session.scalars(
-            sa.select(RunGroup.group_id).where(
-                *visible_run_scope(benchmark, owner),
-                RunGroup.group_id == sa.any_(uuid_array(sorted(named))),
-            )
+            sa.select(RunGroup.group_id).where(*visible_run_scope(benchmark, owner))
         )
     )
 
@@ -3304,8 +3286,8 @@ async def _rebuild_step(
 
 @dataclass(frozen=True, slots=True)
 class Outside:
-    """What lies outside one saved group now: its `OUTSIDE` counts and, for an all-runs
-    group, every run they count, which its page must name."""
+    """What lies outside one saved group now: its `OUTSIDE` counts and, for a benchmark
+    group, every run the owner sees, which its page must name."""
 
     counts: dict[str, int]
     runs: list[UUID] | None = None
@@ -3385,7 +3367,7 @@ async def _benchmark_outside(
                 families,
                 None if selected is None else set(map(str, selected)),
             ),
-            runs if selected is None else None,
+            runs,
         )
     return outside
 
@@ -3513,7 +3495,7 @@ async def _store_outside(
             row.page = page
             continue
         # Evidence is named by the page's id, which covers the runs the owner sees now,
-        # as `_keep_page` derives it: only an all-runs group's names can move.
+        # as `_keep_page` derives it: only a benchmark group's names can move.
         if not await restore_evidence(session, row.board_id, page, row.page_id):
             await mark_boards(session, [row.board_id])
             again = True
