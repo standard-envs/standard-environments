@@ -1829,6 +1829,8 @@ def test_client_reads_ipv6_no_proxy(monkeypatch, variable, no_proxy, direct, pro
         ("example.com", "http://api.example.com/", "http://badexample.com/"),
         (".example.com", "http://api.example.com/", "http://example.com/"),
         ("10.0.0.0/8", "http://10.0.0.0/", "http://10.1.2.3/"),
+        # Brackets with no IPv6 address inside are not ours to rewrite.
+        ("[],localhost", "http://localhost/", "http://ge.test/"),
     ],
 )
 def test_client_keeps_the_rest_of_no_proxy(monkeypatch, no_proxy, direct, proxied):

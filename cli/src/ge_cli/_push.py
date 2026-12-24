@@ -1148,7 +1148,7 @@ def archive_error_detail(response: httpx.Response) -> str:
 
 
 #: httpx 0.28.1 reads no IPv6 address in NO_PROXY written `[::1]` or `::1/128`.
-_IPV6_PATTERN = re.compile(r"^all://\*?\[([^\]/]*)(/\d+)?\]")
+_IPV6_PATTERN = re.compile(r"^all://\*?\[([^\]/]*:[^\]/]*)(/\d+)?\]")
 
 
 class _Client(httpx.Client):
