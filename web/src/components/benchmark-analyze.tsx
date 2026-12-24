@@ -708,7 +708,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelLosses = useRowLosses(modelScope, client.getQueryData<ModelGroupPage>(modelPageKey) ?? (standIn?.scope === modelScope ? standIn.page : undefined));
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", modelLosses || undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
-  // A refused setup is asked for again when this owner's boards are stored: the asks its own board makes left the page with it.
+  // Ask for a refused setup's status again each time one of this owner's boards is stored: its own board is off the page, so nothing else asks.
   // Review finding (it asks again as it subscribes) shown invalid: the page hears this subject already while Model groups is
   // chosen, and a new subscription re-reads only on a subject new to the stream or a change it missed (`onReady`, `add`).
   useLiveSubjects([!!modelFallback && !!settingsId && liveSubject.leaderboard(source.id)], modelStatus.queryKey);
