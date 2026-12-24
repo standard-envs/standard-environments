@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -359,3 +360,59 @@ async def test_account_admission_needs_no_current_price(days: int | None) -> Non
         assert (
             quote.input_cost_per_token is None and quote.output_cost_per_token is None
         )
+
+
+async def test_admission_keeps_a_keys_row_rate_past_the_rows_window() -> None:
+    """A DeepSeek key's route stores the row's rate and the day it was checked,
+    never OpenRouter's (2026-12-24)."""
+    key = _key(LISTED, default=True)
+    key.provider = CredentialProvider.DEEPSEEK
+    now = datetime.now(UTC)
+    checked = (now - timedelta(days=31)).date()
+    row = MODEL_PROVIDERS["deepseek"]
+    row = replace(
+        row,
+        static_prices=tuple(
+            replace(price, verified_on=checked) for price in row.static_prices
+        ),
+    )
+
+    def listing(provider, credential_id, model_id, price=None):
+        """A source answering with one fresh model."""
+        catalog = ModelCatalog(
+            provider=provider,
+            credential_id=credential_id,
+            endpoint=provider.value,
+            freshness=CatalogFreshness.FRESH,
+            models=(
+                CatalogModel(model_id, f"deepseek/{model_id}", model_id, price=price),
+            ),
+            observed_at=now,
+            fresh_until=now + timedelta(minutes=5),
+            stale_until=None,
+        )
+        return SimpleNamespace(list_models=AsyncMock(return_value=catalog))
+
+    other_seller = ModelPrice(Decimal("0.000000756"), Decimal("0.000001586"), now)
+    service = ModelCatalogService(
+        {
+            "deepseek": listing(key.provider, LISTED, "deepseek-v4-pro"),
+            "openrouter": listing(
+                CredentialProvider.OPENROUTER,
+                None,
+                "deepseek/deepseek-v4-pro",
+                other_seller,
+            ),
+        },
+        {**MODEL_PROVIDERS, "deepseek": row},
+    )
+
+    quote = await admit_own_key_price(
+        AsyncMock(), service, row, key, model_id="deepseek-v4-pro"
+    )
+
+    assert (quote.input_cost_per_token, quote.output_cost_per_token) == (
+        1.32e-6,
+        3.96e-6,
+    )
+    assert quote.catalog_observed_at.date() == checked

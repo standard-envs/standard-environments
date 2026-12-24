@@ -405,7 +405,7 @@ class ModelCatalogService:
             and any(_needs_price(model) for model in listed.models)
             and not any(_needs_price(model) for model in models)
         ):
-            # Only expired prices made the listing stale, and each now has a fresh one.
+            # Only expired prices made the list stale, and each now has a current one.
             return replace(
                 listed, models=models, freshness=CatalogFreshness.FRESH, reason=None
             )
@@ -418,8 +418,10 @@ class ModelCatalogService:
         public: ModelCatalog | OpenRouterPriceIndex | None,
     ) -> CatalogModel:
         """*model* as a saved key's route prices it: its current listed price, else the
-        row's, else OpenRouter's for the same model in *public*."""
-        model = row_priced(self._providers[provider_id], model, datetime.now(UTC))
+        row's however old, else OpenRouter's for the same model in *public*."""
+        model = row_priced(
+            self._providers[provider_id], model, datetime.now(UTC), own_key=True
+        )
         if public is None or not _needs_price(model):
             return model
         price = self.openrouter_price_for(provider_id, model.provider_model_id, public)

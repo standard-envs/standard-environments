@@ -601,8 +601,9 @@ system message, or none, and no developer message as sent. Every other row's cal
 `effort.supported_levels`, context window and modalities, and prices a listed
 model from the row. Each `ProviderPrice` carries `verified_on`, the day the
 vendor's page was read: within `STATIC_PRICE_MAX_AGE` (30 days) of it the price is stamped
-with the listing's time. Older prices keep their verification date. Account listings
-retain available models even when they carry no price.
+with the listing's time. Older prices keep their verification date and lapse. On a saved
+key's route `own_key_priced` keeps using them (`ModelPrice.lapses`, 2026-12-24). Account
+listings retain available models even when they carry no price.
 `provider_sync.py` stamps each registration's `pricing_checked_at` and
 `pricing_version` from the same day, and refuses an empty or wholly unpriced
 listing before retiring anything, as the CheaperInference sync does.
@@ -1155,8 +1156,10 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   A listed price 24 hours old or older counts as missing, so on an old list the row's price
   still comes before OpenRouter's (`own_key_priced`, which a team preview calls for a seat on a
   saved key other than an OpenRouter key; `run-submission.md`, "Team workflow preview").
-  A static price past its 30-day window counts as missing: it takes OpenRouter's fresh price,
-  and a listing that was stale only for expired prices reads fresh once every one is replaced.
+  A static price past its 30-day window still prices a saved key's route, dated its
+  `verified_on` day, so a model the row prices never takes OpenRouter's rate (2026-12-24).
+  A listing that was stale only for expired prices reads fresh once every one has a current
+  price.
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
   and OpenAI keys keep the live probe they had.
 - Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).

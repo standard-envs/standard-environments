@@ -1496,6 +1496,38 @@ async def test_a_re_attested_static_price_never_outlives_its_verification_cutoff
         )
 
 
+async def test_the_platforms_own_listing_still_lapses_an_old_row_price() -> None:
+    """Runs the platform pays for keep the 30 days (2026-12-24): its key's listing
+    reads an old row price as not current."""
+    from dataclasses import replace as dc_replace
+
+    from ge_core.adapters.cheaperinference_catalog import current_price
+
+    row = MODEL_PROVIDERS["deepseek"]
+    checked = (datetime.now(UTC) - timedelta(days=31)).date()
+    stale_row = dc_replace(
+        row,
+        static_prices=tuple(
+            dc_replace(price, verified_on=checked) for price in row.static_prices
+        ),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """DeepSeek's list, which carries no prices."""
+        return httpx.Response(200, content=DEEPSEEK_MODELS_BODY)
+
+    catalog = OpenAICompatibleModelsCatalog(
+        stale_row,
+        _SecretStore(),
+        transport=_client(handler),
+        platform_key="platform-key",
+    )
+    result = await catalog.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+
+    assert result.credential_id is None and result.models
+    assert [current_price(model.price) for model in result.models] == [None, None]
+
+
 def test_a_quote_past_the_decimal_context_still_rounds_up_not_down() -> None:
     # 31 significant digits: division under the default 28-digit context would
     # round the tail away before the bound sees it.

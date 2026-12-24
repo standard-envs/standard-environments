@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:28.327368Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 39-109 (Status to the end) against current_price, row_priced, own_key_priced and ModelPrice.lapses in this diff. It states no price age or expiry rule; 'BYOK models can be listed and run without a price' and 'Catalog pricing is an estimate' still hold. The frontmatter was not re-read."
+  details: "DEEPSEEK-OWN-KEY-PRICE: a saved key's route keeps a row rate past its window; the ADR states no such rule, so no edit."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:31.291547Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 224-234 and 306-324 against rate() in routers/team_plans.py and the changed test_team_plans.py: the preview still prices from stored lists, the row and the stored OpenRouter snapshot, and a saved key's price is frozen at admission. The rest was not read."
+  details: "DEEPSEEK-OWN-KEY-PRICE added a past-window case to the team preview test; the ADR's statements hold."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:34.092136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read lines 105-120, the held-pledge price refresh, against _prepare_pledge_quote in the worker's service.py: a kept row rate is dated its checked day, so the original estimate stays. The rest was not read."
+  details: "Named because run-submission.md changed; the refresh passage still holds."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:36.874637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for static prices, own_key_priced, row_priced, current_price, PRICE_MAX_AGE, price age, expiry, staleness and borrowing; 0 hit(s) outside attestation text, none about how a price ages. The note was not re-read."
+  details: "Named because run-submission.md changed its team preview price sentence, which this note does not state."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:39.625309Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for static prices, own_key_priced, row_priced, current_price, PRICE_MAX_AGE, price age, expiry, staleness and borrowing; 0 hit(s) outside attestation text, none about how a price ages. The note was not re-read."
+  details: "Named because run-submission.md changed its team preview price sentence, which this note does not state."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:42.532212Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for static prices, own_key_priced, row_priced, current_price, PRICE_MAX_AGE, price age, expiry, staleness and borrowing; 0 hit(s) outside attestation text, none about how a price ages. The note was not re-read."
+  details: "Named because run-submission.md changed its team preview price sentence, which this note does not state."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:45.531757Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for static prices, own_key_priced, row_priced, current_price, PRICE_MAX_AGE, price age, expiry, staleness and borrowing; 1 hit(s) outside attestation text, none about how a price ages. The note was not re-read."
+  details: "Named because run-submission.md changed its team preview price sentence, which this note does not state."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:57.004804Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two passages this PR edits (the row price paragraph and the own-key Prices bullet's last sentences) against static_price_is_expired, static_price_observed_at and row_priced in provider_http_catalogs.py, own_key_catalog and own_key_priced in model_catalogs.py and current_price. The rest of the note was not re-read."
+  details: "DEEPSEEK-OWN-KEY-PRICE: a saved key's route keeps the row's rate past its 30-day window instead of OpenRouter's."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:54:59.977093Z"
+  kind: reread
+  status: pass
+  method: "Re-read the team preview price sentences this PR edits (from 'Any other saved key is priced by' to 'unpriced') against rate() in routers/team_plans.py, own_key_priced and current_price. The rest of the note was not re-read."
+  details: "DEEPSEEK-OWN-KEY-PRICE: the row's rate counts however old it is for a saved key's seat."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/deepseek-own-key-price"
+  at: "2026-12-24T04:55:02.882136Z"
+  kind: reread
+  status: pass
+  method: "Checked the one line this PR adds against the settings-credentials-add-a-credential-p-2 paragraph in docs_seed/settings-credentials.json. The rest of the note was not re-read."
+  details: "DEEPSEEK-OWN-KEY-PRICE: the Credentials guide says which rate prices a run on a DeepSeek API key."
