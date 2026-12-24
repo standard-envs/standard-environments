@@ -157,6 +157,8 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   chart.dispose();
   assert.deepEqual(lit.fills, still.fills);
   assert.equal(still.slices.length, data.length);
+  // Review finding (this passes when the highlight drops the slice) does not hold: its fill goes with it, and the fills above are
+  // compared as a list, repeats included. Its outline is never empty: a highlight moves the outer radius, and the inner one stays.
   assert.deepEqual(still.slices.flatMap((outline, i) => lit.slices.includes(outline) ? [] : [i]), [0]);
 });
 
