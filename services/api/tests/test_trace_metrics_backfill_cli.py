@@ -204,6 +204,7 @@ async def test_the_worker_refresh_re_reads_every_stale_trace_and_logs_failures(
 
         def __init__(self) -> None:
             """A session whose rollback and commit are recorded."""
+            self.info: dict[str, object] = {}
             self.rollback = AsyncMock()
             self.commit = AsyncMock()
 

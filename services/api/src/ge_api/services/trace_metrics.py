@@ -29,6 +29,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import TraceProjectionRead
 from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS
 from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.score_drain import leave_to_drain
 from ge_api.services.session_ttft import session_ttft
 from ge_api.services.trace_metrics_missing_output import (
     # Review note: private, as only this module uses them (see owned_run_deletion.py)
@@ -571,7 +572,9 @@ async def read_metrics(
     original_artifact_storage: ObjectStorage,
     lane_outputs: LaneOutputStorage,
 ) -> dict[str, Any] | None:
-    """Serialize each trial's cache fill with a fixed-size pool of lock stripes."""
+    """Serialize each trial's cache fill with a fixed-size pool of lock stripes; the
+    drain projects what it saves, so no reader waits for that."""
+    leave_to_drain(session)
     async with _TRACE_READ_LOCKS[trial_id.int % len(_TRACE_READ_LOCKS)]:
         return await _read_metrics_locked(
             session,

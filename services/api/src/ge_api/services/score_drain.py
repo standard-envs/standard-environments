@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 #: The session.info key a transaction sets to ask for the drain once it commits.
 DRAIN_KEY = "ge_score_drain"
+#: The session.info key that leaves the next commit's score rows for the drain.
+LEAVE_KEY = "ge_score_left"
 #: The start pass's name in logs, and the key of its one retry.
 START_PASS = "score drain start pass"
 _starter: Callable[[], Awaitable[None]] | None = None
@@ -40,6 +42,12 @@ def can_drain() -> bool:
 def request_score_drain(session: AsyncSession) -> None:
     """Ask for the drain once this session's outermost commit succeeds."""
     session.sync_session.info[DRAIN_KEY] = True
+
+
+def leave_to_drain(session: AsyncSession) -> None:
+    """Have this session's next commit ask for the drain, where one can be asked, and
+    project nothing: for a commit that only re-reads a trace, which hides no score."""
+    session.info[LEAVE_KEY] = True
 
 
 def start_score_drain() -> None:
@@ -115,10 +123,12 @@ def ask_waiting_beside(
 
 __all__ = [
     "DRAIN_KEY",
+    "LEAVE_KEY",
     "START_PASS",
     "ask_waiting_beside",
     "ask_waiting_drain",
     "can_drain",
+    "leave_to_drain",
     "request_score_drain",
     "set_score_drain_starter",
     "start_score_drain",

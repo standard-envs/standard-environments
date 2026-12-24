@@ -81,7 +81,7 @@ from ge_api.services.reward_rules import (
     reward_rows,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.score_drain import can_drain, request_score_drain
+from ge_api.services.score_drain import LEAVE_KEY, can_drain, request_score_drain
 from ge_api.services.trace_metrics import current_projection, revision_of
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
@@ -1214,6 +1214,7 @@ async def project_pending(session: AsyncSession) -> None:
     """Project this transaction's changes and earlier rows of the same families; a bulk
     or drain-only change that removes nothing waits for the drain; failures mark it."""
     defer_startup = session.info.pop(STARTUP_DEFER_KEY, False)
+    left_to_drain = session.info.pop(LEAVE_KEY, False)
     # `before_commit` runs before the commit's own flush, so pending writes go first.
     await session.flush()
     in_commit = ScoreRefreshQueue.xact_id == sa.func.txid_current_if_assigned()
@@ -1245,6 +1246,10 @@ async def project_pending(session: AsyncSession) -> None:
         return
     later = _is_bulk(queued) or all(row.drain_only for row in own)
     starter = can_drain()
+    # Before `_removes`, which counts any update to a private job as a removal.
+    if starter and left_to_drain:
+        request_score_drain(session)
+        return
     if starter and later and not await _removes(session, own):
         request_score_drain(session)
         return

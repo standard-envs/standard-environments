@@ -348,7 +348,9 @@ the commit (see "Marks and the rebuild"). The writers:
   when the commit queued it, it projects in its commit and asks for the rebuild right after
   it, so nobody reads a removed trial on a stale board. Since STA-316 only the commit's own
   rows are checked: an older failed removal row no longer keeps a bulk or drain-only commit
-  from waiting for the drain, which takes it with its family. A task insert's row (`queued_by_insert`, which a
+  from waiting for the drain, which takes it with its family. A commit that only re-reads a trace
+  (`leave_to_drain`) waits for the drain without this check, since it removes nothing, a private
+  job's too. A task insert's row (`queued_by_insert`, which a
   trigger's third argument also sets, as the benchmark publish trigger does) removes nothing,
   so across several families it waits for the drain, which marks its boards there, as one
   family does when every row the commit queued is `drain_only` (STA-316's access triggers,
