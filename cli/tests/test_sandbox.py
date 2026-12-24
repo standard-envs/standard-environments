@@ -893,34 +893,22 @@ class _Secrets:
         self.preview = preview
         self.created: list[dict[str, Any]] = []
         self.replaced: list[tuple[str, str]] = []
-        self.status: dict[str, tuple[int, str]] = {}
+        self.status: dict[str, tuple[int, Any]] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        """Serve identity, organizations and the sandbox-secret routes."""
+        """Serve identity and the sandbox-secret routes; a key cannot list orgs."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": ME})
         if path == "/organizations":
-            return httpx.Response(
-                200,
-                json={
-                    "organizations": [
-                        {
-                            "organization_id": ORG,
-                            "name": "shared",
-                            "kind": "shared",
-                            "role": "member",
-                        }
-                    ],
-                    "invitations": [],
-                },
-            )
+            return httpx.Response(403, json={"detail": "Not authenticated"})
         if path == "/sandbox-secrets" and request.method == "GET":
             return httpx.Response(200, json=self.preview)
         if path == "/sandbox-secrets" and request.method == "POST":
             code = self.status.get("POST")
             if code:
-                return httpx.Response(code[0], json={"detail": code[1]})
+                body = code[1] if isinstance(code[1], dict) else {"detail": code[1]}
+                return httpx.Response(code[0], json=body)
             body = json.loads(request.content)
             self.created.append(body)
             return httpx.Response(201, json=_entry(name=body["name"]))
@@ -1171,7 +1159,7 @@ def test_secret_put_removed_meanwhile(
 def test_secret_org_and_json(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`--org` picks the organization's entry, and `--json` names it."""
+    """`--org` sends the id, names it in `--json`, and never looks up a name."""
     own = _entry(
         name="LINEAR_API_KEY", hosts=["api.linear.app"], value_format="{value}"
     )
@@ -1185,7 +1173,7 @@ def test_secret_org_and_json(
     store, seen = _secret(monkeypatch, _preview(own, shared))
     res = CliRunner().invoke(
         app,
-        ["sandbox", "secret", "set", "--org", "shared", "--json", "LINEAR_API_KEY"],
+        ["sandbox", "secret", "set", "--org", ORG, "--json", "LINEAR_API_KEY"],
         input=SECRET_VALUE + "\n",
     )
     assert res.exit_code == 0, res.output
@@ -1197,6 +1185,7 @@ def test_secret_org_and_json(
     assert store.replaced[0][0] == "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     listed = [query for _, path, query in seen if path == "/sandbox-secrets"]
     assert listed == [{"organization_id": ORG}]
+    assert not [path for _, path, _ in seen if path == "/organizations"]
 
 
 def test_secret_hidden_prompt_and_closed_input(
@@ -1241,6 +1230,21 @@ def test_secret_402_exits_3(sandbox_env: Path, monkeypatch: pytest.MonkeyPatch) 
     assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
 
 
+def test_secret_escaped_value_hidden(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A structured detail that repeats an escaped value prints the status."""
+    value = "a\\b"
+    store, _ = _secret(monkeypatch, _preview())
+    store.status["POST"] = (422, {"detail": [{"msg": f"rejected {value!r}"}]})
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=value + "\n"
+    )
+    assert res.exit_code == 2
+    assert res.stderr.strip().endswith("HTTP 422")
+    assert ascii(value)[1:-1] not in res.stderr
+
+
 def test_secret_server_without_sandboxes(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1251,21 +1255,6 @@ def test_secret_server_without_sandboxes(
         path = request.url.path.removeprefix("/api/ge")
         if path == "/sandbox-secrets":
             return httpx.Response(404, json={"detail": "Not Found"})
-        if path == "/organizations":
-            return httpx.Response(
-                200,
-                json={
-                    "organizations": [
-                        {
-                            "organization_id": ORG,
-                            "name": "shared",
-                            "kind": "shared",
-                            "role": "member",
-                        }
-                    ],
-                    "invitations": [],
-                },
-            )
         raise AssertionError(path)
 
     _mock_http(monkeypatch, handler)
@@ -1273,43 +1262,21 @@ def test_secret_server_without_sandboxes(
     assert res.exit_code == 2
     assert "This server does not run sandboxes." in res.stderr
     res = CliRunner().invoke(
-        app, ["sandbox", "secret", "set", "--org", "shared", "LINEAR_API_KEY"]
+        app, ["sandbox", "secret", "set", "--org", ORG, "LINEAR_API_KEY"]
     )
     assert res.exit_code == 2
     assert "Not Found" in res.stderr
     assert "does not run sandboxes" not in res.stderr
 
 
-def test_secret_org_named_twice(
+def test_secret_org_not_an_id(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two organizations with one name print both ids and stop."""
+    """A name where an id belongs stops before the value or the server."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        """Return two organizations that share a name."""
-        path = request.url.path.removeprefix("/api/ge")
-        if path == "/organizations":
-            return httpx.Response(
-                200,
-                json={
-                    "organizations": [
-                        {
-                            "organization_id": ORG,
-                            "name": "shared",
-                            "kind": "shared",
-                            "role": "member",
-                        },
-                        {
-                            "organization_id": FIRST,
-                            "name": "shared",
-                            "kind": "shared",
-                            "role": "owner",
-                        },
-                    ],
-                    "invitations": [],
-                },
-            )
-        raise AssertionError(path)
+        """Fail if the command reaches the server at all."""
+        raise AssertionError(request.url.path)
 
     _mock_http(monkeypatch, handler)
     res = CliRunner().invoke(
@@ -1318,5 +1285,5 @@ def test_secret_org_named_twice(
         input=SECRET_VALUE + "\n",
     )
     assert res.exit_code == 2
-    assert ORG in res.stderr and FIRST in res.stderr
-    assert "use an id" in res.stderr
+    assert "--org takes the organization's id" in res.stderr
+    assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr

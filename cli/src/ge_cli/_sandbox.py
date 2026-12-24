@@ -566,26 +566,13 @@ def _hosts(hosts: list[str]) -> set[str]:
     return {host.strip().lower().rstrip(".") for host in hosts}
 
 
-def _organization(
-    name: str | None, *, login: _push.Login, client: httpx.Client
-) -> str | None:
-    """The id of the named organization, or `None` for the caller's own secrets."""
+def _organization(name: str | None) -> str | None:
+    """The organization id, or `None` for the caller's own secrets."""
     if name is None:
         return None
-    wanted = name.lower()
-    body = request("GET", "/organizations", login=login, client=client)
-    rows = body["organizations"]
-    exact = [row for row in rows if row["organization_id"] == name]
-    if not exact:
-        exact = [row for row in rows if row["name"].lower() == wanted]
-    if not exact:
-        raise _push.PushRefused(f"no organization named {_cell(name)}")
-    if len(exact) > 1:
-        ids = " ".join(_cell(row["organization_id"]) for row in exact)
-        raise _push.PushRefused(
-            f"several organizations are named {_cell(name)}; use an id: {ids}"
-        )
-    return str(exact[0]["organization_id"])
+    if _uuid_str(name) is None:
+        raise _push.PushRefused("--org takes the organization's id")
+    return name
 
 
 def _secret_name(name: str, presets: dict[str, Any]) -> str:
@@ -632,8 +619,17 @@ def _differs(entry: dict[str, Any], *, hosts: set[str], header: str, fmt: str) -
 
 
 def _shown(exc: Refused, value: str) -> str:
-    """The server's text, or the status when that text repeats the value."""
-    return f"HTTP {exc.status}" if value and value in str(exc) else str(exc)
+    """The server's text, or the status when it repeats the value in any spelling."""
+    text = str(exc)
+    forms = (
+        value,
+        json.dumps(value)[1:-1],
+        ascii(value)[1:-1],
+        repr(value)[1:-1].replace("\\", "\\\\").replace("'", "\\'"),
+    )
+    if value and any(form and form in text for form in forms):
+        return f"HTTP {exc.status}"
+    return text
 
 
 def _save_secret(
@@ -648,7 +644,7 @@ def _save_secret(
     """Create or replace one sandbox secret, printing the name and never the value."""
     login = _push.load_login()
     with _push.client() as http:
-        org = _organization(org_name, login=login, client=http)
+        org = _organization(org_name)
         params = {"organization_id": org} if org else None
         try:
             preview = request(
@@ -708,7 +704,7 @@ def _save_secret(
                 detail = f"{detail}; {_LOST_ANSWER}"
             elif method == "PUT" and exc.status == 404:
                 detail = f"{_cell(name)} was removed; run the command again"
-            raise _push.PushRefused(detail) from None
+            raise Refused(detail, exc.status) from None
     if as_json:
         typer.echo(json.dumps({"name": name, "action": action, "organization_id": org}))
     else:
@@ -720,11 +716,14 @@ def secret_set(
     name: Annotated[str, typer.Argument(help="A known secret name.")],
     org: Annotated[
         str | None,
-        typer.Option("--org", help="Organization name or id; yours without it."),
+        typer.Option("--org", help="Organization id; yours without it."),
     ] = None,
     password_stdin: Annotated[
         bool,
-        typer.Option("--password-stdin", help="Read the value from standard input."),
+        typer.Option(
+            "--password-stdin",
+            help="Accepted for Docker scripts. A pipe is read with or without it.",
+        ),
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ) -> None:
@@ -756,11 +755,14 @@ def secret_set_custom(
     ] = "Bearer {value}",
     org: Annotated[
         str | None,
-        typer.Option("--org", help="Organization name or id; yours without it."),
+        typer.Option("--org", help="Organization id; yours without it."),
     ] = None,
     value_stdin: Annotated[
         bool,
-        typer.Option("--value-stdin", help="Read the value from standard input."),
+        typer.Option(
+            "--value-stdin",
+            help="Accepted for Docker scripts. A pipe is read with or without it.",
+        ),
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
 ) -> None:
