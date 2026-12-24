@@ -3944,8 +3944,12 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   - Aliases are keyed by `org/name` (`names.setdefault`), and `TASKS` (`analyze_queries.py`) gives
     one key per family, so a history version is named only while no other covered version of its
     family is aliased.
-  - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids and asks
-    again before it answers, so a grant is written only after its watches are registered. Once
+  - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids in a commit
+    before the pass's snapshot, and asks again for one found after that, so a grant is written only
+    after its watches are registered. Each pass that read an ask logs `public Analyze pass ms=<n>
+    stored=<n> dropped=<n>` (STA-1542): its time, the answers it stored, and those it threw away
+    because a loss of access or a rebuild moved the ask's `access` meanwhile. A newer score change
+    throws nothing away. Once
     its write commits it logs `public Analyze grants added boards=<n>`, the boards it granted
     that held no grant when it wrote, a first grant included. The line gives no time since the
     withdrawal, which nothing stores. The

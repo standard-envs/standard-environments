@@ -86,7 +86,8 @@ foreign keys. Source statements capture affected ids from the old and new rows.
 campaign viewers. Pass five takes transaction advisory lock `(1034, 1)` and then
 matches those ids against registered dependencies and current board ownership in
 a fresh READ COMMITTED statement. It withdraws affected grants on access or
-document changes and upserts one request per board with a new generation.
+document changes and upserts one request per board with a new generation and, for those
+two kinds, a new `access` (below).
 A score or assessment update can leave the last answer in place until replacement.
 
 Revision `5b0e71c4da92` sorts what a change does to the answer, so a rebuild no longer
@@ -114,9 +115,12 @@ cannot stay through a rebuild: it carries the board's live parts, and new ones m
 a run not every reader may see.
 
 The worker reads requests and computes answers in a read-only repeatable-read
-snapshot. On discovering a new dependency, it first registers the union with
-the old set and updates the request. The resulting wake takes a new snapshot
-that includes changes committed before registration. Even a refused board of
+snapshot. Since STA-1542 (2026-12-24) each pass first registers the asked boards' new
+dependencies in a short commit of its own, under the same lock. A dependency that appears
+between that commit and the snapshot is registered with the old set and updates the
+request, and the resulting wake takes a new snapshot that includes changes committed
+before registration. Finding them only inside the pass put a board's answer off for as long
+as finished regrades kept bringing new ones. Even a refused board of
 a live publication keeps its dependencies so it can regain access. A board left waiting
 also keeps the dependencies of its last answer, so losing access to a run that answer
 covered still deletes the waiting row. The worker never starts a wait for a board that
@@ -130,10 +134,19 @@ there: one delivery brings all three to a connected page, or the page loses its 
 and all three happen before it reconnects. The order was reproduced on 2026-12-24 on a
 scratch database, where the steps took 8.4 s back to back.
 
-A short READ COMMITTED transaction takes the same lock and checks request
-generations and document versions. A main board is current with its stored judge or
+A short READ COMMITTED transaction takes the same lock and checks each request's
+`access` and the document versions. Since revision `c81f4a6e2d07` (STA-1542) `access` is a
+second private number on the request. Pass five moves it with every withdrawal and every
+rebuild and leaves it only for a change recorded as neither, so a source nobody has sorted
+moves it. A new request row takes a fresh one, so an answer read for a request since served
+and removed matches none. An answer is stored while `access` has not moved, even when a
+newer change to scores waits; before, any newer change threw it away, so a board whose
+scores kept changing faster than a pass had no answer until they stopped. The request is
+removed only when its generation is also the one read, and one that stays keeps every
+dependency it had, because a slower worker may still hold an answer that relied on them.
+A main board is current with its stored judge or
 with none. The left-out judge's ids stay registered as inputs, so opening its run or
-rebuilding it moves the generation and asks again. It writes changed answers, removes obsolete
+rebuilding it moves `access` and asks again. It writes changed answers, removes obsolete
 ones, upserts non-grant rows in `public_analyze_states` (deleting them when a
 grant is written or the board stops being live), and acknowledges the
 generations it served. Pass five withdraws grants, and since revision

@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     CustomBenchmark,
     LeaderboardModelSettings,
+    PublicAnalyzeAsk,
     PublicAnalyzeBoard,
     PublicAnalyzeInput,
     PublicAnalyzeState,
@@ -405,7 +406,8 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
         "publish",
         "still granted",
         "judge left out",
-        "late",
+        "figures moved",
+        "access moved",
         "already served",
         "replaced judge",
         "denied",
@@ -420,15 +422,15 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
 async def test_drain_never_publishes_over_a_new_generation(
     case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only the observed generation and document pair may publish and acknowledge, and
-    a line counts the boards granted that held no grant."""
+    """Only an answer whose access has not moved is published, and only the observed
+    generation is acknowledged; a line counts each board granted that held no grant."""
     from contextlib import asynccontextmanager
 
     import sqlalchemy as sa
 
     now = datetime.now(UTC)
     main, judge, source, new, obsolete = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
-    group_id = uuid4()
+    group_id, access = uuid4(), uuid4()
     answer = PublicAnalyzeBoard(
         board_id=main,
         judge_board_id=None if case == "judge left out" else judge,
@@ -453,13 +455,22 @@ async def test_drain_never_publishes_over_a_new_generation(
     )
     events: list[str] = []
     writes: list[tuple[str, str, Any, Any]] = []
+    watcher = AsyncMock(spec=AsyncSession)
     snapshot = AsyncMock(spec=AsyncSession)
     publish = AsyncMock(spec=AsyncSession)
+    watched = [source, main, judge]
+    if case in {"pruned input", "waiting", "figures moved"}:
+        watched.append(obsolete)
+    watcher.scalars.return_value = [main]
+    watcher.execute.return_value = [(source_id, main) for source_id in watched]
 
     @asynccontextmanager
     async def begin():
-        """Model the independent read snapshot and final READ COMMITTED transaction."""
+        """Model the watching step, the read snapshot and the final transaction."""
         if not events:
+            events.append("watch")
+            yield watcher
+        elif events == ["watch"]:
             events.append("read")
             yield snapshot
         else:
@@ -471,10 +482,7 @@ async def test_drain_never_publishes_over_a_new_generation(
         if isinstance(statement, sa.TextClause):
             assert "REPEATABLE READ" in str(statement)
             return []
-        watched = [source, main, judge]
-        if case in {"pruned input", "waiting"}:
-            watched.append(obsolete)
-        return [(main, 7, watched)]
+        return [(main, 7, access, watched)]
 
     async def write(statement, *args):
         """Observe the lock order and supply the current grant inputs after waiting."""
@@ -484,11 +492,11 @@ async def test_drain_never_publishes_over_a_new_generation(
                 return []
             assert events[-1] == "locked"
             if "public_analyze_asks" in str(statement):
-                return (
-                    []
-                    if case == "already served"
-                    else [(main, 8 if case == "late" else 7)]
-                )
+                if case == "already served":
+                    return []
+                moved = case in {"figures moved", "access moved"}
+                now_access = uuid4() if case == "access moved" else access
+                return [(main, 8 if moved else 7, now_access)]
             if "FROM public_analyze_states" in str(statement):
                 assert "FROM public_analyze_boards" in str(statement)
                 assert "public_analyze_states.waiting" in str(statement)
@@ -520,7 +528,8 @@ async def test_drain_never_publishes_over_a_new_generation(
 
     async def answers(session, ids):
         """Measure the calculation boundary and inject a transient read failure."""
-        assert session is snapshot and events == ["read"] and set(ids) == {main}
+        assert session is snapshot and events == ["watch", "read"]
+        assert set(ids) == {main}
         events.append("compute")
         if case == "failure":
             raise RuntimeError("transient")
@@ -535,31 +544,34 @@ async def test_drain_never_publishes_over_a_new_generation(
     if case == "new input":
         deps.add(new)
     live_inputs = {} if case == "not live" else {main: deps}
+    # The watching step finds nothing new, so an unwatched input came in after it.
     monkeypatch.setattr(
-        board_keys,
-        "public_inputs",
-        AsyncMock(return_value=live_inputs),
-        raising=False,
+        board_keys, "public_inputs", AsyncMock(side_effect=[{}, live_inputs])
     )
     factory = MagicMock(spec=async_sessionmaker, begin=begin)
     if case == "failure":
         with pytest.raises(RuntimeError, match="transient"):
             await board_keys.drain_public_asks(factory)
-        assert events == ["read", "compute"]
+        assert events == ["watch", "read", "compute"]
         assert not writes
         return
     lines: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(
-        board_keys,
-        "_grant_line",
-        SimpleNamespace(info=lambda *line: lines.append(line)),
-    )
+    passes: list[tuple[Any, ...]] = []
+    for name, kept in (("_grant_line", lines), ("_pass_line", passes)):
+        monkeypatch.setattr(
+            board_keys,
+            name,
+            SimpleNamespace(info=lambda *line, kept=kept: kept.append(line)),
+        )
     await board_keys.drain_public_asks(factory)
-    restored = case in {"publish", "judge left out", "pruned input"}
+    restored = case in {"publish", "judge left out", "pruned input", "figures moved"}
     assert lines == ([("public Analyze grants added boards=%d", 1)] if restored else [])
+    ((text, ms, *counts),) = passes
+    assert text == "public Analyze pass ms=%d stored=%d dropped=%d" and 0 <= ms < 1000
+    assert counts == [restored or case == "still granted", case == "access moved"]
     ops = [(op, table) for op, table, _, _ in writes]
     if case == "new input":
-        assert events == ["read", "write", "locked"]
+        assert events == ["watch", "read", "write", "locked"]
         assert ("insert", "public_analyze_inputs") in ops
         assert ("delete", "public_analyze_inputs") not in ops
         ins_stmt = next(
@@ -575,7 +587,7 @@ async def test_drain_never_publishes_over_a_new_generation(
             for _, table in ops
         )
     elif case == "not live":
-        assert events == ["read", "write", "locked"]
+        assert events == ["watch", "read", "write", "locked"]
         assert ("delete", "public_analyze_inputs") in ops
         assert ("insert", "public_analyze_inputs") not in ops
         assert ("delete", "public_analyze_boards") in ops
@@ -587,9 +599,17 @@ async def test_drain_never_publishes_over_a_new_generation(
         )
         assert ops[-1] == ("delete", "public_analyze_asks")
     else:
-        assert events == ["read", "compute", "write", "locked"]
-        if case in {"late", "already served", "replaced judge"}:
+        assert events == ["watch", "read", "compute", "write", "locked"]
+        if case in {"access moved", "already served", "replaced judge"}:
             assert not ops
+        elif case == "figures moved":
+            # The newer ask stays, and with it every watch a slower worker relies on.
+            assert ("insert", "public_analyze_boards") in ops
+            assert ("delete", "public_analyze_states") in ops
+            assert not {t for _, t in ops} & {
+                "public_analyze_asks",
+                "public_analyze_inputs",
+            }
         elif case in {"denied", "waiting", "waiting after a loss"}:
             assert not any(table == "public_analyze_inputs" for _, table in ops)
             assert ("delete", "public_analyze_boards") in ops
@@ -826,6 +846,38 @@ def test_pass_five_drops_stale_states_and_asks_denied_boards_once(
     )
 
 
+@pytest.mark.parametrize("fresh", [True, False])
+async def test_a_pass_watches_new_inputs_before_it_reads(
+    fresh: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An input a finished regrade brings is watched under the pass-five lock, in its
+    own commit before the snapshot; with nothing new, no lock is taken."""
+    main, known, regrade = uuid4(), uuid4(), uuid4()
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = [main]
+    ran: list[Any] = []
+
+    async def execute(statement: Any) -> list[tuple[Any, ...]]:
+        """Record each statement; the board watches one input already."""
+        ran.append(statement)
+        selects_watched = "SELECT public_analyze_inputs.source_id" in str(statement)
+        return [(known, main)] if selects_watched else []
+
+    session.execute.side_effect = execute
+    found = {main: {known, regrade} if fresh else {known}}
+    monkeypatch.setattr(board_keys, "public_inputs", AsyncMock(return_value=found))
+    factory = MagicMock(spec=async_sessionmaker)
+    factory.begin.return_value.__aenter__.return_value = session
+    await board_keys._watch_new_inputs(factory)
+    if not fresh:
+        assert len(ran) == 1
+        return
+    _, lock, watch = ran
+    assert "pg_advisory_xact_lock" in str(lock)
+    assert str(watch).startswith("INSERT INTO public_analyze_inputs")
+    assert list(watch.compile().params.values()) == [[regrade], [main]]
+
+
 #: What a change to each captured table does to a stored answer. A public regrade's or
 #: re-run's rows and a rebuild keep the charts; a table not sorted here must hide them.
 _CAPTURED = {
@@ -883,7 +935,13 @@ def _installed(monkeypatch: pytest.MonkeyPatch, step: str = "") -> dict[str, str
 
     ran: list[str] = []
     monkeypatch.setattr(op, "execute", ran.append)
-    for name in ("create_table", "create_index", "drop_table"):
+    for name in (
+        "create_table",
+        "create_index",
+        "drop_table",
+        "add_column",
+        "drop_column",
+    ):
         monkeypatch.setattr(op, name, MagicMock())
     versions = Path(__file__).parents[1] / "migrations/versions"
     for path in sorted(versions.glob("*.py")):
@@ -1088,16 +1146,49 @@ def test_a_kept_job_made_private_later_withdraws_through_its_run_group(
         assert turned.startswith("delta.owner_only AND EXISTS ( SELECT 1 FROM job_s")
 
 
-def test_the_rebuild_waits_downgrade_restores_each_installed_body(
+def test_only_a_figures_only_change_leaves_an_asks_access_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Taking the revision down leaves the functions the earlier ones installed."""
+    """Pass five gives an ask a new `access` for each withdrawal and rebuild, and for
+    each new row; only a target that is neither moves the generation alone."""
+    settle = " ".join(_installed(monkeypatch)["settle_public_analyze"].split())
+    asks = settle[settle.index("), moved AS (") :]
+    assert asks == (
+        "), moved AS ( INSERT INTO public_analyze_asks (board_id) "
+        "SELECT board_id FROM targets WHERE withdraw OR rebuilt "
+        "ON CONFLICT (board_id) DO UPDATE "
+        "SET generation = excluded.generation, access = excluded.access ) "
+        "INSERT INTO public_analyze_asks (board_id) "
+        "SELECT board_id FROM targets WHERE NOT (withdraw OR rebuilt) "
+        "ON CONFLICT (board_id) DO UPDATE SET generation = excluded.generation; "
+        "RETURN NULL; END $$"
+    )
+    access = PublicAnalyzeAsk.__table__.c.access
+    assert not access.nullable and access.server_default is not None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "20261224_public_analyze_rebuild_waits.py",
+        "20261224_public_analyze_settle_access.py",
+    ],
+)
+def test_a_settlement_downgrade_restores_each_installed_body(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taking a revision down leaves the functions the earlier ones installed."""
     from pathlib import Path
 
-    name = "20261224_public_analyze_rebuild_waits.py"
-    down = _installed(monkeypatch, step=name)
     glob = Path.glob
+    later = "20261224_public_analyze_settle_access.py"
+    # A revision is taken down only once those after it are.
+    hidden = {later} - {name}
     monkeypatch.setattr(
-        Path, "glob", lambda path, at: [p for p in glob(path, at) if p.name != name]
+        Path,
+        "glob",
+        lambda path, at: [p for p in glob(path, at) if p.name not in hidden],
     )
+    down = _installed(monkeypatch, step=name)
+    hidden.add(name)
     assert down == _installed(monkeypatch)

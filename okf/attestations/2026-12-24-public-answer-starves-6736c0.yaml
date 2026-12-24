@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/public-answer-starves"
+  at: "2026-12-24T07:23:10.719371Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and live-events.md changed on how the public Analyze worker registers inputs, keeps a moved ask and logs a pass. Searched both notes with grep -niE for drain_public_asks, public_analyze, public Analyze, shared answer, board_keys and generation near ask: one campaigns line matched (claiming a launch) and does not describe this. The bodies were not otherwise read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/public-answer-starves"
+  at: "2026-12-24T07:23:10.719371Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and live-events.md changed on how the public Analyze worker registers inputs, keeps a moved ask and logs a pass. Searched both notes with grep -niE for drain_public_asks, public_analyze, public Analyze, shared answer, board_keys and generation near ask: one campaigns line matched (claiming a launch) and does not describe this. The bodies were not otherwise read."

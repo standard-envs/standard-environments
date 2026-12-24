@@ -265,11 +265,15 @@ class PublicAnalyzeState(Base):
 
 
 class PublicAnalyzeAsk(Base):
-    """The last outstanding input change for a shared main board, including removal."""
+    """The last outstanding input change for a shared main board, including removal;
+    `access` moves only with one that may take the answer away or rebuilds the board."""
 
     __tablename__ = "public_analyze_asks"
     board_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     generation: Mapped[int] = mapped_column(sa.BigInteger, sa.Identity())
+    access: Mapped[UUID] = mapped_column(
+        sa.Uuid, server_default=sa.func.gen_random_uuid()
+    )
 
 
 class PublicAnalyzeInput(Base):
