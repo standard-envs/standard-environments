@@ -328,8 +328,9 @@ more, one job could read every other job's data. So that account may read the im
 write logs, call the service and open the way to `ge-refinement-pg` alone, where it has no user. A job's
 VM asks the service for its own run's access and gets a database login on its owner's rows, a storage
 token for its run's folder, which lasts an hour at most, and a key for the app's internal routes.
-Nothing closes the login at the job's end yet (STA-1371): until then it can sign in for as long as the
-job could have run, and a session that is open goes on ([README](../../infra/refinement/README.md)).
+The service closes the login, and ends its sessions, when it hears that the job ended. If it never hears of
+it, the login can sign in for as long as the job could have run, and a session that is open goes on
+([README](../../infra/refinement/README.md)).
 
 The database, `refinement`, is on a server of its own, `ge-refinement-pg` (`db-custom-1-3840`), because
 one job's login can fill a server's table of locks, and then nobody can sign in to any database there. On

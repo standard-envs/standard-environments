@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: Searched both notes for Cloud SQL, connections, database server and ge-dev-pg, and read the matching lines; not otherwise re-read."
   details: "Named because gcp-control-plane.md changed. No text change: their Cloud SQL figures are the app's server's, which this leaves as it is."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/db-server-build"
+  at: "2026-12-24T07:42:06.966144Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section's paragraph on the jobs' account against infra/refinement/README.md, the login functions in grant_refinement.sql, and the service's code that calls them when a job ends. The rest was not re-read."
+  details: "The service closes a job's login when it hears that the job ended; before, the note said nothing did."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/db-server-build"
+  at: "2026-12-24T07:42:08.709293Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/README.md, the login functions in grant_refinement.sql, and the service's code that calls them when a job ends. The rest was not re-read."
+  details: "TB6: the service closes a job's login when it hears that the job ended; before, the row said nothing did."

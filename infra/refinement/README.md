@@ -19,10 +19,11 @@ and that the job hasn't ended. It then gives three things, for that job only: a 
 internal routes, a login on its owner's rows, and a storage token that creates files in the job's
 folder and reads its run's. The token can't be taken back, and lasts an hour at most.
 
-Nothing closes the login at the job's end yet (STA-1371), and no job starts before that is in. By itself
-a login can't sign in any more once the job's longest time is over, counted from when Batch says the job
-began, or from its first ask if Batch hasn't said so yet. That ends no session that is open. What ends a
-login, a session and its locks, and what doesn't, is in one table in the private repository's documents.
+The service closes the login, and ends its sessions, when it hears that the job ended. A login whose job's
+end it never hears of can't sign in any more once the job's longest time is over, counted from when Batch
+says the job began, or from its first ask if Batch hasn't said so yet. That ends no session that is open.
+What ends a login, a session and its locks, and what doesn't, is in one table in the private repository's
+documents.
 
 A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows, as
 long as it can sign in or has a session. Postgres shares its advisory locks across the database, so it
