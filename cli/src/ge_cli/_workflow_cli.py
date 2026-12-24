@@ -11,7 +11,6 @@ import shutil
 import site
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -576,19 +575,18 @@ def _claude_check_hooks(row: WorkflowCli) -> tuple[bool, str]:
     if not claude:
         return False, "not checked: claude not found"
     try:
-        # A file, not a pipe a child could hold open past the one-shot deadline.
-        with tempfile.TemporaryFile("w+") as out:
-            subprocess.run(
-                [claude, "plugin", "list", "--json"],
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-                check=True,
-            )
-            out.seek(0)
-            # Review, not built: "a non-string `id` crashes". Claude prints strings.
-            ours = [p for p in json.load(out) if p["id"].startswith("live-traces@")]
+        done = subprocess.run(
+            [claude, "plugin", "list", "--json"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=True,
+        )
+        # Review, not built: "a non-string `id` crashes". Claude prints strings.
+        ours = [
+            p for p in json.loads(done.stdout) if p["id"].startswith("live-traces@")
+        ]
     except subprocess.TimeoutExpired:
         return False, "not checked: claude did not answer"
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):

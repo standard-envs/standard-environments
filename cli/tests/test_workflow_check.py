@@ -83,13 +83,12 @@ def claude(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Stand in for `claude plugin list --json`, as Claude Code 2.1.354 prints it."""
     seen = SimpleNamespace(plugins=[ON], path="/opt/claude", failure=None, calls=[])
 
-    def run(args, *, stdout, **options):
-        """Write the listing where the command's output would go."""
+    def run(args, **options):
+        """Answer with the listing, as the command's piped output."""
         seen.calls.append((args, options))
         if seen.failure:
             raise seen.failure
-        stdout.write(json.dumps(seen.plugins))
-        return subprocess.CompletedProcess(args, 0)
+        return subprocess.CompletedProcess(args, 0, json.dumps(seen.plugins))
 
     monkeypatch.setattr(shutil, "which", lambda name: seen.path)
     monkeypatch.setattr(subprocess, "run", run)
