@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection
+from time import perf_counter
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,6 +27,7 @@ from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardGroup,
     LeaderboardModelSettings,
+    PublicAnalyzeAccess,
     PublicAnalyzeAsk,
     PublicAnalyzeBoard,
     PublicAnalyzeInput,
@@ -52,6 +54,7 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.process_logging import info_line
 
 _grant_line = info_line(f"{__name__}.grants")
+_pass_line = info_line(f"{__name__}.public_passes")
 
 #: The board registry's stored tables: every kind's, then a custom benchmark's alone.
 _BOARDS = tuple(table for owner in BOARD_OWNERS for table in owner.tables)
@@ -290,7 +293,7 @@ def _versions(board_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:
         sa.select(group.board_id, group.computed_at, judge.board_id, judge.computed_at)
         .join(judge, judge.benchmark_id == group.benchmark_id)
         .where(group.board_id == named),
-        # A judge stored since the answer was read moves the ask's generation, so an
+        # A judge stored since the answer was read moves the board's `access`, so an
         # answer without one needs no other check that it is still current.
         *(
             sa.select(main.board_id, main.computed_at, sa.null(), sa.null()).where(
@@ -324,8 +327,11 @@ async def _replace_public(
 async def drain_public_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
-    """Prepare answers outside the pass-five lock, then publish still-current pairs."""
+    """Prepare answers outside the pass-five lock, then publish each one no change has
+    taken away since; an ask a newer change moved stays for the next pass."""
     ask, watch, state = PublicAnalyzeAsk, PublicAnalyzeInput, PublicAnalyzeState
+    moves = PublicAnalyzeAccess
+    started = perf_counter()
     async with factory.begin() as session:
         await session.execute(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -334,18 +340,25 @@ async def drain_public_asks(
             sa.select(
                 ask.board_id,
                 ask.generation,
+                moves.access,
                 sa.func.array_agg(watch.source_id).filter(watch.source_id.is_not(None)),
             )
+            .outerjoin(moves, moves.board_id == ask.board_id)
             .outerjoin(watch, watch.board_id == ask.board_id)
-            .group_by(ask.board_id, ask.generation)
+            .group_by(ask.board_id, ask.generation, moves.access)
         )
-        seen = {b: (generation, set(ids or ())) for b, generation, ids in snapshot}
+        seen: dict[UUID, set[UUID]] = {}
+        generations: dict[UUID, int] = {}
+        accesses: dict[UUID, int | None] = {}
+        for b, generation, access, ids in snapshot:
+            seen[b] = set(ids or ())
+            generations[b], accesses[b] = generation, access
         if not seen:
             return False, False
         inputs = await public_inputs(session, seen.keys())
         # A newly linked input could have changed before we knew to watch it.
         # Register it first and let the resulting ask read a fresh snapshot.
-        expand = {b for b, ids in inputs.items() if ids - seen[b][1]}
+        expand = {b for b, ids in inputs.items() if ids - seen[b]}
         eligible = inputs.keys() - expand
         answers, outcomes = (
             await public_answers(session, eligible) if eligible else ([], [])
@@ -353,13 +366,22 @@ async def drain_public_asks(
 
     async with factory.begin() as writer:
         await writer.execute(sa.select(sa.func.pg_advisory_xact_lock(1034, 1)))
-        current = await writer.execute(
-            sa.select(ask.board_id, ask.generation).where(
-                ask.board_id == sa.any_(uuid_array(seen))
-            )
+        rows = await writer.execute(
+            sa.select(ask.board_id, ask.generation, moves.access)
+            .outerjoin(moves, moves.board_id == ask.board_id)
+            .where(ask.board_id == sa.any_(uuid_array(seen)))
         )
-        valid = {b for b, g in current if seen[b][0] == g}
+        current = {b: (generation, access) for b, generation, access in rows}
+        valid = {b for b, (_, access) in current.items() if accesses[b] == access}
+        # A newer change that left access alone keeps its ask, worked on the next pass.
+        latest = {b for b in valid if current[b][0] == generations[b]}
+        moved = current.keys() - valid
+        dropped = sum(answer.board_id in moved for answer in answers)
+        # Review finding (a board put off that also lost access is not `dropped`) shown
+        # invalid: its answer was never worked out, and `dropped` counts answers.
+        put_off = len(expand)
         if not valid:
+            _log_pass(started, 0, dropped, put_off)
             return False, False
         versions = set(await writer.execute(_versions(valid)))
         wanted = {}
@@ -402,26 +424,26 @@ async def drain_public_asks(
             waits &= {b for (b,) in await writer.execute(standing)}
             for b, row in wanted_states.items():
                 row["waiting"] = b in waits
-        if removed := done - inputs.keys():
+        if removed := (done & latest) - inputs.keys():
             await writer.execute(
                 sa.delete(watch).where(watch.board_id == sa.any_(uuid_array(removed)))
             )
-        # A page may keep the last answer's charts while its board waits, so what that
-        # answer covered stays watched until an answer or a refusal replaces the wait.
-        keep = expand | waits
+        # What an answer covered stays watched while a page may keep its charts through
+        # a wait, or a slower worker may still hold it for an ask that stays.
+        keep = expand | waits | (valid - latest)
         added: list[tuple[UUID, UUID]] = []
-        dropped: list[tuple[UUID, UUID]] = []
+        unwatched: list[tuple[UUID, UUID]] = []
         for b in valid & inputs.keys():
-            previous = seen[b][1]
+            previous = seen[b]
             ids = inputs[b] | previous if b in keep else inputs[b]
             added.extend((source_id, b) for source_id in sorted(ids - previous))
-            dropped.extend((source_id, b) for source_id in sorted(previous - ids))
-        if dropped:
+            unwatched.extend((source_id, b) for source_id in sorted(previous - ids))
+        if unwatched:
             pair = (watch.source_id, watch.board_id)
             gone_inputs = in_arrays(
                 pair,
-                uuid_array(source_id for source_id, _ in dropped),
-                uuid_array(board_id for _, board_id in dropped),
+                uuid_array(source_id for source_id, _ in unwatched),
+                uuid_array(board_id for _, board_id in unwatched),
             )
             await writer.execute(sa.delete(watch).where(gone_inputs))
         if added:
@@ -458,13 +480,26 @@ async def drain_public_asks(
                 )
             )
         await _replace_public(writer, state, list(wanted_states.values()))
-        if done:
+        if served := done & latest:
             await writer.execute(
-                sa.delete(ask).where(ask.board_id == sa.any_(uuid_array(done)))
+                sa.delete(ask).where(ask.board_id == sa.any_(uuid_array(served)))
             )
     if opened := wanted.keys() - kept:
         _grant_line.info("public Analyze grants added boards=%d", len(opened))
+    _log_pass(started, len(wanted), dropped, put_off)
     return bool(valid), False
+
+
+def _log_pass(started: float, stored: int, dropped: int, put_off: int) -> None:
+    """Record a pass that had asks: its time, the answers it stored or dropped for a
+    change that may take them away, and the boards an unwatched input put off."""
+    _pass_line.info(
+        "public Analyze pass ms=%d stored=%d dropped=%d put_off=%d",
+        (perf_counter() - started) * 1000,
+        stored,
+        dropped,
+        put_off,
+    )
 
 
 async def _store(session: AsyncSession, board_ids: Collection[UUID]) -> None:

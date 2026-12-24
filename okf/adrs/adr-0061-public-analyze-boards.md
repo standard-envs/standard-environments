@@ -86,7 +86,8 @@ foreign keys. Source statements capture affected ids from the old and new rows.
 campaign viewers. Pass five takes transaction advisory lock `(1034, 1)` and then
 matches those ids against registered dependencies and current board ownership in
 a fresh READ COMMITTED statement. It withdraws affected grants on access or
-document changes and upserts one request per board with a new generation.
+document changes and upserts one request per board with a new generation and, for those
+two kinds and for a request that was not there, a new `access` (below).
 A score or assessment update can leave the last answer in place until replacement.
 
 Revision `5b0e71c4da92` sorts what a change does to the answer, so a rebuild no longer
@@ -123,6 +124,11 @@ covered still deletes the waiting row. The worker never starts a wait for a boar
 holds neither a grant nor a waiting row, because a loss of access leaves neither and an
 open page keeps its charts through a wait; such a board gets `waiting=false`.
 
+New trials can still put an answer off for long. A pass that finds one stores nothing for that
+board, and listing the dependencies took 9 to 15 s in production on 2026-12-24. Registering
+them in a listing of its own before each pass was built and taken out again (STA-1542): it
+doubled that listing, and with 5 s added to each listing the first answer came later.
+
 One order a page cannot tell from a rebuild: access is lost, the worker stores a new
 answer, a rebuild swaps that answer for a wait, and the page sees only where that ends. It
 then keeps the charts it had drawn before the loss until the next answer. Two routes lead
@@ -130,10 +136,39 @@ there: one delivery brings all three to a connected page, or the page loses its 
 and all three happen before it reconnects. The order was reproduced on 2026-12-24 on a
 scratch database, where the steps took 8.4 s back to back.
 
-A short READ COMMITTED transaction takes the same lock and checks request
-generations and document versions. A main board is current with its stored judge or
+A short READ COMMITTED transaction takes the same lock and checks each request's
+`access` and the document versions. Since revision `e7a2c94d1b06` (STA-1542) `access` is a
+number per board in a private table of its own, `public_analyze_access`. Pass five moves it
+with every withdrawal and every rebuild and leaves it only for a change recorded as neither,
+so a source nobody has sorted moves it. It moves for each new request too, so an answer read
+for a request since served and removed matches none. No real sequence was found that
+needs that last move, because a board's covered runs stay registered while the board is
+unchanged; it is there so that the rule does not depend on that list being complete. A
+board with no row there has not moved since that revision, and its first number counts as
+a move. An answer is stored while `access` has not moved, even when a newer change to
+scores waits; before, any newer change threw it away, so a board whose scores kept
+changing faster than a pass had no answer until they stopped. The request is removed only
+when its generation is also the one read, and one that stays keeps every dependency it
+had, because a slower worker may still hold an answer that relied on them.
+
+`access` is not a column on the request, because adding one needs an exclusive lock on a table
+each pass reads for as long as it calculates. Beside a 10 s read, 21 of 102 tries of 2 s got
+that lock, and every release would have waited for it. Creating a table and replacing a function
+lock no existing table. The table has no foreign key, which would lock the requests again. Its
+rows stay: a deleted board leaves one small row that nothing reads, and its id is never made
+again, because `StoredBoard.board_id` and `_keep_page` take a random `uuid4`. The function tells
+a new request from a standing one with `RETURNING WITH (OLD AS ...)`, which needs Postgres 18.
+
+One gap remains while that revision is released. A commit already inside the old function moves
+no `access`. If it takes a run away and is still open when a new worker takes its snapshot, that
+worker can store an answer that covers the run. The request stays, so the next pass takes the
+answer down. The gap is as long as such a commit. The longest seen in production, from the end
+of scoring to the end of the commit, was 94.8 s (2026-12-24), and the function is only its last
+part. On a scratch database a whole score commit took up to 5.6 s.
+
+A main board is current with its stored judge or
 with none. The left-out judge's ids stay registered as inputs, so opening its run or
-rebuilding it moves the generation and asks again. It writes changed answers, removes obsolete
+rebuilding it moves `access` and asks again. It writes changed answers, removes obsolete
 ones, upserts non-grant rows in `public_analyze_states` (deleting them when a
 grant is written or the board stops being live), and acknowledges the
 generations it served. Pass five withdraws grants, and since revision
@@ -158,7 +193,7 @@ necessarily the same values. Each predicate, with the code that checks it, is li
 once in `okf/architectures/analyze-board.md` (Stored public benchmark status).
 
 STA-1034-P2Z publishes `public_analyze_boards` and `public_analyze_states` to Zero,
-with no ask, input or marker table. `analyzeBoards.publicSelection` takes a selection
+with no ask, `access`, input or marker table. `analyzeBoards.publicSelection` takes a selection
 (a benchmark with a model setup, or a group with a named partition or, when none, its
 `is_default` row), never a board id, and returns the grant row under one of the viewer's
 keys with both boards' document parts and no evidence parts. Since STA-1392 (2026-12-22) it
