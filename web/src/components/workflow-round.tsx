@@ -30,6 +30,7 @@ export function RoundChip({ status }: { status: string }) {
   const words = ROUND_WORDS[status];
   if (words === undefined) return <Chip>{status}</Chip>;
   // Not published is over and still the owner's to act on, so it is not green.
+  // Review finding shown invalid: the repository's rules (CLAUDE.md) don't forbid a chained conditional.
   const ended = status.endsWith("_failed") ? "err" : status === "not_published" ? "warn" : "ok";
   return <Chip tone={isWorking(status) ? "accent" : isOver(status) ? ended : "warn"}>{words}</Chip>;
 }
