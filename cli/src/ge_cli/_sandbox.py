@@ -646,8 +646,11 @@ def _write_refusal(exc: Refused, method: str, name: str) -> str:
         if text.startswith(("invalid ", "missing ")) and field in _FIELDS:
             return text
         return "HTTP 422"
-    detail = f"HTTP {status}"
-    if status >= 500:
+    if isinstance(exc, InvalidResponse):
+        detail = "The server's answer could not be read"
+    else:
+        detail = f"HTTP {status}"
+    if status >= 500 or isinstance(exc, InvalidResponse):
         detail = f"{detail}; {_LOST_ANSWER}"
     return detail
 
@@ -712,16 +715,15 @@ def _save_secret(
         try:
             request(method, path, login=login, client=http, json=body)
         except httpx.TransportError:
-            raise _push.PushRefused(f"TransportError; {_LOST_ANSWER}") from None
+            raise _push.PushRefused(
+                f"The connection was lost; {_LOST_ANSWER}"
+            ) from None
         except CreditRefused:
             raise CreditRefused(
                 "No prepaid credit left; add credit in Settings.", 402
             ) from None
         except Refused as exc:
-            detail = _write_refusal(exc, method, name)
-            if isinstance(exc, (ServerError, InvalidResponse)):
-                detail = f"{detail}; {_LOST_ANSWER}"
-            raise Refused(detail, exc.status) from None
+            raise Refused(_write_refusal(exc, method, name), exc.status) from None
     if as_json:
         typer.echo(json.dumps({"name": name, "action": action, "organization_id": org}))
     else:

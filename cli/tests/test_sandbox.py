@@ -1280,6 +1280,56 @@ def test_secret_write_refusal_hides_every_spelling(
         assert not any(spell in shown for spell in spells), shown
 
 
+def test_secret_lost_answer_once(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 5xx, a broken body and a lost connection each say it once."""
+    entry = _entry(
+        name="LINEAR_API_KEY", hosts=["api.linear.app"], value_format="{value}"
+    )
+    for method in ("POST", "PUT"):
+        for status in (500, 503, 200):
+            store, _ = _secret(
+                monkeypatch, _preview(entry) if method == "PUT" else _preview()
+            )
+            store.status[method] = (
+                status,
+                b"\xff not json" if status == 200 else "failed",
+            )
+            res = CliRunner().invoke(
+                app,
+                ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+                input=SECRET_VALUE + "\n",
+            )
+            assert res.exit_code == 2
+            assert res.stderr.count("may have landed") == 1, res.stderr
+            if status == 200:
+                assert "could not be read" in res.stderr
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        """Drop the connection once the write is sent."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": ME})
+        if request.method == "GET":
+            present = _preview(entry) if seen else _preview()
+            seen.append(request.method)
+            return httpx.Response(200, json=present)
+        raise httpx.ConnectError("reset")
+
+    seen: list[str] = []
+    for _ in ("POST", "PUT"):
+        _mock_http(monkeypatch, fail)
+        res = CliRunner().invoke(
+            app,
+            ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+            input=SECRET_VALUE + "\n",
+        )
+        assert res.exit_code == 2
+        assert "The connection was lost" in res.stderr
+        assert res.stderr.count("may have landed") == 1
+
+
 def test_secret_422_names_only_a_known_field(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
