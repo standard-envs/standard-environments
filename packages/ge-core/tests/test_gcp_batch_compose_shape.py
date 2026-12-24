@@ -454,3 +454,91 @@ async def test_a_replicated_service_counts_every_replica(
     [request] = h.batch.requests
     assert machine_vcpus(request.machine_type) >= 11
     assert type_memory_mib(request.machine_type) >= 6144 + 6144
+
+
+#: 1 CPU and 4 GiB: sized alone this takes e2-standard-2, below the configured type.
+SMALL = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 1\nmemory_mb = 4096")
+UNLIMITED = b"services:\n  main: {}\n  db:\n    image: x\n"
+LIMITED = UNLIMITED + b"    cpus: 1\n    mem_limit: 1g\n"
+
+
+@pytest.mark.parametrize(
+    ("toml", "limits"),
+    [
+        (TAU, ""),
+        (SMALL, "    mem_limit: 1g\n"),
+        (SMALL, "    cpus: 1\n"),
+        (SMALL, "    cpus: '${CPUS}'\n    mem_limit: 1g\n"),
+    ],
+    ids=["no limits", "no CPU limit", "no memory limit", "unreadable CPU limit"],
+)
+async def test_an_unlimited_sidecar_gets_the_configured_types_vcpus(
+    tmp_path, monkeypatch, toml, limits
+):
+    """A sidecar missing either limit runs unbounded, so the VM never has fewer vCPUs
+    than the configured type."""
+    compose = UNLIMITED + limits.encode()
+    h, _ = await _launched(
+        tmp_path, monkeypatch, toml, files={COMPOSE: compose}, attempts=1
+    )
+    assert [r.machine_type for r in h.batch.requests] == ["e2-standard-4"]
+
+
+@pytest.mark.parametrize(
+    ("toml", "compose", "kwargs", "machine"),
+    [
+        (SMALL, LIMITED, {}, "e2-standard-2"),
+        (SMALL, None, {}, "e2-standard-2"),
+        (SMALL, UNLIMITED, {"machine_type": "e2-standard-2"}, "e2-standard-2"),
+        (
+            TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 8\nmemory_mb = 32768"),
+            UNLIMITED,
+            {},
+            "e2-highmem-8",
+        ),
+        (
+            TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 8\nmemory_mb = 8192"),
+            UNLIMITED,
+            {},
+            "e2-standard-8",
+        ),
+    ],
+    ids=[
+        "every service limited",
+        "no Compose",
+        "named type",
+        "main above the type",
+        "main with more vCPUs",
+    ],
+)
+async def test_other_jobs_are_sized_as_before(
+    tmp_path, monkeypatch, toml, compose, kwargs, machine
+):
+    """A fully limited or absent Compose, a named type and a `main` already above the
+    configured type are sized as before, the last with its host reserve."""
+    files = {} if compose is None else {COMPOSE: compose}
+    h, _ = await _launched(
+        tmp_path, monkeypatch, toml, files=files, attempts=1, **kwargs
+    )
+    assert [r.machine_type for r in h.batch.requests] == [machine]
+
+
+@pytest.mark.parametrize("placed", ["e2-standard-2", "e2-standard-4", "e2-standard-8"])
+async def test_a_group_counts_the_type_an_unlimited_sidecars_job_launches(
+    tmp_path, monkeypatch, placed
+):
+    """A CPU group counts the kept need and the runner sizes on the placed type, so
+    both must give the configured type's vCPUs."""
+    from ge_core.gcp_batch.machine_types import launched_on
+    from ge_core.gcp_batch.testing import Harness
+
+    _serving(monkeypatch, SMALL, {COMPOSE: UNLIMITED})
+    h = Harness(tmp_path)
+    preflight = h.spec()
+    placement = h.spec(machine_type=placed, placement_machine_type=placed)
+    for spec in (preflight, placement):
+        spec.harbor_job_config.update(n_attempts=1)
+    kept = await h.runner.launch_need(preflight)
+    await h.launch(placement)
+    [request] = h.batch.requests
+    assert (launched_on(kept, placed), request.machine_type) == ("e2-standard-4",) * 2
