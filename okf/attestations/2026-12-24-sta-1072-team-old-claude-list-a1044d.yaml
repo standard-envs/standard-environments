@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-old-claude-list"
+  at: "2026-12-24T07:51:26.540698Z"
+  kind: reread
+  status: pass
+  method: "Read the edited listing paragraph against provider_support._team_catalog_model and cli_listing.LISTING_ROWS. The rest was not re-read."
+  details: "A CLI's own listing may name no provider, also when an API gave it."

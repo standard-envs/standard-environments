@@ -11,6 +11,7 @@ from harbor.models.agent.name import AgentName
 
 from ge_cli_core.team import SeatCredential, SeatTarget, TeamJudge
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.cli_listing import model_from_json
 from ge_core.harbor import provider_support as support
 from ge_core.models.credential import (
     CredentialKind,
@@ -847,6 +848,52 @@ def test_a_cursor_login_reads_the_clis_own_list():
         "grok-4.7",
         None,
     )
+
+
+def _stored_before_the_provider(funding, name, tiers):
+    """*funding* on a list as `user_cli_models` kept it before 2026-12-19: one entry,
+    whose fields name no provider."""
+    entry = {
+        "id": name,
+        "harbor_model_name": f"{funding.provider.value}/{name}",
+        "display_name": name,
+        "efforts": list(tiers),
+        "default_effort": None,
+        "context_length": None,
+        "context_windows": [],
+    }
+    return replace(
+        funding, catalog=replace(funding.catalog, models=(model_from_json(entry),))
+    )
+
+
+@pytest.mark.parametrize(
+    "provider,kind,mode,cli,name,tiers,harness",
+    [
+        ("anthropic", LOGIN, "login", "claude", "claude-opus-5-5", (), "claude-code"),
+        ("anthropic", KEY, "native", "claude", "claude-opus-5-5", (), "claude-code"),
+        ("xai", LOGIN, "login", "grok", "grok-4.7", ("low", "high"), "grok-build"),
+        ("meta", LOGIN, "login", "muse", "muse-wonder-1.0", ("high",), "muse-code"),
+    ],
+)
+def test_a_cli_list_an_api_gave_may_name_no_provider(
+    provider, kind, mode, cli, name, tiers, harness
+):
+    """Claude's, Grok's and Muse's lists saved before 2026-12-19 run a seat, as they
+    run an ordinary job. An entry that names another provider still does not."""
+    listed = _funding(provider, kind, mode, name)
+    stored = _stored_before_the_provider(listed, name, tiers)
+    choice = _seat(cli, name, None, stored, "high")
+    assert (choice.harness, choice.route, choice.model, choice.effort) == (
+        harness,
+        mode,
+        name,
+        "high",
+    )
+    (item,) = stored.catalog.models
+    other = replace(stored.catalog, models=(replace(item, provider="openai"),))
+    with pytest.raises(ValueError, match="inconsistent team model"):
+        _seat(cli, name, None, replace(stored, catalog=other), "high")
 
 
 def test_an_unpicked_seat_runs_the_release_its_list_was_read_at():

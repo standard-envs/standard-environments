@@ -135,8 +135,10 @@ and credential ID. When several logins share a stored listing, the API
 returns a catalog with the selected sign-in's ID.
 
 Codex and Antigravity CLI listings must name a release, and a picked release
-must equal it. Other listings have no release, so any pick passes. HTTP and
-proxy listings must name the provider on the model. A CLI's own listing need not.
+must equal it. Other listings have no release, so any pick passes. A listing of a
+plain API provider or a proxy must name the provider on the model. A CLI's own listing
+need not, also when an API gave it: Claude's, Grok's and Muse's saved before 2026-12-19
+name none. A model that names another provider is refused in every listing.
 
 Require one available match by full ID or canonical Harbor name.
 Keep the original request alongside the resolved ID. Reject self-hosted
