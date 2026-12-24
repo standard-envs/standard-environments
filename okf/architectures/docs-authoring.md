@@ -582,8 +582,9 @@ The Upload requirements guide (`upload-requirements`, `position` 7 under `tasks`
 where each item goes and which check finds it, in four tables: every task, a task with services, a team, and a team that works
 in Rex. It says which files `se push` leaves out without a message (`_push.publishable_files`), that an archive in the task
 uploads only when `--allow` names it (`upload_secrets.NESTED_NOT_SCANNED`), which faults only a launch shows
-(`source_approval.approved_source_images`, `team_submission._read_lineups`) and which rows are not proven. A change to one of
-those checks, or a proof of such a row, updates it. The Task format and Validate and push guides link to it.
+(`source_approval.approved_source_images`, `team_submission._read_lineups`) and which rows are not proven. It says that
+getting a task ready changes only where things are, and that what an author's own launcher does during a run needs a service
+or a member. A change to one of those checks, or a proof of such a row, updates it. The Task format and Validate and push guides link to it.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);
