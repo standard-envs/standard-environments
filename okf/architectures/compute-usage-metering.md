@@ -331,9 +331,9 @@ about a minute after Google starts billing it, and before this change the time r
 
 `GoogleBatchClient.machine_started` reads the job's task, whose status events name the first
 machine it was given, then that machine's `insert` operation in Compute Engine. The operation's
-end is the start of billing. Compute keeps the operation after the machine is deleted: one
-lookup found it for machines deleted two days earlier, and none for a machine 25 days old. The
-worker's `geBatchReserver` role carries `compute.zoneOperations.list` for it.
+end is the start of billing. Compute keeps the operation after the machine is deleted: on
+2026-12-24 a lookup found it for a machine created a week earlier, and not for one created 25
+days earlier. The worker's `geBatchReserver` role carries `compute.zoneOperations.list` for it.
 
 | Attempt | Where the start is read | Live start | Close |
 | -- | -- | -- | -- |
