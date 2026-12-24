@@ -3,9 +3,11 @@ stores."""
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
 from docs_unit_support import (
     PAGE,
@@ -20,6 +22,8 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from ge_api.db.tables.docs import DocPage, DocPublication, DocRevision
+from ge_api.deps import get_current_user, get_object_storage, get_session
+from ge_api.main import create_app
 from ge_api.services import docs_seed
 from ge_api.services.docs_content import PageIn
 
@@ -71,7 +75,9 @@ def files(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
     def use(*guides: dict[str, Any]) -> None:
         """Read *guides* as the files."""
-        monkeypatch.setattr(docs_seed, "load_seed_guides", lambda: list(guides))
+        monkeypatch.setattr(
+            docs_seed, "load_seed_guides", lambda folders=(): list(guides)
+        )
 
     return use
 
@@ -83,6 +89,38 @@ async def run(session: Any, write: str, principal: Any = OPERATOR) -> Any:
     return await docs_seed.update_guides(
         session, principal, STORAGE, publish=write == "publish"
     )
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/docs/seed", None), ("/docs/seed/update", {"publish": False})],
+    ids=["import", "update"],
+)
+async def test_each_route_reads_the_folders_its_app_was_built_with(
+    monkeypatch: pytest.MonkeyPatch, path: str, body: dict[str, Any] | None
+) -> None:
+    """A guide only the app's extra folder holds is created by both routes."""
+    folder = Path("/guides")
+    monkeypatch.setattr(
+        docs_seed,
+        "load_seed_guides",
+        lambda folders=(): [guide(f"in{each}".replace("/", "-")) for each in folders],
+    )
+    app = create_app(guide_folders=(folder,))
+    session = DocsSession()
+    app.dependency_overrides |= {
+        get_current_user: lambda: OPERATOR,
+        get_session: lambda: session,
+        get_object_storage: lambda: STORAGE,
+    }
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(path, json=body)
+
+    assert response.status_code == 200, response.text
+    assert [row.slug for row in added(session, DocRevision)] == ["in-guides"]
 
 
 async def test_known_slugs_are_each_pages_draft_slug_and_once_published_slugs() -> None:

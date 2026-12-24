@@ -1,6 +1,7 @@
 """Import checked-in documentation guides without replacing operator drafts."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -27,11 +28,20 @@ SEED_MEDIA_TYPES = {
 }
 
 
-def load_seed_guides() -> list[dict[str, Any]]:
-    """Read the starter guide manifest and resolve per-guide JSON records."""
-    seed_root = Path(__file__).parents[1]
-    paths: list[str] = json.loads((seed_root / "docs_seed.json").read_text())
-    return [json.loads((seed_root / path).read_text()) for path in paths]
+def load_seed_guides(folders: Sequence[Path] = ()) -> list[dict[str, Any]]:
+    """Read the starter guides, then each folder's `docs_seed.json` and its files.
+    A folder's guide takes the slug and help keys it names from the guides before it."""
+    guides: dict[str, dict[str, Any]] = {}
+    for root in (Path(__file__).parents[1], *folders):
+        paths: list[str] = json.loads((root / "docs_seed.json").read_text())
+        added = [json.loads((root / path).read_text()) for path in paths]
+        keys = {t["key"] for entry in added for t in entry.get("targets", [])}
+        for entry in guides.values():
+            entry["targets"] = [
+                t for t in entry.get("targets", []) if t["key"] not in keys
+            ]
+        guides |= {entry["slug"]: entry for entry in added}
+    return list(guides.values())
 
 
 async def store_seed_media(
@@ -210,12 +220,15 @@ def _guide_owners(source: list[dict[str, Any]], known: dict[str, UUID]) -> list[
 
 
 async def import_guides(
-    session: AsyncSession, principal: Principal, storage: ObjectStorage
+    session: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    folders: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """Create missing guides privately and return stable IDs for existing guides."""
     docs_pages.operator(principal)
     await docs_pages.write_lock(session)
-    source = load_seed_guides()
+    source = load_seed_guides(folders)
     await store_seed_media(session, storage, principal, source)
     known = await _known_slugs(session)
     _guide_owners(source, known)
@@ -294,13 +307,14 @@ async def update_guides(
     session: AsyncSession,
     principal: Principal,
     storage: ObjectStorage,
+    folders: Sequence[Path] = (),
     *,
     publish: bool,
 ) -> dict[str, list[str]]:
     """Bring every checked-in guide's draft to its file, all or nothing."""
     docs_pages.operator(principal)
     await docs_pages.write_lock(session)
-    source = load_seed_guides()
+    source = load_seed_guides(folders)
     await store_seed_media(session, storage, principal, source)
     known = await _known_slugs(session)
     draftless = await _draftless_pages(session)

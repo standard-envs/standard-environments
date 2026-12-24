@@ -319,3 +319,7 @@ as created. A retired legacy guide has nothing to give up, so import skips it.
 `POST /docs/seed/update` is the operator's way to move edited files onto existing pages: it
 creates missing guides, appends a draft revision where content differs and leaves unchanged
 guides alone. With `publish` it also publishes them, all or nothing in one transaction.
+
+Both routes also read the guides in the folders the app was built with
+(`create_app(guide_folders=...)`). A folder's guide replaces the checked-in guide with the same
+slug and takes the help keys it names, so the import and the update see each slug and key once.

@@ -736,20 +736,23 @@ async def get_video(
 
 @router.post("/seed")
 async def seed_pages(
-    principal: CurrentUser, session: DbSession, storage: Storage
+    request: Request, principal: CurrentUser, session: DbSession, storage: Storage
 ) -> dict:
     """Import checked-in guides as private drafts without replacing existing pages."""
-    return await docs_seed.import_guides(session, principal, storage)
+    folders = request.app.state.guide_folders
+    return await docs_seed.import_guides(session, principal, storage, folders)
 
 
 @router.post("/seed/update")
 async def update_seed_pages(
+    request: Request,
     body: content.SeedUpdate,
     principal: CurrentUser,
     session: DbSession,
     storage: Storage,
 ) -> dict:
     """Bring every checked-in guide's draft to its file, publishing on request."""
+    folders = request.app.state.guide_folders
     return await docs_seed.update_guides(
-        session, principal, storage, publish=body.publish
+        session, principal, storage, folders, publish=body.publish
     )

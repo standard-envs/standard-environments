@@ -2,6 +2,7 @@
 
 import importlib
 import inspect
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -52,6 +53,40 @@ from ge_core.run_plugins import load_plugins, plugins_root
 # Preload Harbor's LiteLLM dependency before reading the pinned option declarations.
 with local_litellm_model_cost_map():
     import harbor.llms.litellm_config  # noqa: F401
+
+
+def test_an_extra_folders_guide_takes_over_the_slug_and_help_keys_it_names(tmp_path):
+    """A replaced guide keeps its place, a new one goes last, no key is held twice."""
+    extra = {
+        "admin.json": {"slug": "settings-admin", "blocks": [], "targets": []},
+        "new.json": {
+            "slug": "new",
+            "blocks": [],
+            "targets": [{"key": "settings-credentials", "block_id": None}],
+        },
+    }
+    (tmp_path / "docs_seed.json").write_text(json.dumps(list(extra)))
+    for name, guide in extra.items():
+        (tmp_path / name).write_text(json.dumps(guide))
+    checked_in = load_seed_guides()
+
+    loaded = load_seed_guides((tmp_path,))
+
+    assert [g["slug"] for g in loaded] == [*(g["slug"] for g in checked_in), "new"]
+    by_slug = {g["slug"]: g for g in loaded}
+    assert by_slug["settings-admin"] == extra["admin.json"]
+    assert by_slug["new"] == extra["new.json"]
+    holders = [
+        g["slug"]
+        for g in loaded
+        for target in g.get("targets", [])
+        if target["key"] == "settings-credentials"
+    ]
+    assert holders == ["new"]
+    untouched = {"settings-admin", "settings-credentials"}
+    assert [g for g in checked_in if g["slug"] not in untouched] == [
+        g for g in loaded if g["slug"] not in untouched | {"new"}
+    ]
 
 
 def test_plugins_guide_names_the_saved_mail_source_checks():

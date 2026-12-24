@@ -20,6 +20,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -786,6 +787,7 @@ def create_app(
     fork_admission: ForkAdmission | None = None,
     compute_accounting: ComputeAccounting | None = None,
     transfer_accounting: TransferAccounting | None = None,
+    guide_folders: tuple[Path, ...] = (),
 ) -> FastAPI:
     """Build the API. Include additional routers before the first OpenAPI read."""
     RedactRelayPluginPath.install("uvicorn.access", "uvicorn.error", "ge_api")
@@ -803,6 +805,7 @@ def create_app(
     )
     app.state.api_settings = settings
     app.state.oidc_factory = oidc_factory
+    app.state.guide_folders = guide_folders
     app.state.stream_shutdown = asyncio.Event()
 
     app.add_middleware(
