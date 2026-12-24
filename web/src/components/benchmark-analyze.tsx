@@ -613,13 +613,13 @@ function useKeptRows(key: string, page: BenchmarkLeaderboardPage | undefined, st
   if (last.key !== key || (failed ? last.page : page && last.page !== page)) setLast({ key, page: failed ? undefined : page });
   return useMemo(() => {
     if (page || !stored || !last.page) return undefined;
-    const digests = new Map([...last.page.items, ...last.page.incomplete].map((row) => [GROUPING_ROWS.standard.rowId(row.configuration_id), row.evidence_digest]));
-    const kept = new Map(rowCandidates({ grouping: "standard", page: last.page }).map((c) => [c.id, c]));
-    const rows = [...stored.items, ...stored.incomplete];
-    return rowCandidates({ grouping: "standard", page: stored }).map(/** The same digest means the same trials, in a page this reader may read now. */ (c, i): Candidate => {
-      const same = rows[i].evidence_digest && digests.get(c.id) === rows[i].evidence_digest ? kept.get(c.id) : undefined;
-      return same ? { ...same, label: c.label, configurationLabel: c.configurationLabel, completion: c.completion } : { ...c, target: undefined, trialIds: undefined, children: undefined, loading: true };
-    });
+    const before = new Map([...last.page.items, ...last.page.incomplete].map((row) => [row.configuration_id, row]));
+    /** *row* with its earlier trials when its digest says they are the same, else as stored. */
+    const filled = (row: BenchmarkLeaderboardRow) => row.evidence_digest && before.get(row.configuration_id)?.evidence_digest === row.evidence_digest ? { ...row, evidence: before.get(row.configuration_id)!.evidence } : row;
+    const next = { ...stored, items: stored.items.map(filled), incomplete: stored.incomplete.map(filled) };
+    const rows = [...next.items, ...next.incomplete], unread = new Set([...stored.items, ...stored.incomplete]);
+    return rowCandidates({ grouping: "standard", page: next }).map(/** A row still as stored has no trials to report on yet. */ (c, i): Candidate =>
+      unread.has(rows[i]) ? { ...c, target: undefined, trialIds: undefined, children: undefined, loading: true } : c);
   }, [page, stored, last]);
 }
 
@@ -811,7 +811,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     pages.set(rowsPage.offset, shown);
     setPaged({ key: pagesKey, shown, pages });
   }
-  const flat = custom ? [...new Map([...(rowsPage && paged.key === pagesKey ? paged.pages.values() : []), currentPage ? shown : []].flat().map((c) => [c.id, c] as const)).values()] : shown;
+  const flat = custom ? [...new Map([...(!keptRows && paged.key === pagesKey ? paged.pages.values() : []), currentPage ? shown : []].flat().map((c) => [c.id, c] as const)).values()] : shown;
   const analyzeRows = custom && workspace === "analysis";
   // Metrics is the stored board on both kinds; a custom board's lineup is its group's rows.
   const boardWorkspace = workspace === "metrics";
@@ -937,8 +937,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   /** Load the rows' report histories before recomputing their reports. */
   const rereadReports = useCallback(async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }, [client, identity.userId]);
   const keptPageId = keptRows && group.live.row?.pageId;
-  // Rows that left the screen read their reports again on return; kept rows must too, so an unshared or deleted report goes.
-  useEffect(() => { if (keptPageId) void rereadReports(); }, [keptPageId, rereadReports]);
+  useEffect(/** Kept rows read their reports again, as rows that left the screen do on return, so an unshared or deleted one goes. */ () => { if (keptPageId) void rereadReports(); }, [keptPageId, rereadReports]);
   const chosenQueries = chosen.map(reportQuery);
   const selectionQueries = (analyzeRows ? available : []).map(reportQuery);
   const reports = useQueries({ queries: chosenQueries }).map(/** Mask refused report data on same-key refetch. */ (r, i) => maskRefusedQueryResult(client, chosenQueries[i].queryKey, r));

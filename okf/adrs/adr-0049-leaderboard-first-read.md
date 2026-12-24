@@ -184,6 +184,8 @@ and the server computes it alike for stored and REST rows. Any other row shows i
 name and new count, with Loading… in place of its report and launch. A withdrawal,
 another group, partition, page, benchmark, account or role, Refresh, and a failed or
 refused read all forget the last full page. A first visit still waits for the full page.
+Model groups and datasets need none of this: their reads keep one key through a rebuild,
+so their rows stay on screen.
 
 On a visible cold open from this split page, the first board status read
 waits up to one second for `benchmark_analyses` on the current stream.

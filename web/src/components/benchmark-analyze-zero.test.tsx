@@ -1534,6 +1534,8 @@ const digested = (rows: Row[]) => rows.map(row => ({...row, evidence_digest: cre
 const regradedRows = () => [{...groupPage.items[0], evidence: groupPage.items[0].evidence.map((item, i) => i ? item : {...item, score: 0.25})}, groupPage.items[1]];
 const [XHIGH, LOW] = ["xhigh", "low"].map(effort => `gpt-6-luna · codex@0.162.1 · ${effort}`);
 
+// Review finding (these mounted-page tests are too slow for Tests rule 9) shown invalid: each took under
+// 0.25 s on 2026-12-23, and what they check is which rows and reports the page draws, not the hook's return.
 /** Open *view*'s report in SE Analyze once the first complete page answered; `rebuild` then publishes a page of *rows* and holds its complete read. */
 async function openReport(view: string, saved = false, computed_at: string | null = "2026-10-23T14:00:00+00:00", first: Record<string, unknown> = {}) {
   const opened = openFirstGroup(saved, groupsSummary.groups.slice(1));
@@ -1550,10 +1552,10 @@ async function openReport(view: string, saved = false, computed_at: string | nul
   // With more rows than a page holds, a row names its jobs, for which the mocked history files no report.
   if (!first.total) await screen.findByRole("button", {name: "Use recommendations"});
   /** Publish the rebuilt page as Zero does: each row's count and digest, and none of its trials. */
-  const rebuild = async (rows: Row[], calculation = 2) => {
+  const rebuild = async (rows: Row[], calculation = 2, total = rows.length) => {
     act(() => replica.publish(args => {
       const row = firstRow(args, calculation, 2, saved ? groupPage.group_id : null);
-      return {...row, page: {...row.page, total: rows.length, items: digested(rows).map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}))}};
+      return {...row, page: {...row.page, total, items: digested(rows).map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}))}};
     }));
     await waitFor(() => expect(reads).toHaveLength(calculation));
   };
@@ -1586,6 +1588,22 @@ it.each([["stored", undefined], ["scored live", null]])("takes a run group the r
   expect(heading).not.toBeInTheDocument();
   expect(modelRows()).toHaveLength(1);
   expect(within(modelRows()[0]).getByText("xhigh")).toBeInTheDocument();
+});
+
+it("names an unchanged row's jobs, not its whole run, once the rebuilt group no longer fits on one page", async () => {
+  const {rebuild} = await openReport(LOW);
+  const target = () => JSON.parse(within(modelRows()[1]).getByText("Analyze control").getAttribute("data-target")!);
+  expect(target().kind).toBe("run_group");
+  await rebuild(regradedRows(), 2, 51);
+  expect(target()).toEqual({kind: "jobs", jobIds: [...new Set(groupPage.items[1].evidence.map(item => item.job_id))], trialIds: groupPage.items[1].evidence.map(item => item.trial_id).sort()});
+});
+
+it("keeps the first page's report open while the next page of a group scored live loads", async () => {
+  const {heading, reads, user} = await openReport(LOW, false, null, {total: 51});
+  await user.click(screen.getByRole("button", {name: "Next"}));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  expect(pageReads().at(-1)?.[0]).toContain("offset=50");
+  expect(heading).toBeInTheDocument();
 });
 
 it("closes the report of a row that lost an attempt, and offers no launch on it until the full page answers", async () => {
