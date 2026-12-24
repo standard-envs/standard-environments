@@ -101,6 +101,7 @@ LIVE_KINDS: dict[
     "repo_imports": "self",
     "skill2env": "self",
     "trace_folders": "self",
+    "sandboxes": "self",
     "scores": "open",
     LANE_READINESS_SUBJECT: "open",
     # Review (PR 1597), declined: any viewer may hear a Building page's wake. It names

@@ -1404,3 +1404,375 @@ def test_secret_org_not_an_id(
     assert res.exit_code == 2
     assert "--org takes the organization's id" in res.stderr
     assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
+
+
+def _write_setup_folder(folder: Path, toml: str = MINIMAL) -> None:
+    """Create a minimal sandbox folder with se.toml and Dockerfile."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "se.toml").write_text(toml, encoding="utf-8")
+    (folder / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+
+
+def _sse_body(*events: tuple[str, object]) -> bytes:
+    """Encode `(event, data)` pairs into UTF-8 SSE wire bytes."""
+    chunks: list[str] = []
+    for event, data in events:
+        payload = json.dumps(data) if not isinstance(data, str) else data
+        if event == "message":
+            chunks.append(f"data: {payload}\n\n")
+        else:
+            chunks.append(f"event: {event}\ndata: {payload}\n\n")
+    return "".join(chunks).encode("utf-8")
+
+
+class _BuildServer:
+    """Fake sandbox server enforcing API-key, body-field, revision, and SSE rules."""
+
+    def __init__(self, *, user_id: str = "user-1") -> None:
+        """Initialize empty setups/builds state with configurable queues."""
+        self.user_id = user_id
+        self.setup_id = FIRST
+        self.revision_id = SECOND
+        self.image_id = "33333333-3333-4333-8333-333333333333"
+        self.latest_revision_id = SECOND
+        self.stream_steps: list[httpx.Response | BaseException] = []
+        self.image_states: list[dict[str, Any]] = []
+        self.setup_status: int | None = None
+        self.image_start_error: tuple[int, str] | None = None
+        self.get_setup_status: int | None = None
+        self.setup_calls: list[dict[str, Any]] = []
+        self.image_calls: list[dict[str, Any]] = []
+        self.get_setup_calls: list[dict[str, str]] = []
+        self.stream_calls: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Dispatch request with the real server's refusals."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/organizations":
+            return httpx.Response(
+                403,
+                json={
+                    "detail": (
+                        "this change takes a signed-in browser session, not an API key"
+                    )
+                },
+            )
+        if path == "/identity/current" and request.method == "GET":
+            return httpx.Response(200, json={"user_id": self.user_id})
+        if path == "/sandbox-setups" and request.method == "POST":
+            if self.setup_status is not None:
+                return httpx.Response(self.setup_status, json={"detail": "Not Found"})
+            self.setup_calls.append(
+                {
+                    "content_type": request.headers.get("content-type"),
+                    "bytes": len(request.content),
+                    "params": dict(request.url.params),
+                }
+            )
+            return httpx.Response(
+                201,
+                json={
+                    "setup_id": self.setup_id,
+                    "revision_id": self.revision_id,
+                    "number": 4,
+                    "build_hash": "h1",
+                    "source_digest": "d1",
+                    "commit_sha": None,
+                },
+            )
+        if (
+            path == f"/sandbox-setups/{self.setup_id}/images"
+            and request.method == "POST"
+        ):
+            raw = request.content.decode("utf-8") if request.content else "{}"
+            body = json.loads(raw)
+            if not isinstance(body, dict) or set(body) - {"revision_id"}:
+                return httpx.Response(
+                    422, json={"detail": "expected optional revision_id"}
+                )
+            self.image_calls.append(body)
+            if self.image_start_error is not None:
+                code, detail = self.image_start_error
+                return httpx.Response(code, json={"detail": detail})
+            if body.get("revision_id") not in (None, self.latest_revision_id):
+                return httpx.Response(
+                    409,
+                    json={
+                        "detail": (
+                            "This setup has a newer revision. Load it and try again."
+                        )
+                    },
+                )
+            return httpx.Response(200, json={"id": self.image_id})
+        if path == f"/sandbox-setups/{self.setup_id}" and request.method == "GET":
+            self.get_setup_calls.append(dict(request.url.params))
+            if self.get_setup_status is not None:
+                return httpx.Response(
+                    self.get_setup_status, json={"detail": "no such setup"}
+                )
+            state = (
+                self.image_states.pop(0)
+                if self.image_states
+                else {"id": self.image_id, "state": "ready", "error": None, "lines": []}
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "setup_id": self.setup_id,
+                    "name": "build",
+                    "user_id": self.user_id,
+                    "organization_id": None,
+                    "manifest_path": "se.toml",
+                    "repo": None,
+                    "branch": None,
+                    "created_at": datetime.now(UTC).isoformat(),
+                    "revision": {
+                        "setup_id": self.setup_id,
+                        "revision_id": self.revision_id,
+                        "number": 4,
+                        "build_hash": "h1",
+                        "source_digest": "d1",
+                        "commit_sha": None,
+                        "manifest": {},
+                        "created_by": self.user_id,
+                        "created_at": datetime.now(UTC).isoformat(),
+                    },
+                    "latest_image": state,
+                    "ready_for_current_revision": False,
+                },
+            )
+        if path == "/live/stream" and request.method == "GET":
+            subject = dict(request.url.params).get("s", "")
+            self.stream_calls.append(subject)
+            step = self.stream_steps.pop(0)
+            if isinstance(step, BaseException):
+                raise step
+            return step
+        raise AssertionError((request.method, path))
+
+
+def test_build_uploads_starts_image_streams_logs_and_succeeds(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`se sandbox build` uploads, builds, streams logs via SSE, and exits 0."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200,
+            content=_sse_body(
+                ("ready", [f"sandboxes:{server.user_id}"]),
+                ("heartbeat", {}),
+                ("message", ["sandboxes:other-user"]),
+                ("message", [f"sandboxes:{server.user_id}"]),
+                ("resync", {}),
+            ),
+        )
+    ]
+    server.image_states = [
+        {
+            "id": server.image_id,
+            "state": "building",
+            "error": None,
+            "lines": [
+                {
+                    "entry_id": "e1",
+                    "logged_at": datetime.now(UTC).isoformat(),
+                    "line": "step 1",
+                }
+            ],
+        },
+        {
+            "id": server.image_id,
+            "state": "building",
+            "error": None,
+            "lines": [
+                {
+                    "entry_id": "e2",
+                    "logged_at": datetime.now(UTC).isoformat(),
+                    "line": "step 2",
+                }
+            ],
+        },
+        {
+            "id": server.image_id,
+            "state": "ready",
+            "error": None,
+            "lines": [],
+        },
+    ]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert server.setup_calls[0]["content_type"] == "application/gzip"
+    assert server.image_calls == [{"revision_id": server.revision_id}]
+    assert server.stream_calls == [f"sandboxes:{server.user_id}"]
+    # Only ready, matching message, and resync read the setup.
+    assert server.get_setup_calls == [
+        {"image_id": server.image_id},
+        {"image_id": server.image_id, "log_after": "e1"},
+        {"image_id": server.image_id, "log_after": "e2"},
+    ]
+    assert "step 1" in res.output and "step 2" in res.output
+    assert server.image_id in res.output
+
+
+def test_build_failed_image_and_json_output(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failed build emits JSON to stdout, error to stderr, and exits 1."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    server.image_states = [
+        {
+            "id": server.image_id,
+            "state": "failed",
+            "error": "Dockerfile exit 1",
+            "lines": [],
+        }
+    ]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", "--json", str(folder)])
+    assert res.exit_code == 1
+    assert json.loads(res.stdout) == {
+        "setup_id": server.setup_id,
+        "revision_id": server.revision_id,
+        "image_id": server.image_id,
+        "state": "failed",
+        "error": "Dockerfile exit 1",
+    }
+    assert "Dockerfile exit 1" in res.stderr
+
+
+def test_build_revision_conflict_collection_404_credit_402_and_access_removed(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refuses 409 revision conflict, 404 collection, 402 balance, and lost access."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+
+    # 409 on stale revision does not retry.
+    server = _BuildServer()
+    server.latest_revision_id = "99999999-9999-4999-8999-999999999999"
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert len(server.image_calls) == 1
+    assert "newer revision" in res.stderr
+
+    # 404 on /sandbox-setups says server does not run sandboxes.
+    server = _BuildServer()
+    server.setup_status = 404
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert "does not run sandboxes" in res.stderr
+
+    # 402 on POST /images exits 3.
+    server = _BuildServer()
+    server.image_start_error = (402, "no credit left")
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 3
+    assert "no credit left" in res.stderr
+
+    # 404 while polling image (access removed) exits 2.
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    server.get_setup_status = 404
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert "no such setup" in res.stderr
+
+
+def test_build_reconnects_on_drop_refuses_empty_ready_handles_ctrl_c_and_has_no_org(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests failure backoff, empty ready refusal, Ctrl-C billing note, and no --org."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+    sleeps: list[float] = []
+    monkeypatch.setattr("ge_cli._sandbox.time.sleep", sleeps.append)
+
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(503, json={"detail": "unavailable"}),
+        httpx.Response(
+            200,
+            content=_sse_body(
+                ("ready", [f"sandboxes:{server.user_id}"]),
+                ("message", [f"sandboxes:{server.user_id}"]),
+            ),
+        ),
+    ]
+    server.image_states = [
+        {"id": server.image_id, "state": "building", "error": None, "lines": []},
+        {"id": server.image_id, "state": "ready", "error": None, "lines": []},
+    ]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 0, res.output
+    # First 503 slept 2s backoff; connected stream read on ready + message.
+    assert sleeps == [2.0]
+
+    # Empty ready (server lacks sandboxes in LIVE_KINDS) fails fast without retrying.
+    sleeps.clear()
+    server = _BuildServer()
+    server.stream_steps = [httpx.Response(200, content=_sse_body(("ready", [])))]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert sleeps == []
+    assert "live sandbox updates" in res.stderr.lower()
+
+    # Ctrl-C prints that build keeps running and is paid for.
+    server = _BuildServer()
+    server.stream_steps = [KeyboardInterrupt()]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 130
+    assert "keeps running" in res.stderr and "billed" in res.stderr
+
+    # build has no --org option (ADR-0014).
+    res = CliRunner().invoke(app, ["sandbox", "build", "--org", FIRST, str(folder)])
+    assert res.exit_code == 2
+
+
+def test_build_refuses_missing_dockerfile_and_standin_enforces_server_rules(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing Dockerfile stops pre-upload; stand-in refuses keys & extra fields."""
+    folder = tmp_path / "app"
+    folder.mkdir()
+    (folder / "se.toml").write_text(MINIMAL, encoding="utf-8")
+    server = _BuildServer()
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert server.setup_calls == []
+
+    # Stand-in reproduces real server's SessionUser 403 and BuildRequest 422.
+    with _push.client() as http:
+        org_res = http.get(
+            "https://se.example/api/ge/organizations",
+            headers={"Authorization": "Bearer key"},
+        )
+        assert org_res.status_code == 403
+        img_res = http.post(
+            f"https://se.example/api/ge/sandbox-setups/{FIRST}/images",
+            headers={"Authorization": "Bearer key"},
+            json={"organization_id": SECOND},
+        )
+        assert img_res.status_code == 422

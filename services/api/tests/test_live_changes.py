@@ -302,6 +302,24 @@ async def test_gateway_call_deletion_subject_is_self_only(role: Role) -> None:
     session.execute.assert_not_called()
 
 
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+async def test_sandboxes_subject_is_self_only(role: Role) -> None:
+    """Even an administrator hears only their own sandbox and image build wakes."""
+    session = Mock(spec=AsyncSession)
+    heard = await live_changes.readable_subjects(
+        session,
+        Principal(user_id="alice", role=role),
+        [
+            "sandboxes:alice",
+            "sandboxes:bob",
+            "sandboxes",
+            "sandboxes:",
+        ],
+    )
+    assert heard == {"sandboxes:alice"}
+    session.execute.assert_not_called()
+
+
 def test_gateway_call_deletion_wakes_from_every_generation_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
