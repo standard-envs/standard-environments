@@ -58,6 +58,9 @@ async def pull_request_state(
     if github is None or opened is None:
         return "unknown"
     full_name, number = opened
+    # Review finding shown invalid: a repository renamed before its pull request opened
+    # reads `unknown` on purpose. The record holds no repository number, so a name no
+    # round worked on can't be told from another repository's.
     named = (
         RefinementRound.workflow_id == workflow_id,
         sa.func.lower(RefinementRound.full_name) == full_name.lower(),
