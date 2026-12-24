@@ -180,13 +180,13 @@ the pinned Cloud SQL Auth Proxy, runs `scripts/migrate.py`
 (`alembic upgrade heads`, with `env.py`'s `_targets_head()` matching
 `context.get_head_revisions()`), and requires `migrations_report.py` to report
 the effective head(s) (`head <rev>` or `heads <r1>,<r2>`) with zero pending
-migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. The `migrate` job queues alone (`production-migrate`) and an in-progress
-migration is never cancelled; a newer migration replacing a waiting one covers it. It no
-longer shares Deploy's queue, where a Deploy joining could cancel the newer release's waiting
-Migrate (#532). Deploy checks the effective heads before rollout and treats them
-as unknown after a failed migration. A migration can still land after that check.
-A worker starting with mismatched heads can refuse to poll while the VM reports
-`healthy`. Check the worker logs and ship a release matching the database.
+migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. The `migrate` job waits in Deploy's `production-deploy` queue
+([ADR-0028](../adrs/adr-0028-deploys-ship-on-a-release.md), decision 11), so it starts only
+once a running `apply` has finished. An in-progress migration is never cancelled, and
+neither is a waiting one. Deploy checks the effective heads before rollout and treats them
+as unknown after a failed migration. Only a migration applied outside that queue, such as
+one run by hand, can land after that check. A worker starting with mismatched heads can
+refuse to poll while the VM reports `healthy`. Check the worker logs and ship a release matching the database.
 After hosted migrations apply, recovery requires a combined release.
 A rerun of a failed migration run skips its guarded jobs, so it never starts
 Deploy. Dispatch Migrate once the matching Build succeeds.

@@ -74,7 +74,8 @@ A release ID identifies the selected pair. Its record holds both full SHAs,
 their check runs and the image digests, replacing `core.lock` and the reverse
 `.core/` checkout. Build, migration and deployment use that exact pair.
 
-GitHub keeps one waiting run per concurrency group. A later arrival can name
+Migrate and Deploy wait in one queue that keeps every waiting run
+([ADR-0028](adr-0028-deploys-ship-on-a-release.md), decision 11). A later arrival can name
 an older commit, so an automatic release selects the current eligible revisions
 when it starts and uses that pair throughout.
 

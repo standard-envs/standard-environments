@@ -210,6 +210,7 @@ def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
     assert workflow["jobs"]["apply"]["concurrency"] == {
         "group": "production-deploy",
         "cancel-in-progress": False,
+        "queue": "max",
     }
     assert "vars.DEPLOY_PAUSED != 'true'" in workflow["jobs"]["pending"]["if"]
 
@@ -703,16 +704,20 @@ def test_staged_paths_exist_and_the_web_dockerfile_copies_only_them() -> None:
     assert absent == []
 
 
-def test_a_deploy_never_cancels_a_waiting_migration() -> None:
-    """#532 review: a group keeps one waiting run, so a Deploy sharing Migrate's queue
-    cancelled the newer merge's Migrate. Each kind queues alone, on its acting job."""
+def test_a_migration_waits_for_a_running_deploy_and_neither_cancels_the_other() -> None:
+    """STA-1553: a migration landed inside a running Deploy and the workers stopped.
+    One queue orders them; `max` keeps every waiting run, which #532's group did not."""
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
     deploy = _workflow()
     assert "concurrency" not in migrate and "concurrency" not in deploy
     migrating = migrate["jobs"]["migrate"]["concurrency"]
     releasing = deploy["jobs"]["apply"]["concurrency"]
-    assert migrating == {"group": "production-migrate", "cancel-in-progress": False}
-    assert releasing == {"group": "production-deploy", "cancel-in-progress": False}
+    assert migrating == releasing
+    assert releasing == {
+        "group": "production-deploy",
+        "cancel-in-progress": False,
+        "queue": "max",
+    }
     assert "concurrency" not in migrate["jobs"]["pending"]
     assert "concurrency" not in deploy["jobs"]["pending"]
 
@@ -1353,6 +1358,8 @@ def _release_until_billing_repoint(
     built: dict[str, str],
     schema: str,
     items: list[dict[str, str]] | None = None,
+    event: str = "workflow_run",
+    paused: str = "false",
 ) -> tuple[subprocess.CompletedProcess, str, str]:
     """Run *job* from Resolve to the billing repoint: GITHUB_ENV passes between steps;
     steps gated on SUPERSEDED skip; returns the last step, GITHUB_ENV, gcloud calls."""
@@ -1385,8 +1392,8 @@ def _release_until_billing_repoint(
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "BUILT": json.dumps(built),
         "COMMIT": built["commit"],
-        "EVENT": "workflow_run",
-        "PAUSED": "false",
+        "EVENT": event,
+        "PAUSED": paused,
         "GITHUB_ENV": str(env_file),
         "RUNNER_TEMP": str(repo.parent),
         "MAIN_VM_INSTANCE": "ge-dev-main",
@@ -1456,6 +1463,42 @@ def test_a_release_for_an_older_head_never_points_the_billing_job(
     assert done.returncode != 0
     assert "the database is at head-b" in done.stderr
     assert env == "" and calls == ""
+
+
+@pytest.mark.parametrize("job", ["apply", "billing"])
+@pytest.mark.parametrize(
+    ("event", "paused", "deferred"),
+    [
+        ("workflow_run", "false", True),
+        ("workflow_dispatch", "false", False),
+        ("workflow_run", "true", False),
+    ],
+    ids=["automatic", "manual", "paused"],
+)
+def test_a_release_behind_a_finished_newer_migration_is_skipped(
+    tmp_path: Path, job: str, event: str, paused: str, deferred: bool
+) -> None:
+    """Migrate shares apply's queue, so newer B's migration is finished when older A
+    resolves; B's own Deploy ships, and a manual or paused A still fails."""
+    (tmp_path / "repo").mkdir()
+    repo = _repo(tmp_path / "repo")
+    older = _commit(repo, "services/api/a.py")
+    migrated = _commit(repo, "services/api/migrations/versions/b.py")
+    image = f"{REGISTRY}/control-plane@{DIGEST}"
+    built = {"commit": older, "alembic_head": "head-a", "billing_job": image}
+
+    done, env, calls = _release_until_billing_repoint(
+        job,
+        repo,
+        built,
+        f"echo {migrated} && exit 0",
+        event=event,
+        paused=paused,
+    )
+
+    assert (done.returncode == 0) == deferred, done.stderr
+    assert "the database is at head-b" in done.stderr
+    assert env == ("SUPERSEDED=true\n" if deferred else "") and calls == ""
 
 
 def test_resolve_hands_the_migrated_commit_to_the_billing_repoint(
