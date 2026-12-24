@@ -262,6 +262,8 @@ unsafe.
 
 ### Workflow tracing
 
+This section needs `standardenvs` 0.2.3 or later.
+
 Sign in with `se auth --url https://<site>/api/ge`. In your project, run
 `se workflow connect <workflow-id>` and enter the workflow key at the prompt,
 or add `--key-stdin` to read it from standard input. Before saving, the CLI
@@ -287,8 +289,8 @@ If status shows `invalid API address`, sign in again with
 `se auth --url https://<site>/api/ge`.
 
 A lane is a group of runs inside a workflow. Name one with
-`se workflow connect <workflow-id> --lane <name>`, which needs `standardenvs` newer
-than 0.2.2. It saves the lane where it saves the ID, in the project file or, with
+`se workflow connect <workflow-id> --lane <name>`. It saves the lane where it
+saves the ID, in the project file or, with
 `--all-projects`, in each named CLI's `standardenvs.json`; connecting again without
 `--lane` removes it there. `connect` refuses a name that is blank or not printable,
 is `.` or `..`, has `/` or `\`, or is over 255 bytes, before it asks for the key.
@@ -376,7 +378,6 @@ Status warns if others can read the file's key. Without
 configurations and exits 1. Use the same selector with `se workflow done`
 or `se workflow pull` if the CLIs have different connections.
 
-`status --check` and the `Run page:` line need `standardenvs` newer than 0.2.2.
 Run `se workflow status --check` to test the setup before you leave agents running.
 It asks the server about the key and workflow, as `connect` does, and prints
 `Server check: ok` with the workflow's name, or why it failed. It also prints a
@@ -498,7 +499,7 @@ splits between steps. If one step is too large, status gives its ID and size.
 A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.
 
-With `standardenvs` newer than 0.2.2, a session also tells you in the chat when
+A session also tells you in the chat when
 the server refuses a send. A 401 means the key was not accepted, and a 403 that
 it does not open this workflow (the workflow was deleted, or the key is for
 another one). The notice asks you to run `se workflow status --check`. Claude

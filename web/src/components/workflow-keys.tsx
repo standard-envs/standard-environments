@@ -15,7 +15,7 @@ const COPIED_MS = 1500;
 export const DEFAULT_KEY_DAYS = 90;
 export const MAX_KEY_LABEL_LENGTH = 100;
 /** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
-export const WORKFLOW_CLI_VERSION = "0.2.1";
+export const WORKFLOW_CLI_VERSION = "0.2.3";
 
 /** A new key's secret, held in memory only until the owner has copied it. */
 export interface ShownWorkflowKey {

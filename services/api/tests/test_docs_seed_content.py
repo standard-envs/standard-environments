@@ -824,13 +824,11 @@ def test_cli_guide_says_how_to_make_a_workflow_its_key_and_add_the_plugin():
     assert "copy the ID with Copy id, create the key with Create key" in text
 
 
-def test_cli_guide_says_which_release_the_workflow_check_needs():
-    """0.2.2 has neither `status --check` nor the run page, so the guide says so."""
-    text = _inline(_block("cli", "cli-workflow-check")["content"])
-    assert (
-        "status --check and the Run page line need standardenvs newer than 0.2.2."
-        in text
-    )
+def test_cli_guide_says_which_release_the_workflow_section_needs():
+    """0.2.2 lacks `--lane`, `status --check`, `push` and the notice."""
+    # Literal, not the pin: what the section needs does not move with each release.
+    text = _inline(_block("cli", "cli-workflow-key-p")["content"])
+    assert "(this section needs standardenvs 0.2.3 or later)" in text
 
 
 def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
@@ -841,11 +839,11 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     assert "not published" not in install
     assert (
         _inline(_block("cli", "cli-install-uv")["content"])
-        == "uv tool install standardenvs==0.2.1"
+        == "uv tool install standardenvs==0.2.3"
     )
     assert (
         _inline(_block("cli", "cli-install-pip")["content"])
-        == "pip install standardenvs==0.2.1"
+        == "pip install standardenvs==0.2.3"
     )
     check = _inline(_block("cli", "cli-install-check")["content"])
     assert "se --help" in check

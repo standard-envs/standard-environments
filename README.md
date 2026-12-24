@@ -23,7 +23,7 @@ early access for now.
 Use Python 3.12 or newer with [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv tool install standardenvs==0.2.1
+uv tool install standardenvs==0.2.3
 se --help
 ```
 

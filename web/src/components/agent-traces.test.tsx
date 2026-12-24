@@ -711,7 +711,7 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   const prompt = within(panel).getByLabelText("Claude Code setup prompt");
   expect(Boolean(prompt.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(prompt.textContent).toContain(`uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`);
-  expect(WORKFLOW_CLI_VERSION).toBe("0.2.1");
+  expect(WORKFLOW_CLI_VERSION).toBe("0.2.3");
   expect(prompt.textContent).toContain("claude plugin marketplace add standard-envs/live-traces");
   expect(prompt.textContent).toContain("claude plugin install live-traces");
   expect(prompt.textContent).not.toContain("/plugin");

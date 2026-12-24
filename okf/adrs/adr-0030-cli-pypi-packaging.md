@@ -103,6 +103,7 @@ and the install commands stay on 0.2.1 until 0.2.2 is on PyPI and the smoke chec
 `cli/pyproject.toml` also pins `websockets==15.0.1` for the sandbox SSH relay (`se sandbox ssh-connect`).
 On 2026-12-24 both distributions were set to 0.2.3 in source, `cli/pyproject.toml` pins `standardenvs-core==0.2.3`,
 and this change leaves the install commands on 0.2.1.
+On 2026-12-24 0.2.2, tagged `cli-v0.2.2`, was on TestPyPI only, and 0.2.3 was chosen as the release after 0.2.1.
 
 ## Status
 
