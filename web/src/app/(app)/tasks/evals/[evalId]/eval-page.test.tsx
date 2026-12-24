@@ -386,3 +386,9 @@ it("opens another round on a press, with fields and words it does not know", asy
   expect(screen.getByText("2 findings: long_file")).toBeInTheDocument();
   expect(scoreRows()).toEqual([["Score", "NOP", "Oracle"], ["Result", "half done", "Not run"]]);
 });
+
+it("says how a team run ended when nothing else of it was recorded", async () => {
+  const held = gateRecord(1, "held", "A person has to judge this round.", { trials: [trialRecord("team", { done: 1 })] });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
+  expect(screen.getByText("Team run").nextElementSibling).toHaveTextContent("Scored");
+});

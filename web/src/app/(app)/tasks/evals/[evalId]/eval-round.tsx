@@ -37,12 +37,14 @@ function ended(trial: RoundTrial | undefined): string {
 
 /** One gate round: its result on one line, and what it ran once opened. A held one starts open. */
 export function RoundLine({ round, label, team }: { round: EvalRound; label: string; team: boolean }) {
+  // Review note: a finished round's verdict is saved once and can only turn to rejected later, so a
+  // line never becomes held while it is mounted, and its first status says whether it starts open.
   const [open, setOpen] = useState(round.status === "held");
   const [words, tone] = ROUND_WORDS[round.status] ?? [plain(round.status), "neutral" as const];
   return (
     <li>
-      <button type="button" aria-expanded={open} className="inline-flex items-center gap-1" onClick={() => setOpen(!open)}>
-        <ChevronRight aria-hidden className={cn("size-3 text-faint", open && "rotate-90")} />
+      <button type="button" aria-expanded={open} className="inline-flex items-baseline gap-1" onClick={() => setOpen(!open)}>
+        <ChevronRight aria-hidden className={cn("size-3 self-center text-faint", open && "rotate-90")} />
         {label}
       </button>{" "}
       <Chip tone={tone}>{words}</Chip>
@@ -140,7 +142,7 @@ function Scores({ agents, trials }: { agents: readonly string[]; trials: readonl
         <tr>
           <th className="py-0.5 pr-2 font-normal text-muted">Score</th>
           {columns.map(({ agent }) => (
-            <th key={agent} className="py-0.5 pr-2 font-normal text-muted">{TRIAL_HEADS[agent] ?? agent}</th>
+            <th key={agent} className="py-0.5 pr-2 font-normal text-muted">{TRIAL_HEADS[agent]}</th>
           ))}
         </tr>
       </thead>
@@ -150,6 +152,8 @@ function Scores({ agents, trials }: { agents: readonly string[]; trials: readonl
             <th className="break-all py-0.5 pr-2 font-normal">{name}</th>
             {columns.map(({ agent, trial }) => {
               const found = trial?.scores.find((score) => score.dimension === name);
+              // Review note: a trial's record says "scored" only when it has scores, so a column with
+              // none never reads "Scored" here.
               const without = trial && trial.scores.length > 0 ? "—" : ended(trial);
               return <td key={agent} className="py-0.5 pr-2">{found ? found.value.toFixed(2) : without}</td>;
             })}
@@ -191,7 +195,7 @@ function TeamRun({ trial }: { trial: RoundTrial | undefined }) {
   ].filter(Boolean);
   return (
     <Step name="Team run">
-      <p>{line.join(" · ")}</p>
+      <p>{line.join(" · ") || ended(trial)}</p>
       <ul>
         {seats.map((seat) => (
           <li key={seat.seat}>{`${seat.seat}: ${seatWords(seat)}`}</li>

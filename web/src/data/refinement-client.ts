@@ -726,6 +726,8 @@ const gateSchema = z.object({
   number: z.number().nullable(),
   status: z.string(),
   reason: noteSchema,
+  // Review note: required, not defaulted. The record format has had these since it first had gates, and
+  // the service builds each gate record from its rows on every read, so none lacks them.
   trials: z.array(trialSchema),
   checks: z.object({
     lint: z.object({ status: z.string(), count: z.number(), rules: z.array(z.string()) }),
