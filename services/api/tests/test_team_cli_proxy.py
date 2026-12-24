@@ -2026,10 +2026,11 @@ async def test_the_level_picks_among_an_ordinary_runs_models(body, model):
         ("gemini-4-neon-low", None, "model in the body", "'gemini-4-neon-low'"),
         # A key put where the model goes is not a model's name, so it is not shown.
         ("sk-live-0123456789", None, "model in the body", "reason=other model"),
+        ("o4Zk0123456789abcdef", None, "model in the body", "reason=other model"),
         ("gemini-4-neon-high", "stopped", "running job", None),
         ("gemini-4-neon-high", "token", "grant", "reason=InvalidSignatureError"),
     ],
-    ids=["other-model", "key-as-model", "stopped-job", "bad-token"],
+    ids=["other-model", "key-as-model", "key-like-o4", "stopped-job", "bad-token"],
 )
 async def test_a_refusal_logs_its_check_and_no_key(
     monkeypatch, caplog, sent, change, check, reason
@@ -2040,7 +2041,7 @@ async def test_a_refusal_logs_its_check_and_no_key(
         job.status = RunStatus.SUCCEEDED
     if change == "token":
         token = token.rpartition(".")[0] + "." + "A" * 43
-    caplog.set_level("INFO", logger=cli_proxy.__name__)
+    # No level is set here, as the API's root logger drops what is under WARNING.
     body = json.dumps({"model": sent}).encode()
     with pytest.raises(HTTPException) as exc:
         await _relay_body(monkeypatch, cred, session, token, [body], "chat/completions")
@@ -2053,4 +2054,5 @@ async def test_a_refusal_logs_its_check_and_no_key(
     if change != "token":  # An unverified token's own claims are not repeated.
         assert f"subject={job.job_id} seat=agy issued=gemini-4-neon-high" in line
     assert reason is None or reason in line
-    assert not any(part in line for part in (*token.split("."), "client-secret", "sk-"))
+    secrets = (*token.split("."), "client-secret", "sk-live", "o4Zk")
+    assert not any(part in line for part in secrets)

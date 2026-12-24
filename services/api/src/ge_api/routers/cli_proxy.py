@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import json
-import logging
 import mmap
 import os
 import re
@@ -59,9 +58,10 @@ from ge_core.models.credential import (
 from ge_core.models.self_hosted import validate_public_base_url
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound
+from ge_core.process_logging import info_line
 from ge_core.storage_stream import STREAM_CHUNK_BYTES
 
-logger = logging.getLogger(__name__)
+logger = info_line(__name__)
 router = APIRouter(prefix="/cli-proxy", include_in_schema=False)
 
 _V1_OPERATIONS = frozenset(
@@ -116,12 +116,13 @@ class _OtherModel(ValueError):
     """The body names a model the grant does not hold; its argument is that name."""
 
 
-def _reason(exc: Exception) -> str:
+def _reason(exc: Exception, issued: Iterable[str]) -> str:
     """Our own fixed text, or only the type of an error that may quote its input."""
     if isinstance(exc, _OtherModel):
-        name = exc.args[0]
-        known = tuple(p for _, prefixes in PROXY_PROVIDERS.values() for p in prefixes)
-        shown = isinstance(name, str) and name.startswith(known) and len(name) <= 64
+        # A key can stand where the model goes, so show only an issued model's family.
+        name = str(exc.args[0])
+        families = {model.rsplit("/", 1)[-1].split("-")[0] for model in issued}
+        shown = name.split("-")[0] in families
         return f"other model {name!r}" if shown else "other model"
     fixed = type(exc) in (ValueError, CredentialShapeRejected)
     return str(exc) if fixed else type(exc).__name__
@@ -132,7 +133,6 @@ def _refused(
     *,
     credential: UUID | None = None,
     use: ProxyUse | None = None,
-    surface: str | None = None,
     operation: str | None = None,
     reason: Exception | None = None,
 ) -> HTTPException:
@@ -140,13 +140,12 @@ def _refused(
     INFO, as 1,369 refusals in one hour (2026-12-19) would set off the warning alert."""
     facts = {
         "credential": credential,
-        "surface": surface,
         "operation": operation,
         "kind": use and use.kind,
         "subject": use and use.subject,
         "seat": use and use.seat,
         "issued": use and ",".join(use.models),
-        "reason": reason and _reason(reason),
+        "reason": reason and _reason(reason, use.models if use else ()),
     }
     shown = " ".join(f"{name}={value}" for name, value in facts.items() if value)
     logger.info("cli proxy refused: check=%s %s", check, shown)
@@ -220,9 +219,9 @@ def _check_query_params(query_keys: Iterable[str], *, surface: str, team: bool) 
     """Enforce allowed query parameters before and after upload spooling."""
     if surface == "gemini":
         if any(name.lower() not in _GEMINI_ALLOWED_QUERY_KEYS for name in query_keys):
-            raise _refused("query parameter", surface=surface)
+            raise _refused(f"query parameter on {surface}")
     elif team and any(name.lower() in _CREDENTIAL_QUERY_KEYS for name in query_keys):
-        raise _refused("query parameter", surface=surface)
+        raise _refused(f"query parameter on {surface}")
 
 
 @router.post("/{credential_id}/v1/{operation:path}")
@@ -371,6 +370,9 @@ def _check_model(
     """The issued model a body asks for, and its name as sent. A CLI whose names end in
     a level (*levels*) leaves it off: agy asks for `gemini-4-neon` at `high`."""
     stands_for = {model: [model] for model in models}
+    # Review finding shown invalid (STA-1563): any last part counts, not only a level
+    # the pattern knows, as agy leaves off `-xhigh` too. Nothing else opens by it: the
+    # name that goes out is always an issued one.
     for model in models if levels else ():
         short = model.rpartition("-")[0]
         if short and short not in models:
@@ -409,11 +411,7 @@ async def _authorize_team(
         validate_team_proxy_use(use, provider=row.provider)
     )
     refused = partial(
-        _refused,
-        credential=row.credential_id,
-        use=use,
-        surface=surface,
-        operation=operation,
+        _refused, credential=row.credential_id, use=use, operation=operation
     )
     _check_query_params(query_keys, surface=surface, team=True)
     if not row.tailnet_id:
@@ -517,9 +515,7 @@ async def _authorize_grant(
 ) -> _AuthorizedGrant:
     """Verify the signed grant against the current credential and active launch."""
     use: ProxyUse | None = None
-    refused = partial(
-        _refused, credential=row.credential_id, surface=surface, operation=operation
-    )
+    refused = partial(_refused, credential=row.credential_id, operation=operation)
     try:
         claims = signed_tokens.verified(
             token, proxy_signing_key(row, key), "cli-proxy", ["sub", "jti"]
@@ -620,7 +616,6 @@ async def _request_content(
                 "model in the body",
                 credential=row.credential_id,
                 use=grant.use,
-                surface=surface,
                 operation=operation,
                 reason=exc,
             ) from None
@@ -706,9 +701,7 @@ async def _relay_request(
             UserCredential.revoked_at.is_(None),
         )
     )
-    refused = partial(
-        _refused, credential=credential_id, surface=surface, operation=operation
-    )
+    refused = partial(_refused, credential=credential_id, operation=operation)
     row = await session.scalar(credential)
     if not row or not row.proxy_url:
         raise refused("saved proxy key")
