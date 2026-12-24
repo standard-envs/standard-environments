@@ -553,6 +553,9 @@ async def download_workflow(
     await session.commit()
     await session.close()
     prefix = workflow_prefix(owner, workflow_id)
+    # Review note: every name is read before the first byte on purpose, so a bucket that
+    # can't be read is a plain error, not a zip that breaks off. No credit is asked and
+    # no bytes are counted: the product's owner decided it is free (ADR-0048).
     traces = [path.removeprefix(prefix) async for path in store.names(prefix)]
     refined = bool(config.refinement_service_url)
     archive = WorkflowArchive(
