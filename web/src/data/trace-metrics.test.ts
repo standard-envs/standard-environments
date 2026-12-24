@@ -84,6 +84,37 @@ it.each(["pending", "unavailable"])("exposes retryable %s trace reads", async (s
   expect(row.metrics.cost_usd.value).toBe(.5);
 });
 
+/** A failed read is asked once more and marked; a refusal or a trace with no figures is an answer. */
+it.each<[string, () => Response | Promise<Response>, number, boolean]>([
+  ["no connection", () => Promise.reject(new TypeError("Failed to fetch")), 2, true],
+  ["a body that is no answer", () => new Response("<html>"), 2, true],
+  ["500", () => new Response("", { status: 500 }), 2, true],
+  ["503", () => new Response("", { status: 503 }), 2, true],
+  ["504", () => new Response("", { status: 504 }), 2, true],
+  ["429", () => new Response("", { status: 429 }), 2, true],
+  ["pending", () => Response.json({ state: "pending" }), 2, true],
+  ["401", () => new Response("", { status: 401 }), 1, true],
+  ["403", () => new Response("", { status: 403 }), 1, false],
+  ["404", () => new Response("", { status: 404 }), 1, false],
+  ["unavailable", () => Response.json({ state: "unavailable" }), 1, false],
+  ["over the size limit", () => Response.json({ state: "unavailable", reason: "projection_limit" }), 1, false],
+])("asks and marks a trace read answered with %s", async (_answer, respond, asks, failed) => {
+  const fetcher = vi.fn(async () => respond());
+  vi.stubGlobal("fetch", fetcher);
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(fetcher).toHaveBeenCalledTimes(asks);
+  expect(row.trace_failed).toBe(failed);
+});
+
+/** A second try that answers leaves no mark. */
+it("keeps the figures of a trace read that fails once", async () => {
+  const fetcher = vi.fn(async () => Response.json({ state: "available", projection })).mockResolvedValueOnce(new Response("", { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.trace_steps).toEqual(projection.trace_steps);
+  expect(row.trace_failed).toBe(false);
+});
+
 /** Chart progress must not replace the complete report shared with exports. */
 it("keeps exports waiting for the complete report while chart progress is published", async () => {
   const { QueryClient } = await import("@tanstack/react-query");

@@ -1111,7 +1111,8 @@ same rows the board's lineup shows, and the Task QA handoff takes the same twent
 A run group's trial read is keyed by its trial list and the board's `computed_at`, so a
 regrade that recalculates the board makes the next export read the trials again.
 It reads the live indexed data (`fetchTrialSetObservability` plus `loadRunTraces`), apart
-from the stored Analyze board the page draws, never a saved `metrics.json` (blind to multi-step trials before run-analysis 0.10.0). Columns are data rows in
+from the stored Analyze board the page draws, never a saved `metrics.json` (blind to multi-step trials before run-analysis 0.10.0). A trace read that fails is asked once more, and the
+page says how many traces could not be read ([UI lab consoles](../architectures/ui-lab-consoles.md)). Columns are data rows in
 `web/src/data/analysis-export.ts`; the requested-target columns come from
 `REQUESTED_FIELDS` in `requested-target.ts`, the list the configuration key reads
 (a module with no data reads, so the export does not depend on the live reader);

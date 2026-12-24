@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ApiRequestError, isActiveStatus, trialWireSchema } from "./client";
 import { fromWire, groupWireSchema, lineageWireSchema, type RunGroup, type RunGroupAttemptExecution } from "./run-groups-client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { refusedRun } from "@/lib/query-client";
 import { exportRead } from "./export-reads";
 import { metricsReportSchema, type ExecutionMetrics, type MetricsReport } from "./observability";
 import { frozenJobSchema, TARGET_FIELDS } from "./requested-target";
@@ -370,22 +371,35 @@ export async function loadRunTraces(report: MetricsReport, signal?: AbortSignal,
   try {
     const executions = await boundedMap(report.executions, async (entry) => {
       signal?.throwIfAborted();
-      if (!entry.trial_id || entry.trace_readable === false || entry.trace_status === "available") return entry;
+      // An answered read is not asked again; a failed one is.
+      if (!entry.trial_id || entry.trace_readable === false || entry.trace_status === "available" || entry.trace_failed === false) return entry;
       let enriched = entry;
+      /** One try at this trace, in one of the export's places. */
+      const ask = () => exportRead(async () => {
+        const response = await fetch(`${API_BASE_URL}/observability/trials/${entry.trial_id}/trace-metrics`, { signal });
+        if (!response.ok) throw new ApiRequestError(`Trace metrics failed (${response.status})`, response.status);
+        return z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional(), reason: z.string().optional() }).parse(await response.json());
+      });
       try {
-        const answer = await exportRead(async () => {
-          const response = await fetch(`${API_BASE_URL}/observability/trials/${entry.trial_id}/trace-metrics`, { signal });
-          if (!response.ok) throw new Error(`Trace metrics failed (${response.status})`);
-          return response.json();
+        let wire = await ask().catch((error) => {
+          // A refusal and an ended sign-in would only be given again.
+          if (signal?.aborted || refusedRun(error) || (error as { status?: unknown }).status === 401) throw error;
+          return null;
         });
-        const wire = z.object({ state: z.enum(["available", "unavailable", "pending"]), projection: z.unknown().optional(), reason: z.string().optional() }).parse(answer);
+        // A failed read, and a source that changed under one, are asked once more.
+        if (!wire || wire.state === "pending") wire = await ask();
         if (wire.state === "available") {
           enriched = enrichTrace(entry, wire.projection);
           if (enriched.trace_status !== "available" && !enriched.trace_error) enriched.trace_error = "Some step traces are not available yet";
         } else {
           enriched = { ...entry, trace_error: wire.reason === "projection_limit" ? "Some traces are malformed or exceed chart limits. Raw evidence remains available." : wire.state === "pending" ? "Trace evidence changed; retry metrics" : "Trace metrics are unavailable; retry when evidence is ready" };
         }
-      } catch (error) { if (signal?.aborted) throw error; enriched = { ...entry, trace_error: "Trace metrics could not be loaded" }; }
+        enriched = { ...enriched, trace_failed: wire.state === "pending" };
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        // A 403 or 404 is no failed read: this reader has no figures there.
+        enriched = { ...entry, trace_error: "Trace metrics could not be loaded", trace_failed: !refusedRun(error) };
+      }
       signal?.throwIfAborted();
       current.set(entry.execution_id, enriched);
       queueProgress();

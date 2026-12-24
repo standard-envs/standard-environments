@@ -468,12 +468,11 @@ it("reads each exported row's traces itself, since the stored board loads none",
 });
 
 /** Give the board groups *names* of *trials* trials each, whose export reads (a list by its group, a trace by its trial) end when *answer* does. */
-function countReads(names: string[], trials: number, answer: (read: string, again: boolean) => Promise<void>) {
+function countReads(names: string[], trials: number, answer: (read: string, again: boolean) => Promise<void>,
+  trialsOf = (name: string) => Array.from({ length: trials }, (_, n) => `${name}-${n + 1}`)) {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {}), [stored] = BOARD_READ.board.configurations;
   holdRevoke();
-  /** The trial ids of group *name*. */
-  const trialsOf = (name: string) => Array.from({ length: trials }, (_, n) => `${name}-${n + 1}`);
   vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: names.map((name) => (
     { ...stored, key: `key-${name}`, id: `${stored.id}-${name}`, model: `model-${name}`, identity: `model-${name}`, trial_ids: trialsOf(name), trial_runs: {} })) } } as never);
   const list = vi.mocked(fetchTrialSetObservability).getMockImplementation()!, traces = vi.mocked(loadRunTraces).getMockImplementation()!;
@@ -555,6 +554,61 @@ it("stays at four requests when the page is left during an export and other rows
   await waitFor(() => expect(reads.click).toHaveBeenCalledTimes(2));
 
   expect(reads.most).toBe(4);
+});
+
+it("says how many traces an export could not read, and reads only those at the next press", async () => {
+  const down = new Set(["a-1", "a-2"]);
+  const { reads, choose } = countReads(["a"], 3, async (read) => { if (down.has(read)) throw new TypeError("Failed to fetch"); });
+  choose(["a"]);
+  mount("dataset");
+  const user = userEvent.setup();
+  /** Press Export and wait for file number *file*. */
+  const press = async (file: number) => {
+    reads.asked.length = 0;
+    await user.click(screen.getByRole("button", { name: "Export CSV (1)" }));
+    await waitFor(() => expect(reads.click).toHaveBeenCalledTimes(file));
+    return [...reads.asked].sort();
+  };
+  await screen.findByRole("button", { name: "Export CSV (1)" });
+
+  // The file is saved all the same, and each failed read was asked once more.
+  expect(await press(1)).toEqual(["a", "a-1", "a-1", "a-2", "a-2", "a-3"]);
+  expect(screen.getByRole("alert")).toHaveTextContent("2 traces could not be read. Export again to try them.");
+
+  down.delete("a-1");
+  expect(await press(2)).toEqual(["a-1", "a-2", "a-2"]);
+  expect(screen.getByRole("alert")).toHaveTextContent("1 trace could not be read. Export again to try it.");
+
+  down.delete("a-2");
+  expect(await press(3)).toEqual(["a-2"]);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  // With nothing failed, the answer is kept as before.
+  expect(await press(4)).toEqual([]);
+});
+
+it("counts a trial that two rows share once", async () => {
+  const { reads, choose } = countReads(["a", "b"], 1, async (read) => { if (read === "a-1") throw new TypeError("Failed to fetch"); }, () => ["a-1"]);
+  choose(["a", "b"]);
+  mount("dataset");
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Export CSV (2)" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("1 trace could not be read.");
+  expect(reads.asked.filter((read) => read === "a-1")).toHaveLength(4);
+});
+
+it("keeps to four requests while every trace read is asked twice", async () => {
+  const { reads, choose } = countReads(["a", "b"], 6, async (read, again) => {
+    await new Promise((done) => setTimeout(done, 0));
+    if (read.includes("-") && !again) throw new TypeError("Failed to fetch");
+  });
+  choose(["a", "b"]);
+  mount("dataset");
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Export CSV (2)" }));
+  await waitFor(() => expect(reads.click).toHaveBeenCalledTimes(1));
+
+  expect(reads.asked).toHaveLength(26);
+  expect(reads.most).toBe(4);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("says why an export failed and lets the user try again", async () => {

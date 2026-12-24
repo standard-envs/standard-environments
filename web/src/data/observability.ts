@@ -80,6 +80,8 @@ const executionSchema = z.object({
     /** The task's pass verdict beside the mean `reward` (TrialRead.solved); absent in older reports. */
     solved: z.boolean().nullable().optional(),
     trace_error: z.string().optional(),
+    /** Whether this trace's read failed (true) or was answered (false); absent when it was never read. */
+    trace_failed: z.boolean().optional(),
     trace_status: z.enum(["available", "unavailable"]),
     metrics: z.record(z.string(), measurement),
     tools: z.record(z.string(), z.number().int().nonnegative()),

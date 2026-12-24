@@ -19,7 +19,7 @@ export const RUN_ROOTS: readonly unknown[] = [
 ];
 
 /** Whether the server refused a read of a run, which it does with 404, as for a run that is gone. */
-function refusedRun(error: unknown): boolean {
+export function refusedRun(error: unknown): boolean {
   // Review finding (a trial not ingested yet answers 404, which would wipe its page) shown invalid: a read that has not
   // answered yet has no rows to drop, and one that answered and then answers 404 is of a run deleted or closed.
   return refusedAccess(error) || (error as { status?: unknown } | null)?.status === 404;
