@@ -402,6 +402,25 @@ the Python scrubber (`linear_shapes.LinearShape`) try the `oauth-jwt` and `priva
 only where a match can start. Hostile text then masks in linear time, with the same
 matches (2026-11-21: 256 KiB of `eyJ-` had taken 17 s in the browser).
 
+## Logins for a package's own start.sh (STA-1585, 2026-12-24)
+
+A `start_sh` launch names each line of its `.env` itself: a saved credential's id and
+which part of it (`key` or `address`), or a plain value (`StartEnv` in
+`ge_core/models/start_env.py`). The job row and the phase manifest hold ids and plain
+values, never a secret. The worker's `resolve_start_env` reads each id through
+`_runnable_secret` for the person who submitted the job, so someone else's id, a
+removed login and a revoked or expired one raise `TaskSecretMissing` naming the line.
+`login_parts` says what a login can fill: an API proxy its address and its key, another
+login its key or token, and an admin key or a sign-in kept as a file (`sign_in_is_file`)
+nothing. A value of more than one line is refused too, since `.env` holds one line a name.
+
+A public proxy gives its saved address and key. A proxy on a private network gives the
+platform's `/api/cli-proxy/<credential id>` and a key signed for this job
+(`ProxyUse("job", ...)`) with no model named, which works while the job runs. Resolved
+values join `task_secrets`, so they travel, are masked and are fenced against a late
+revoke as the saved token above is. A plain value stays out of `task_secrets`: masking
+a word such as `claude-code` would blank it everywhere in the run's logs.
+
 ## Provider allowance (2026-11-05)
 
 Settings → Credentials offers **Check usage** in the header when a live credential

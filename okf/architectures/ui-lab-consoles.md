@@ -94,6 +94,14 @@ Full-height layout frames use `overflow-clip`, never `overflow-hidden`. They are
 The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual authoring environment for Harbor evaluation tasks:
 - **Run discovery**: published-task and draft workbenches re-read the active job when one of the viewer's runs appears, finishes or goes (a `user_runs:` live event, `okf/architectures/live-events.md`), and the shown job when it changes (`job:`). The web lookup asks `GET /jobs/active` with `empty_if_idle=true`, so no active run answers 204 and the page shows Set up a run; a request without it still answers 404 with the no-active-job detail, and the page reads that the same way (2026-12-12, STA-875). Launching from the page refreshes discovery immediately; a run started elsewhere appears as soon as its job is written. An exact-run page skips discovery and stops listening to its job once terminal. On a run someone else started, an account that is not an admin gets New run and no Cancel (2026-12-08, STA-598).
 - Recheck readiness in Set up a run refreshes the lane picker on both task and draft workbenches.
+- **Run the package's start.sh (`/tasks/{id}`, STA-1585)**: `StartShSetup` (`components/start-sh-setup.tsx`) sits over
+  Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and shows
+  its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it replaces the
+  agent, judge and lane pickers with one row per `.env` name (a saved login or a typed value, the commented names folded,
+  and an added name), and the header's Run is disabled so it cannot start an agent beside it. Its own Run sends
+  `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names. A refused start keeps the form and what was
+  filled in. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the API runs a
+  stored version's launcher only.
 - The retained-run toolbar wraps its grading actions within the run pane, including Recheck readiness.
   The workbench places the shared grading control's judge picker in a scrollable panel
   that stays reachable when task.toml shares the pane.

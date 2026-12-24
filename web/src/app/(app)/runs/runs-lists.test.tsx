@@ -680,7 +680,7 @@ describe("RunsLists table", () => {
 
     expect(
       await screen.findByText(
-        "A secret this task declares is not saved; add it in Settings > Credentials.",
+        "A saved login this run needs is missing or cannot be used; check it in Settings > Credentials.",
       ),
     ).toBeVisible();
     expect(screen.queryByText(/unrecognized reason/)).toBeNull();

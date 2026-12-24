@@ -14,6 +14,7 @@ from ge_api.services.credentials import (
     list_credentials,
     login_parts,
 )
+from ge_api.services.owner_trust import start_sh_refusal
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.task_tree import TaskTreeNotFound
 from ge_api.services.visibility import visible_to
@@ -38,7 +39,7 @@ async def read_start_env(
     if (
         task is None
         or task.archive_digest is None
-        or task.contributor_id != principal.user_id
+        or start_sh_refusal(task.contributor_id, principal)
     ):
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     digest = task.archive_digest

@@ -805,6 +805,13 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   override. A `${HF_TOKEN:-x}` default is not filled. The Batch lane carries the values
   in the per-job Secret Manager payload (`SecretPayload.task_secrets`), never in a
   phase manifest.
+- A `start_sh` launch also carries the logins picked for its `.env` in `task_secrets`
+  (`resolve_start_env`; [vaulting](oidc-byok-vaulting.md)). On the VM `start_env_text`
+  joins them with the plain values in the job config's `start_sh.env`, and `_write_env`
+  writes the file beside the package's `start.sh`, mode 0600, before the container is
+  created. It is in no Docker argument and in no shipped file. A name filled this way is
+  not also asked of `TASK_SECRETS`. A login that cannot be used fails the job as
+  `task_secret_missing`, naming the line.
 - With no usable saved token, or two live rows and no default, that job fails before
   `submit` with `failure_reason = task_secret_missing` and an error naming the
   Settings entry; sibling jobs of a run group launch. Both lanes refuse the same way.

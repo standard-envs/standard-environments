@@ -23,7 +23,7 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   run_result_missing: "The run ended without a readable result.",
   runner_transport: "The run could not be started or monitored reliably.",
   task_secret_missing:
-    "A secret this task declares is not saved; add it in Settings > Credentials.",
+    "A saved login this run needs is missing or cannot be used; check it in Settings > Credentials.",
   source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
   verifier_not_scored: "The verifier did not score the run.",
   verify_checkout_failed:

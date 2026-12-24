@@ -14,7 +14,6 @@ from ge_cli_core.repo_manifest import LAUNCHER
 
 __all__ = [
     "ENV_EXAMPLES",
-    "START_SH_KEY",
     "DeclaredName",
     "LoginPart",
     "PlainValue",
@@ -23,9 +22,6 @@ __all__ = [
     "declared_names",
     "start_env_text",
 ]
-
-#: The job config's key for a start.sh run; its `env` is a `StartEnv`.
-START_SH_KEY = "start_sh"
 
 #: Where a stored package can hold its `.env.example`: its task's, then its launcher's.
 ENV_EXAMPLES = (

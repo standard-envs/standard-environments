@@ -2951,7 +2951,8 @@ async def resolve_start_env(
     logins used, or `TaskSecretMissing`. A private proxy's key is signed for *use*."""
     values: dict[str, str] = {}
     credential_ids: set[UUID] = set()
-    for name, entry in TypeAdapter(StartEnv).validate_python(env).items():
+    picks: StartEnv = TypeAdapter(StartEnv).validate_python(env)
+    for name, entry in picks.items():
         if not isinstance(entry, SavedLogin):
             continue
         try:

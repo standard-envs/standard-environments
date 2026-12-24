@@ -1,0 +1,82 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:20:47.000239Z"
+  kind: reread
+  status: pass
+  method: "Read the new section against credentials.resolve_start_env, login_parts and _runnable_secret, models/start_env.py, api_proxy.proxy_address and proxy_key, and JobService._task_secrets at this change; test_start_env_logins.py covers each refusal. The rest of the note was not re-read."
+  details: "Adds how a start.sh run's saved logins are named, resolved and masked."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:20:50.863772Z"
+  kind: reread
+  status: pass
+  method: "Read the new bullet against models/start_env.start_env_text, gcp_batch/start_sh._write_env and _create, gcp_batch/runner.run_phase and JobService._task_secrets; test_gcp_batch_start_sh.py checks the file, its mode, the Docker arguments and the shipped tree. The rest of the note was not re-read."
+  details: "Adds how a start_sh launch carries its .env."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:20:54.683323Z"
+  kind: reread
+  status: pass
+  method: "Read the two sentences against record_credential_use's callers in services/credentials.py and ge_worker/service.py. The rest of the note was not re-read."
+  details: "Names resolve_start_env among the callers that record credential use."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:20:58.261166Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against services/start_env.read_start_env, routers/tasks.get_task_start_env, models/start_env.ENV_EXAMPLES and components/start-sh-setup.tsx; test_start_env_route.py covers the 404s. The rest of the note was not re-read."
+  details: "Adds what the task page offers for a stored package's start.sh, and where it is not offered."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:21:01.654992Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against import-from-github.json and upload-requirements.json at this change. The rest of the note was not re-read."
+  details: "Names the start.sh section and the changed Upload requirements sentences."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:21:04.482445Z"
+  kind: reread
+  status: pass
+  method: "Read the task secret row against resolve_start_env's TaskSecretMissing cases and JobService's fail_unstarted_launch call. The rest of the note was not re-read."
+  details: "The task_secret_missing row covers a login picked for a start.sh run."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:21:08.258611Z"
+  kind: reread
+  status: pass
+  method: "Read the new bullet against components/start-sh-setup.tsx and tasks/[id]/workbench.tsx (startShPicked, startPackage); start-sh-setup.test.tsx and workbench-run-setup.test.tsx cover it. The rest of the note was not re-read."
+  details: "Adds the start.sh option on the task page."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:21:11.985349Z"
+  kind: reread
+  status: pass
+  method: "Read the new row against owner_trust.start_sh_refusal, credentials.resolve_start_env, gcp_batch/start_sh.py and operator_exec.recover_operator. The rest of the note was not re-read."
+  details: "Adds the control row for saved logins in a package's start.sh run."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:21:14.087751Z"
+  kind: reread
+  status: pass
+  method: "Read the quoted sentence against web/src/data/failure-reasons.ts. The rest of the note was not re-read."
+  details: "The task_secret_missing sentence changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:22:01.893031Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md gained one bullet on a start_sh launch's .env. Searched this note for start_sh, start.sh, task_secrets, task secret and HF_TOKEN; the matches, if any, do not describe that file. The note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:22:05.107435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: web/src/data/client.ts startRun can send start_sh.env. Searched this note for startRun, start_sh, start.sh and POST /jobs; nothing describes that request. The note was not read."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-24T23:22:07.510338Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section against the changed sentence in landing/public/llms.txt: it says what the feature does, with no steps or limits. The rest of the note was not re-read."
+  details: "llms.txt says an import runs nothing from the repository and that a package's own start.sh can be run from its task page."

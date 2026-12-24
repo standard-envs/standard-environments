@@ -349,7 +349,7 @@ from ge_core.gcp_batch.placement import (
     quota_paced_payload,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
-from ge_core.gcp_batch.start_sh import start_sh_args
+from ge_core.gcp_batch.start_sh import START_SH_KEY, start_sh_args
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     BUDGET_ZERO_KEY,
@@ -390,7 +390,6 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.start_env import START_SH_KEY
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token

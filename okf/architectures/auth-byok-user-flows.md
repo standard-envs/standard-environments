@@ -314,5 +314,6 @@ as. The add form says the token is given to a task that declares `HF_TOKEN`, in 
 task's own run only; the stored row shows "tasks: HF_TOKEN". A provider only a
 `TASK_SECRETS` row names (option `delivery` `task`) reads instead that the token is
 given only to a task that declares the variable. A run whose task needs a
-token the user has not saved fails at launch with "A secret this task declares is not
-saved; add it in Settings > Credentials", and running it again after saving works.
+token the user has not saved fails at launch with "A saved login this run needs is
+missing or cannot be used; check it in Settings > Credentials", and running it again after
+saving works.

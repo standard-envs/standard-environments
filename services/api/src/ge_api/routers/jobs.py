@@ -525,7 +525,7 @@ async def create_job(
             skill_overlay=skill_overlay,
             model_admission=admission,
             team=body.team,
-            start_sh=body.start_sh.model_dump() if body.start_sh else None,
+            start_sh=body.start_sh.model_dump(mode="json") if body.start_sh else None,
         )
     except SkillOverlayNotFound as exc:
         raise HTTPException(

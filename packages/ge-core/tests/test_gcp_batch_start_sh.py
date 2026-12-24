@@ -17,6 +17,7 @@ from ge_core.gcp_batch.manifest import (
     CasLocation,
     PhaseDone,
     PhaseManifest,
+    SecretPayload,
     manifest_object,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
@@ -43,6 +44,7 @@ start)
   package=$(grep -A1 -x -e --workdir {state}/argv | tail -1)
   cd "$package" || exit 9
   find . -type f | sort > {state}/package
+  [ ! -f .env ] || {{ ls -l .env | cut -c1-10; cat .env; }} > {state}/dotenv
   echo SECRET=made-up-value > .env
   mkdir -p "jobs/{folder}/task__one"
   echo '{{"id": "x"}}' > "jobs/{folder}/result.json"
@@ -75,6 +77,8 @@ async def _phase(
     phase: BatchPhase = BatchPhase.AGENT,
     stop: asyncio.Event | None = None,
     named: LocalNamedObjectStore | None = None,
+    env: dict[str, dict[str, str]] | None = None,
+    secret: SecretPayload | None = None,
 ) -> tuple[PhaseManifest, PhaseDone, list[str]]:
     """Run one stored package's phase; its manifest, result and shipped paths."""
     view = tmp_path / "view"
@@ -103,7 +107,7 @@ async def _phase(
             "tasks": [{"path": f"{TASK_PATH_SCHEME}{digest}"}],
             "agents": [{"name": "team-harness"}],
             "n_attempts": 1,
-            "start_sh": {"args": args},
+            "start_sh": {"args": args} | ({"env": env} if env else {}),
         },
         task_archive_digests=[digest],
         task_cas=location,
@@ -124,7 +128,7 @@ async def _phase(
         named=named,
         task_cas_for=lambda _: cas,
         work=tmp_path / "work",
-        secret=None,
+        secret=secret,
         runner_image="runner:1",
         poll_seconds=0.02,
         stop=stop,
@@ -168,6 +172,33 @@ async def test_a_start_sh_stored_without_its_execute_bit_still_starts(
     _manifest, done, _paths = await _phase(tmp_path, args=[])
     assert (tmp_path / "view/team/launcher/start.sh").stat().st_mode & 0o777 == 0o644
     assert (done.status, done.harbor_exit_code) == (RunStatus.SUCCEEDED, 0)
+
+
+async def test_the_picked_names_reach_the_launcher_in_a_private_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`.env` stands beside `start.sh`, readable by its owner alone; the login in it is
+    in no Docker argument and in no shipped file."""
+    state = _docker(tmp_path, monkeypatch, folder="any", then="exit 0")
+    _manifest, done, paths = await _phase(
+        tmp_path,
+        args=[],
+        env={
+            "PROXY_KEY": {"credential": str(uuid4()), "part": "key"},
+            "JUDGE": {"value": "claude-code"},
+        },
+        secret=SecretPayload(task_secrets={"PROXY_KEY": "made-up-login"}),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    assert (state / "dotenv").read_text().splitlines() == [
+        "-rw-------",
+        "PROXY_KEY=made-up-login",
+        "JUDGE=claude-code",
+    ]
+    assert "made-up-login" not in (state / "argv").read_text()
+    assert not [p for p in paths if ".env" in p]
+    shipped = [p for p in (tmp_path / "shipped").rglob("*") if p.is_file()]
+    assert not [p for p in shipped if b"made-up-login" in p.read_bytes()]
 
 
 async def test_a_launch_without_arguments_starts_a_live_run_under_the_jobs_id(

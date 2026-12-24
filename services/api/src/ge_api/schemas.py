@@ -135,7 +135,7 @@ from ge_core.models.self_hosted import (
     ServerKind,
     validate_public_base_url,
 )
-from ge_core.models.start_env import LoginPart
+from ge_core.models.start_env import LoginPart, StartEnv
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -897,6 +897,8 @@ class StartShLaunchRequest(BaseModel):
 
     #: What `start.sh` gets, word for word; empty starts a live run under the job's id.
     args: list[str] = Field(default_factory=list)
+    #: The names of its `.env`, each a saved login of the caller's or a plain value.
+    env: StartEnv = Field(default_factory=dict)
 
 
 class JobSubmitRequest(BaseModel):
