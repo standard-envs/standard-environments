@@ -5964,8 +5964,10 @@ class JobService:
             elif job.kind == TRIAL_ANALYZE_KIND:
                 resolve_task_by_digest = False
             elif job.kind == HARBOR_RUN_KIND:
+                # A package's launcher runs a changed copy of its task (STA-1585).
                 resolve_task_by_digest = (
-                    await session.get(DraftRevisionRun, job.job_id) is None
+                    start_sh_args(job.harbor_job_config) is None
+                    and await session.get(DraftRevisionRun, job.job_id) is None
                 )
             model_identity = await _agent_model_identity(session, job)
             ingest_started = True
@@ -5987,7 +5989,7 @@ class JobService:
                     else self._services.settings.bundle_root
                 ),
                 resolve_task_by_digest=resolve_task_by_digest,
-                # A run-group child running a draft in a member's slot is that member's.
+                # A draft run in a member's slot, or a start.sh run, is that task's.
                 slot_task_id=(
                     job.task_id
                     if job.kind == HARBOR_RUN_KIND and not resolve_task_by_digest

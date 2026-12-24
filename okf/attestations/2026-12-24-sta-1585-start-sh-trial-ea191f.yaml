@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:02:42.966507Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 'A start.sh run's trial and its task' against _finish_terminal in ge_worker/service.py (5955-5995), the task lookup in results.py ingest_trial_result (2603-2609), _member_trials in dataset_leaderboard.py (246-268) and ran_in_slot in leaderboard_groups.py (307-324). That the launcher adds files to its copy and runs on gcpbatch alone comes from the approved START-SH plan, not from launcher code read here. The rest of the note was not read."
+  details: "New section: a harbor_run job with start_sh gives its trial the job's own task, and such a run is on no leaderboard."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:02:44.574381Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:02:44.574381Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:02:44.574381Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:02:44.574381Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:02:44.574381Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
