@@ -647,8 +647,8 @@ async def _rescore_failed_graded_agent_errors(
                 for key, value in payload.items()
                 if key not in (ATTEMPT_OUTCOME_KEY, ATTEMPT_FAILURE_KEY)
             }
-            # As live ingestion: a grader that attested incomplete fails the attempt,
-            # so a rewardless split grade (always `batch_grader_incomplete`) stays.
+            # As live ingestion: a grader that attested incomplete fails the attempt.
+            # A rewardless grade stays failed too, as `graded_agent_error` needs one.
             if (
                 record is None
                 or trial.finished_at is None

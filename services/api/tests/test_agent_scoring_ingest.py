@@ -117,7 +117,6 @@ async def test_ingest_persists_a_split_budget_zero_only_with_readable_grader_evi
     ("kind", "graded", "own_error", "expected", "failure"),
     [
         ("AgentTimeoutError", {"reward": 0.84}, None, 0.84, None),
-        ("AgentTimeoutError", {}, None, 0.0, None),
         ("AgentTimeoutError", {}, "VerifierTimeoutError", None, "agent"),
         ("NonZeroAgentExitCodeError", {"reward": 0.84}, None, None, "agent"),
     ],

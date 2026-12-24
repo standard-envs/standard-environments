@@ -1,0 +1,14 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1564-copied-agent-error"
+  at: "2026-12-24T17:39:08.748090Z"
+  kind: reread
+  status: pass
+  method: "After the last edit, read the section 'An agent phase with no agent output ends the job' to its end against _grader_raised, _finished_grade, _trial_reason and the Retry grading branch of inspect_batch_runs in batch_evidence.py, _source_agent_exception in Harbor's pinned regrade.py, and the evidence_invalid rule in routers/trials.py. The rest of the note was not re-read."
+  details: "An error Harbor's one-step regrade copied from the agent record, matched by type and recorded time, no longer marks a two-VM trial batch_grader_incomplete."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1564-copied-agent-error"
+  at: "2026-12-24T17:39:11.756802Z"
+  kind: reread
+  status: pass
+  method: "After the last edit, read the passage on which exceptions keep a grade and the paragraph on the graded-error repair pass against _grader_raised in batch_evidence.py, graded_agent_error and _successful_grade in attempt_outcome.py, and _rescore_failed_graded_agent_errors in attempt_outcome_backfill.py. The rest of the note was not re-read."
+  details: "Links the copied-error rule, and says why the repair pass writes no 0: it needs a stored primary reward. A rewardless split grade no longer always carries batch_grader_incomplete."

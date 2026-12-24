@@ -267,6 +267,7 @@ def grade_after_agent_error(
             {
                 "verifier": {"started_at": verified.isoformat()},
                 "verifier_result": {"rewards": rewards},
+                "reward_valid": bool(rewards) and grader_error.policy.has_valid_reward,
             },
         ),
     ):
