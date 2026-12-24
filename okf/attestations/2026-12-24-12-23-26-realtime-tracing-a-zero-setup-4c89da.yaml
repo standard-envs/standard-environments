@@ -1,0 +1,7 @@
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/12-23-26-realtime-tracing-a-zero-setup"
+  at: "2026-12-24T04:04:15.298018Z"
+  kind: reread
+  status: pass
+  method: "Reread of lines 86-95, the paragraph this PR edits, against web/setup.sh lines 1-4 (the make call and its note), Makefile lines 288-305 (web/node_modules and its prerequisites, and the services/zero link loop), mise.toml lines 62-73 (the web task: dir web, and its --before command), and the lane-ready script outside this repo, lines 160-254 (run_setup, and the loop that runs each setup.sh from its folder). Not re-read: the rest of this note and lane-ready lines 1-159."
+  details: "The sentence this PR adds on lines 91-92 names lane-ready as the team's tool outside this repo and gives the make command web/setup.sh runs; the rest of the paragraph is unchanged from the base."
