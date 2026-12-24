@@ -467,6 +467,96 @@ it("reads each exported row's traces itself, since the stored board loads none",
   click.mockRestore();
 });
 
+/** Give the board groups *names* of *trials* trials each, whose export reads (a list by its group, a trace by its trial) end when *answer* does. */
+function countReads(names: string[], trials: number, answer: (read: string, again: boolean) => Promise<void>) {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {}), [stored] = BOARD_READ.board.configurations;
+  holdRevoke();
+  /** The trial ids of group *name*. */
+  const trialsOf = (name: string) => Array.from({ length: trials }, (_, n) => `${name}-${n + 1}`);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: names.map((name) => (
+    { ...stored, key: `key-${name}`, id: `${stored.id}-${name}`, model: `model-${name}`, identity: `model-${name}`, trial_ids: trialsOf(name), trial_runs: {} })) } } as never);
+  const list = vi.mocked(fetchTrialSetObservability).getMockImplementation()!, traces = vi.mocked(loadRunTraces).getMockImplementation()!;
+  const reads = { asked: [] as string[], open: 0, most: 0, click };
+  /** Count *read* as open until its answer. */
+  const counted = async <T,>(read: string, result: () => T | Promise<T>): Promise<T> => {
+    const again = reads.asked.includes(read);
+    reads.asked.push(read); reads.most = Math.max(reads.most, ++reads.open);
+    try { await answer(read, again); return await result(); } finally { reads.open--; }
+  };
+  vi.mocked(loadRunTraces).mockImplementation(async (...args) => (await vi.importActual<typeof import("@/data/run-observability")>("@/data/run-observability")).loadRunTraces(...args));
+  vi.mocked(fetchTrialSetObservability).mockImplementation((id, trialIds, signal) => counted(trialIds[0].split("-")[0], async () => {
+    const report = await list(id, trialIds, signal);
+    return { ...report, executions: report.executions.map((e) => ({ ...e, trace_status: "unavailable" as const })) };
+  }));
+  const fetched = vi.spyOn(globalThis, "fetch").mockImplementation((url) => counted(String(url).split("/").at(-2)!, () => new Response(JSON.stringify({ state: "unavailable" }))));
+  onTestFinished(() => { click.mockRestore(); fetched.mockRestore(); vi.mocked(fetchTrialSetObservability).mockImplementation(list); vi.mocked(loadRunTraces).mockImplementation(traces); });
+  /** Put *lineup* in the page's address. */
+  const choose = (lineup: string[]) => window.history.replaceState(null, "", `/?view=analyze${lineup.map((name) => `&lineup=${encodeURIComponent(`row:${stored.id}-${name}`)}`).join("")}`);
+  return { reads, choose, trialsOf };
+}
+
+it("never has more than four requests open in an export, its lists and trace reads together", async () => {
+  const names = ["a", "b", "c", "d", "e", "f"];
+  const { reads, choose, trialsOf } = countReads(names, 5, () => new Promise((done) => setTimeout(done, 0)));
+  choose(names);
+  mount("dataset");
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Export CSV (6)" }));
+  await waitFor(() => expect(reads.click).toHaveBeenCalledTimes(1));
+
+  expect(reads.most).toBe(4);
+  expect([...reads.asked].sort()).toEqual([...names, ...names.flatMap(trialsOf)].sort());
+  // Every group is in the file once, in the lineup's order.
+  expect(vi.mocked(buildExport).mock.lastCall![0].map((report) => report.executions.map((e) => e.trial_id))).toEqual(names.map(trialsOf));
+});
+
+it("stays at four requests when a failed export is refreshed and pressed again", async () => {
+  let release = () => {}, refuse = () => {};
+  const held = new Promise<void>((done) => { release = done; }), allAsked = new Promise<void>((done) => { refuse = done; });
+  const names = ["a", "b", "c", "d", "e", "f", "g"];
+  const { reads, choose } = countReads(names, 1, async (read, again) => {
+    if (read === "g") refuse();
+    if (read === "d" && !again) { await allAsked; throw new Error("list refused"); }
+    if (["e", "f", "g"].includes(read)) await held;
+  });
+  choose(names);
+  mount("dataset");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Export CSV (7)" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("list refused");
+  expect(reads.open).toBe(3);
+  // Refresh marks the lists that ended as stale, so the next press asks for them again.
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await user.click(screen.getByRole("button", { name: "Export CSV (7)" }));
+  await waitFor(() => expect(reads.asked.filter((read) => read === "d")).toHaveLength(2));
+  release();
+  await waitFor(() => expect(reads.click).toHaveBeenCalledTimes(1));
+
+  expect(reads.most).toBe(4);
+});
+
+it("stays at four requests when the page is left during an export and other rows are exported", async () => {
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  const { reads, choose, trialsOf } = countReads(["a", "b", "c", "d", "e"], 4, (read) => (read.startsWith("a-") ? held : Promise.resolve()));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }), user = userEvent.setup();
+  choose(["a"]);
+  const view = mount("dataset", client);
+  await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(reads.asked).toEqual(["a", ...trialsOf("a")]));
+  view.unmount();
+  choose(["b", "c", "d", "e"]);
+  mount("dataset", client);
+  await user.click(await screen.findByRole("button", { name: "Export CSV (4)" }));
+  expect(await screen.findByRole("button", { name: "Exporting…" })).toBeDisabled();
+  // The first export's trace reads hold all four places, so no list has started.
+  expect(reads.asked).toEqual(["a", ...trialsOf("a")]);
+  release();
+  await waitFor(() => expect(reads.click).toHaveBeenCalledTimes(2));
+
+  expect(reads.most).toBe(4);
+});
+
 it("says why an export failed and lets the user try again", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

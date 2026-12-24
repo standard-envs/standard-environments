@@ -1,0 +1,77 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:24.681420Z"
+  kind: reread
+  status: pass
+  method: "Read the Export passage under Analyze after its last edit against ExportControl in benchmark-analyze.tsx, boundedMap and loadRunTraces in run-observability.ts, and MAX_SNAPSHOT_ENTRIES, MAX_SNAPSHOT_BYTES and MAX_METRIC_FOLD_BYTES in the API. The rest of the note was not re-read."
+  details: "An export has at most four requests open: its lists load first, four at a time, then one run group after another reads its traces four at a time (STA-1570)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:27.819559Z"
+  kind: reread
+  status: pass
+  method: "Read the start of the CSV export section and the paragraphs on POST /observability/trials and cold trace reads against ExportControl, _regraded_trials, indexed_snapshot and check_projection_limits. The rest of the note was not re-read."
+  details: "No text changed: the section names what an export reads and refuses, which is the same, and not how many requests it sends (STA-1570)."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:31.058059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for trace, projection, trace-metrics and projection_limits and read the matching lines; none says how a projection's size is counted. The notes were not re-read."
+  details: "trace_metrics.py counts a projection's size in one step, with the same limit and refusal (STA-1570)."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:31.058059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for trace, projection, trace-metrics and projection_limits and read the matching lines; none says how a projection's size is counted. The notes were not re-read."
+  details: "trace_metrics.py counts a projection's size in one step, with the same limit and refusal (STA-1570)."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:34.807913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five for export, trace-metrics, observability/trials, loadRunTraces and MAX_SNAPSHOT and read the matching lines; none says how many requests an export sends or in what order. The notes were not re-read."
+  details: "benchmark-analyze.tsx changes only the order in which Export sends its requests (STA-1570)."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:34.807913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five for export, trace-metrics, observability/trials, loadRunTraces and MAX_SNAPSHOT and read the matching lines; none says how many requests an export sends or in what order. The notes were not re-read."
+  details: "benchmark-analyze.tsx changes only the order in which Export sends its requests (STA-1570)."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:34.807913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five for export, trace-metrics, observability/trials, loadRunTraces and MAX_SNAPSHOT and read the matching lines; none says how many requests an export sends or in what order. The notes were not re-read."
+  details: "benchmark-analyze.tsx changes only the order in which Export sends its requests (STA-1570)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:34.807913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five for export, trace-metrics, observability/trials, loadRunTraces and MAX_SNAPSHOT and read the matching lines; none says how many requests an export sends or in what order. The notes were not re-read."
+  details: "benchmark-analyze.tsx changes only the order in which Export sends its requests (STA-1570)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:24:34.807913Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five for export, trace-metrics, observability/trials, loadRunTraces and MAX_SNAPSHOT and read the matching lines; none says how many requests an export sends or in what order. The notes were not re-read."
+  details: "benchmark-analyze.tsx changes only the order in which Export sends its requests (STA-1570)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:42:50.139840Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Export passage under Analyze after rewording its request limit, against ExportControl, boundedMap and loadRunTraces. The rest of the note was not re-read."
+  details: "The limit is worded as the export's own requests, since the page's other reads are not counted (STA-1570)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T20:20:12.040915Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Export passage under Analyze after its last edit against exportRead, ExportControl, boundedMap and loadRunTraces. The rest of the note was not re-read."
+  details: "All exports in one browser tab share four places for their lists and trace reads, also after a failed export, a Refresh or with other rows (STA-1570)."

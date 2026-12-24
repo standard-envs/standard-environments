@@ -43,11 +43,8 @@ from ge_api.schemas import (
 )
 from ge_api.services.board_inputs import class_of_failure
 from ge_api.services.dataset_leaderboard import stored_sample_order
-from ge_api.services.jobs import (
-    JobSubmissionRefused,
-    judge_selectors_for_jobs,
-    regrade_root_trial,
-)
+from ge_api.services.jobs import judge_selectors_for_jobs
+from ge_api.services.regrade import resolve_regrade_roots
 from ge_api.services.reward_rules import (
     display_reward,
     display_solved,
@@ -575,23 +572,27 @@ async def _regraded_trials(
 ) -> dict[UUID, UUID]:
     """Each regrade job's root trial: the original review it re-judged, however many
     regrades deep. A lineage the walk refuses (a cycle) is left out."""
-    # Per-job queries, not batched: only regrade jobs walk, and batching would copy
-    # regrade_root_trial's walk.
-    graded: dict[UUID, UUID] = {}
-    for job_id, job in jobs.items():
-        if job.retry_of_trial_id is None:
-            continue
-        source = await session.get(Trial, job.retry_of_trial_id)
-        if source is None:
-            continue
-        try:
-            root = await regrade_root_trial(session, source)
-        except JobSubmissionRefused:
-            continue
+    sources = {
+        job_id: job.retry_of_trial_id
+        for job_id, job in jobs.items()
+        if job.retry_of_trial_id is not None
+    }
+    if not sources:
+        return {}
+    found = await session.scalars(
+        sa.select(Trial).where(
+            Trial.trial_id == sa.any_(uuid_array(set(sources.values())))
+        )
+    )
+    roots = await resolve_regrade_roots(session, list(found), check_source=False)
+    return {
+        job_id: root.trial.trial_id
+        for job_id, source_id in sources.items()
+        if (root := roots.get(source_id)) is not None
+        and not root.cyclic
         # A replacement that rewrote its original row in place is the slot's one record.
-        if root.job_id != job_id:
-            graded[job_id] = root.trial_id
-    return graded
+        and root.trial.job_id != job_id
+    }
 
 
 def _project_jobs(
@@ -803,9 +804,10 @@ async def indexed_snapshot(
         # another judge's gradings, which ride beside the set.
         asked = [trial for trial in trials if trial.trial_id in target]
         snapshot["sample_order"] = await _sample_order(session, asked)
-    encoded_bytes = 0
-    for chunk in json.JSONEncoder(default=str, ensure_ascii=False).iterencode(snapshot):
-        encoded_bytes += len(chunk.encode("utf-8"))
-        if encoded_bytes > MAX_SNAPSHOT_BYTES:
-            _reject_oversized_snapshot()
+    # In one step: the piece-by-piece encoder held the event loop (2026-12-24).
+    # Review findings do not hold: `_admit_snapshot` refused larger source rows before
+    # any was loaded, and Postgres stores no lone surrogate for `encode` to fail on.
+    encoded = json.dumps(snapshot, default=str, ensure_ascii=False).encode()
+    if len(encoded) > MAX_SNAPSHOT_BYTES:
+        _reject_oversized_snapshot()
     return snapshot

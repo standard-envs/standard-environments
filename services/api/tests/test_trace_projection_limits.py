@@ -1,7 +1,8 @@
 """Chart projection limits refuse oversized evidence without partial counts."""
 
+import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -48,6 +49,24 @@ def test_extractor_refuses_too_many_distinct_tools():
         trace_metrics.compact_trajectory(
             {"steps": [{"source": "agent", "tool_calls": calls}]}
         )
+
+
+def test_a_projections_size_is_measured_in_one_step(monkeypatch):
+    """The piece-by-piece encoder held the event loop for seconds on 2026-12-24."""
+    slow = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(json.encoder, "_make_iterencode", slow)
+    trace_metrics.check_projection_limits({"tools": {"Bash": 2}})
+
+
+def test_a_projection_is_refused_one_byte_past_the_limit(monkeypatch):
+    """The limit counts the encoded text, separators and quotes included."""
+    document = {"tools": {"é": 2}, "trace_steps": [1, None, True]}
+    size = len(json.dumps(document, ensure_ascii=False).encode())
+    monkeypatch.setattr(trace_metrics, "MAX_TRACE_PROJECTION_BYTES", size)
+    trace_metrics.check_projection_limits(document)
+    monkeypatch.setattr(trace_metrics, "MAX_TRACE_PROJECTION_BYTES", size - 1)
+    with pytest.raises(TraceProjectionLimitExceeded):
+        trace_metrics.check_projection_limits(document)
 
 
 @pytest.mark.parametrize("characters", [100_000, 300_000])

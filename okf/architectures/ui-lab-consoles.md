@@ -735,13 +735,16 @@ run group keeps one colour for its place on the board, so the lineup changes wei
 never colour.
 
 Export downloads the lineup's run groups as one zip of CSV files (`ExportControl`), built from
-the trials the stored board counts for each group. All the groups load at once, and each reads
-its trials through one `POST /observability/trials`, which refuses the whole set when any trial is
-not visible to the reader and answers 413 past 50,000 entries or 32 MiB (`MAX_SNAPSHOT_ENTRIES`,
-`MAX_SNAPSHOT_BYTES`). Each group then reads its trials' cached trace metrics through
-`GET /observability/trials/{id}/trace-metrics`, four at a time per group (`loadRunTraces`), so a
-twenty-group lineup can have eighty trace reads in flight; a trial whose projection is already
-available, or whose trace is unreadable, is skipped. The zip is built only after every
+the trials the stored board counts for each group. All exports in one browser tab share four
+places for their requests (`exportRead`), lists and trace reads together: on 2026-12-24 one export
+sent 17 lists and 60 trace reads at once and took every connection of the API. A second press, after a
+failed export, a Refresh or with other rows, waits for a place while earlier reads still run.
+The groups' lists load first (`boundedMap`), and each group reads its trials through one
+`POST /observability/trials`, which refuses the whole set when any trial is not visible to the
+reader and answers 413 past 50,000 entries or 32 MiB (`MAX_SNAPSHOT_ENTRIES`,
+`MAX_SNAPSHOT_BYTES`). Then, one group after another, it reads the trials' cached trace metrics
+through `GET /observability/trials/{id}/trace-metrics` (`loadRunTraces`); a trial whose projection
+is already available, or whose trace is unreadable, is skipped. The zip is built only after every
 group's trace reads finish, so a partial load cannot shorten an export. A finished trial whose
 trace exceeds the projection limits or is malformed, or whose native fold passes 64 MiB
 (`MAX_METRIC_FOLD_BYTES`), is cached as a refusal for that source revision, so a repeat read does

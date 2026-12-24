@@ -20,7 +20,8 @@ import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSou
 import { buildExport } from "@/data/analysis-export";
 import { DEFAULT_PASS_LINE, parsePassLine } from "@/data/analysis-stats";
 import { zipStore } from "@/data/zip";
-import { fetchTrialSetObservability } from "@/data/run-observability";
+import { boundedMap, fetchTrialSetObservability } from "@/data/run-observability";
+import { exportRead } from "@/data/export-reads";
 import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { PickYourOwnLink } from "@/components/pick-your-own-link";
@@ -501,7 +502,7 @@ function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: s
   // board rows share no configuration id.
   return { queryKey: ["indexed-observability", userId, "trials", id, trialIds.join(","), computedAt], staleTime: Infinity,
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<MetricsReport> => {
-      const metrics = await fetchTrialSetObservability(id, trialIds, signal);
+      const metrics = await exportRead(() => fetchTrialSetObservability(id, trialIds, signal));
       return { ...metrics, executions: metrics.executions.map((entry) => {
         const run = entry.trial_id ? c.trial_runs?.[entry.trial_id] : undefined, retried = !!entry.trial_id && replaced.has(entry.trial_id);
         // A public board names no run, so its replaced attempt carries the mark under empty ids. Review
@@ -529,13 +530,15 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
     mutationFn: async () => {
       // The manifest and row order name the runs; a public board lists none, so it names trials only.
       const ids = [...new Set(exported.flatMap((c) => Object.values(c.trial_runs ?? {}).map(([run]) => run)))];
-      const reports = await Promise.all(exported.map(async (c) => {
+      // A failed list starts no further ones.
+      const lists = await boundedMap(exported, async (c) => {
         const query = boardTrials(userId, c, computedAt);
         const report = await client.fetchQuery(query);
-        // The revision the dashboard keys this live report by, so both read one trace load.
-        const revision = client.getQueryState(query.queryKey)?.dataUpdatedAt;
-        return client.fetchQuery(runTracesQuery(userId, boardRowId(c), revision, report));
-      }));
+        // Review finding (read the revision later) does not hold: it would file this report's traces under a newer list.
+        return { id: boardRowId(c), report, revision: client.getQueryState(query.queryKey)?.dataUpdatedAt };
+      });
+      const reports: MetricsReport[] = [];
+      for (const { id, report, revision } of lists) reports.push(await client.fetchQuery(runTracesQuery(userId, id, revision, report)));
       const now = new Date();
       const bytes = zipStore(buildExport(reports, { exportedAt: now.toISOString(), runIds: ids, filter: "", includeCriterionText: includeText, passLine: parsePassLine(passLine) }), now);
       const link = document.createElement("a");
