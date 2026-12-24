@@ -458,6 +458,8 @@ def test_codex_done_cuts_run_and_next_prompt_starts_fresh_run(
     run2_batches = [b for b in platform.batches if b["run"] != sid]
     assert run2_batches
     assert run2_batches[0]["batch"] == 1
+    # The turn's record stayed with the ended run, and the new one still names it.
+    assert run2_batches[0].get("model_name") == "made-up-model"
     steps = [s for b in run2_batches for s in b["steps"]]
     assert steps[0]["message"] == "second codex job"
     assert (steps[1].get("model_name"), run2_batches[-1].get("total_tokens")) == (

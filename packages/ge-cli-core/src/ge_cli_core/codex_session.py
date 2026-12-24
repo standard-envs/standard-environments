@@ -231,6 +231,7 @@ def project_codex_session(
     steps: list[dict[str, Any]] = []
     tokens: int | None = None
     consumed, interval = 0, previous
+    session_model: str | None = None
     # The turn's model, Codex's own token total and the prompts, as far as `consumed`.
     known = dict(carried or {})
     periods.begin(known, previous, subagent=subagent)
@@ -238,7 +239,7 @@ def project_codex_session(
 
     def close(cut: bool = False) -> None:
         """Send the held group whole, or drop it whole if it touches an off period."""
-        nonlocal consumed, interval, tokens
+        nonlocal consumed, interval, tokens, session_model
         if not group:
             return
         before, model = known.get("tokens"), None
@@ -283,6 +284,9 @@ def project_codex_session(
                     extra = {name: usage.pop(name) for name in written}
                     step["metrics"] = {**usage, **({"extra": extra} if extra else {})}
             steps.extend(made)
+            if made:
+                # Not a later turn's: its record can be read before any of its steps.
+                session_model = known.get("model") or session_model
         consumed, interval = group[-1].stop, group[-1].interval
         if group[-1].turns is not None:
             known["turns"] = group[-1].turns
@@ -328,7 +332,7 @@ def project_codex_session(
         consumed=consumed,
         next_step_id=projector.next_step_id,
         total_tokens=tokens,
-        model_name=projector.model_name,
+        model_name=session_model,
         agent_version=None if version == "unknown" else version,
         interval=interval,
         carried=known,

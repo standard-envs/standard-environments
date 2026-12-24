@@ -163,6 +163,17 @@ def test_names_the_model_and_version() -> None:
     assert (later.model_name, later.agent_version) == (None, None)
 
 
+def test_a_later_turn_with_no_step_yet_does_not_name_the_session() -> None:
+    """`done` cuts at the next prompt, so the ended read holds that turn's record."""
+    log = Log().meta()
+    log.add("turn_context", model="model-a").message("user", "one")
+    log.message("assistant", "reply").usage(1, 1, "model-a").close()
+    log.add("event_msg", type="task_started").add("turn_context", model="model-b")
+    piece = project_codex_session(log.data)
+    assert piece.model_name == "model-a"
+    assert [step.get("model_name") for step in piece.steps] == [None, "model-a"]
+
+
 def test_each_reply_names_its_own_model() -> None:
     """A read can start after the turn's own record, and a turn can change model."""
     log = Log().message("assistant", "one").usage(1, 1, "model-a").close()
