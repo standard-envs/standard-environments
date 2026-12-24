@@ -50,6 +50,8 @@ esac
 # A bucket folder behind `storage rsync`, `cp` and `objects describe`. As the real one,
 # rsync stamps each copy with the object's creation time and compares size and mtime.
 CREATED = 1787979552
+# A script that waits for a stuck download, not stopping it, runs out of time first.
+SCRIPT_SECONDS, DOWNLOAD_SECONDS = 30, 60
 BUCKET_GCLOUD = """#!{python}
 import os, shutil, sys
 args = sys.argv[1:]
@@ -83,7 +85,7 @@ if args[:3] == ["storage", "objects", "list"]:
 stage = "repair" if args[1] == "cp" else "cas" if "--no-clobber" in args else "mirror"
 if os.environ.get("FAKE_STOP_AT") == stage:
     import signal
-    signal.alarm(5)
+    signal.alarm({download_seconds})
     with open(os.path.join(root, "started"), "w") as ready:
         print(os.getpid(), file=ready)
     signal.pause()
@@ -97,7 +99,7 @@ if args[:2] == ["storage", "cp"]:
     shutil.copy(source, args[3])
     if os.environ.get("FAKE_STALL"):
         import signal
-        signal.alarm(5)
+        signal.alarm({download_seconds})
         print(os.getpid(), flush=True)
     if os.environ.get("FAKE_COPY_FREE_GIB"):
         with open(os.path.join(root, "free-gib"), "w") as free:
@@ -167,7 +169,7 @@ class Mac:
             env=self.env,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=SCRIPT_SECONDS,
             check=False,
         )
 
@@ -290,7 +292,9 @@ def test_nightly_uses_the_pytest_python_without_a_system_python(mac: Mac) -> Non
 
 def _bucket(mac: Mac, cloud: bytes, local: bytes | None) -> Path:
     """Serve *cloud* at NAME from a fake bucket, with *local* already on the Mac."""
-    script = BUCKET_GCLOUD.format(python=sys.executable, created=CREATED)
+    script = BUCKET_GCLOUD.format(
+        python=sys.executable, created=CREATED, download_seconds=DOWNLOAD_SECONDS
+    )
     _fake(mac.root / "bin", "gcloud", script)
     mac.env["FAKE_BUCKET"] = CAS
     key = Path(NAME[:2]) / NAME[2:4] / NAME  # production's sha256/ab/cd/<digest>
@@ -518,7 +522,7 @@ fi' DEBUG
         env=mac.env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        timeout=3,
+        timeout=SCRIPT_SECONDS,
     )
     child = int((mac.root / "pid").read_text())
     try:
@@ -729,7 +733,7 @@ def test_stalled_repair_stops_before_unlock(mac: Mac, stop: str) -> None:
         copier = int(run.stdout.readline())
         if stop == "parent":
             run.terminate()
-        out, err = run.communicate(timeout=3)
+        out, err = run.communicate(timeout=SCRIPT_SECONDS)
         assert run.returncode == (143 if stop == "parent" else 1), (out, err)
         with pytest.raises(ProcessLookupError):
             os.kill(copier, 0)
