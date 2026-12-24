@@ -38,8 +38,8 @@ test("the CLI reference is built and indexed as a public page", () => {
   const { document } = parseHTML(html);
   const commands = [...document.querySelectorAll("pre code")].map((node) => node.textContent);
   assert.deepEqual(commands.filter((line) => /^(?:uv tool|pip3?) install /.test(line)), [
-    "uv tool install standardenvs==0.2.1",
-    "pip install standardenvs==0.2.1",
+    "uv tool install standardenvs==0.2.3",
+    "pip install standardenvs==0.2.3",
   ]);
   assert.match(html, /<code>se --help<\/code>/);
   assert.match(document.querySelector(".prose").textContent, /se task init.*pip.*Harbor 0\.28\.0/);

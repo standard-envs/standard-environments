@@ -101,8 +101,9 @@ and the public and in-app install commands name 0.2.1 now that it is on PyPI and
 On 2026-12-23 both distributions were set to 0.2.2 in source, `cli/pyproject.toml` pins `standardenvs-core==0.2.2`,
 and the install commands stay on 0.2.1 until 0.2.2 is on PyPI and the smoke check passes.
 `cli/pyproject.toml` also pins `websockets==15.0.1` for the sandbox SSH relay (`se sandbox ssh-connect`).
-On 2026-12-24 both distributions were set to 0.2.3 in source, `cli/pyproject.toml` pins `standardenvs-core==0.2.3`,
-and this change leaves the install commands on 0.2.1.
+On 2026-12-24 both distributions were set to 0.2.3 in source, and `cli/pyproject.toml` pins `standardenvs-core==0.2.3`.
+The same day 0.2.3 followed 0.2.1 on PyPI (0.2.2, tagged `cli-v0.2.2`, reached TestPyPI only). Its four files match
+the ones release run 51559372775 built, the smoke check passed, and the public and in-app install commands name 0.2.3.
 
 ## Status
 

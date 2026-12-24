@@ -1,0 +1,60 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T10:32:21.435784Z"
+  kind: reread
+  status: pass
+  method: "Read lines 96-107 against cli/pyproject.toml lines 3 and 25 (0.2.3), tag cli-v0.2.2 (6bfcf6859), one read of the PyPI and TestPyPI JSON on 2026-12-24 (PyPI latest 0.2.1; TestPyPI has 0.2.2 and 0.2.3), and README.md, cli.astro, cli.json and workflow-keys.tsx, which name 0.2.3. Lines 96-105 are dated history and were not re-checked; the rest of the note was not read."
+  details: "Added one dated sentence: 0.2.2 was on TestPyPI only, 0.2.3 chosen after 0.2.1, install commands name 0.2.3. No smoke-check result yet."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T10:32:23.942480Z"
+  kind: reread
+  status: pass
+  method: "Read lines 526-532 against cli.json blocks cli-install-uv, cli-install-pip and cli-workflow-key-p and test_docs_seed_content.py, and the PyPI and TestPyPI JSON for the dated sentence. The rest of the note was not read against code."
+  details: "The CLI guide's install release is 0.2.3, its workflow section states that floor, and one dated sentence on 0.2.2."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T10:32:25.984702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for workflow-keys.tsx and agent-traces.test.tsx. Searched the note for workflow-keys, WORKFLOW_CLI_VERSION, standardenvs and 0.2; read lines 1074-1096 and workflow-keys.tsx lines 45-57: the note writes <version>, so it names no release. The rest of the note was not read."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T10:32:28.031909Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for llms.txt, where two 'newer than 0.2.2' remarks became one '0.2.3 or later' sentence. Read the note whole (71 lines): it states no se release. Its claims about the site, the Worker and the tests were not checked against code."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T10:32:30.286841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for llms.txt. Searched the note for llms, standardenvs, se workflow and 0.2, and read lines 386-392: it describes llms.txt as a hand-written file copied into the build and names no se release. The rest of the note was not read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T10:36:50.404962Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 96-107 after the local review: the last sentence now states the PyPI and smoke-check condition. Checked against cli/pyproject.toml lines 3 and 25, tag cli-v0.2.2 (6bfcf6859) and one read of the PyPI and TestPyPI JSON on 2026-12-24 (PyPI latest 0.2.1). Lines 96-105 are dated history and were not re-checked; the rest of the note was not read."
+  details: "The dated sentence says the install commands move to 0.2.3 once PyPI has it and the smoke check passes. No smoke-check result yet."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T15:13:34.691413Z"
+  kind: reread
+  status: pass
+  method: "Read lines 92-107 against cli/pyproject.toml, the PyPI JSON for both 0.2.3 distributions and the artifact of run 51559372775 (all four sha256 sums equal), and README.md, cli.astro, cli.json and workflow-keys.tsx, which name 0.2.3. Smoke check: se --help, se workflow --help, connect --help and status --help exit 0 from those wheels. Lines 96-105 are dated history and were not re-checked; the rest of the note was not read."
+  details: "The dated sentence now says 0.2.3 is on PyPI and checked, in place of the condition it waited on."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T15:13:36.360445Z"
+  kind: reread
+  status: pass
+  method: "Read lines 533-541 against cli.json's install and workflow blocks, test_docs_seed_content.py and the PyPI JSON. The rest of the note was not read against code."
+  details: "The dated sentence says 0.2.3 is on PyPI."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T15:18:39.281455Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 98-107 after the local review. The rest of the note was not read."
+  details: "The 0.2.3 entry no longer also says the install commands stay on 0.2.1."
