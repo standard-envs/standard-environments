@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from typing import Any, cast
 from uuid import UUID
 
@@ -305,16 +305,13 @@ def campaign_job(
 
 
 def job_detail_granted_to(
-    principal: QueryViewer,
-    job_ids: Collection[UUID] | sa.Select[Any],
-    *,
-    board: bool,
+    principal: QueryViewer, job_ids: sa.Select[Any], *, board: bool
 ) -> sa.ColumnElement[bool]:
-    """Grant job detail beyond ownership, including board jobs when requested."""
-    candidates = job_ids if isinstance(job_ids, sa.Select) else tuple(job_ids)
+    """Grant job detail beyond ownership, including board jobs when requested;
+    *job_ids* selects every job the statement tests."""
     grants = [
-        shared_job(principal, JobSubmission.job_id, candidate_job_ids=candidates),
-        organization_run(principal, JobSubmission.job_id, candidate_job_ids=candidates),
+        shared_job(principal, JobSubmission.job_id, candidate_job_ids=job_ids),
+        organization_run(principal, JobSubmission.job_id, candidate_job_ids=job_ids),
     ]
     if board:
         grants.append(campaign_job(JobSubmission.job_id))
@@ -322,12 +319,12 @@ def job_detail_granted_to(
 
 
 def job_readable_to(
-    principal: QueryViewer,
-    job_ids: Collection[UUID] | sa.Select[Any],
-    *,
-    board: bool,
+    principal: QueryViewer, job_ids: sa.Select[Any], *, board: bool
 ) -> sa.ColumnElement[bool]:
-    """Authorize job detail by ownership, share, organization or campaign board."""
+    """Authorize job detail by ownership, share, organization or campaign board. An
+    admin's ownership is the evidence rule every grant repeats, so no grant adds one."""
+    if principal.is_admin:
+        return job_owned(principal)
     return sa.or_(
         job_owned(principal),
         job_detail_granted_to(principal, job_ids, board=board),
@@ -366,20 +363,19 @@ async def workbench_targets(
 ) -> WorkbenchTargets:
     """Check exact task and job targets in one batch after authorizing the response."""
     # Local: run_group_visibility imports this module.
-    from ge_api.services.run_group_visibility import BoundViewer, viewer_statement
+    from ge_api.services.run_group_visibility import viewer_rows
 
     rows: Sequence[Any] = ()
     if task_ids or job_ids:
-        viewer = BoundViewer(is_admin=principal.is_admin)
-        found = await session.execute(
-            viewer_statement(_targets_query, viewer, bool(task_ids), bool(job_ids)),
-            {
-                "viewer_id": principal.user_id,
-                "task_ids": sorted(task_ids),
-                "job_ids": sorted(job_ids),
-            },
+        rows = await viewer_rows(
+            session,
+            principal,
+            _targets_query,
+            bool(task_ids),
+            bool(job_ids),
+            task_ids=sorted(task_ids),
+            job_ids=sorted(job_ids),
         )
-        rows = found.all()
     return WorkbenchTargets(
         tasks=[task for job, task in rows if job is None],
         jobs={job: task for job, task in rows if job is not None},

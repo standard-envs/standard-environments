@@ -8,6 +8,7 @@ in the monorepo -- including packages that have nothing to do with the API.
 """
 
 import sys
+from contextlib import nullcontext
 
 import pytest
 
@@ -48,6 +49,15 @@ def _fresh_log_admission(monkeypatch) -> None:
     from ge_api.services.job_logs import LogReadAdmission
 
     monkeypatch.setattr(jobs, "LOG_READS", LogReadAdmission())
+
+
+@pytest.fixture
+def unpinned(monkeypatch) -> None:
+    """The kept job reads without the two statements that pin their plan, so a mocked
+    session answers the reads alone."""
+    monkeypatch.setattr(
+        "ge_api.services.run_group_visibility.plan_as", lambda *_: nullcontext()
+    )
 
 
 @pytest.fixture

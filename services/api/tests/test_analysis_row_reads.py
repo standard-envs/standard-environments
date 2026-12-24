@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from operator import attrgetter
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -120,13 +119,18 @@ def test_three_hundred_sixty_two_ids_fit_without_a_cap() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["GET", "POST"])
+@pytest.mark.usefixtures("unpinned")
 async def test_history_rejects_first_missing_job_before_listing(
     app: FastAPI, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
     """A combined read checks every requested job and names the first miss."""
     session = AsyncMock()
     jobs = [str(uuid4()) for _ in range(4)]
-    session.scalars.return_value = [UUID(jobs[3]), UUID(jobs[0])]
+    session.execute.return_value = Mock()
+    session.execute.return_value.all.return_value = [
+        (UUID(jobs[3]),),
+        (UUID(jobs[0]),),
+    ]
     app.dependency_overrides[get_session] = lambda: session
     listed = AsyncMock()
     monkeypatch.setattr(analyses, "list_analyses", listed)
@@ -140,14 +144,13 @@ async def test_history_rejects_first_missing_job_before_listing(
     assert response.status_code == 404
     assert response.json() == {"detail": f"no job {jobs[1]}"}
     listed.assert_not_awaited()
-    session.scalars.assert_awaited_once()
+    session.execute.assert_awaited_once()
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unpinned")
 @pytest.mark.parametrize(
-    ("read", "selected"),
-    [(readable_history_jobs, attrgetter("job_id")), (resolve_target, lambda job: job)],
-    ids=["history", "launch"],
+    "read", [readable_history_jobs, resolve_target], ids=["history", "launch"]
 )
 @pytest.mark.parametrize(
     ("trial_jobs", "refusal"),
@@ -159,7 +162,6 @@ async def test_history_rejects_first_missing_job_before_listing(
 )
 async def test_named_trials_that_do_not_fit_the_named_jobs_are_refused(
     read: Callable[..., Any],
-    selected: Callable[[JobSubmission], object],
     trial_jobs: tuple[int, ...],
     refusal: str,
 ) -> None:
@@ -169,12 +171,13 @@ async def test_named_trials_that_do_not_fit_the_named_jobs_are_refused(
     session = AsyncMock()
     # The caller owns both named jobs, so only their trials can refuse the target.
     session.scalars.return_value = [
-        selected(JobSubmission(job_id=job_id, submitted_by="contributor"))
-        for job_id in jobs[:2]
+        JobSubmission(job_id=job_id, submitted_by="contributor") for job_id in jobs[:2]
     ]
+    named_jobs = [[(job_id,) for job_id in jobs[:2]]]
     session.execute.return_value = Mock()
-    session.execute.return_value.all.return_value = [
-        (trial, jobs[index]) for trial, index in zip(trials, trial_jobs, strict=True)
+    session.execute.return_value.all.side_effect = [
+        *(named_jobs if read is readable_history_jobs else []),
+        [(trial, jobs[index]) for trial, index in zip(trials, trial_jobs, strict=True)],
     ]
     spec = target_spec(round_id=None, group_id=None, job_ids=jobs[:2], trial_ids=trials)
     caller = Principal(user_id="contributor", role=Role.CONTRIBUTOR)

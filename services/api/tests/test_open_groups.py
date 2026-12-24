@@ -27,6 +27,8 @@ from ge_api.services.run_group_visibility import (
 from ge_api.services.visibility import _targets_query, workbench_targets
 from ge_core.ports.identity import Principal, Role
 
+pytestmark = pytest.mark.usefixtures("unpinned")
+
 READER = Principal(user_id="reader", role=Role.CONTRIBUTOR)
 #: Each kept statement, by its builder and the shape flags it is asked for with.
 KEPT: list[tuple[Callable[..., sa.Select[Any]], tuple[bool, ...]]] = [

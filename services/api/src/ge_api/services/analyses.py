@@ -50,12 +50,16 @@ from ge_api.services.bundle_stream import (
 )
 from ge_api.services.run_group_membership import credited_membership
 from ge_api.services.run_group_visibility import (
+    bound_ids,
+    bound_rows,
     shared_analysis_grants,
     shared_analysis_job,
+    viewer_rows,
 )
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.task_tree import (
     TaskFile,
     TaskFileNotFound,
@@ -66,6 +70,7 @@ from ge_api.services.task_tree import (
     requested_manifest_path,
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_api.services.visibility import job_owned
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
 from ge_core.plugin_exec import (
     report_file_limit,
@@ -221,6 +226,18 @@ def target_owner_only(
     return False
 
 
+def _history_jobs(viewer: QueryViewer) -> sa.Select[Any]:
+    """The bound runs whose analysis history the viewer reads: their own and shared."""
+    shared = shared_job(
+        viewer, JobSubmission.job_id, candidate_job_ids=bound_rows("job_ids")
+    )
+    return sa.select(JobSubmission.job_id).where(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.job_id == sa.any_(bound_ids("job_ids")),
+        sa.or_(job_owned(viewer), shared),
+    )
+
+
 async def readable_history_jobs(
     session: AsyncSession,
     spec: AnalysisTargetSpec,
@@ -230,23 +247,10 @@ async def readable_history_jobs(
 ) -> list[UUID]:
     """Check history access without loading submissions or their relations.
     Without *refuse*, answer the jobs it admits, for a list that asks before reading."""
-    from ge_api.services.visibility import job_owned
-
-    ids = uuid_array(spec.job_ids)
-    shared = shared_job(
-        principal,
-        JobSubmission.job_id,
-        candidate_job_ids=sa.select(sa.func.unnest(ids)),
+    rows = await viewer_rows(
+        session, principal, _history_jobs, job_ids=list(spec.job_ids)
     )
-    found = set(
-        await session.scalars(
-            sa.select(JobSubmission.job_id).where(
-                JobSubmission.kind == HARBOR_RUN_KIND,
-                JobSubmission.job_id == sa.any_(ids),
-                sa.or_(job_owned(principal), shared),
-            )
-        )
-    )
+    found = {job_id for (job_id,) in rows}
     if not refuse:
         return [job_id for job_id in spec.job_ids if job_id in found]
     _require_jobs(spec, found)

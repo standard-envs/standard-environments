@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
+from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
 from ge_api.schemas import RunGroupRead
 from ge_api.services.benchmark_access import (
@@ -61,15 +62,41 @@ def bound_ids(name: str) -> sa.BindParameter[Any]:
     return sa.bindparam(name, type_=sa.ARRAY(sa.Uuid))
 
 
+def bound_rows(name: str) -> sa.Select[Any]:
+    """The same ids as rows, for a rule that starts from the jobs a statement tests."""
+    return sa.select(sa.func.unnest(bound_ids(name)))
+
+
 @functools.cache
 def viewer_statement(
-    build: Callable[..., sa.Select[Any]], viewer: BoundViewer | None, *shape: bool
-) -> sa.Select[Any]:
+    build: Callable[..., sa.Select[Any] | sa.CompoundSelect[Any]],
+    viewer: BoundViewer | None,
+    *shape: bool,
+) -> sa.Select[Any] | sa.CompoundSelect[Any]:
     """*build*'s statement for one kind of viewer and *shape*, built once: rebuilding it
     on every read left garbage whose collection stops every request (STA-868)."""
     # Query text with parameters, so Code rule 13 does not bar it: *shape* takes flags
     # alone, and no reader, id or row is held.
     return build(viewer, *shape)
+
+
+async def viewer_rows(
+    session: AsyncSession,
+    principal: Principal,
+    build: Callable[..., sa.Select[Any] | sa.CompoundSelect[Any]],
+    *shape: bool,
+    **values: Any,
+) -> Sequence[sa.Row[Any]]:
+    """*build*'s rows for this reader, on the reusable plan: `auto` plans a connection's
+    first five runs anew, each compiled longer than it reads (the cutover runbook)."""
+    statement = viewer_statement(
+        build, BoundViewer(is_admin=principal.is_admin), *shape
+    )
+    async with plan_as(session, "force_generic_plan"):
+        result = await session.execute(
+            statement, {"viewer_id": principal.user_id, **values}
+        )
+        return result.all()
 
 
 #: Group ids given as values, or as the array parameter a reused statement binds.

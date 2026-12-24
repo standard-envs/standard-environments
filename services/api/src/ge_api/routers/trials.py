@@ -102,6 +102,7 @@ from ge_api.services.retained_grading import (
     normalize_retained_grading,
 )
 from ge_api.services.run_group_lanes import remote_lane_reasons
+from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.run_outputs import (
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -110,6 +111,7 @@ from ge_api.services.run_outputs import (
 from ge_api.services.run_visibility import family_task_ids, family_versions
 from ge_api.services.runs import trial_reward_summaries
 from ge_api.services.sandbox import version_admission
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.task_tree import (
     TaskTreeError,
@@ -825,6 +827,20 @@ async def _mark_running_analyses(session: DbSession, reads: list[TrialRead]) -> 
         read.analysis_running = read.trial_id in running
 
 
+def _page_jobs(viewer: QueryViewer) -> sa.Select[Any]:
+    """The bound jobs of a page: whether the output is kept, and a status only where
+    `GET /jobs/{id}` would serve the viewer."""
+    readable = job_readable_to(viewer, bound_rows("job_ids"), board=True)
+    return sa.select(
+        JobSubmission.job_id,
+        sa.and_(
+            JobSubmission.output_dir.is_not(None),
+            JobSubmission.purged_at.is_(None),
+        ),
+        sa.case((readable, JobSubmission.status)),
+    ).where(JobSubmission.job_id == sa.any_(bound_ids("job_ids")))
+
+
 @router.get("", response_model=Page[TrialRead], summary="Search trials")
 async def list_trials(
     principal: CurrentUser,
@@ -942,30 +958,19 @@ async def list_trials(
         session, [row.task_id for row in rows if row.task_id]
     )
     source_job_ids = {row.job_id for row in rows if row.job_id is not None}
-    # The page's jobs in one read; status is selected by `GET /jobs/{id}`'s own rule.
-    jobs = {
-        job_id: (retained, job_status)
-        for job_id, retained, job_status in await session.execute(
-            sa.select(
-                JobSubmission.job_id,
-                sa.and_(
-                    JobSubmission.output_dir.is_not(None),
-                    JobSubmission.purged_at.is_(None),
-                ),
-                sa.case(
-                    (
-                        job_readable_to(principal, source_job_ids, board=True),
-                        JobSubmission.status,
-                    )
-                ),
-            ).where(JobSubmission.job_id.in_(source_job_ids))
-        )
-    }
-    # The history read's own function, once for the page; no jobs name no target.
-    # Review (STA-1495), shown needed: redacted and unfinished rows mount GE analyze
-    # too, and theirs is the refused read this spares, so every row's job is asked.
+    jobs: dict[UUID | None, tuple[bool, RunStatus | None]] = {}
     history_job_ids: set[UUID] = set()
     if source_job_ids:
+        # The page's jobs in one read; status is selected by `GET /jobs/{id}`'s rule.
+        jobs = {
+            job_id: (retained, job_status)
+            for job_id, retained, job_status in await viewer_rows(
+                session, principal, _page_jobs, job_ids=sorted(source_job_ids)
+            )
+        }
+        # The history read's own function, once for the page; no jobs name no target.
+        # Review (STA-1495), shown needed: redacted and unfinished rows mount GE analyze
+        # too, and theirs is the refused read this spares, so every row's job is asked.
         target = target_spec(
             round_id=None, group_id=None, job_ids=list(source_job_ids), max_jobs=None
         )
@@ -1004,6 +1009,28 @@ async def list_trials(
     return Page(items=items, total=total or 0, limit=limit, offset=offset)
 
 
+def _detail_targets(
+    viewer: QueryViewer, task: bool, job: bool
+) -> sa.CompoundSelect[Any]:
+    """The bound task and job a trial's page links to, where the viewer opens them."""
+    queries: list[sa.Select[Any]] = []
+    if task:
+        queries.append(
+            sa.select(sa.literal("task"), Task.task_id).where(
+                Task.task_id == sa.bindparam("task_id", type_=sa.Uuid),
+                visible_to(viewer),
+            )
+        )
+    if job:
+        queries.append(
+            sa.select(sa.literal("job"), JobSubmission.job_id).where(
+                JobSubmission.job_id == sa.any_(bound_ids("job_ids")),
+                job_readable_to(viewer, bound_rows("job_ids"), board=True),
+            )
+        )
+    return sa.union_all(*queries)
+
+
 @router.get("/{trial_id}", response_model=TrialDetail, summary="Trial detail")
 async def get_trial(
     principal: CurrentUser,
@@ -1016,26 +1043,20 @@ async def get_trial(
     read = await load_trial_detail(
         session, principal, services, trial_id, before_io=session.close
     )
-    queries = []
-    if read.task_id is not None:
-        queries.append(
-            sa.select(sa.literal("task"), Task.task_id).where(
-                Task.task_id == read.task_id, visible_to(principal)
-            )
+    targets: dict[str, UUID] = {}
+    if read.task_id is not None or read.job_id is not None:
+        # Review (STA-1495), shown invalid: a trial with no job passes `[None]`, but a
+        # value the kept statement does not bind is never sent to the database.
+        rows = await viewer_rows(
+            session,
+            principal,
+            _detail_targets,
+            read.task_id is not None,
+            read.job_id is not None,
+            task_id=read.task_id,
+            job_ids=[read.job_id],
         )
-    if read.job_id is not None:
-        queries.append(
-            sa.select(sa.literal("job"), JobSubmission.job_id).where(
-                JobSubmission.job_id == read.job_id,
-                job_readable_to(principal, (read.job_id,), board=True),
-            )
-        )
-    if queries:
-        stmt = queries[0] if len(queries) == 1 else sa.union_all(*queries)
-        rows = (await session.execute(stmt)).all()
-    else:
-        rows = ()
-    targets = {kind: ident for kind, ident in rows}
+        targets = {kind: ident for kind, ident in rows}
     return read.model_copy(
         update={
             "navigation_task_id": targets.get("task"),

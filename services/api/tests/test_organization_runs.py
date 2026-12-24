@@ -394,24 +394,37 @@ async def _opened_transcript(session: Any, job: JobSubmission) -> bool:
     return (await _may_read_job_stream(session, MEMBER, job, None, "trial"))[0]
 
 
-@pytest.mark.parametrize("opened", [_opened_run, _opened_transcript])
+@pytest.mark.parametrize(
+    ("opened", "named"),
+    [
+        (_opened_run, "(SELECT unnest(ARRAY['{}'])"),
+        (_opened_transcript, "('{}')"),
+    ],
+)
 @pytest.mark.parametrize("answer", [True, None])
+@pytest.mark.usefixtures("unpinned")
 async def test_a_teammates_run_page_opens_by_the_same_rule(
-    opened: Callable[[Any, JobSubmission], Awaitable[bool]], answer: bool | None
+    opened: Callable[[Any, JobSubmission], Awaitable[bool]],
+    named: str,
+    answer: bool | None,
 ) -> None:
     """A run someone else submitted opens on the rule's answer for that one run."""
     job = JobSubmission(
         job_id=uuid4(), submitted_by="teammate", task_id=uuid4(), harbor_job_config={}
     )
     session = SimpleNamespace(
-        get=AsyncMock(return_value=job), scalar=AsyncMock(return_value=answer)
+        get=AsyncMock(return_value=job),
+        scalar=AsyncMock(return_value=answer),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(answer,)])),
     )
 
     assert await opened(session, job) is bool(answer)
 
-    asked = _sql(session.scalar.await_args_list[-1].args[0])
+    read = session.execute if opened is _opened_run else session.scalar
+    statement, *values = read.await_args_list[-1].args
+    asked = _sql(statement.params(*values))
     assert f"run_groups.organization_id IN {OWN}" in asked
-    assert asked.count(f".job_id IN ('{job.job_id}')") >= 3
+    assert asked.count(f".job_id IN {named.format(job.job_id)}") >= 3
 
 
 _VERSIONS = Path(__file__).parents[1] / "migrations/versions"

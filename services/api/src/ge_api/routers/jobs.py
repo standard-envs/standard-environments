@@ -21,7 +21,7 @@ This is the opposite direction, and the two are deliberately not the same verb.
 from __future__ import annotations
 
 import logging
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -92,6 +92,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_lanes import remote_lane_reasons, team_lane_refusal
+from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.runs import viewer_owns
@@ -105,7 +106,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.task_access import runnable_to, visible_to
+from ge_api.services.task_access import QueryViewer, runnable_to, visible_to
 from ge_api.services.team_submission import (
     ChildSandbox,
     TeamLaunch,
@@ -127,6 +128,14 @@ from ge_core.ports.runner import RunStatus
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
+def _job_granted(viewer: QueryViewer, board: bool) -> sa.Select[Any]:
+    """Whether a grant beyond ownership opens the one bound job to the viewer."""
+    granted = job_detail_granted_to(viewer, bound_rows("job_ids"), board=board)
+    return sa.select(granted).where(
+        JobSubmission.job_id == sa.any_(bound_ids("job_ids"))
+    )
+
+
 async def _readable_job(
     session: DbSession, principal: Principal, job_id: UUID, *, board: bool = False
 ) -> JobSubmission:
@@ -135,9 +144,10 @@ async def _readable_job(
     job = await session.get(JobSubmission, job_id)
     if job is None or not (
         viewer_owns(job, principal)
-        or await session.scalar(
-            sa.select(job_detail_granted_to(principal, (job_id,), board=board)).where(
-                JobSubmission.job_id == job_id
+        or any(
+            granted
+            for (granted,) in await viewer_rows(
+                session, principal, _job_granted, board, job_ids=[job_id]
             )
         )
     ):
