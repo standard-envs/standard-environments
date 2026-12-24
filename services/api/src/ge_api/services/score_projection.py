@@ -2426,6 +2426,10 @@ async def _next_family(
     stmt = (
         sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
         .where(
+            # Review finding (new changes can keep a pass from its re-reads) does not
+            # hold: the busiest hour's 247 families took 13 minutes, the busiest day's
+            # 521 fill 78% of a day at a re-read's 129 s each (2026-12-13 to 24). With
+            # *up_to* on every row, a new change would wait behind those re-reads.
             sa.or_(sa.not_(METRIC_REREAD), ScoreRefreshQueue.queue_id <= up_to),
             ScoreRefreshQueue.queue_id
             != sa.all_(sa.literal(list(left), sa.ARRAY(sa.BigInteger))),
