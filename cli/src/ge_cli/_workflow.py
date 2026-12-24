@@ -19,6 +19,7 @@ from ge_cli._workflow_push import push
 from ge_cli_core.harbor.safe_read import _open_dir_nofollow
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import linked_path
+from ge_cli_core.workflow_names import clean_lane
 
 _INSTALLERS = {
     name: row.add_hooks for name, row in WORKFLOW_CLIS.items() if row.add_hooks
@@ -167,7 +168,12 @@ def _replace_settings(path: Path, content: str) -> None:
 
 
 def _save_project(
-    project: Path, path: Path, key_path: Path, key: str | None, workflow_id: str
+    project: Path,
+    path: Path,
+    key_path: Path,
+    key: str | None,
+    workflow_id: str,
+    lane: str | None,
 ) -> None:
     """Save a project connection, with any *key*, and close its private interval."""
     with state.tracing_switch(project, off=False):
@@ -183,7 +189,8 @@ def _save_project(
                 _private_write(key_path, key)
             handle.seek(0)
             handle.truncate()
-            json.dump({"workflow_id": workflow_id}, handle)
+            saved = {"workflow_id": workflow_id} | ({"lane": lane} if lane else {})
+            json.dump(saved, handle)
             handle.write("\n")
 
 
@@ -223,12 +230,23 @@ def connect(
             f"Install hooks for {', '.join(_INSTALLERS)}."
         ),
     ] = None,
+    lane: Annotated[
+        str | None,
+        typer.Option(
+            help="The lane these runs go to. Left out, a saved one is removed."
+        ),
+    ] = None,
 ) -> None:
     """Connect this project using a workflow ID and an SE key."""
     try:
         workflow_id = str(UUID(workflow_id))
     except ValueError as exc:
         raise typer.BadParameter("give a workflow UUID") from exc
+    if lane is not None:
+        try:
+            lane = clean_lane(lane)
+        except ValueError as exc:
+            raise typer.BadParameter(f"--lane {exc}") from exc
     chosen = list(dict.fromkeys(cli or []))
     allowed = WORKFLOW_CLIS if all_projects else _INSTALLERS
     if all_projects and not chosen:
@@ -281,14 +299,20 @@ def connect(
                 data = file.data.copy()
                 data.setdefault("agent_id", name)
                 data.update(enabled=True, workflow_id=workflow_id, api_url=base_url)
+                data.pop("lane", None)
+                if lane:
+                    data["lane"] = lane
                 if data != file.data or file.readable:
                     state.write_state(file.path, data)
         else:
-            _save_project(project, path, key_path, None if given else key, workflow_id)
+            saved_key = None if given else key
+            _save_project(project, path, key_path, saved_key, workflow_id, lane)
     except (_push.PushRefused, OSError, ValueError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Connected workflow {workflow_name} ({workflow_id}) at {address}")
+    if lane:
+        typer.echo(f"Lane: {lane}")
     if given:
         typer.echo(
             f"The key was not saved: keep {state.KEY_VARIABLE} and "
@@ -378,7 +402,9 @@ def _status(
     seat_source = "SE_WORKFLOW_SEAT" if os.environ.get("SE_WORKFLOW_SEAT") else filename
     periods = file.periods(project) if file else state.off_periods(project)
     sending = f"off ({refused})" if refused else "off" if periods.off else "on"
+    lane, lane_source = state.configured_lane(connection)
     typer.echo(auth.redact(f"Workflow: {workflow_id} ({source})"))
+    typer.echo(auth.redact(f"Lane: {lane} ({lane_source})"))
     typer.echo(auth.redact(f"Address: {address} ({auth.address_source})"))
     typer.echo(auth.redact(f"Key: {auth.key_source}"))
     typer.echo(auth.redact(f"Seat: {seat} ({seat_source})" if seat else "Seat: unset"))
@@ -426,14 +452,22 @@ def _status(
         else "Last batch: none"
     )
     page = "none yet"
-    found = state.page_run(project, workflow_id, cli=selected_cli, clis=WORKFLOW_CLIS)
+    found = state.page_run(
+        project, workflow_id, cli=selected_cli, clis=WORKFLOW_CLIS, configured=lane
+    )
     if url and found:
         site = _push.Login(state.display_address(auth.address), "")
         link = site.page_link(f"/tasks/workflows/{workflow_id}/runs/{found[1]}")
         page = f"{link} (run {found[0]})"
     typer.echo(auth.redact(f"Run page: {page}"))
-    if ended_run := state.ended_named_run(project, workflow_id):
-        typer.echo(f"Run: {ended_run} (ended; set a new SE_WORKFLOW_RUN for new work)")
+    if state.run_name():
+        named = state.select_run_to_end(
+            project, workflow_id, cli=selected_cli, clis=WORKFLOW_CLIS, configured=lane
+        )
+        if ended_run := state.ended_named_run(project, workflow_id, named.lane):
+            typer.echo(
+                f"Run: {ended_run} (ended; set a new SE_WORKFLOW_RUN for new work)"
+            )
     if error:
         message = str(error[1]["last_error"].get("message") or "upload failed")
         message = scrub(auth.redact(message)) if auth.key else "upload failed"
@@ -505,7 +539,11 @@ def done(cli: str | None = None) -> None:
         connection, auth = _single_connection(cli)
         project, workflow_id = connection.project, connection.workflow
         target = state.select_run_to_end(
-            project, workflow_id, cli=cli, clis=WORKFLOW_CLIS
+            project,
+            workflow_id,
+            cli=cli,
+            clis=WORKFLOW_CLIS,
+            configured=state.configured_lane(connection)[0],
         )
         body = {"run": target.run}
         if target.lane:

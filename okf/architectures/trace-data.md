@@ -147,6 +147,16 @@ and saves that key in the user's `se` config folder with owner-only permissions;
 settings, after the user's; without it no CLI setting changes.
 The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
+`--lane` (STA-1456) saves a lane beside the ID, in each named CLI's `standardenvs.json` with
+`--all-projects`, and connecting without it removes it. `connect` checks the name with the
+server's rule (`ge_cli_core.workflow_names.clean_lane`) before it asks for the key. A new run
+takes `SE_WORKFLOW_LANE`, else `lane` in the project file, else in the CLI's file, else
+`default` (`configured_lane`), also when `SE_WORKFLOW_ID` names another workflow than the
+project file. The uploader (`run_lane`) takes the variable, else the lane this session's lead
+record or earlier checkpoint of the run already has, so an edit of a file cannot split it,
+unless the variable named that lane (`lane_from_variable`): that one stays with its process.
+An edit before a session's first record is written can still move it. `status` prints the
+lane a new run takes and where it is named.
 Each hook runs the Python and package that ran `connect` (`hook_command`), because a CLI
 runs hooks outside its sandbox and a bare `se` could be the project's own. `-PE` keeps the
 project folder off the import path and ignores Python's settings, in the hook and in the
@@ -248,7 +258,8 @@ The uploader keeps the `run_id` of each stored batch's reply in the session's fi
 user's `workflows/sessions` folder, and `status` prints `Run page:` from it and the resolved
 address, without its `/api/ge`. `page_run` takes the run of the session the shell names (`done`'s
 picker with `own`, which never picks by name or another session's open run), else
-`SE_WORKFLOW_RUN`'s, else that of tracing's last batch. It prints `none yet` with no stored ID, a
+`SE_WORKFLOW_RUN`'s in the lane a new run takes, else that of tracing's last batch (in
+`SE_WORKFLOW_LANE` when set). It prints `none yet` with no stored ID, a
 refused endpoint, or when that picker refuses (no run of the session, or more than one). The
 session comes first because hooks in a shared Codex or Antigravity process drop `SE_WORKFLOW_RUN`
 (below), which a shell may still hold.
@@ -260,8 +271,10 @@ session comes first because hooks in a shared Codex or Antigravity process drop 
 `PI_SESSION_ID` for Pi, and `GROK_SESSION_ID` for Grok when set; when unset in a
 shell, `done` falls back to open-run selection), or the project's sole open run
 (refusing and listing open runs when more than one is open). It sends
-`SE_WORKFLOW_LANE` when set. Otherwise a named override targets `default`,
-and a run selected from local leads uses its recorded lane. Antigravity prefers
+`SE_WORKFLOW_LANE` when set. Otherwise a named override takes the lane of the calling
+session's record of that run, else the lane a new run takes, and a run selected from local
+leads uses its recorded lane. Of one session's records in two lanes, open ones count first,
+then the lane a new run takes. Antigravity prefers
 the root ID. A conversation ID can match a lead or a child in its recorded files.
 After a cut, the child must have a checkpoint in the current run. An unknown
 conversation ID alone selects nothing and the command lists open choices.
@@ -367,7 +380,8 @@ the session so far is copied into a run of its own in the project file's workflo
 stays open until someone ends it. The next hook whose caller can be read sends the named run
 what it missed.
 `status` and `done` run in the user's own terminal: of these, `status` reads
-`SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`, and `done` reads the ID, run and lane. Both read the
+`SE_WORKFLOW_ID`, `SE_WORKFLOW_SEAT` and `SE_WORKFLOW_LANE`, and `done` reads the ID, run
+and lane. Both read the
 key and address.
 
 For Antigravity, `connect --cli antigravity` adds a named handler in
@@ -398,7 +412,7 @@ does not end the run. A canceled reply appears after the next prompt finishes; c
 Antigravity right after canceling leaves that reply unsent. Without a named run, a new
 lead conversation starts a new run.
 Antigravity hooks keep `SE_WORKFLOW_` variables by the same caller check as Codex. `status` still
-reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`. `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
+reads `SE_WORKFLOW_ID`, `SE_WORKFLOW_SEAT` and `SE_WORKFLOW_LANE`. `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
 Installed hook commands keep the Python, `se` package and user package folder used
 by connect; `Stop` adds `--capture-pos` (leaving `PostInvocation` and `PostToolUse`
 plain) and reconnecting updates or upgrades existing commands in place.
@@ -625,7 +639,8 @@ log can open with, as above. A forked session copied nothing into its log in Cod
 0.179.0 and Antigravity 1.6.3; Codex's older, non-paginated logs were not checked.
 
 Blank run and lane values count as unset. `SE_WORKFLOW_LANE` selects
-the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
+the lane for both writes and ends, ahead of a lane saved by `connect --lane`, and
+`SE_WORKFLOW_SEAT` labels the session.
 
 ## Routes and access
 
@@ -1347,7 +1362,9 @@ characters of the lead session's id. The lead is the first batch's `parent_sessi
 other than letters, digits and `-`, or when another run in the lane already has that folder.
 
 `se workflow push` (`_workflow_push`, STA-1382) sends a run recorded elsewhere, over the
-connection `done` would use. It finds each
+connection `done` would use. Without `--lane` it takes the order tracing does, reading the
+settings file of the CLI whose logs it sends, or the connection's where those CLIs' lanes
+differ (`_traced_lane`), so it finds the state tracing saved. It finds each
 CLI's logs by their own folders, sends each session through the live uploader's
 `Session.send` from its start, so the server's counters decide what is still missing, and ends
 the run, with the run-ended event only under `--run-ended`. A session follows the saved state

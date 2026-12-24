@@ -317,6 +317,57 @@ def lane_name() -> str:
     return trimmed(os.environ.get("SE_WORKFLOW_LANE"))
 
 
+def _named_lane(data: object) -> str:
+    """The lane a connection file's JSON names, or none."""
+    value = data.get("lane") if isinstance(data, dict) else None
+    return trimmed(value) if isinstance(value, str) else ""
+
+
+def configured_lane(connection: Connection) -> tuple[str, str]:
+    """The lane a new run takes and where it is named: the variable, the project file,
+    the tool's settings file, else the server's default."""
+    if lane := lane_name():
+        return lane, "SE_WORKFLOW_LANE"
+    path = connection.project / ".se" / "workflow.json"
+    # `SE_WORKFLOW_ID` can name the workflow while this file is absent or unreadable.
+    with suppress(OSError, ValueError):
+        saved = json.loads(read_confined_text(path, root=connection.project))
+        if lane := _named_lane(saved):
+            return lane, str(path)
+    settings = connection.settings
+    if settings and (lane := _named_lane(settings.data)):
+        return lane, str(settings.path)
+    return "default", "default"
+
+
+def run_lane(connection: Connection, cli: str, session: str, named_run: str) -> str:
+    """The lane to send to: the variable, else the one a file or the default gave this
+    session's run before, else the configured one, so a file edit cannot split a run."""
+    if lane := lane_name():
+        return lane
+    lane, _ = configured_lane(connection)
+    project, workflow = connection.project, connection.workflow
+    if lead_path(workflow, lane, cli, session, named_run=named_run).is_file():
+        return lane
+    # An unnamed run's record is renamed by `done`; a 0.2.1 checkpoint has no `named`.
+    kept = [
+        (path, row)
+        for path, row in _routes(project, workflow)
+        if (row.get("cli"), row.get("session")) == (cli, session)
+        # The variable's lane stays with its process; old records kept no flag.
+        and not row.get("lane_from_variable", _lane_key(row.get("lane")) != "default")
+        and (
+            row.get("run") == named_run
+            if named_run
+            else not row.get("named", row.get("run") != session)
+        )
+    ]
+    if not kept:
+        return lane
+    latest = max(kept, key=lambda item: item[0].stat().st_mtime)
+    return _lane_key(latest[1].get("lane"))
+
+
 KEY_VARIABLE, URL_VARIABLE = "SE_WORKFLOW_KEY", "SE_WORKFLOW_URL"
 
 
@@ -563,6 +614,23 @@ def stored_runs(project: Path, workflow_id: str, lane: str | None) -> set[str]:
     }
 
 
+def _routes(project: Path, workflow_id: str) -> _EndRows:
+    """Lead records, and the checkpoints of sessions that sent before those existed."""
+    routes = leads(project, workflow_id)
+    routed = {path.name for path, _ in routes}
+    routes.extend(
+        (path, r)
+        for path, r in sessions(project, workflow_id)
+        if path.name not in routed
+        and "start_offset" not in r
+        and r.get("last_sent_at")
+        and not r.get("parent_session")
+        and isinstance(r.get("run"), str)
+        and r["run"]
+    )
+    return routes
+
+
 def _pick_group(
     groups: dict[tuple[str, str], _EndRows],
     wanted_lane: str,
@@ -591,6 +659,7 @@ def select_run_to_end(
     *,
     cli: str | None = None,
     clis: Mapping[str, WorkflowCli],
+    configured: str,
     own: bool = False,
 ) -> EndTarget:
     """Pick the run to end by name, calling session, or sole open run.
@@ -598,32 +667,19 @@ def select_run_to_end(
     from ge_cli import _push
 
     wanted_lane = lane_name()
-    routes = leads(project, workflow_id)
-    routed = {path.name for path, _ in routes}
-    routes.extend(
-        (path, r)
-        for path, r in sessions(project, workflow_id)
-        if path.name not in routed
-        and "start_offset" not in r
-        and r.get("last_sent_at")
-        and not r.get("parent_session")
-        and isinstance(r.get("run"), str)
-        and r["run"]
-    )
+    routes = _routes(project, workflow_id)
 
     def target(run: str, lane: str | None) -> EndTarget:
         """A whole-run end covers every local participant, across CLIs."""
+        key = _lane_key(lane)
         matched = [
             item
             for item in routes
-            if item[1].get("run") == run
-            and _lane_key(item[1].get("lane")) == _lane_key(lane)
+            if item[1].get("run") == run and _lane_key(item[1].get("lane")) == key
         ]
-        return EndTarget(run, lane, matched)
+        return EndTarget(run, None if key == "default" else key, matched)
 
-    if not own and (named_run := run_name()):
-        return target(named_run, wanted_lane or None)
-
+    named = "" if own else run_name()
     lead_rows = [
         item
         for item in routes
@@ -654,17 +710,26 @@ def select_run_to_end(
                 if meta.get("session") == sid or linked:
                     key = (_lane_key(meta.get("lane")), str(meta["run"]))
                     by_run.setdefault(key, []).append(item)
+        if named:
+            # This shell's session's own record, else the variable's or the file's lane.
+            kept = sorted(lane for lane, run in by_run if run == named)
+            own_lane = kept[0] if kept and configured not in kept else configured
+            return target(named, own_lane)
         if len(by_run) > 1:
             by_run = {
                 k: v
                 for k, v in by_run.items()
                 if any(not r.get("done") and not r.get("ended") for _, r in v)
             } or by_run
+            # Records in two lanes: the configured one picks.
+            by_run = {k: v for k, v in by_run.items() if k[0] == configured} or by_run
         if by_run:
             return target(*_pick_group(by_run, wanted_lane))
         if len(env_matches) == 1 and not unknown:
-            return target(env_matches[0][1], wanted_lane or None)
+            return target(env_matches[0][1], configured)
 
+    if named:
+        return target(named, configured)
     if own:
         raise _push.PushRefused("no run of this session")
     open_groups: dict[tuple[str, str], _EndRows] = {}
@@ -688,6 +753,7 @@ def page_run(
     *,
     cli: str | None,
     clis: Mapping[str, WorkflowCli],
+    configured: str,
 ) -> tuple[str, str] | None:
     """The run and server ID `status` links: this shell's session's, else
     `SE_WORKFLOW_RUN`'s, else the last batch's. None until a batch stored an ID."""
@@ -699,11 +765,20 @@ def page_run(
     if any(os.environ.get(v, "").strip() for c in chosen for v in c.session_env_vars):
         # Not by name first: a shared process's hooks drop that variable.
         try:
-            own = select_run_to_end(project, workflow_id, cli=cli, clis=clis, own=True)
+            own = select_run_to_end(
+                project,
+                workflow_id,
+                cli=cli,
+                clis=clis,
+                configured=configured,
+                own=True,
+            )
         except _push.PushRefused:
             return None
         run, lane = own.run, own.lane or ""
-    elif not run:
+    elif run:
+        lane = configured
+    else:
         # Review, shown invalid: "raw `lane` here". `_lane_key` keeps a non-empty lane.
         sent = [
             r
@@ -757,10 +832,10 @@ def lead_position(meta: dict[str, Any]) -> int | None:
         return None
 
 
-def ended_named_run(project: Path, workflow_id: str) -> str | None:
-    """Return the active `SE_WORKFLOW_RUN` name when local state marks it ended."""
+def ended_named_run(project: Path, workflow_id: str, lane: str | None) -> str | None:
+    """Return the `SE_WORKFLOW_RUN` name when local state marks it ended in *lane*."""
     named = run_name()
-    target_lane = _lane_key(lane_name())
+    target_lane = _lane_key(lane)
     if named and any(
         meta.get("run") == named
         and _lane_key(meta.get("lane")) == target_lane

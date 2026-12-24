@@ -87,7 +87,7 @@ and trace-to-skill without slowing the single-process API.
    (which allows one lead per group and requires a finished upload digest). Two tables
    hold live runs:
    - `trace_runs`: `run_id`, `workflow_id` (`ON DELETE CASCADE`), `lane` (not null,
-     defaults to `default` when `SE_WORKFLOW_LANE` is unset; validated as a single safe
+     defaults to `default` when the sender names none; validated as a single safe
      path segment — no `/`, `\`, `.`, `..`, or control characters), `name` (unique with
      `(workflow_id, lane)`), `folder` (not null, unique with `(workflow_id, lane)`,
      generated once on creation as `<YYYY-MM-DD-HHMMSS>-<id8>` in UTC), nullable
@@ -173,6 +173,10 @@ and trace-to-skill without slowing the single-process API.
      child resumes its checkpoint even after the lead ends. Nested children
      follow their parent. For a direct child, use the run open at its start
      or, without a timestamp, at first sighting.
+   - A lane can be saved with the connection (STA-1456): `connect --lane` puts it where it
+     puts the workflow ID, and a new run takes `SE_WORKFLOW_LANE`, else the project file's
+     lane, else the CLI file's, else `default`. A session keeps the lane a file or the default
+     gave its run, so an edit cannot split it; the variable applies to the process that has it.
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
      `/clear`, ending only at `se workflow done`. After `done`, later batches keep

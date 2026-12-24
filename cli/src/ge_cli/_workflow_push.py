@@ -424,12 +424,24 @@ def _send(
     return counts, made, lost, held + empty
 
 
+def _traced_lane(connection: state.Connection, agents: set[str]) -> str:
+    """Tracing's lane for these CLIs' logs, or the connection's if theirs differ."""
+    lanes = set()
+    for agent in agents:
+        own = state.Settings.read(WORKFLOW_CLIS[agent])
+        lanes.add(state.configured_lane(connection._replace(settings=own))[0])
+    return lanes.pop() if len(lanes) == 1 else state.configured_lane(connection)[0]
+
+
 def push(
     paths: Annotated[
         list[Path], typer.Argument(help="Saved run folders or session log files.")
     ],
     run: Annotated[str, typer.Option("--run", help="The run's name.")],
-    lane: Annotated[str | None, typer.Option(help="The run's lane.")] = None,
+    lane: Annotated[
+        str | None,
+        typer.Option(help="The run's lane. Left out, the one a new traced run takes."),
+    ] = None,
     seat: Annotated[
         str | None, typer.Option(help="The seat of every session pushed.")
     ] = None,
@@ -451,7 +463,6 @@ def push(
     # Trimmed as tracing's are: under other names its saved history is not found, and
     # a log goes whole into the run the server's trimming leads to.
     run, lane = state.trimmed(run), state.trimmed(lane)
-    names = {"run": run, "lane": lane} if lane else {"run": run}
     try:
         if not run:
             raise _push.PushRefused("--run is empty: give the run's name")
@@ -464,6 +475,8 @@ def push(
         found = _found(paths, cli)
         if not found:
             raise _push.PushRefused("no session logs found")
+        lane = lane or _traced_lane(connection, {agent for agent, _ in found})
+        names = {"run": run} | ({} if lane == "default" else {"lane": lane})
         with _push.client() as client:
             counts, made, lost, held = _send(
                 client, url, auth, found, workflow_id, names, seat

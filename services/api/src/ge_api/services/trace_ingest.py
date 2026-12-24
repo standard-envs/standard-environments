@@ -42,6 +42,7 @@ from ge_api.services.live_changes import notify_refinement, notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT
 from ge_cli_core.scrubber import scrub, scrub_structure
+from ge_cli_core.workflow_names import clean_lane
 from ge_core.gcp_batch.objects import CreateOnlyObjectStore, NamedObjectMissing
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live_relay import MAX_BATCH_NUMBER, workflow_batch_name
@@ -50,9 +51,6 @@ from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
 
 #: A Postgres btree row's text budget, measured where the constant is defined.
 NAME_MAX_BYTES = MODEL_ID_MAX_BYTES
-#: A GCS object name stops at 1,024 bytes, and the lane shares it with the owner, the
-#: run folder and the longest log path saved in that folder.
-LANE_MAX_BYTES = 255
 DEFAULT_LANE = "default"
 _PLAIN_ID = re.compile(r"[A-Za-z0-9-]+")
 _BIGINT_MAX = 2**63 - 1
@@ -102,16 +100,6 @@ def clean_name(value: str) -> str:
     if len(name.encode()) > NAME_MAX_BYTES:
         raise ValueError(f"must be at most {NAME_MAX_BYTES} bytes")
     return name
-
-
-def clean_lane(value: str) -> str:
-    """*value* as `clean_name` leaves it; ValueError when it is no single folder."""
-    lane = clean_name(value)
-    if lane in {".", ".."} or "/" in lane or "\\" in lane:
-        raise ValueError("must be one folder name, not a path")
-    if len(lane.encode()) > LANE_MAX_BYTES:
-        raise ValueError(f"must be at most {LANE_MAX_BYTES} bytes")
-    return lane
 
 
 Name = Annotated[str, AfterValidator(clean_name)]

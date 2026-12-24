@@ -286,6 +286,26 @@ an upload.
 If status shows `invalid API address`, sign in again with
 `se auth --url https://<site>/api/ge`.
 
+A lane is a group of runs inside a workflow. Name one with
+`se workflow connect <workflow-id> --lane <name>`, which needs `standardenvs` newer
+than 0.2.2. It saves the lane where it saves the ID, in the project file or, with
+`--all-projects`, in each named CLI's `standardenvs.json`; connecting again without
+`--lane` removes it there. `connect` refuses a name that is blank or not printable,
+is `.` or `..`, has `/` or `\`, or is over 255 bytes, before it asks for the key.
+
+A new run takes the first lane named by `SE_WORKFLOW_LANE`, then `lane` in the
+project's `.se/workflow.json`, then `lane` in the CLI's `standardenvs.json`, else
+`default`. The project file's lane applies also when `SE_WORKFLOW_ID` names another
+workflow. `se workflow status` prints the lane and where it is named.
+
+Once a session has sent, it keeps the lane a file or the default gave its run, so a
+change to a file moves only new sessions. `SE_WORKFLOW_LANE` applies to the process
+that has it. Give every agent of a named run the same lane: share a checkout or set
+`SE_WORKFLOW_LANE`. For a named run, `se workflow done` ends it in
+`SE_WORKFLOW_LANE`, else where the calling session sent it, else in the lane a new run
+takes. A plain terminal does not know which CLI's file to read, so where those files
+name the lanes, add `--cli`.
+
 To trace every project in a CLI, run
 `se workflow connect <workflow-id> --cli claude-code --all-projects`.
 Choose `claude-code`, `codex`, `antigravity`, `pi` or `grok`. Repeat `--cli` for
@@ -305,7 +325,7 @@ any unrelated settings.
 ```
 
 A nonempty `SE_WORKFLOW_ID` takes precedence over the project's
-`.se/workflow.json`, which supplies just the ID and overrides the CLI default.
+`.se/workflow.json`, which supplies the ID and lane and overrides the CLI default.
 Use a UUID. `SE_WORKFLOW_SEAT` overrides `agent_id`. The command keeps an
 existing seat and otherwise uses the CLI name.
 
@@ -373,8 +393,8 @@ does not depend on it.
 
 `status` also prints `Run page:` with the run's name. In a shell where a CLI names
 its session, such as the agent's own commands, it is that session's run. Elsewhere
-it is the run named by `SE_WORKFLOW_RUN`, or else the run of the last batch tracing sent
-(in `SE_WORKFLOW_LANE` when that is set). It reads `none yet` until the server has
+it is the run named by `SE_WORKFLOW_RUN` in the lane a new run takes, or else the run
+of the last batch tracing sent (in `SE_WORKFLOW_LANE` when that is set). It reads `none yet` until the server has
 stored a batch of that run, while the connection is refused (such as no key), or
 when `se` cannot tell which run is this shell's. After `done` it still shows the
 ended run. When your next prompt starts a new run, it shows the new one once that
@@ -411,7 +431,9 @@ whole, also what was said while tracing was off, and ends the run. It sends the
 run-ended event only with `--run-ended`; running it again stores nothing twice.
 A Claude Code sub-agent's log goes with its lead's: give the lead's log or the folder
 that holds it, or the push stops and names the sub-agent's. Without `--seat`, a session
-traced here keeps the seat tracing saved.
+traced here keeps the seat tracing saved. Without `--lane`, the push takes the lane
+tracing would: `SE_WORKFLOW_LANE`, the project file, the file of the CLI whose logs
+you push, else `default`. If those CLIs' files name different lanes, give `--lane`.
 
 A session this computer traced into the same run, itself or a session above it, goes as
 tracing would send it instead, so what was said while tracing was off stays off, as does
@@ -557,7 +579,7 @@ is its own run. To join a
 named run, set them and start `codex --no-daemon`. A named Codex run needs a terminal,
 so `codex exec` in a script or CI is its own run: it keeps `SE_WORKFLOW_KEY`
 and `SE_WORKFLOW_URL` if both are set, and `SE_WORKFLOW_ID` with them, and ignores the
-other variables. `se workflow status` does read `SE_WORKFLOW_ID`, and `se workflow done` reads
+other variables, so its lane comes from a file. `se workflow status` does read `SE_WORKFLOW_ID` and `SE_WORKFLOW_LANE`, and `se workflow done` reads
 the ID, run and lane. Both read the key and address. Unset those
 before you check or end a run that ignored them. In the background process, exact
 masking covers only what it started with: its provider keys, and the values of
@@ -589,8 +611,9 @@ Antigravity hooks use the `SE_WORKFLOW_` variables from their own terminal proce
 Hooks from a shared server or an unreadable caller ignore them, so each lead session
 uses the project file or the Antigravity default and starts its own run. Hooks from a
 headless process keep `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` if both are set, and
-`SE_WORKFLOW_ID` with them, ignore the other variables and start their own run.
-`se workflow status` still reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`.
+`SE_WORKFLOW_ID` with them, ignore the other variables, so their lane comes from a
+file, and start their own run.
+`se workflow status` still reads `SE_WORKFLOW_ID`, `SE_WORKFLOW_SEAT` and `SE_WORKFLOW_LANE`.
 `se workflow done` reads the ID, run and lane. Both read the key and address. Unset those overrides before checking
 or ending a run that ignored them. The installed hooks keep the Python, the `se`
 package and the user package folder that ran connect. Run connect again after moving

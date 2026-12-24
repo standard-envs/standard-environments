@@ -106,13 +106,14 @@ def _load_meta(
             project=str(project),
             workflow_id=workflow,
             lane=lane,
+            lane_from_variable=bool(state.lane_name()),
             cli=adapter.name,
             session=accepted.session_id,
             run=named_run or accepted.session_id,
             seq=1,
             named=bool(named_run),
             # A session joining a named run after its `done` must not reopen it.
-            done=state.ended_named_run(project, workflow) is not None,
+            done=state.ended_named_run(project, workflow, lane) is not None,
             root=str(accepted.root),
             file=str(accepted.file),
         )
@@ -693,8 +694,8 @@ def upload(
         and adapter.record_off_hook is None
     ):
         return
-    lane = state.lane_name() or "default"
     named_run = state.run_name()
+    lane = state.run_lane(connection, adapter.name, accepted.session_id, named_run)
     meta_path = state.lead_path(
         workflow, lane, adapter.name, accepted.session_id, named_run=named_run
     )
