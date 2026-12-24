@@ -851,6 +851,7 @@ const evalTaskSchema = z.object({
   status: z.string(),
   reason: noteSchema,
   setup: z.object({ missing: z.number() }).nullable(),
+  // Review note: not optional. The service's record schema requires both on every task.
   decision: decisionSchema,
   actions: z.array(actionSchema),
 });

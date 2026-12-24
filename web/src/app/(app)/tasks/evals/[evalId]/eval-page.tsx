@@ -284,6 +284,7 @@ function Task({ userId, evalId, block, team, why }: {
     lastTeam !== undefined && lastTeam.scores.length === 0 && (lastTeam.status === "exception" || lastTeam.status === "timed_out");
   // The reasons are listed as the rounds are, so rounds of one number, or of none, pair in order.
   const said = why?.rounds.filter(own) ?? [];
+  /** A round's own reasons: of those with its number, the one as far along as it is among the rounds. */
   const reasonOf = (round: EvalRound, at: number) =>
     said.filter((each) => each.number === round.number)[block.rounds.slice(0, at).filter((one) => one.number === round.number).length];
   return (

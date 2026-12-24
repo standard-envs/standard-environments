@@ -67,6 +67,8 @@ function Files({ userId, evalId, taskId, files }: Of & { files: TaskFileList["fi
     entrypoints: paths.includes("instruction.md") ? ["instruction.md"] : [],
   };
   const path = selectSourcePath(tree, selected) as string;
+  // Review note: the app's one retry stays. This view has no Retry button of its own,
+  // and a file that is gone only repeats its 404.
   const file = useQuery({
     queryKey: refinementKeys.taskFile(userId, evalId, taskId, path),
     queryFn: ({ signal }) => fetchTaskFile(evalId, taskId, path, signal),

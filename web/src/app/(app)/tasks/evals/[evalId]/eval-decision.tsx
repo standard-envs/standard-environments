@@ -73,6 +73,7 @@ export function TaskDecision({ userId, evalId, task, team, unfinished }: {
   const [confirming, setConfirming] = useState<DecisionAction | null>(null);
   const client = useQueryClient();
   const press = useMutation({
+    /** Send the decision; a drop names no repository. */
     mutationFn: ({ action, repository }: { action: DecisionAction; repository?: string }) =>
       decideEvalTask(evalId, task.id, action, repository),
     /** Stays "Sending…" until the eval is read again, however the press was answered. */
@@ -184,6 +185,8 @@ function Confirm({ userId, evalId, task, action, team, unfinished, onBack, onSen
     );
   }
 
+  // Review note: the refusal above is shown as it comes: this read's one 409 sentence,
+  // and the app's stand-in for none, both start with a capital.
   const where = `${found.repository} (${found.visibility})`;
   return (
     <div className="space-y-1 text-[12px]">
