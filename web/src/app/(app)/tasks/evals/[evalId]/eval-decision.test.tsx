@@ -123,6 +123,7 @@ it("shows why a decision failed beside the pull request it had before", async ()
 });
 
 it("keeps a dropped task's newest pull request, though a branch was pushed since", async () => {
+  /** One push, with the pull request it opened or none. */
   const pushed = (number: number | null) => ({
     repository: "example-org/notes", branch: "eval", commit: "0123abc", unconfirmed: false,
     pull_request: number === null ? null : `https://github.com/example-org/notes/pull/${number}`,

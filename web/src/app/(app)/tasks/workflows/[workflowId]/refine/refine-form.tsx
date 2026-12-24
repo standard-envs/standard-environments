@@ -86,6 +86,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
     },
   });
   // An answered start holds the form until the next page replaces it.
+  // Review note: it needs no reset. The router keeps no left page mounted, so Back opens a new form.
   const starting = start.isPending || start.isSuccess;
   const typed = FIELDS.some(([field]) => draft[field] !== "");
   useLeaveGuard(typed && !start.isSuccess, LEAVE);
