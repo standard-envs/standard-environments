@@ -467,9 +467,8 @@ async def _close_job_attempts(
 ) -> int:
     """At job terminal, close every attempt of *job* still open (KTD4); return how many.
 
-    An attempt the runner's phase report names keeps its own times; one it does not
-    name never started, unless the lane has no report (None), when its launch is the
-    start. An unreadable report leaves them open for the sweep, unless *final*.
+    A reported attempt keeps its times and an unreported one never started; a lane with
+    no report counts from launch. An unreadable one waits for the sweep unless *final*.
     """
     open_attempts = list(
         await session.scalars(
