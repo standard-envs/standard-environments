@@ -33,6 +33,7 @@ const authorRunStatus = z.enum([
   "not_run",
   "running",
   "failed",
+  "cancelled",
   "completed",
 ]);
 

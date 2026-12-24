@@ -790,6 +790,7 @@ export type AuthorRunStatus =
   | "not_run"
   | "running"
   | "failed"
+  | "cancelled"
   | "completed";
 
 /**
