@@ -17,6 +17,7 @@ const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
 
 const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
+/** `state` is GCP Batch's: the API reports `can_prepare` for no other lane. */
 const lanes = vi.hoisted(() => ({ supported: false, state: { ready: true } as { ready: boolean; canPrepare?: boolean; reason?: string } }));
 const picker = vi.hoisted(() => ({
   rows: new Map<string, unknown>(), rowErrors: new Map<string, Error>(),
@@ -35,7 +36,7 @@ vi.mock("./run-setup", async (importOriginal) => {
 });
 vi.mock("@/data/run-groups-hooks", () => ({
   useExecutionLanes: () => ({ data: { lanes: [
-    { provider: "docker", label: "Docker", ...lanes.state, supportsTeamHarness: lanes.supported },
+    { provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported },
     { provider: "gcpbatch", label: "GCP Batch", ...lanes.state, supportsTeamHarness: lanes.supported, takesProvisioningModel: true },
   ] }, isPending: false, error: null }),
 }));
@@ -305,12 +306,13 @@ it("submits a team on a lane whose runner image only needs preparing", async () 
   const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "team-group" } as runGroups.RunGroup);
   setup([task], { kind: "custom", id: "benchmark" });
   await screen.findByText("1 trial");
+  fireEvent.change(screen.getByRole("combobox", { name: "Execution lane" }), { target: { value: "gcpbatch" } });
   expect(screen.getByRole("button", { name: /^submit team/i })).toBeEnabled();
-  expect(screen.getByText("Docker prepares automatically")).toBeVisible();
+  expect(screen.getByText("GCP Batch prepares automatically")).toBeVisible();
   expect(screen.queryByText(/runner_image_behind_contract/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^submit team/i }));
   expect(await screen.findByRole("link", { name: "team-group" })).toBeVisible();
-  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit.mock.calls.map(([body]) => body.run.sandbox)).toEqual(["gcpbatch"]);
 });
 
 it.each([
@@ -321,6 +323,7 @@ it.each([
   lanes.state = state;
   setup([task], { kind: "custom", id: "benchmark" });
   await screen.findByText("1 trial");
+  fireEvent.change(screen.getByRole("combobox", { name: "Execution lane" }), { target: { value: "gcpbatch" } });
   expect(screen.getByText(notice)).toBeVisible();
   expect(screen.queryByText(/prepares automatically/)).toBeNull();
   expect(screen.getByRole("button", { name: /^submit team/i })).toBeDisabled();
