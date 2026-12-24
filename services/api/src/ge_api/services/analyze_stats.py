@@ -85,6 +85,7 @@ from ge_api.services.analyze_judging import (
 from ge_api.services.analyze_new_trials import new_trials
 from ge_api.services.analyze_parts import (
     BOARD_PART,
+    COVERED,
     DATA,
     DEFINITION,
     FIRST_VIEW,
@@ -1449,6 +1450,8 @@ def _carried(
     carry, counted or not."""
     evidence = [sample for row in rows for sample in row.evidence]
     covered = {*trials, *(sample.trial_id for sample in evidence)}
+    if (step := COVERED.get()) is not None:
+        step |= covered
     return sorted(covered), sorted({sample.group_id for sample in evidence})
 
 
@@ -3233,8 +3236,12 @@ async def _rebuild_step(
 ) -> RebuildPass:
     """One rebuild step: reads and compute hold no transaction, then one short store a
     stale result skips; failure keeps its marks, changed boards ask for another pass."""
+    # Imported here, as `board_keys` is in `_store_keys`: it imports this module.
+    from ge_api.services.run_list_rows import answer_unkeyed_runs
+
     held = list(boards)
     kept: set[UUID] = set()
+    covered: set[UUID] = set()
     try:
         async with reading(sessions)() as read:
             # Read as the step begins, not as the pass did: a mark written since is in
@@ -3242,11 +3249,17 @@ async def _rebuild_step(
             seen = await marks_of(read, held)
             token = SCORED.set(await scored_changes(read, held))
             holding = HELD.set(kept)
+            covering = COVERED.set(covered)
             try:
                 computed = await refresh(read)
             finally:
+                COVERED.reset(covering)
                 HELD.reset(holding)
                 SCORED.reset(token)
+        # Review finding (a failed read here fails the step) stands: so does each read
+        # above, the page before it stays up until the retry, and a page stored without
+        # its keys would be withdrawn from every open board.
+        await answer_unkeyed_runs(sessions, covered)
         async with sessions() as session, session.begin():
             await computed.lock(session)
             # A cleared mark or a moved definition makes the result stale: store none.

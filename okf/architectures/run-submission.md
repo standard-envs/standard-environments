@@ -4266,7 +4266,9 @@ the trials whose keys changed, and the same commit asks the board rule again for
 stored Analyze board covering one, or covering a trial of an asked run that was purged
 (`_purged_trials`: a purge moves no trial key, yet takes the page from every reader
 but operators) (`store_covering_board_keys`;
-[analyze board](analyze-board.md), Delivery through Zero). A stored run's share keys (`SHARE_KEYS` in
+[analyze board](analyze-board.md), Delivery through Zero). An Analyze rebuild answers the asked
+runs whose trials its page covers and hold no key the same way, before it stores the page
+(`answer_unkeyed_runs`, through `_answer_batch`; 2026-12-24, STA-1536). A stored run's share keys (`SHARE_KEYS` in
 `run_visibility.py`, the prefixes the `share_part` part also takes) are read back from
 the `run_list_keys` rows that commit wrote, and calculated only for asked runs with no
 stored row. `_withhold` drops a run's trial keys with its stored row and asks the board
@@ -4586,7 +4588,8 @@ statement, for every listed run with no row or a row of another shape (the backf
 reads every ask present and answers them in commits of `RUN_BATCH` (500) runs, oldest ask
 first, and before each commit after the first it reads the asks committed since and answers them next, in commits that hold no run of the backlog (a run that fails whenever it is asked for would otherwise send each batch of a rebuild to one-at-a-time commits; `test_a_run_asked_during_a_pass_shares_its_commit_with_no_waiting_run` (deleted in STA-107)), and one batch of the backlog follows each such commit, so a run asked for again during every commit cannot hold a rebuild (`test_a_run_asked_for_during_every_commit_does_not_hold_the_waiting_runs`, deleted in STA-107), and a
 run made private during a rebuild is rewritten within two commits and not after the rebuild
-(2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped in its own commit (`_withhold`), on every lane, while one of the asks the pass read for it is left (none left means a commit stored the run after all, its reply lost or another worker's, so the row stays), so no Zero list shows a dropped run until a later pass stores it, while REST lists it by the live rule, because a run whose ask waits with no stored row sends the read to the live queries (`_moving`, below), and it keeps its asks; a drop that fails is logged and holds up no run after it, and that run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it from the asks it kept; each commit takes advisory lock class 1526, recalculates its runs, rewrites a run only
+(2026-11-29; Zero lists a run by its stored keys alone, `zero-display-sync.md`); a run whose rewrite fails alone has its stored row, keys and parts dropped in its own commit (`_withhold`), on every lane, while one of the asks the pass read for it is left (none left means a commit stored the run after all, its reply lost or another worker's, so the row stays), so no Zero list shows a dropped run until a later pass stores it, while REST lists it by the live rule, because a run whose ask waits with no stored row sends the read to the live queries (`_moving`, below), and it keeps its asks; a drop that fails is logged and holds up no run after it, and that run keeps its old row and keys, which Zero still lists it by, until a later pass rewrites or drops it from the asks it kept; each commit takes advisory lock class 1526, reads its asks again and leaves out a run whose asks
+are gone (another answer stored it while this one waited; 2026-12-24, STA-1536), recalculates its runs, rewrites a run only
 when its digest moved (the digest covers the parts), and deletes the asks it read for them. A
 rewrite writes only the key and part rows that differ (`_store_changed`): it deletes the
 stored keys and parts the run no longer has, inserts the new ones, and updates a part whose

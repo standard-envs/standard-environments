@@ -1,0 +1,54 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T03:53:11.254139Z"
+  kind: reread
+  status: pass
+  method: "Read Stored page keys (who writes the keys, what reaches a page late) against answer_unkeyed_runs, _answer_batch, _answer, _withhold, _rebuild_step, rebuild_model_group_settings, _carried and store_page_keys. The rest of the note was not re-read."
+  details: "Says a rebuild answers the asked runs of its covered trials that hold no key before it stores the page, and which pages skip that."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T03:53:12.945940Z"
+  kind: reread
+  status: pass
+  method: "Read Delivery through Zero, from who may read a board to what reaches it late, against _store_keys, answer_unkeyed_runs, _answer, lock_board_keys and the two rebuild drivers. The rest of the note was not re-read."
+  details: "Names the rebuild as a second place that answers asked runs, in a commit before the one that takes the board key lock."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T03:53:14.704494Z"
+  kind: reread
+  status: pass
+  method: "Read the trial_keys paragraph and the consumer paragraph of Stored run rows against answer_unkeyed_runs, _answer_batch, _answer, _withhold and store_trial_keys. The rest of the note was not re-read."
+  details: "Names the Analyze rebuild as the other caller of _answer_batch."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T03:53:16.568246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, analyze-board.md and run-submission.md changed. Searched both for those note names, run_list_rows, answer_unkeyed, trial_keys, page_keys, analyze_parts, _rebuild_step, reader key, trial key, run pass, rebuild and withdraw: matches only on links, sources and campaign text, none on who writes a page's keys. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T03:53:16.568246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md, analyze-board.md and run-submission.md changed. Searched both for those note names, run_list_rows, answer_unkeyed, trial_keys, page_keys, analyze_parts, _rebuild_step, reader key, trial key, run pass, rebuild and withdraw: matches only on links, sources and campaign text, none on who writes a page's keys. Neither note was re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T04:18:51.553067Z"
+  kind: reread
+  status: pass
+  method: "Read the consumer paragraph of Stored run rows and the trial_keys paragraph against _answer after it reads its asks again under the lock, _answer_batch, _withhold and drain_run_asks. The rest of the note was not re-read."
+  details: "Says an answer leaves out a run whose asks another answer already cleared."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T04:18:54.355244Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild paragraph of Stored page keys against _answer after it reads its asks again under the lock, and answer_unkeyed_runs. The rest of the note was not re-read."
+  details: "Says neither the run pass nor a rebuild works out a run the other has stored."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T05:06:31.335341Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild paragraph of Stored page keys against answer_unkeyed_runs in its final form (the asked runs' unkeyed trials, then their asks), _answer and _answer_batch. The rest of the note was not re-read."
+  details: "No text changed: one read when no covered trial lacks a key still holds."
