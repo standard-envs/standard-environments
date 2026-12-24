@@ -124,6 +124,9 @@ function EvalView({ userId, evalId }: { userId: string; evalId: string }) {
   );
 }
 
+/** The confirmed press, red as the app's other destructive confirms are. */
+const DANGER = "button-secondary border-err/50 bg-err-dim hover:border-err";
+
 /** Cancel, asked for a second time in place, and why a press got no yes. */
 function CancelEval({ userId, record }: { userId: string; record: RefinementEval }) {
   const [confirming, setConfirming] = useState(false);
@@ -138,7 +141,7 @@ function CancelEval({ userId, record }: { userId: string; record: RefinementEval
 
   let buttons = null;
   if (cancel.isPending) {
-    buttons = <button type="button" className="button-danger" disabled>Sending…</button>;
+    buttons = <button type="button" className={DANGER} disabled>Sending…</button>;
   } else if (offer && confirming) {
     buttons = (
       <span className="flex flex-wrap items-center gap-2">
@@ -148,7 +151,7 @@ function CancelEval({ userId, record }: { userId: string; record: RefinementEval
         </button>
         <button
           type="button"
-          className="button-danger"
+          className={DANGER}
           onClick={() => {
             setConfirming(false);
             cancel.mutate();
@@ -204,7 +207,8 @@ function Detail({ data }: { data: EvalDetail }) {
       ) : null}
       {record.cancelAsked && isGoing(record) ? <p className="text-[12.5px] text-muted">Stopping the job and its containers.</p> : null}
       {record.failure !== null ? <p className="break-words text-[12.5px] text-err">{record.failure}</p> : null}
-      {/* Review note: this sentence is a state the ticket asks the page to explain, not a note about figures (UI rule 2). */}
+      {/* Review note: this sentence and the mapped eval's are states from the approved state table (the ticket asks the
+          page to say why a team eval was held), not notes about figures (UI rule 2). */}
       {record.status === "held" && record.type === "mac" ? (
         <p className="text-[12.5px] text-muted">A team eval never passes by itself: it waits for your decision.</p>
       ) : null}

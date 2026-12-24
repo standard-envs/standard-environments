@@ -566,9 +566,12 @@ async def cancel_refinement_eval(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The eval's records once it is asked to stop, or the service's sentence."""
+    told = False
 
     async def tell(_rounds: list[str]) -> None:
         """Commit the notice for the caller's eval pages, which is when it goes out."""
+        nonlocal told
+        told = True
         await notify_refinement(session, evals_of=principal.user_id)
         await session.commit()
 
@@ -580,6 +583,8 @@ async def cancel_refinement_eval(
         tell,
         missing=NO_SUCH_EVAL,
     )
-    # An eval has no workflow for the answer to name, so its pages are told here.
-    await tell([])
+    # An answer may name no change for an eval, which has no workflow, so the pages
+    # are told here, unless the answer's own naming already told them.
+    if not told:
+        await tell([])
     return document
