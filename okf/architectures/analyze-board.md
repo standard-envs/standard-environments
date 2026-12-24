@@ -756,6 +756,27 @@ saved task becomes private, that read returns 404 while the old page awaits its 
 custom Standard, dataset group and model setup pages alike (`answer_from_store`, the one path
 all three share), logged `leaderboard_building reason=coverage`; that build's wake re-reads it.
 
+Since 2026-12-24 the store's answer to each such read is logged too, as
+`leaderboard_store_read kind= owner= answer=` (`store_read`, at INFO, with no account), so a slow
+read can be told from its lines, which carry no request id and join to a request by container and
+time:
+
+| `answer` | what the reader got |
+|---|---|
+| `readers` | the page stored for a benchmark's ordinary readers (setups only) |
+| `stored` | the owner's stored page; after `leaderboard_reader_miss`, for a reader their own page missed |
+| `viewer` | no stored page: this reader may not see all it covers, or the read names no reader |
+| `evidence`, `schema` | no stored page: its evidence parts are damaged, or its schema is older |
+| `unstored` | no page is built for this setup (setups only) |
+
+After the last four the caller scores the folded totals or reads live, which `leaderboard_live_read`
+names, or for `unstored` answers Building. A Building answer from the store logs its
+`leaderboard_building` line alone. A setup row's completion and round-gap reads look at the same
+stored page first (`_model_gap_page` in `round_completion.py`), so they log this line too and a count
+of it is not a count of page opens. Not logged: a benchmark or dataset with no saved setup, and a
+Standard or dataset group read that finds no stored row to answer from (no group named, an older
+revision, a dropped partition, a group never built).
+
 Since STA-156 (2026-12-03) a read the store does not answer scores its owner's folded totals
 (`folded_evidence`, below) through the same scorer. It reads trial outcomes only by id (the
 page's usage); since STA-326 (2026-12-04) a creator's fold checks one stored state row
@@ -3360,6 +3381,24 @@ unplain trial ids via an aliased `Trial` subquery and `trial_visible_to_candidat
 not (`viewer_statement` in `run_group_visibility.py`), and each check binds its own `viewer_id`
 and `trial_ids`, so a kept statement names no reader and no trial. A round snapshot takes its
 members from the round's own row, so its first statement is still built on each call.
+
+The second statement (`_hidden_trials`) reads every shared job in the database whatever the board's
+size, and until JIT was turned off (2026-12-24, [control plane](gcp-control-plane.md)) PostgreSQL
+compiled it on every call: 4.45 of 4.56 s for a 1,680-trial page with 16,320 shared jobs, on a
+scratch PostgreSQL 18 holding one trial a job. It is the likely cause of the 4 to 6 s a custom
+benchmark's Model groups page took live for a reader whose own page was out of date (not confirmed
+there). With JIT off, one such page read on the scratch copy takes this much database time
+(median of 7 to 9 reads):
+
+| shared jobs | the page's trials | today | the statement on its reusable plan |
+|---|---|---|---|
+| 1,600 | 1,600 (400 tasks) | 85 ms | 53 ms |
+| 16,320 | 1,680 (20 tasks) | 132 ms | 61 ms (both statements) |
+| 46,720 | 1,680 (20 tasks) | 370 ms | 136 ms |
+
+Live had 13,258 shared jobs on 2026-12-13, so the plan is left as PostgreSQL picks it. Sending the
+statement through `viewer_rows` (`force_generic_plan`), with its SQL and answers unchanged, is due
+when live misses cost over 0.3 s of database time or shared jobs pass 40,000 (STA-880).
 
 Measured on 2026-10-28 on the production copy over loopback, with Postgres 18.6
 (`wal_level=logical`), the real API and `zero-cache` 1.10 and a Node client: APEX's 1,926

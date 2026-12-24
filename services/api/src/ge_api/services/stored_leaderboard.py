@@ -52,8 +52,8 @@ from ge_api.services.visibility import public_history, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.process_logging import info_line
 
-#: Its `leaderboard_live_read` and `leaderboard_building` lines are counted in
-#: production, so they reach the log under the API's WARNING root.
+#: Its `leaderboard_live_read`, `leaderboard_store_read` and `leaderboard_building`
+#: lines are counted in production, so they reach the log under the API's WARNING root.
 logger = info_line(__name__)
 
 #: Namespaces the ids of stored pages, so a page id is reproducible from its coverage.
@@ -322,6 +322,12 @@ def reads_live(owner: Owner, reason: str) -> None:
     logger.info("leaderboard_live_read kind=%s owner=%s reason=%s", *owner, reason)
 
 
+def store_read(owner: Owner, answer: str) -> None:
+    """Log which stored page answers a read (`readers` for the readers' own, `stored`
+    for the owner's), or why none does and the caller reads elsewhere."""
+    logger.info("leaderboard_store_read kind=%s owner=%s answer=%s", *owner, answer)
+
+
 async def benchmark_read_evidence(
     session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
 ) -> sa.CTE | None:
@@ -429,8 +435,9 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     table: Any,
 ) -> PageT | None:
     """A stored row's page cut for this read, asking nothing; Building while a build
-    replaces it; None for a viewer, damaged evidence or an old schema."""
+    replaces it; None, logged, for a viewer, damaged evidence or an old schema."""
     if not readable:
+        store_read(owner, "viewer")
         return None
     # Every Building caller names the owner as `benchmark_id`; a row stored before pages
     # has no page to take it from.
@@ -492,6 +499,7 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         session, stored.board_id, page_data, stored.page_id, parts=current[2] or {}
     ):
         # No build is coming for damaged parts: the caller scores the folded totals.
+        store_read(owner, "evidence")
         return None
     try:
         page = model.model_validate(page_data)
@@ -499,7 +507,9 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
         # Review finding (PR 1382, request a rebuild on an invalid page) does not hold:
         # the page models ignore unknown fields, so only a breaking page-schema change
         # fails here, and the caller scores the folded totals until its next build.
+        store_read(owner, "schema")
         return None
+    store_read(owner, "stored")
     updating, stale = flags
     rows: list[Any] = page.items
     return page.model_copy(

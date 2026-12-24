@@ -290,7 +290,7 @@ async def test_a_stored_read_that_does_not_answer_logs_no_live_read(
     monkeypatch, caplog
 ):
     """A read naming no group, a viewer a stored page does not serve and an unstored
-    dataset group return None quietly: the caller's fold or live read logs its own."""
+    dataset group log no live read: the caller's fold or live read logs its own."""
     caplog.set_level(logging.INFO, logger=stored_leaderboard.__name__)
     benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id=OWNER.user_id)
     reads = dict(sort=(), offset=0, limit=50)
@@ -327,7 +327,10 @@ async def test_a_stored_read_that_does_not_answer_logs_no_live_read(
     ]
 
     assert unread == [None, None, None]
-    assert caplog.messages == []
+    assert caplog.messages == [
+        f"leaderboard_store_read kind=benchmark owner={benchmark.benchmark_id} "
+        "answer=viewer"
+    ]
 
 
 @pytest.mark.parametrize("listed", [True, False])

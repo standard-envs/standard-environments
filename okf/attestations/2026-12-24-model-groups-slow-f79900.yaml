@@ -1,0 +1,53 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:44:49.960225Z"
+  kind: reread
+  status: pass
+  method: "Read the new leaderboard_store_read passage, the opening of the Served (STA-880, Model) bullet and the paragraphs on the viewer check's second statement against store_read and answer_from_store in stored_leaderboard.py, _stored_model_page in leaderboard_model_groups.py, _model_gap_page in round_completion.py and _any_inaccessible in observability.py; the changed code was run on a scratch PostgreSQL 18 database and the lines of each kind of read were read. The rest of the note was not read."
+  details: "The answer of the store to a leaderboard read is logged as leaderboard_store_read; the shared-run check timings with and without JIT, and when to pin its plan."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:44:51.930883Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the page stored for ordinary readers against reader_stored_page in ordinary_reader.py and _stored_model_page in leaderboard_model_groups.py. The rest of the note was not read."
+  details: "Each model setup read logs which stored page answered it, or why none did."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:44:53.617365Z"
+  kind: reread
+  status: pass
+  method: "Read the end of decision 11's checks, up to its passage on published and live benchmarks, against _stored_model_page in leaderboard_model_groups.py. The rest of the note was not read."
+  details: "Decision 11 names the leaderboard_store_read line."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:44:55.638862Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on JIT against _note_backend in ge_api/db/session.py and the saved statements of the copies the setting was tried on, which hold no shared-run check. The rest of the note was not read."
+  details: "Why those copies showed no gain for the Model groups page."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:44:57.378754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched for jit, leaderboard_store_read, leaderboard_live_read, leaderboard_building, answer_from_store, _stored_model_page, _hidden_trials, _note_backend and Model groups: one hit, line 236, on where Convert to Campaign sits, which this branch does not change. The note was not re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:44:59.065971Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched this note for jit, leaderboard_store_read, leaderboard_live_read, leaderboard_building, answer_from_store, _stored_model_page, _hidden_trials, _note_backend and Model groups: no hit. The note was not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:44:59.065971Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched this note for jit, leaderboard_store_read, leaderboard_live_read, leaderboard_building, answer_from_store, _stored_model_page, _hidden_trials, _note_backend and Model groups: no hit. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/model-groups-slow"
+  at: "2026-12-24T15:50:14.979260Z"
+  kind: reread
+  status: pass
+  method: "Read the new leaderboard_store_read passage, the opening of the Served (STA-880, Model) bullet and the paragraphs on the viewer check's second statement against store_read and answer_from_store in stored_leaderboard.py, _stored_model_page in leaderboard_model_groups.py, _model_gap_page in round_completion.py and _any_inaccessible in observability.py; the changed code was run on a scratch PostgreSQL 18 database and the lines of each kind of read were read. The rest of the note was not read."
+  details: "The answer of the store to a leaderboard read is logged as leaderboard_store_read; the shared-run check timings with and without JIT, and when to pin its plan."

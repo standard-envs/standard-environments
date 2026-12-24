@@ -2152,8 +2152,9 @@ scored on the shared scope, so the check on a reader's own rows is not run
 or Building, and so does a reader whose stored page is absent or not current (this read never
 answers Building itself); each miss logs
 `leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no account
-or benchmark id. Standard pages, comparison summaries, settings and `POST /preview` and dataset
-setups are unchanged.
+or benchmark id, and each read then logs which stored page answered it, or why none did
+(`leaderboard_store_read answer=`, [Analyze boards](../architectures/analyze-board.md)). Standard
+pages, comparison summaries, settings and `POST /preview` and dataset setups are unchanged.
 **Public history (STA-1292, 2026-12-22).** The REST check for the owner’s stored Model
 and Standard pages and the Standard summary accepts earlier versions under the
 [Analyze history rule](../architectures/analyze-board.md#reading-a-board). It still checks

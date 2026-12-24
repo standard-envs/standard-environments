@@ -82,6 +82,7 @@ from ge_api.services.stored_leaderboard import (
     building_page,
     coverage_of,
     dataset_read_evidence,
+    store_read,
     stored_columns,
     viewer_may_read_stored_page,
     viewer_reads_dataset_page,
@@ -608,11 +609,11 @@ async def _stored_model_page(
     sort: Sequence[SortKey],
 ) -> LeaderboardModelPage | None:
     """The setup's stored page sorted and cut for this read; None when the live
-    computation must answer (no built page, a changed definition, or a reader who
-    cannot see everything it covers)."""
+    computation must answer (no saved setup, or a reason `store_read` logs)."""
     if context.row is None:
         return None
     kind = setup_kind(context.row)
+    owner = (kind, context.owner.owner_id)
     table = SETUP_KINDS[kind].table
     # The flags come first, so a rebuild that commits between the two reads shows as
     # updating beside a newer page, never as current beside an older one (as Standard).
@@ -634,6 +635,7 @@ async def _stored_model_page(
             limit=limit,
         )
         if covered is not None:
+            store_read(owner, "readers")
             return covered
     stored = (
         await session.execute(
@@ -643,13 +645,14 @@ async def _stored_model_page(
         )
     ).first()
     if stored is None or principal is None:
+        store_read(owner, "unstored" if stored is None else "viewer")
         return None
     return await answer_from_store(
         session,
         stored,
         await reads_stored_setup(session, principal, context.owner.benchmark, stored),
         LeaderboardModelPage,
-        (kind, context.owner.owner_id),
+        owner,
         flags,
         sort=sort,
         offset=offset,
