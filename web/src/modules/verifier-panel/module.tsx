@@ -140,7 +140,7 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               void — {data.verifier.exceptionType}
               <br />
               {data.verifier.failureReason ? (
-                <span className="block max-h-40 overflow-auto whitespace-pre-wrap break-words">
+                <span className="block whitespace-pre-wrap break-words">
                   {data.verifier.failureReason}
                 </span>
               ) : null}
