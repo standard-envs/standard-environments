@@ -141,16 +141,18 @@ async def _with_run_names(
 ) -> dict[str, Any]:
     """*document* with the app's name for each round's run, where it has one: the
     service knows a run by its folder alone (ADR-0093), a date and part of an id."""
-    # Review note: one query a run is kept. Each caller answers one round's document,
-    # so a master adds one for each plan it drew from.
-    rounds = document.get("rounds") or []
     # A master has no run of its own; the rounds it drew from, its sources, have theirs.
-    for each in (at for one in rounds for at in (one, *(one.get("sources") or []))):
-        if each.get("lane") and each.get("run"):
-            named = NamedRun(lane=each["lane"], folder=each["run"])
-            run = await named_run(session, workflow_id, named)
-            if run is not None:
-                each["run_name"] = run.name
+    kept = [
+        at
+        for one in document.get("rounds") or []
+        for at in (one, *(one.get("sources") or []))
+        if at.get("lane") and at.get("run")
+    ]
+    if kept:
+        names = await run_names(session, workflow_id, [at["run"] for at in kept])
+        for at in kept:
+            if name := names.get((at["lane"], at["run"])):
+                at["run_name"] = name
     return document
 
 

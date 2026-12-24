@@ -76,6 +76,18 @@ ENDED = datetime(2026, 12, 22, 11, tzinfo=UTC)
 NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
 
 
+class Selected(list[Any]):
+    """Selected rows, read either by walking them or as a session's result."""
+
+    def one_or_none(self) -> Any:
+        """The one row, or None."""
+        return self[0] if self else None
+
+    def all(self) -> list[Any]:
+        """Every row."""
+        return self
+
+
 class Rows(Store):
     """The stored rows, which also answer an owner check and hear a notice."""
 
@@ -95,7 +107,7 @@ class Rows(Store):
         """A notice is noted with the subjects it names; anything else is read."""
         compiled = statement.compile(dialect=postgresql.dialect())
         if "pg_notify" not in str(compiled):
-            return await super().execute(statement)
+            return Selected(await super().execute(statement))
         (subjects,) = [v for v in compiled.params.values() if isinstance(v, list)]
         self.log.append(f"notify {' '.join(subjects)}")
         return None
@@ -702,3 +714,21 @@ async def test_a_round_names_its_run_as_the_app_does(world: Presses, how: str) -
     # A master has no run of its own; the plans it drew from are named.
     drew = [each.get("run_name") for each in answered[-1]["sources"]]
     assert drew == ["nightly", None]
+
+
+async def test_a_masters_sources_are_named_by_one_read(world: Presses) -> None:
+    """Break: the run table read once for each plan a master drew from."""
+    reads = []
+    for folders in (["f-nightly"], ["f-nightly", "f-live", "f-theirs"]):
+        sources = [{"lane": "mac", "run": each, "round": each} for each in folders]
+        master = {"lane": None, "run": None, "sources": sources}
+        world.answer = lambda _r, sent=master: httpx.Response(
+            200, json={"rounds": [sent]}
+        )
+        world.store.log.clear()
+        answer = await world.get(OWNER, f"{ONE}/rounds/{ROUND}")
+        reads.append(world.store.log.count("read"))
+
+    drew = [each.get("run_name") for each in answer.json()["rounds"][0]["sources"]]
+    assert drew == ["nightly", "live", None]
+    assert reads[0] == reads[1]

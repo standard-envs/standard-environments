@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
 from uuid import UUID
 
 import httpx
@@ -16,7 +15,6 @@ from test_refinement_presses import (
     RUN,
     STARTED,
     Presses,
-    Rows,
     _document,
     world,
 )
@@ -40,34 +38,11 @@ TYPED = {
 }
 
 
-class Selected(list[Any]):
-    """Selected rows, read either by walking them or as a session's result."""
-
-    def one_or_none(self) -> Any:
-        """The one row, or None."""
-        return self[0] if self else None
-
-    def all(self) -> list[Any]:
-        """Every row."""
-        return self
-
-
-class Results(Rows):
-    """Rows whose selects also read as a result, as the repository read asks."""
-
-    async def execute(self, statement: Any) -> Any:
-        """The selected rows with `one_or_none` and `all`."""
-        found = await super().execute(statement)
-        return Selected(found) if isinstance(found, list) else found
-
-
 @pytest.fixture
 def linked(world: Presses) -> Presses:
     """The presses' app, its workflow linked to one folder of a repository."""
-    rows = world.store.rows
-    world.store = Results()
     world.store.rows = [
-        *rows,
+        *world.store.rows,
         connected_source(SOURCE, 77),
         WorkflowRepository(
             workflow_id=WORKFLOW, source_id=SOURCE, folder="checkout", linked_at=NOW
@@ -103,9 +78,6 @@ async def test_a_folder_named_by_the_browser_is_not_sent_on(linked: Presses) -> 
 
 async def test_a_workflow_with_no_repository_says_so(world: Presses) -> None:
     """Break: a press sent with no repository, or a refusal the page cannot read."""
-    rows = world.store.rows
-    world.store = Results()
-    world.store.rows = rows
     answer = await world.press(OWNER, CUSTOM, TYPED)
     assert (answer.status_code, answer.json(), world.calls) == (
         409,
