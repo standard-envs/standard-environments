@@ -22,6 +22,7 @@ related:
   - "okf/architectures/security-threat-model.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1565"
+  - "https://linear.app/standard-environments/issue/STA-1585"
 ---
 
 # ADR-0098: Launch a team package from its own start.sh
@@ -32,7 +33,8 @@ Harbor with its own agent class. A hosted run started our Harbor on the task
 instead ([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)), so it
 did not behave as it does on its author's machine. On 2026-12-24 the principal
 asked for the option to launch from `start.sh`, for
-[STA-1565](https://linear.app/standard-environments/issue/STA-1565).
+[STA-1565](https://linear.app/standard-environments/issue/STA-1565) and
+[STA-1585](https://linear.app/standard-environments/issue/STA-1585).
 
 ## Decision
 

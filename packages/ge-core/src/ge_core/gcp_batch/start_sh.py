@@ -152,6 +152,8 @@ async def start_sh_container(
 def adopt_job_folder(jobs: Path, job_id: UUID) -> None:
     """Give the only folder a launcher left under *jobs* the job's id, for one that
     names its own runs."""
+    # Review finding (a rerun could ship an earlier attempt's folder) shown invalid:
+    # Batch reruns a task only after a preemption, on a new machine with an empty disk.
     expected = jobs / str(job_id)
     found = [path for path in jobs.iterdir() if path.is_dir()] if jobs.is_dir() else []
     if len(found) == 1 and found[0] != expected:
