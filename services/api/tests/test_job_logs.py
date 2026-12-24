@@ -2314,6 +2314,34 @@ async def test_a_build_reads_for_itself_when_the_shared_read_fails(owner_build):
 
 
 @pytest.mark.anyio
+async def test_two_builds_that_read_again_after_a_shared_failure_end_quietly(
+    owner_build,
+):
+    """Two builds read the same keys again at once after the read they shared failed:
+    each masks both keys, and forgetting those reads raises nothing in the loop."""
+    from ge_api.services import job_logs
+
+    unhandled: list[dict] = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda loop, context: unhandled.append(context)
+    )
+    store = _HeldStore()
+    first, *waited = [owner_build(store) for _ in range(3)]
+    await _settle()
+    store.end(OSError("down"))
+    await _settle()
+    assert len(store.reads) == 6
+    store.end()
+    done = await asyncio.gather(*waited)
+    assert all(_masks_both(scrubber) for scrubber, _ in done)
+    assert [counts for _, counts in done] == [(2, 0), (2, 0)]
+    with pytest.raises(OSError):
+        await first
+    assert job_logs._SAVED_KEY_READS == {}
+    assert unhandled == []
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(("leaves", "counted"), [(0, (0, 2)), (1, (2, 0))])
 async def test_a_visitor_who_leaves_does_not_end_a_read_others_wait_on(
     owner_build, leaves, counted

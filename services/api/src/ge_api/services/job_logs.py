@@ -193,6 +193,10 @@ class _SavedKeys:
         if ref in self._reads:
             return await asyncio.shield(self._reads[ref])
         key = (id(self._store), ref)
+        # Review note: a read that hangs holds every build that joined it; none is on
+        # record, so it gets no time limit (Code rule 12). Sharing is safe only while no
+        # writer puts a new value at a reference a person's key already has: a waiting
+        # build would not mask it. `credentials.py` gives each replacement a new one.
         running = _SAVED_KEY_READS.get(key)
         if running is not None:
             with suppress(Exception):
