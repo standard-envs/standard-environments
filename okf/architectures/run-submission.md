@@ -5877,6 +5877,11 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
 - the seat sets compaction, or an option an ordinary run of that harness refuses on that route. A gateway key
   takes only `reasoning_effort`.
 
+A seat given a harness in the launcher, off the gateway, first passes an ordinary launch's model check
+(`_catalog_options`). The page sends the model's id from the list it shows, so for a team seat that check takes a
+listed model by its id or by its Harbor name (`by_id`). An ordinary launch's bare id stays refused, because Harbor
+runs that name as sent.
+
 Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
 the team the VM runs. A tier in the model's name (`gpt-x-high`) moves to the effort. The name is kept when the seat's
 own command has a `{model}` and no `{reasoning}`, as `agy` and `cursor-agent` commands do: there the name is the
