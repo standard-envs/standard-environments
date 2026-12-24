@@ -18,12 +18,14 @@ const AT = "2026-12-23T10:00:00Z";
 
 /** One role of the form as the service lists it. */
 function role(name: string, label: string, preset: string | null) {
+  /** One CLI a role offers. */
   const cli = (value: string, words: string, model: string | null) => ({ value, label: words, efforts: ["low", "high"], model, effort: model ? "high" : null });
   return { role: name, label, default: preset, clis: [cli("codex", "Codex", "made-up-codex"), cli("claude-code", "Claude Code", "made-up-claude")] };
 }
 
 /** The form of a refinement that changed one skill, in the service's record format. */
 function formDoc({ folders = ["skills/deploy"], rubric = true } = {}) {
+  /** One field as the service lists it. */
   const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({ name, type, label, help: "", choices: null, default: fallback, ...extra });
   return {
     format: 1,
@@ -81,16 +83,21 @@ function app(form = formDoc(), settings: object[] = []) {
     sent: [] as Record<string, unknown>[],
     /** What each next start answers, in order; the last one stays. */
     answers: [STARTED] as Answer[],
+    /** What the sign-ins read answers. */
+    keys: KEYS as object,
+    /** A read that answers 503, by the end of its path. */
+    down: "",
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost");
     const workflow = `/refinement/workflows/${WF}`;
     let answer: Answer;
-    if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
+    if (made.down && pathname.endsWith(made.down)) answer = { status: 503, body: {} };
+    else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
       answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", status: "done", failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
     } else if (pathname.endsWith(`${workflow}/settings`)) answer = { body: { settings, setting_texts: [] } };
-    else if (pathname.endsWith(`${workflow}/credentials`)) answer = { body: KEYS };
+    else if (pathname.endsWith(`${workflow}/credentials`)) answer = { body: made.keys };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/evals`) && init?.method === "POST") {
       made.sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
       answer = made.answers.length > 1 ? made.answers.shift()! : made.answers[0];
@@ -291,4 +298,49 @@ it("starts a role that has no model of its own on the workflow's for that CLI, a
   await waitFor(() => expect(made.sent).toHaveLength(1));
   const opus = { cli: "claude-code", model: "made-up-opus", effort: "" };
   expect(made.sent[0].roles).toEqual({ builder: opus, solver: opus, judge: opus, review: opus });
+});
+
+/** The sign-ins with one choice saved for the solver on Codex, broken when *problem* says why. */
+function solverSaved(problem: string | null) {
+  const credential = problem ? null : { credential_id: "codex-other", label: "Other", kind: "api_key" };
+  return { ...KEYS, choices: [{ lane: "", role: "solver", cli: "codex", credential, problem }] };
+}
+
+it.each([null, "choice_removed"])("signs the solver in as the builder, whatever is saved for the solver (%s)", async (problem) => {
+  const made = app();
+  made.keys = solverSaved(problem);
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const roles = made.sent[0].roles as Record<string, { credential_id?: string }>;
+  expect([roles.builder.credential_id, roles.solver.credential_id]).toEqual([undefined, "codex-mine"]);
+});
+
+it("sends no picked sign-in that has since gone", async () => {
+  const made = app();
+  const first = renderForm();
+  await startButton();
+  await userEvent.selectOptions(part("Builder").getByLabelText("Sign-in or key"), "codex-other");
+  first.unmount();
+  made.keys = { ...KEYS, clis: KEYS.clis.map((each) => ({ ...each, credentials: each.credentials.slice(0, 1) })) };
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const roles = made.sent[0].roles as Record<string, object>;
+  expect([roles.builder, roles.solver].filter((role) => "credential_id" in role)).toEqual([]);
+});
+
+it.each([`rounds/${ROUND}`, "settings"])("shows no form while the %s read fails, as it would start from other defaults", async (down) => {
+  const made = app();
+  made.down = down;
+  renderForm();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refinement is unavailable.");
+  expect(screen.queryByRole("button", { name: "Start eval" })).toBeNull();
+  made.down = "";
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await startButton()).toBeVisible();
 });

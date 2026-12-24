@@ -481,6 +481,17 @@ async def test_a_refused_start_keeps_no_pick_and_a_lost_one_keeps_them(
     assert (answer.status_code, len(_kept(form))) == (answered, kept), answer.text
 
 
+async def test_a_refusal_after_a_lost_answer_keeps_the_picks(form: Presses) -> None:
+    """Break: a resend the service refuses takes the picks of the eval already made."""
+    builds = _save(form)
+    sent = _sent(builder=_role("codex", builds))
+    form.answer = lambda _request: httpx.Response(500)
+    await form.press(OWNER, START, sent)
+    form.answer = lambda _request: httpx.Response(422, json={"summary": "No."})
+    answer = await form.press(OWNER, START, sent)
+    assert (answer.status_code, len(_kept(form))) == (422, 1), answer.text
+
+
 async def test_a_pick_sent_again_without_one_goes_back_to_what_was_saved(
     form: Presses,
 ) -> None:

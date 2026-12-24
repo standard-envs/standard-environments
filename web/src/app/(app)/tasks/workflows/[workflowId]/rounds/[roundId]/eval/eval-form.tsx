@@ -123,30 +123,33 @@ function EvalLoad(place: Place) {
   const settings = useQuery({
     queryKey: [...refinementKeys.settings(userId, workflowId), lane],
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane || undefined, signal),
-    enabled: !round.isPending,
+    enabled: Boolean(round.data),
   });
   const credentials = useQuery({
     queryKey: [...refinementKeys.credentials(userId, workflowId), lane],
     queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane || undefined, signal),
-    enabled: !round.isPending,
+    enabled: Boolean(round.data),
   });
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], formKey);
   useLiveSubjects([liveSubject.credentials(userId), liveSubject.refinement(workflowId)], refinementKeys.credentials(userId, workflowId));
 
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
   if (status === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;
-  if (!form.data || round.isPending || settings.isPending) {
+  // Without any one of these the form would start from other defaults than the person's.
+  if (!form.data || !round.data || !settings.data) {
+    const failed = [form, round, settings].find((read) => read.isError);
+    const why = failed?.error instanceof DatasetRequestError ? failed.error.status : undefined;
     return (
       <div className="p-4">
-        {form.isError ? (
-          <Failure text={status === 503 ? UNAVAILABLE : "Could not load this form."} onRetry={() => void form.refetch()} />
+        {failed ? (
+          <Failure text={why === 503 ? UNAVAILABLE : "Could not load this form."} onRetry={() => void failed.refetch()} />
         ) : (
           <p role="status" className="font-mono text-[11px] text-faint">Loading form…</p>
         )}
       </div>
     );
   }
-  const level = lane ? settings.data?.lane : settings.data?.workflow;
+  const level = lane ? settings.data.lane : settings.data.workflow;
   return (
     <Form
       userId={userId}
@@ -188,9 +191,8 @@ function onCli(role: EvalFormRole, cli: string): RoleAgent {
   return { cli: offered?.value ?? "", model: offered?.model ?? null, effort: offered?.effort ?? "" };
 }
 
-/** What a role starts with: the builder, the workflow's own agent; every other role, its
- * default, on the workflow's model where the role has none for that CLI. A role with no default
- * CLI, the judge, starts unpicked. */
+/** The builder starts as the workflow's agent; another role as its default, on the workflow's model
+ * if it has none for that CLI. A role with no default CLI, the judge, starts unpicked. */
 function firstAgent(role: EvalFormRole, saved: RefinementSetting | undefined): RoleAgent {
   const pick = saved?.value as AgentPick | undefined;
   const theirs = pick && role.clis.find((each) => appCli(each.value) === appCli(pick.cli));
@@ -204,6 +206,7 @@ function listed(items: readonly string[]): string {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
+/** The form: what is picked and typed, what is still missing, and the start. */
 function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSetting, credentials, unread }: Place & {
   lane: string;
   form: EvalForm;
@@ -243,6 +246,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
   const roles = form.roles
     .filter((role) => role.role !== "review" || reviewed)
     .map((role) => {
+      /** What a role holds: what was picked here, else what it starts with. */
       const own = (each: EvalFormRole) => kept.agents[each.role] ?? firstAgent(each, agentSetting);
       const builds = builder ? own(builder) : null;
       const sameable = role.role === "solver" && builds !== null && role.clis.some((cli) => cli.value === builds.cli);
@@ -251,19 +255,25 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
       const key = `${role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
-      let credential = kept.picks[key] ?? "";
+      /** A pick kept in the tab, unless the sign-ins are read and it is no longer one of them. */
+      const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
+      let credential = still(kept.picks[key]);
       if (same) {
-        // The solver that is the builder signs in as the builder does: what is picked, else what is saved for it.
+        // The solver that is the builder signs in as the builder does. The builder's default is
+        // named only when a sign-in saved for the solver would otherwise win.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
-        const saved = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
-        credential = kept.picks[`builder ${agent.cli}`] || saved;
+        let usual = signIn?.saved ? (theirs?.byDefault ?? "") : "";
+        if (theirs?.saved) usual = theirs.saved.problem ? "" : (theirs.saved.credential?.credential_id ?? "");
+        credential = still(kept.picks[`builder ${agent.cli}`]) || usual;
       }
       return { role, sameable, same, agent, key, signIn, credential };
     });
 
   const missing = [
     ...(folder ? [] : ["a skill"]),
-    ...roles.flatMap(({ role, agent, signIn, credential }) => {
+    ...roles.flatMap(({ role, same, agent, signIn, credential }) => {
+      // The builder's own line covers the solver that is the builder.
+      if (same) return [];
       const named = role.label.toLowerCase();
       if (!agent.cli || !agent.model) return [`a CLI and a model for the ${named}`];
       return !credential && signIn?.problem ? [`a key or sign-in for the ${named}`] : [];

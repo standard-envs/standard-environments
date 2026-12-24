@@ -1126,7 +1126,7 @@ async def start_refinement_eval(
     it is asked, because the eval's job may ask for access before the answer is back."""
     try:
         await require_owned_folder(session, principal, workflow_id)
-        await save_eval_choices(
+        first = await save_eval_choices(
             session,
             principal.user_id,
             workflow_id,
@@ -1162,9 +1162,9 @@ async def start_refinement_eval(
             missing=NO_SUCH_PLAN,
         )
     except HTTPException as refused:
-        # A refusal means no eval was made. With no answer one may have been, and its
-        # job still needs what was picked.
-        if refused.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
+        # With no answer an eval may have been made, so its picks stay, even if a later
+        # press of the same form is refused.
+        if first and refused.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
             await forget_eval_choices(session, workflow_id, sent.id)
             await session.commit()
         raise
