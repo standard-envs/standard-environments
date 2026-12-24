@@ -2040,3 +2040,14 @@ it("keeps the chosen baseline when an unticked run's radio is clicked before the
   expect(addressed("compare")).toEqual([FIRST, SECOND]);
   expect(addressed("baseline")).toEqual([SECOND]);
 });
+
+it("names no model for a team group that recorded none", async () => {
+  const groups = await vi.mocked(fetchRunGroups).getMockImplementation()!(undefined as never);
+  const target = { harness: "team-harness", harnessVersion: "1", modelName: null, modelProvider: null, reasoningEffort: null };
+  vi.mocked(fetchRunGroups).mockResolvedValueOnce({ ...groups, total: 1, items: [{ ...groups.items[0], targets: [target] }] } as never);
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount();
+  await openAnalyze();
+
+  expect(await screen.findByText("unknown provider · team-harness@1 · default effort")).toBeInTheDocument();
+});
