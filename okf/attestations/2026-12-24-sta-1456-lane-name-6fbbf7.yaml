@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1456-lane-name"
+  at: "2026-12-24T05:34:16.495264Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then the two changed sentences of landing/public/llms.txt (workflow lane names and where done ends a named run). The other sections of llms.txt were not read."
+  details: "The change adds no limit, internal host or step; the decision stands, note unchanged."

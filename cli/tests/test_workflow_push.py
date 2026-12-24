@@ -527,6 +527,36 @@ def test_a_name_typed_with_spaces_still_reads_what_tracing_saved(
     assert server.ends == [{"run": "old run", **stored}]
 
 
+def test_a_push_without_lane_follows_the_connected_lane(saved, server, monkeypatch):
+    """Tracing filled the project's lane: what it left out must stay out of a push."""
+    Path(".se").mkdir()
+    Path(".se", "workflow.json").write_text(
+        json.dumps({"workflow_id": WORKFLOW, "lane": "team"})
+    )
+    _traced_with_a_turn_off(saved, monkeypatch)
+
+    result = _push_run(saved, "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, CHILD) == []  # it ran while tracing was off
+    assert _texts(server, LEAD) == ["and then", "done"]
+    assert server.ends == [{"run": "old run", "lane": "team"}]
+
+
+def test_a_push_without_lane_reads_the_lane_of_the_logs_cli(saved, server, monkeypatch):
+    """Tracing takes a lane from its own CLI's file: a push of those logs does too."""
+    Path(".se").mkdir()
+    Path(".se", "workflow.json").write_text(json.dumps({"workflow_id": WORKFLOW}))
+    home = saved / ".claude"
+    (home / "standardenvs.json").write_text(json.dumps({"lane": "team"}))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home))
+
+    result = _push_run(_lead(saved), "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert server.ends == [{"run": "old run", "lane": "team"}]
+
+
 def test_a_run_name_of_only_spaces_is_refused_before_anything_is_sent(saved, server):
     """No run to push into: said before a log is read or a batch leaves."""
     result = _push_run(saved, "--run", "  ")
