@@ -96,6 +96,7 @@ async def test_manifest_digest_mismatch_is_refused():
 @pytest.mark.parametrize(
     "admin,owner,status", [(False, False, 404), (False, True, 200), (True, False, 200)]
 )
+@pytest.mark.usefixtures("unpinned")
 async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, status):
     """Retained job logs admit owners and admins without requiring ingested trials."""
     job_id = uuid4()

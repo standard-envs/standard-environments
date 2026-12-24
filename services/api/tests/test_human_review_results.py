@@ -77,7 +77,7 @@ def _kind(statement: Any, how: str) -> str:
     keys = _keys(statement)
     if how == "scalars" and keys == ["trial_id"]:
         return "visible"
-    if how == "scalar" and keys == ["job_id"]:
+    if how == "execute" and keys == ["job_id"]:
         return "readable_job"
     if keys[:3] == ["trial_id", "run_trial_id", "job_id"]:
         return "regrade_trial"
@@ -226,7 +226,8 @@ def _rows(kind: str, statement: Any, answers: dict[str, list[Any]]) -> list[Any]
     if kind == "candidates":
         return [row for row in answers[kind] if row[0] in ids]
     if kind == "readable_job":
-        return [RUN_JOB] if _reader(statement) == "owner" and RUN_JOB in ids else []
+        opens = _reader(statement) == "owner" and RUN_JOB in ids
+        return [(RUN_JOB,)] if opens else []
     if kind == "imports":
         return list(answers[kind]) if BENCH in ids else []
     return []
@@ -241,8 +242,9 @@ class _Session:
         self.calls: list[str] = []
         self.statements: list[Any] = []
 
-    async def execute(self, statement: Any) -> _Result:
+    async def execute(self, statement: Any, values: Any = None) -> _Result:
         """Rows for this statement, and none when it names some other id."""
+        statement = statement.params(values or {})
         kind = _kind(statement, "execute")
         self.calls.append(kind)
         self.statements.append(statement)
@@ -254,15 +256,6 @@ class _Session:
         self.calls.append(kind)
         self.statements.append(statement)
         return list(_rows(kind, statement, self.answers))
-
-    async def scalar(self, statement: Any, values: dict[str, Any]) -> Any:
-        """The same filter for a single scalar job-readability lookup."""
-        statement = statement.params(values)
-        kind = _kind(statement, "scalar")
-        self.calls.append(kind)
-        self.statements.append(statement)
-        rows = _rows(kind, statement, self.answers)
-        return rows[0] if rows else None
 
 
 def _as_session(session: object) -> AsyncSession:
@@ -432,6 +425,7 @@ async def test_trial_preference_is_missing_when_no_group_launched_the_run() -> N
     assert found is None
 
 
+@pytest.mark.usefixtures("unpinned")
 async def test_trial_review_names_a_leader_the_owner_clause_opens() -> None:
     """The leader is listed only when the readable statement carries the owner
     clause."""

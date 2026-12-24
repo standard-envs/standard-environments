@@ -43,9 +43,9 @@ class _RecordingSession:
         self.statements.append(statement)
         return None
 
-    async def execute(self, statement: sa.Executable) -> _Rows:
-        """Record *statement* and answer with nothing."""
-        self.statements.append(statement)
+    async def execute(self, statement: sa.Select, values: object = None) -> _Rows:
+        """Record *statement* with its *values* and answer with nothing."""
+        self.statements.append(statement.params(values or {}))
         return _Rows()
 
 
@@ -100,6 +100,7 @@ async def test_listing_a_jobs_target_binds_the_ids_once() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+@pytest.mark.usefixtures("unpinned")
 async def test_history_checks_only_requested_job_ids(role: Role) -> None:
     """Check submission kind, ownership and shared lineage in one keyed ID query."""
     from fastapi import HTTPException

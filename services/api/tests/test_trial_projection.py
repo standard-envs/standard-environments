@@ -24,6 +24,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
+from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -40,6 +41,7 @@ from ge_api.schemas import (
     TrialLatestVersionRerunRead,
     TrialRewardRead,
 )
+from ge_api.services import run_group_visibility
 from ge_api.services import trial_projection as projection
 from ge_api.services.analyses import (
     MAX_ANALYSIS_JOBS,
@@ -62,6 +64,8 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+
+pytestmark = pytest.mark.usefixtures("unpinned")
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
@@ -86,6 +90,11 @@ class _Result(list[Any]):
     def all(self) -> list[Any]:
         """Every row."""
         return list(self)
+
+    def scalar_one(self) -> Any:
+        """The one value."""
+        (value,) = self
+        return value
 
 
 def _trial(**fields: Any) -> Trial:
@@ -880,8 +889,8 @@ async def _listed(
         monkeypatch.setattr(trial_routes, name, AsyncMock(return_value=answer))
     session = _session(
         scalar=(len(trials),),
-        scalars=(trials, list(history), list(running)),
-        execute=([], jobs),
+        scalars=(trials, list(running)),
+        execute=([], _Result(jobs), _Result((job_id,) for job_id in history)),
     )
     settings = cast(Any, SimpleNamespace(max_page_size=50))
     page = await trial_routes.list_trials(viewer, session, settings)
@@ -904,7 +913,7 @@ async def test_the_list_says_each_rows_job_status_and_whether_an_analysis_runs(
         (RunStatus.SUCCEEDED, True),
         (RunStatus.RUNNING, False),
     ]
-    asked = session.scalars.await_args_list[2].args[0].compile()
+    asked = session.scalars.await_args_list[1].args[0].compile()
     assert [RunStatus.PENDING, RunStatus.RUNNING] in asked.params.values()
 
 
@@ -915,7 +924,7 @@ async def test_the_list_judges_running_by_the_attempt_the_row_would_read(
     trial = _trial()
     jobs = [(trial.job_id, True, RunStatus.SUCCEEDED)]
     _, session = await _listed(monkeypatch, OWNER, [trial], jobs)
-    text, _ = _sql(session.scalars.await_args_list[2].args[0])
+    text, _ = _sql(session.scalars.await_args_list[1].args[0])
     asked = " ".join(text.split())
     assert "DISTINCT ON (trial_analyses.source_trial_id)" in asked
     assert (
@@ -937,8 +946,8 @@ async def test_an_admin_reads_neither_row_field_on_a_private_trial(
         None,
         None,
     )
-    # The rows and the history rule, and no question about a running analysis.
-    assert session.scalars.await_count == 2
+    # The rows, and no question about a running analysis.
+    assert session.scalars.await_count == 1
 
 
 async def test_a_row_in_an_unreadable_job_says_only_whether_an_analysis_runs(
@@ -982,7 +991,7 @@ async def test_the_history_read_still_refuses_a_target_with_one_unreadable_job()
 ):
     """Asking without refusing is the list's alone; the read still names the job."""
     readable, unreadable = uuid4(), uuid4()
-    session = _session(scalars=([readable], [readable]))
+    session = _session(execute=(_Result([(readable,)]), _Result([(readable,)])))
     spec = target_spec(round_id=None, group_id=None, job_ids=[readable, unreadable])
     with pytest.raises(AnalysisTargetMissing, match=str(unreadable)):
         await readable_history_jobs(session, spec, OWNER)
@@ -1030,10 +1039,7 @@ async def test_two_readers_of_the_list_send_the_same_job_statements(
         _, session = await _listed(
             monkeypatch, viewer, [trial], [(trial.job_id, True, None)]
         )
-        reads = [
-            session.execute.await_args_list[1].args,
-            session.scalars.await_args_list[1].args,
-        ]
+        reads = [call.args for call in session.execute.await_args_list[1:3]]
         sent.append([statement for statement, *_ in reads])
         for _, *values in reads:
             assert values == [{"viewer_id": viewer.user_id, "job_ids": [trial.job_id]}]
@@ -1042,10 +1048,11 @@ async def test_two_readers_of_the_list_send_the_same_job_statements(
 
 
 @pytest.mark.parametrize("rows", [1, 3])
-async def test_the_list_sends_thirteen_statements_however_long_the_page(
-    rows: int,
+async def test_the_list_sends_seventeen_statements_however_long_the_page(
+    monkeypatch: pytest.MonkeyPatch, rows: int
 ) -> None:
     """Every read of `GET /trials` serves the whole page, and a new one shows here."""
+    monkeypatch.setattr(run_group_visibility, "plan_as", plan_as)
     trials = [_trial(**RECORDED, task_id=uuid4()) for _ in range(rows)]
     sent: list[str] = []
 
@@ -1056,7 +1063,7 @@ async def test_the_list_sends_thirteen_statements_however_long_the_page(
             return _Result(trials)
         if "job_submissions.output_dir IS NOT NULL" in sent[-1]:
             return _Result([(trial.job_id, True, None) for trial in trials])
-        return _Result()
+        return _Result(["auto"] if "current_setting" in sent[-1] else [])
 
     session = SimpleNamespace(
         execute=answer, scalars=answer, scalar=AsyncMock(return_value=rows)
@@ -1064,7 +1071,12 @@ async def test_the_list_sends_thirteen_statements_however_long_the_page(
     settings = cast(Any, SimpleNamespace(max_page_size=50))
     page = await trial_routes.list_trials(OWNER, cast(Any, session), settings)
     assert [read.analysis_running for read in page.items] == [False] * rows
-    assert session.scalar.await_count + len(sent) == 13
+    assert session.scalar.await_count + len(sent) == 17
+    # Each access read runs between setting its reusable plan and giving the mode back.
+    pins = [i for i, text in enumerate(sent) if "set_config" in text]
+    assert [i - pins[0] for i in pins] == [0, 2, 3, 5]
+    assert "output_dir IS NOT NULL" in sent[pins[0] + 1]
+    assert "job_submissions.kind" in sent[pins[2] + 1]
 
 
 async def test_a_listed_run_whose_output_is_gone_offers_no_analysis(
@@ -1118,7 +1130,7 @@ async def test_a_page_with_more_jobs_than_one_launch_may_name_is_answered(
 async def test_the_history_read_admits_a_harbor_run_owned_or_shared() -> None:
     """The one query behind the list's history answer: run kind, then owner or share."""
     job_id = uuid4()
-    session = _session(scalars=([job_id],))
+    session = _session(execute=(_Result([(job_id,)]),))
     spec = target_spec(round_id=None, group_id=None, job_ids=[job_id])
     await readable_history_jobs(session, spec, STRANGER, refuse=False)
     ids = uuid_array([job_id])
@@ -1132,5 +1144,5 @@ async def test_the_history_read_admits_a_harbor_run_owned_or_shared() -> None:
         JobSubmission.job_id == sa.any_(ids),
         sa.or_(job_owned(STRANGER), shared),
     )
-    statement, values = session.scalars.await_args.args
+    statement, values = session.execute.await_args.args
     assert _inlined(statement.params(values).whereclause) == _inlined(admitted)

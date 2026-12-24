@@ -38,12 +38,7 @@ from ge_api.services.human_review_contract import (
     WAITING_ARTIFACT_CODES,
 )
 from ge_api.services.run_group_membership import group_job_membership
-from ge_api.services.run_group_visibility import (
-    BoundViewer,
-    bound_ids,
-    bound_rows,
-    viewer_statement,
-)
+from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.task_access import QueryViewer
 from ge_api.services.visibility import (
     job_readable_to,
@@ -443,19 +438,16 @@ async def trial_review(
         session, {trial_id: (run_trial, run_job)}
     )
     preference = preferences.get(trial_id)
-    readable_job = (
-        await session.scalar(
-            viewer_statement(_openable_job, BoundViewer(is_admin=principal.is_admin)),
-            {"viewer_id": principal.user_id, "job_ids": [run_job]},
-        )
+    readable = (
+        await viewer_rows(session, principal, _openable_job, job_ids=[run_job])
         if run_job is not None and preference is not None and preference.review_enabled
-        else None
+        else ()
     )
     runs = await _readable_runs(session, principal, leaders)
     return TrialHumanReviewRead(
         trial_id=trial_id,
         job_id=run_job,
-        readable_job_id=readable_job,
+        readable_job_id=run_job if readable else None,
         human_preference=preference,
         decisions=await _decisions(session, principal, run_trial),
         leaders=[

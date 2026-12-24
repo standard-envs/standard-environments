@@ -380,7 +380,8 @@ server default, `auto`; `connect_one` still passes any caller-supplied server se
 through unchanged. API, worker, orchestrator, lease and LISTEN connections can reuse
 generic prepared plans. A rollback or pool checkout does not force custom planning.
 
-Three statements pin their plan through `plan_as` (`ge_api/db/plan_mode.py`).
+Three statements and one group of reads pin their plan through `plan_as`
+(`ge_api/db/plan_mode.py`).
 It reads the prior mode, changes it with transaction-local `set_config` and
 restores that exact mode before the next statement. The pinned statements are:
 
@@ -391,7 +392,12 @@ restores that exact mode before the next statement. The pinned statements are:
   reads and catalog search);
 - the by-tasks page statement `_graded_page` (`force_generic_plan`; production 3,411 ms
   custom against 130 ms generic; its custom plan read 1.4M buffers for 330 task ids on
-  a local seed, 2026-11-17).
+  a local seed, 2026-11-17);
+- every read that asks whether a viewer may open a job's detail (`force_generic_plan`, set once
+  in `viewer_rows`, `services/run_group_visibility.py`, 2026-12-24; the list of them is in
+  [run submission](../architectures/run-submission.md)). Locally, with 43,044 jobs and JIT on, the
+  two such reads of `GET /trials` took a non-admin 410 to 740 ms together for 50 jobs on a
+  connection's first five runs under `auto`, and 20 to 46 ms pinned. Production is not measured.
 
 `compute_family` no longer pins a jobs SELECT. One family read returns the trials, the
 eligible and ungraded round rows (one lineage, not two) and any job that has no trial.

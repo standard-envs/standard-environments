@@ -92,12 +92,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_lanes import remote_lane_reasons, team_lane_refusal
-from ge_api.services.run_group_visibility import (
-    BoundViewer,
-    bound_ids,
-    bound_rows,
-    viewer_statement,
-)
+from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.runs import viewer_owns
@@ -149,11 +144,11 @@ async def _readable_job(
     job = await session.get(JobSubmission, job_id)
     if job is None or not (
         viewer_owns(job, principal)
-        or await session.scalar(
-            viewer_statement(
-                _job_granted, BoundViewer(is_admin=principal.is_admin), board
-            ),
-            {"viewer_id": principal.user_id, "job_ids": [job_id]},
+        or any(
+            granted
+            for (granted,) in await viewer_rows(
+                session, principal, _job_granted, board, job_ids=[job_id]
+            )
         )
     ):
         raise HTTPException(

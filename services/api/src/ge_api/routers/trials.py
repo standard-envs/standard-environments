@@ -102,12 +102,7 @@ from ge_api.services.retained_grading import (
     normalize_retained_grading,
 )
 from ge_api.services.run_group_lanes import remote_lane_reasons
-from ge_api.services.run_group_visibility import (
-    BoundViewer,
-    bound_ids,
-    bound_rows,
-    viewer_statement,
-)
+from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.run_outputs import (
     LaneOutputStorage,
     LaneOutputUnavailable,
@@ -966,9 +961,8 @@ async def list_trials(
     # The page's jobs in one read; status is selected by `GET /jobs/{id}`'s own rule.
     jobs = {
         job_id: (retained, job_status)
-        for job_id, retained, job_status in await session.execute(
-            viewer_statement(_page_jobs, BoundViewer(is_admin=principal.is_admin)),
-            {"viewer_id": principal.user_id, "job_ids": sorted(source_job_ids)},
+        for job_id, retained, job_status in await viewer_rows(
+            session, principal, _page_jobs, job_ids=sorted(source_job_ids)
         )
     }
     # The history read's own function, once for the page; no jobs name no target.
@@ -1050,20 +1044,16 @@ async def get_trial(
     )
     targets: dict[str, UUID] = {}
     if read.task_id is not None or read.job_id is not None:
-        result = await session.execute(
-            viewer_statement(
-                _detail_targets,
-                BoundViewer(is_admin=principal.is_admin),
-                read.task_id is not None,
-                read.job_id is not None,
-            ),
-            {
-                "viewer_id": principal.user_id,
-                "task_id": read.task_id,
-                "job_ids": [read.job_id],
-            },
+        rows = await viewer_rows(
+            session,
+            principal,
+            _detail_targets,
+            read.task_id is not None,
+            read.job_id is not None,
+            task_id=read.task_id,
+            job_ids=[read.job_id],
         )
-        targets = {kind: ident for kind, ident in result.all()}
+        targets = {kind: ident for kind, ident in rows}
     return read.model_copy(
         update={
             "navigation_task_id": targets.get("task"),

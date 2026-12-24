@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for viewer_statement, BoundViewer, bound_ids, job_detail_granted_to, job_readable_to, job_owned, readable_history_jobs, workbench_targets, _readable_job and the six new statement builders and read each matching passage: the rule it states is unchanged. The rest of each body was not read."
   details: "Six reads that ask who may open a job keep their SQL per kind of reader; who may read what is unchanged, so no text change here."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/t1-trial-list-cost"
+  at: "2026-12-24T06:29:13.459206Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plan_as, plan_cache_mode, generic plan, custom plan, prepared, viewer_rows and job_readable_to, and read the one matching passage (memory per connection, lines 117 to 124): it names no pinned statement. The rest of the body was not read."
+  details: "The cutover runbook's list of pinned statements gains the reads that ask who may open a job; no text change here."

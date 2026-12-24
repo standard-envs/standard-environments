@@ -363,20 +363,19 @@ async def workbench_targets(
 ) -> WorkbenchTargets:
     """Check exact task and job targets in one batch after authorizing the response."""
     # Local: run_group_visibility imports this module.
-    from ge_api.services.run_group_visibility import BoundViewer, viewer_statement
+    from ge_api.services.run_group_visibility import viewer_rows
 
     rows: Sequence[Any] = ()
     if task_ids or job_ids:
-        viewer = BoundViewer(is_admin=principal.is_admin)
-        found = await session.execute(
-            viewer_statement(_targets_query, viewer, bool(task_ids), bool(job_ids)),
-            {
-                "viewer_id": principal.user_id,
-                "task_ids": sorted(task_ids),
-                "job_ids": sorted(job_ids),
-            },
+        rows = await viewer_rows(
+            session,
+            principal,
+            _targets_query,
+            bool(task_ids),
+            bool(job_ids),
+            task_ids=sorted(task_ids),
+            job_ids=sorted(job_ids),
         )
-        rows = found.all()
     return WorkbenchTargets(
         tasks=[task for job, task in rows if job is None],
         jobs={job: task for job, task in rows if job is not None},

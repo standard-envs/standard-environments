@@ -50,12 +50,11 @@ from ge_api.services.bundle_stream import (
 )
 from ge_api.services.run_group_membership import credited_membership
 from ge_api.services.run_group_visibility import (
-    BoundViewer,
     bound_ids,
     bound_rows,
     shared_analysis_grants,
     shared_analysis_job,
-    viewer_statement,
+    viewer_rows,
 )
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -249,12 +248,10 @@ async def readable_history_jobs(
 ) -> list[UUID]:
     """Check history access without loading submissions or their relations.
     Without *refuse*, answer the jobs it admits, for a list that asks before reading."""
-    found = set(
-        await session.scalars(
-            viewer_statement(_history_jobs, BoundViewer(is_admin=principal.is_admin)),
-            {"viewer_id": principal.user_id, "job_ids": list(spec.job_ids)},
-        )
+    rows = await viewer_rows(
+        session, principal, _history_jobs, job_ids=list(spec.job_ids)
     )
+    found = {job_id for (job_id,) in rows}
     if not refuse:
         return [job_id for job_id in spec.job_ids if job_id in found]
     _require_jobs(spec, found)

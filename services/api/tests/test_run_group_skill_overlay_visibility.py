@@ -511,6 +511,7 @@ async def _sample_read(group: SimpleNamespace) -> RunGroupRead:
 
 
 @pytest.mark.parametrize("evidence_visible", [True, False])
+@pytest.mark.usefixtures("unpinned")
 async def test_group_detail_only_adds_navigation_for_readable_evidence(
     monkeypatch: pytest.MonkeyPatch, evidence_visible: bool
 ) -> None:
@@ -549,6 +550,7 @@ async def test_group_detail_only_adds_navigation_for_readable_evidence(
         assert str(current_task) not in response.model_dump_json()
 
 
+@pytest.mark.usefixtures("unpinned")
 async def test_lineage_keeps_a_readable_slot_when_its_job_target_is_denied(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

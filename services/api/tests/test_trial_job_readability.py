@@ -36,6 +36,8 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
+pytestmark = pytest.mark.usefixtures("unpinned")
+
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 CONTRIBUTOR = Principal(user_id="contributor", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="admin", role=Role.ADMIN)
@@ -214,17 +216,13 @@ async def test_two_readers_send_one_statement_and_their_own_values(
     """No reader or job is part of a kept statement: each call binds its own."""
     statements = []
     for viewer in (OWNER, CONTRIBUTOR):
-        job_id, sent = uuid4(), AsyncMock(return_value=_Result([True]))
+        job_id = uuid4()
+        rows = _Result([(True,)] if ask is _ask_job else [])
         session = SimpleNamespace(
-            execute=AsyncMock(return_value=_Result()),
-            scalar=sent,
-            scalars=sent,
-            get=AsyncMock(),
-            close=AsyncMock(),
+            execute=AsyncMock(return_value=rows), get=AsyncMock(), close=AsyncMock()
         )
         await ask(viewer, job_id, session)
-        calls = session.execute.await_args_list + sent.await_args_list
-        ((statement, values),) = [call.args for call in calls]
+        ((statement, values),) = [call.args for call in session.execute.await_args_list]
         assert (values["viewer_id"], values["job_ids"]) == (viewer.user_id, [job_id])
         statements.append(statement)
     assert statements[0] is statements[1]
@@ -249,7 +247,7 @@ async def test_readable_job_preserves_404_refusals_across_acl_cases(
     job = _job(job_id, owner_only=owner_only)
     session = SimpleNamespace(
         get=AsyncMock(return_value=job),
-        scalar=AsyncMock(return_value=grant_answer),
+        execute=AsyncMock(return_value=_Result([(grant_answer,)])),
     )
     if allowed:
         assert (
@@ -346,12 +344,12 @@ async def test_trial_review_projects_readable_job_id_for_run_job(
         [(run_job_id, False)],
         [],
         [],
+        [(run_job_id,)] if job_readable else [],
         [],
     ]
     session = SimpleNamespace(
         execute=AsyncMock(side_effect=[_Result(r) for r in execute_rows]),
         scalars=AsyncMock(side_effect=[[run_trial_id]] if regrade else []),
-        scalar=AsyncMock(return_value=run_job_id if job_readable else None),
     )
 
     result = await human_review_results.trial_review(
@@ -360,8 +358,8 @@ async def test_trial_review_projects_readable_job_id_for_run_job(
 
     assert result.job_id == run_job_id
     assert result.readable_job_id == (run_job_id if job_readable else None)
-    session.scalar.assert_awaited_once()
-    statement, values = session.scalar.await_args.args
+    calls = [call.args for call in session.execute.await_args_list]
+    ((statement, values),) = [call for call in calls if len(call) == 2]
     assert statement is viewer_statement(
         human_review_results._openable_job, BoundViewer(is_admin=False)
     )
@@ -392,7 +390,6 @@ async def test_trial_review_skips_job_readability_query_when_review_disabled(
     session = SimpleNamespace(
         execute=AsyncMock(side_effect=[_Result(r) for r in execute_rows]),
         scalars=AsyncMock(),
-        scalar=AsyncMock(),
     )
 
     result = await human_review_results.trial_review(
@@ -406,7 +403,8 @@ async def test_trial_review_skips_job_readability_query_when_review_disabled(
         assert result.human_preference.review_enabled is False
     else:
         assert result.human_preference is None
-    session.scalar.assert_not_awaited()
+    # Only the readability read binds its values beside the statement.
+    assert all(len(call.args) == 1 for call in session.execute.await_args_list)
 
 
 @pytest.mark.parametrize(

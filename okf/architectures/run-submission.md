@@ -4377,9 +4377,10 @@ scores freshness check use it (STA-868, 2026-12-23), and so do `open_groups` and
 beside detail and lineage (`workbench_targets`, one statement for tasks, one for runs and one for
 both; STA-954, 2026-12-23). So do the other reads that ask whether a viewer may open a job's detail
 (STA-1495 follow-up, 2026-12-24): the job and history reads of `GET /trials`, `GET /jobs/{id}`, the
-targets of `GET /trials/{id}` and a trial's human review. Each passes its job ids as one array. An
-admin's `job_readable_to` is `job_owned` alone, the evidence rule every grant repeats, so no sharing
-is read for one. The Runs list reads
+targets of `GET /trials/{id}`, a trial's human review and the jobs history of analyses. These and
+the workbench links go through `viewer_rows`, which also pins Postgres's reusable plan (`plan_as`),
+and each passes its job ids as one array. An admin's `job_readable_to` is `job_owned` alone, the
+evidence rule every grant repeats, so no sharing is read for one. The Runs list reads
 this one shared Zero row for every reader, and for the submitter lays a REST read over their
 own withheld rows (STA-1516, 2026-12-23; both benchmark kinds, every lane).
 `useViewerRunGroups` (`web/src/data/run-groups-hooks.ts`) asks `GET /run-groups` with one
