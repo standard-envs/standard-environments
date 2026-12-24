@@ -72,12 +72,6 @@ class OrganizationRole(StrEnum):
     MEMBER = "member"
 
 
-class BillingPlan(StrEnum):
-    """How a billing organization pays: prepaid credit in USD; invoice comes later."""
-
-    PREPAID = "prepaid"
-
-
 #: Default display name for a user's auto-created single-user billing organization.
 PERSONAL_ORGANIZATION_NAME = "Personal"
 #: Display name for the singleton platform internal billing organization.

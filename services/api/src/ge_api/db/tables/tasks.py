@@ -359,9 +359,8 @@ class Task(Base):
 #: Promotion is therefore a real, visible act: set `tasks.provenance` to
 #: `contributed` first, and the listing becomes possible. Nothing else opens it.
 #:
-#: DDL lives in the migration, not here, for the reason given on
-#: `LEDGER_APPEND_ONLY_TRIGGER`: a migration is a historical record, and tests
-#: assert the behaviour (an INSERT raises) rather than the text.
+#: DDL lives in the migration, not here: a migration is a historical record, and
+#: tests assert the behaviour (an INSERT raises) rather than the text.
 LISTING_PROVENANCE_TRIGGER = "trg_listings_sellable_provenance"
 
 #: Name of the trigger that makes D17's ladder a guarantee rather than a habit.
@@ -386,7 +385,7 @@ LISTING_PROVENANCE_TRIGGER = "trg_listings_sellable_provenance"
 #: route-level check is enforcing the rule for one caller out of five.
 #:
 #: DDL lives in the migration, for the reason given on
-#: `LEDGER_APPEND_ONLY_TRIGGER`: a migration is a historical record, and the
+#: `LISTING_PROVENANCE_TRIGGER`: a migration is a historical record, and the
 #: tests assert the behaviour (an UPDATE raises) rather than the text.
 TASK_VISIBILITY_TRIGGER = "trg_tasks_visibility"
 

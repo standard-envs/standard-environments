@@ -1,16 +1,14 @@
-"""Schema metadata and migration guards for `20261215_stripe_transfer_deliveries`."""
+"""Migration guards for `20261215_stripe_transfer_deliveries`."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from importlib import util as importlib_util
-from typing import Any, cast
+from typing import Any
 
 import alembic.op
 import pytest
-import sqlalchemy as sa
 
-from ge_api.db.tables import StripeUsageDelivery
 from ge_api.testing import API_ROOT
 
 _MIGRATION = (
@@ -29,46 +27,6 @@ def _load_migration() -> Any:
     return module
 
 
-def _model_names() -> tuple[str, str, str]:
-    """Return `(table, xor_check_name, transfer_unique_name)` from the ORM model."""
-    table = cast(sa.Table, StripeUsageDelivery.__table__)
-    xor_checks = [
-        c.name
-        for c in table.constraints
-        if isinstance(c, sa.CheckConstraint)
-        and str(c.sqltext)
-        == "(attempt_id IS NOT NULL) <> (transfer_event_id IS NOT NULL)"
-    ]
-    assert len(xor_checks) == 1 and isinstance(xor_checks[0], str)
-    transfer_uqs = [
-        c.name
-        for c in table.constraints
-        if isinstance(c, sa.UniqueConstraint)
-        and [col.name for col in c.columns] == ["transfer_event_id"]
-    ]
-    assert len(transfer_uqs) == 1 and isinstance(transfer_uqs[0], str)
-    return table.name, xor_checks[0], transfer_uqs[0]
-
-
-def test_stripe_usage_delivery_model_has_xor_source_and_no_source_fks() -> None:
-    """Outbox allows nullable unique attempt/transfer UUIDs with XOR and no FKs."""
-    table = cast(sa.Table, StripeUsageDelivery.__table__)
-    cols = table.columns
-    assert cols["attempt_id"].nullable is True
-    assert cols["attempt_id"].unique is True
-    assert len(cols["attempt_id"].foreign_keys) == 0
-
-    assert "transfer_event_id" in cols
-    assert cols["transfer_event_id"].nullable is True
-    assert cols["transfer_event_id"].unique is True
-    assert len(cols["transfer_event_id"].foreign_keys) == 0
-
-    table_name, xor_name, uq_name = _model_names()
-    assert table_name == "stripe_usage_deliveries"
-    assert xor_name == "ck_stripe_usage_deliveries_exactly_one_source"
-    assert uq_name == "uq_stripe_usage_deliveries_transfer_event_id"
-
-
 def test_migration_revision_chains_on_1024a7c3e9b1() -> None:
     """Migration pins its own revision and parent so later HEAD advances stay valid."""
     module = _load_migration()
@@ -76,12 +34,14 @@ def test_migration_revision_chains_on_1024a7c3e9b1() -> None:
     assert module.down_revision == "1024a7c3e9b1"
 
 
-def test_upgrade_and_downgrade_phase_order_model_names_and_data_guard(
+def test_upgrade_and_downgrade_phase_order_names_and_data_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Upgrade attaches UNIQUE USING INDEX after autocommit; downgrade drops cleanly."""
     module = _load_migration()
-    table_name, xor_name, uq_name = _model_names()
+    table_name = "stripe_usage_deliveries"
+    xor_name = "ck_stripe_usage_deliveries_exactly_one_source"
+    uq_name = "uq_stripe_usage_deliveries_transfer_event_id"
     added_cols: list[tuple[int, str, str, bool, bool, int]] = []
     altered_cols: list[tuple[int, str, str, bool | None]] = []
     created_checks: list[tuple[int, str, str, str, bool]] = []

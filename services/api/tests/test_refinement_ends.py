@@ -16,14 +16,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from google.cloud import batch_v1
-from refinement_store_support import OWNER, Accounting, Store
+from refinement_store_support import OWNER, Accounting, Charge, Store
 
 from ge_api.db.tables import (
     ComputeUsageActive,
     ComputeUsageAttempt,
     ComputeUsageClose,
     ComputeUsageStart,
-    LedgerEntry,
     PluginRunGatewayRoute,
     RefinementJob,
     RefinementRound,
@@ -234,7 +233,7 @@ class World:
 
     def charges(self) -> int:
         """How often a person was charged."""
-        return len(self.store.of(LedgerEntry))
+        return len(self.store.of(Charge))
 
     def open_keys(self) -> set[UUID]:
         """The jobs whose model key nothing ended."""

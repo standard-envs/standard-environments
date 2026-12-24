@@ -1,4 +1,4 @@
-"""The compute charge migration adds what the models name, and the kind on its own."""
+"""The compute charge migration adds what the model names, and the kind on its own."""
 
 from pathlib import Path
 from runpy import run_path
@@ -8,7 +8,6 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables.identity import Organization
-from ge_core.models.market import LedgerEntryKind
 
 _MIGRATION = (
     Path(__file__).parents[1] / "migrations/versions/20261212_ledger_compute_charge.py"
@@ -48,7 +47,7 @@ def test_the_upgrade_adds_the_boundary_as_the_model_maps_it(
     )
 
 
-def test_the_upgrade_adds_the_models_kind_in_its_own_transaction(
+def test_the_upgrade_adds_the_kind_in_its_own_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Nothing commits early, so a lock lost to live traffic rolls the whole revision
@@ -57,7 +56,7 @@ def test_the_upgrade_adds_the_models_kind_in_its_own_transaction(
     added = [each for each in calls if "ALTER TYPE ledger_entry_kind" in each]
 
     assert len(added) == 1
-    assert f"'{LedgerEntryKind.COMPUTE_CHARGE.value}'" in added[0]
+    assert "'compute_charge'" in added[0]
     assert not [each for each in calls if "autocommit_block" in each]
 
 

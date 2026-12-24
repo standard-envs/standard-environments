@@ -91,6 +91,12 @@ Keep each chain's `down_revision` links intact during assembly. Run
 `alembic upgrade heads` against the combined scripts without restamping the
 database or rewriting applied history.
 
+When a feature's code leaves the public tree, its applied public migrations and its
+tables stay and only the Python table classes go. The public `env.py` lets autogenerate
+compare only the tables a public class maps (`services/api/src/ge_api/db/unmapped_tables.py`),
+so a generated revision never proposes dropping those tables or the ones the hosted chain
+adds. Removing a public class therefore proposes no drop either: write that revision by hand.
+
 Check each repository's branch tip separately. The schema gate compares the set
 of revisions in `alembic_version` with the effective heads of the shipped scripts
 after resolving dependencies. If the hosted tip depends on the current public

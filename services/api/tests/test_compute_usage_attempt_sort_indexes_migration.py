@@ -18,7 +18,6 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db import zero_publication
 from ge_api.db.schema_revision import _revisions
-from ge_api.db.tables.compute_usage import ComputeUsageAttemptView
 from ge_api.testing import API_ROOT
 
 _REVISION = "c874a1f9e302"
@@ -103,16 +102,6 @@ def test_sort_indexes_revision_descends_from_spend_alerts_with_one_head() -> Non
     assert revision is not None
     assert revision.down_revision == _PARENT
     assert len(revision_map.heads) == 1
-
-
-def test_model_declares_expected_option_a_plus_sort_indexes() -> None:
-    """ComputeUsageAttemptView metadata declares the three sort indexes verbatim."""
-    table = ComputeUsageAttemptView.__table__
-    assert isinstance(table, sa.Table)
-    by_name = {str(index.name): index for index in table.indexes}
-    for name, expected_cols in _EXPECTED_INDEXES:
-        assert name in by_name
-        assert _compiled_exprs(by_name[name].expressions) == expected_cols
 
 
 def test_upgrade_builds_concurrently_repairs_invalid_only_and_notifies_once(

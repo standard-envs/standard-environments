@@ -34,8 +34,6 @@ from ge_core.models.grading import CalibrationPoint, CalibrationSummary, GtGrade
 from ge_core.models.market import (
     AccessGrant,
     AccessSource,
-    LedgerEntry,
-    LedgerEntryKind,
     LicenseKind,
     Listing,
     ListingState,
@@ -98,8 +96,6 @@ __all__ = [
     "GtGrade",
     "HARBOR_PINNED_NATIVE_AGENT_NAMES",
     "Identity",
-    "LedgerEntry",
-    "LedgerEntryKind",
     "LicenseKind",
     "Listing",
     "ListingState",

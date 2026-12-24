@@ -1,4 +1,4 @@
-"""Marketplace, RFQ, and ledger -- SPEC 7.1 category B.
+"""Marketplace and RFQ -- SPEC 7.1 category B.
 
 This is the part Harbor is not building and does not intend to (SPEC 1.5), so
 it is modelled entirely on our own terms: normalized columns, real foreign keys,
@@ -7,11 +7,6 @@ no jsonb anywhere.
 Money is integer cents (`UsdCents`). The one exception in the codebase is
 `cost_usd`, which is a float because Harbor's is -- a measurement we inherit,
 not an obligation we owe.
-
-The ledger is double-entry from the start even though there is no payment
-processor yet. Retrofitting double-entry onto a table of single-sided amounts
-means recomputing history you no longer have the inputs for. Adding Stripe
-Connect later should be an adapter, not a schema change (SPEC 8.8).
 """
 
 from __future__ import annotations
@@ -164,47 +159,6 @@ class RfqSubmission(BaseModel):
     agreed_price_usd_cents: UsdCents | None = None
     claimed_at: datetime | None = None
     delivered_at: datetime | None = None
-
-
-class LedgerEntryKind(StrEnum):
-    PURCHASE = "purchase"
-    RFQ_ACCEPTANCE = "rfq_acceptance"
-    CONTRIBUTOR_CREDIT = "contributor_credit"
-    PLATFORM_FEE = "platform_fee"
-    PAYOUT = "payout"  # stub until a processor exists
-    COMPUTE_CHARGE = "compute_charge"  # a closed attempt an enrolled organization pays
-    TRANSFER_CHARGE = "transfer_charge"  # whole-cent transfer debit from org watermark
-    STARTER_GRANT = "starter_grant"  # a personal organization's credit at enrollment
-    CREDIT_GRANT = "credit_grant"  # credit the platform funds on purpose, as a pilot's
-    TOP_UP = "top_up"
-    REFUND = "refund"
-    DISPUTE = "dispute"
-
-
-class LedgerEntry(BaseModel):
-    """One double-entry event.
-
-    Accounts are opaque strings (`user:<user_id>`, `platform:fees`,
-    `external:stripe`) so a new account type never needs a migration. Split
-    percentages that produce these entries are config, not code (SPEC 8.8).
-
-    Entries are append-only. A correction is a reversing entry, never an edit --
-    that is the property that makes the ledger auditable at all.
-    """
-
-    entry_id: UUID
-    kind: LedgerEntryKind
-    amount_usd_cents: UsdCents
-    debit_account: str
-    credit_account: str
-    #: Groups the entries of one economic event, so a purchase's payment, fee,
-    #: and contributor credit can be read (and reversed) together.
-    transaction_id: UUID
-    ref_type: str | None = None  # "listing", "rfq_submission", "trial"
-    ref_id: UUID | None = None
-    memo: str | None = None
-    occurred_at: datetime | None = None
-    reverses_entry_id: UUID | None = None
 
 
 class CredentialSource(StrEnum):

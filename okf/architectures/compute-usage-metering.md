@@ -12,7 +12,6 @@ depends_on: []
 covers:
   - "infra/control-plane/dev/tests/org_spend_threshold.tftest.hcl"
   - "packages/ge-core/src/ge_core/metering/__init__.py"
-  - "packages/ge-core/src/ge_core/metering/cost_classes.py"
   - "packages/ge-core/src/ge_core/metering/payer.py"
   - "packages/ge-core/src/ge_core/metering/pricing.py"
   - "packages/ge-core/src/ge_core/metering/shapes.py"
@@ -46,7 +45,7 @@ covers:
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/__init__.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
-  - "services/api/src/ge_api/db/tables/stripe_billing.py"
+  - "services/api/src/ge_api/db/unmapped_tables.py"
   - "services/api/src/ge_api/services/compute_accounting.py"
   - "services/api/src/ge_api/services/transfer_accounting.py"
   - "services/api/src/ge_api/services/transfer_metering.py"
@@ -84,9 +83,14 @@ month rollups only distinguish `platform:compute` from non-platform accounts.
 
 ## The books
 
-Ten append-only tables (`services/api/src/ge_api/db/tables/compute_usage.py`), each
-refusing `UPDATE` and `DELETE` through `compute_usage_append_only()`, with soft
-references only, so a deleted job, analysis or user keeps its usage (R20):
+The migrations here create ten append-only tables, each refusing `UPDATE` and `DELETE`
+through `compute_usage_append_only()`, with soft references only, so a deleted job,
+analysis or user keeps its usage (R20). Since STA-1061 slice 1.16
+`services/api/src/ge_api/db/tables/compute_usage.py` maps six of them: attempts, starts,
+closes, measurements, month closes and transfer events. A build that prices usage maps the
+amounts, bill lines, prices and markups, and the charge, view and Stripe delivery tables.
+Autogenerate leaves a table with no class here alone
+(`services/api/src/ge_api/db/unmapped_tables.py`). The ten are:
 
 - `compute_usage_attempts`, written before the machine starts; one per Batch job
   (`batch_job_id`, `ge-<job>-<phase>[-rN]`), per plugin run (`plugin_run:<id>` on Cloud Run;
@@ -146,8 +150,9 @@ check. The `upload_session` subject holds the workflow run ID.
 
 Since STA-1061 slice 1.11 the prices, the estimate, the charge rule and the cost-class rows are
 code of a build that prices usage. The SKU, price and rate names below are that build's; the
-launch and machine names are this repository's. `ge_core/metering/pricing.py` keeps `AttemptShape`, the shape a build's policy is given, and
-`cost_classes.py` keeps the `CostClass` values `compute_bill_lines` stores.
+launch and machine names are this repository's. `ge_core/metering/pricing.py` keeps `AttemptShape`, the shape a build's policy is given.
+Since slice 1.16 the `CostClass` values `compute_bill_lines` stores, the amount kinds and the
+price sources are that build's too.
 
 `TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone
 transfer SKUs, Artifact Registry inter-region SKUs and Cloud NAT processing SKUs by

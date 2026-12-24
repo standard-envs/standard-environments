@@ -1,0 +1,70 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T21:59:03.423615Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the sentences on env.py (_targets_head, the retry and DatabaseNotConfigured) against migrations/env.py, whose new include_name filter only limits what autogenerate compares and leaves an upgrade as it was. No text changed; the rest of the note was not read again."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T21:59:08.196927Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read decisions 1 and 2 against tables/compute_usage.py, which still maps compute_usage_starts and compute_usage_active. No text changed; the rest of the note was not read again."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:41.628821Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the opening of The books, its list of tables and the slice 1.11 paragraph against the mapped classes in tables/compute_usage.py, the migrations that create each table, db/unmapped_tables.py and metering/usage.py. The rest of the note was not read again."
+- note: "okf/adrs/adr-0045-stripe-prepaid-checkout.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:43.544078Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the sentence on which tables stay and who maps them against Base.metadata and 20261213_stripe_prepaid.py. The rest of the note was not read again."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:45.542609Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the sentence on the delivery and watermark tables against Base.metadata and the migrations that create them. The rest of the note was not read again."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:47.534319Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the paragraphs before decision 1 and decisions 1 and 2 against tables/compute_usage.py, Base.metadata and 20261214_transfer_metering.py. The rest of the note was not read again."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:50.255409Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the table that sets billing organizations apart from task orgs, Tables and Models rows, against tables/identity.py and 20261207_organization_invitations.py. The rest of the note was not read again."
+- note: "okf/adrs/adr-0083-combined-hosted-release.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:53.187488Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read One database, two migration chains against migrations/env.py and db/unmapped_tables.py. The rest of the note was not read again."
+- note: "okf/adrs/adr-0043-organization-balance-and-grants.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:55.903915Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the six decisions, which describe tables, triggers and entries and name no table class, against 20261213_organization_billing.py, tables/ledger.py and tables/identity.py. The tables and triggers stay, so no text changed; the rest of the note was not read again."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "claude/sta-1061-remove-billing-models"
+  at: "2026-12-23T23:53:58.322799Z"
+  kind: reread
+  status: pass
+  method: "read against the code"
+  details: "Read the four decisions, which describe tables, triggers and entries and name no table class, against tables/ledger.py and tables/identity.py. The tables and triggers stay, so no text changed; the rest of the note was not read again."
