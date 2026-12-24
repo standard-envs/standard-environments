@@ -96,8 +96,8 @@ seat on any lane says the key does not offer the model. A team launch still refu
 an unlisted model. The planner re-reads those rows when the viewer's model lists
 change.
 Benchmark contexts submit one run group per task with its reviewed seat choices.
-A ready lane must advertise team support; the standalone workbench remains
-preview-only.
+The chosen lane must advertise team support and be ready or able to prepare its
+runner image; the standalone workbench remains preview-only.
 On a lane whose registry row takes a provisioning model, GCP Batch today, the planner and
 `se task team-run --provisioning-model` may name STANDARD or SPOT VMs. A launch that names
 neither takes the deployment's default.

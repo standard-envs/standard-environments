@@ -5815,7 +5815,8 @@ dry run refuses an empty experiment when `authored` is false and no other lineup
 was selected, or when profile credentials and seat selections are combined. The
 web planner makes one group per selected team task, keeping its reviewed choices
 and a separate key for retrying that task. It disables launch unless the chosen
-lane is ready and supports teams. Standalone task workbenches stay preview-only.
+lane supports teams and is ready or has `can_prepare` true, when it shows "prepares
+automatically". Standalone task workbenches stay preview-only.
 Both may name the Batch VM's `sandbox.provisioning_model`: the CLI with
 `--provisioning-model`, the planner with a VM provisioning select, shown when the lane row's
 `takes_provisioning_model` is true. The sandbox validator reads the same field. Left out, the

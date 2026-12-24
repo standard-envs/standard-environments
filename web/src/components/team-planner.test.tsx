@@ -17,7 +17,7 @@ const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
 
 const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
-const lanes = vi.hoisted(() => ({ supported: false }));
+const lanes = vi.hoisted(() => ({ supported: false, state: { ready: true } as { ready: boolean; canPrepare?: boolean; reason?: string } }));
 const picker = vi.hoisted(() => ({
   rows: new Map<string, unknown>(), rowErrors: new Map<string, Error>(),
 }));
@@ -35,8 +35,8 @@ vi.mock("./run-setup", async (importOriginal) => {
 });
 vi.mock("@/data/run-groups-hooks", () => ({
   useExecutionLanes: () => ({ data: { lanes: [
-    { provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported },
-    { provider: "gcpbatch", label: "GCP Batch", ready: true, supportsTeamHarness: lanes.supported, takesProvisioningModel: true },
+    { provider: "docker", label: "Docker", ...lanes.state, supportsTeamHarness: lanes.supported },
+    { provider: "gcpbatch", label: "GCP Batch", ...lanes.state, supportsTeamHarness: lanes.supported, takesProvisioningModel: true },
   ] }, isPending: false, error: null }),
 }));
 vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
@@ -96,7 +96,7 @@ function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: Q
   return fetch;
 }
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); rosterReads.clear(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); rosterReads.clear(); lanes.state = { ready: true }; });
 
 const lacks = "Lab key does not offer vendor/model; pick a model it lists or another key.";
 
@@ -297,6 +297,33 @@ it("blocks a team launch when the selected lane lacks team support", async () =>
   expect(screen.getByRole("button", { name: /submit/i })).toBeDisabled();
   expect(submit).not.toHaveBeenCalled();
   submit.mockRestore();
+});
+
+it("submits a team on a lane whose runner image only needs preparing", async () => {
+  lanes.supported = true;
+  lanes.state = { ready: false, canPrepare: true, reason: "runner_image_behind_contract: old" };
+  const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "team-group" } as runGroups.RunGroup);
+  setup([task], { kind: "custom", id: "benchmark" });
+  await screen.findByText("1 trial");
+  expect(screen.getByRole("button", { name: /^submit team/i })).toBeEnabled();
+  expect(screen.getByText("Docker prepares automatically")).toBeVisible();
+  expect(screen.queryByText(/runner_image_behind_contract/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^submit team/i }));
+  expect(await screen.findByRole("link", { name: "team-group" })).toBeVisible();
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["cannot prepare", true, { ready: false, canPrepare: false, reason: "missing bucket" }, "missing bucket"],
+  ["runs no teams", false, { ready: false, canPrepare: true, reason: "runner_image_behind_contract: old" }, /does not support team/i],
+])("keeps submit off on an unready lane that %s", async (_name, supported, state, notice) => {
+  lanes.supported = supported;
+  lanes.state = state;
+  setup([task], { kind: "custom", id: "benchmark" });
+  await screen.findByText("1 trial");
+  expect(screen.getByText(notice)).toBeVisible();
+  expect(screen.queryByText(/prepares automatically/)).toBeNull();
+  expect(screen.getByRole("button", { name: /^submit team/i })).toBeDisabled();
 });
 
 it("submits each team's frozen choices and retries only failed tasks", async () => {

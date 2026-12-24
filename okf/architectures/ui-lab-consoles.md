@@ -547,8 +547,10 @@ Available seat and judge token rates are shown per million input and output
 tokens; unavailable seats are counted as unpriced. In a custom benchmark or a
 normal selection prepared as a custom benchmark, Team lineup offers a lane and an
 automatic retry toggle. Submit team tasks creates one run group per team task
-with the confirmed seat choices, judge, rounds and concurrency. A lane must be
-ready and advertise team support. The current lanes do not support it. Each task
+with the confirmed seat choices, judge, rounds and concurrency. A lane must
+advertise team support and be ready or able to prepare its runner image, which the
+form shows as "prepares automatically". GCP Batch and local Docker advertise team support
+when the release includes the team package. Each task
 shows its group link or error; Retry failed tasks reuses the failed requests' keys.
 Edit setup discards that batch. Task QA comparisons opened from a task selection
 and the standalone task workbench remain preview-only for team tasks.
