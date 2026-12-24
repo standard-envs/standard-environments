@@ -20,7 +20,7 @@ import { formatRelative } from "@/lib/utils";
 
 import { workflowRoundHref } from "../workflow-addresses";
 import { DrawnFrom } from "./rounds/[roundId]/plan-group";
-import { pressFailure, usePress } from "./workflow-run-actions";
+import { pressFailure, RetryBuild, usePress } from "./workflow-run-actions";
 
 /** A group's lists of lanes, in the order and words the card says them. */
 const STATES = [["done", "Plan done"], ["waiting", "Planning"], ["review", "Waiting for you"], ["failed", "Failed twice"]] as const;
@@ -60,7 +60,7 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
       ) : null}
       {latest ? (
         <div className="space-y-1 border-t border-border-soft pt-3">
-          <Master workflowId={workflowId} round={latest} named={named} linked={linked} />
+          <Master workflowId={workflowId} userId={userId} round={latest} named={named} linked={linked} />
           {latest.status === "plan_failed" ? (
             <p className="text-[11px] text-muted">A master is not tried again on its own. Use Plan the master again.</p>
           ) : null}
@@ -71,7 +71,7 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
           <summary className="cursor-pointer text-muted">{counted(earlier.length, "earlier master")}</summary>
           <div className="mt-1 space-y-3">
             {earlier.map((round) => (
-              <Master key={round.id} workflowId={workflowId} round={round} named={named} linked={linked} />
+              <Master key={round.id} workflowId={workflowId} userId={userId} round={round} named={named} linked={linked} />
             ))}
           </div>
         </details>
@@ -186,8 +186,8 @@ function PlanNow({ workflowId, userId, group, action }: Omit<Card, "workflow"> &
   );
 }
 
-/** One master plan: what it drew from, how far it got and its page. */
-function Master({ workflowId, round, named, linked }: { workflowId: string; round: RefinementRound; named: Named; linked: boolean }) {
+/** One master plan: what it drew from, how far it got, its page and, where its record offers one, a retry. */
+function Master({ workflowId, userId, round, named, linked }: Pick<Card, "workflowId" | "userId"> & { round: RefinementRound; named: Named; linked: boolean }) {
   const plan = round.stages.find((stage) => stage.label === "plan");
   return (
     <div className="space-y-1">
@@ -205,6 +205,7 @@ function Master({ workflowId, round, named, linked }: { workflowId: string; roun
             <Link className="button-secondary" href={workflowRoundHref(workflowId, round.id)}>Open the master plan</Link>
           </div>
         ) : null}
+        <RetryBuild userId={userId} workflowId={workflowId} round={round} />
       </WorkflowRound>
     </div>
   );

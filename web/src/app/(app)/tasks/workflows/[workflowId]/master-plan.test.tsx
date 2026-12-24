@@ -324,6 +324,19 @@ it("says a failed master is not tried again, with no retry button", async () => 
   expect(within(shown).queryByRole("button", { name: /retry/i })).toBeNull();
 });
 
+it("offers a master's build or pull request again, the latest or an earlier one, where its record does", async () => {
+  const made = show({
+    rounds: [
+      master("m1", 1, [], { created_at: ago(600), status: "pr_failed", actions: [button("retry_pull_request", "Retry the pull request")] }),
+      master("m2", 2, [], { status: "build_failed", actions: [button("retry_build", "Retry the build")] }),
+    ],
+  });
+  const shown = await card();
+  await userEvent.click(within(shown).getByRole("button", { name: "Retry the build" }));
+  await userEvent.click(within(shown).getByRole("button", { name: "Retry the pull request" }));
+  await waitFor(() => expect(made.presses.map((press) => press.to)).toEqual(["/rounds/m2/build/retry", "/rounds/m1/pull-request/retry"]));
+});
+
 it("says what each master drew from, and folds the earlier ones", async () => {
   show({
     rounds: [
