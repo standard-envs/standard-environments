@@ -6,7 +6,6 @@ export const CORE_PROXY_EXCLUSIONS = [
   "icon$",
   "opengraph-image$",
   "api/blog/",
-  "api/workos/webhook$",
   "api/slack/interactions$",
   "api/github/review-runners$",
   "api/github/repo-sources$",

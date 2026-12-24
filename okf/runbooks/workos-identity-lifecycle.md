@@ -45,7 +45,6 @@ sources:
   - resource: "services/api/src/ge_api/services/identity_sync.py"
   - resource: "services/api/src/ge_api/services/workos_webhook.py"
   - resource: "services/api/src/ge_api/routers/workos_webhook.py"
-  - resource: "web/src/app/api/workos/webhook/route.ts"
   - resource: "services/worker/src/ge_worker/schedules.py"
   - resource: "https://workos.com/docs/events/data-syncing/webhooks"
   - resource: "https://workos.com/docs/events/data-syncing/events-api"
@@ -211,7 +210,8 @@ on OIDC destructive admin actions (`POST /admin/runs/purge`,
 `PUT /admin/people/{user_id}/role` and
 `POST /admin/compute-usage/months/{month}/close`). Missing or stale `auth_time` and API
 keys are refused with `403 {"detail": {"code": "reauthentication_required", ...}}`, which
-sends the web client through `/auth/sign-in?...&reauth=1` and `/auth/start` (`maxAge: 0`).
+sends the web client through `/auth/sign-in?...&reauth=1` and `/auth/start` (`maxAge: 0`),
+pages that a build that signs people in supplies.
 Urgent owner-authorized disable/cancel (`operator-cancel`, invitation `revoke`) and reads
 or previews stay ungated. On 2026-12-04 the principal approved WorkOS MFA Required for all
 non-SSO users (configured in the WorkOS dashboard by Dave; SSO MFA stays at the IdP).
@@ -273,7 +273,7 @@ Enable all six events — `session.revoked`, `user.updated`, `invitation.created
 
 ## Webhook hints and catch-up
 
-WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route (`web/src/app/api/workos/webhook/route.ts`, outside the AuthKit matcher) reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). Duplicate and reordered deliveries can trigger another authenticated WorkOS API read. Writes remain idempotent.
+WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route, which a build that signs people in supplies outside its AuthKit matcher (this repository has none since STA-1061 slice 1.13), reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). Duplicate and reordered deliveries can trigger another authenticated WorkOS API read. Writes remain idempotent.
 
 The signed `user.deleted` hint uses its existing process-local lock, then copies the deletion cursor onto `people_directory_state` and leaves the stored invitation list as it is. Revocation catch-up can
 overlap with other deliveries. Its idempotent inserts and conditional cursor update preserve

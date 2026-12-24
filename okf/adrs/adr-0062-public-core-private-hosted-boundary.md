@@ -179,6 +179,12 @@ running product or its data.
    exports `useZeroDisplay`, `DisplayView`, `ZeroRowsOptions`, and `UUID_PATTERN`, and
    `services/zero/src/schema.ts` and `queries.ts` build one typed Zero schema, `zql`
    builder, `DefaultTypes`, query tree, and `publication.json` per build.
+   Since STA-1061 slice 1.13 this repository's web has only the local development identity.
+   A build that signs people in supplies the `/auth/*` pages and the WorkOS webhook relay and
+   replaces the files that read a session: `web/src/proxy.ts`, `lib/auth-session.ts`,
+   `lib/usage-viewer.ts`, `app/auth/actions.ts`, `app/api/ge/[...path]/route.ts` and
+   `app/blog/draft-access/route.ts`. With OIDC configured and none of that supplied, this
+   repository's versions name no user and never fall back to the development user.
    Navigation preserves core routes. Repeated extension links share one entry that
    requires every registered visibility predicate. Each extension query supplies a viewer
    policy that the query builder applies on every transform. Publication grants combine core and extension columns.

@@ -31,7 +31,6 @@ sources:
   - resource: "uv.lock"
   - resource: "packages/ge-core/tests/test_setup_local_workos_script.py"
   - resource: "web/src/lib/auth-config.ts"
-  - resource: "web/src/lib/workos-public-client.test.ts"
   - resource: "web/vitest.config.mts"
   - resource: "https://github.com/workos/workos-node#public-client-mode-browsermobilecli"
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -43,6 +42,10 @@ related:
 ---
 
 # Runbook: Local WorkOS Setup
+
+This setup needs a build that signs people in. Since STA-1061 slice 1.13 this repository's own
+web has no sign-in pages and answers 503 under the `oidc` setting this helper writes; to go
+back, set `GE_IDENTITY__BACKEND=dev_header` in both env files.
 
 Run `mise run dev:workos` to configure public-client WorkOS authentication in
 one local checkout. (`mise.toml` also pins Terraform 1.16.4 for the `infra/` roots; this task does not call it.) It writes auth settings to the root `.env` and
@@ -234,8 +237,9 @@ key. The callback opened `/benchmarks`, Settings returned ten credential
 metadata rows for the existing shared account, database/object-storage readiness
 passed, and sign-out returned the local `/auth/signed-out` route. Both env files
 were `0600`; the web API key was empty and no backend/admin key was supplied.
-The real AuthKit transport regression exercises its sealed PKCE callback and
-refresh with the installed Node SDK, verifies neither request sends
+The real AuthKit transport regression, now in the build that signs people in,
+exercises its sealed PKCE callback and refresh with the installed Node SDK,
+verifies neither request sends
 `client_secret` or an Authorization header, and proves invitation creation is
 rejected before any HTTP request when no API key is available. Since the move to
 AuthKit 4.5.0 on 2026-11-06, both steps check the access token's signature against

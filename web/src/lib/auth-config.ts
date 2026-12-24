@@ -1,6 +1,9 @@
 import { DEFAULT_APP_PATH } from "./app-path";
 import { SITE_SHORT_NAME } from "./site";
 
+/** What this build answers when OIDC is configured: it has no sign-in, and never falls back to a development user. */
+export const SIGN_IN_UNAVAILABLE = `This build of ${SITE_SHORT_NAME} has no sign-in. To run it locally, set GE_IDENTITY__BACKEND=dev_header.`;
+
 export function workosEnabled(): boolean {
   const backend = process.env.GE_IDENTITY__BACKEND ?? "dev_header";
   if (backend !== "dev_header" && backend !== "oidc") {
@@ -45,6 +48,8 @@ export function safeReturnPath(value: string | null): string {
     ? `${parsed.pathname}${parsed.search}` : DEFAULT_APP_PATH;
 }
 
+// These links open pages only a build that signs people in has. It imports them from here, as does
+// `reauth.ts`, whose redirect the local development identity never triggers.
 export function signInHref(returnTo: string): string {
   return `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`;
 }
