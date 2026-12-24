@@ -162,10 +162,12 @@ function isJudgeShaped(value: unknown): boolean {
   return optionalString(judge.agent) && optionalString(judge.model);
 }
 
+/** A plain object: not null and not a list. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A leaf detail's `criteria` list, or null when it has none. */
 function criteriaOf(leaf: unknown): unknown[] | null {
   return isRecord(leaf) && Array.isArray(leaf.criteria) ? leaf.criteria : null;
 }

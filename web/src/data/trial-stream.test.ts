@@ -1326,6 +1326,7 @@ describe("trial traces", () => {
       "grader did not score; its last output: reward: 0.84"],
     ["another viewer", "verifier_not_scored", null, "The verifier did not score the run."],
     ["another viewer of an unnamed code", "judge_model_unsupported", null, null],
+    ["a failure Harbor recorded no text for", "verifier_not_scored", "", "The verifier did not score the run."],
   ])("gives %s the recorded failure reason", async (_viewer, code, message, shown) => {
     vi.stubGlobal("fetch", routed({
       [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: null, status: "errored" }],

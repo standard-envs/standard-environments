@@ -1520,7 +1520,7 @@ export async function fetchTrialVerifier(
     noAnswerCounts:
       trialExceptionSchema.safeParse(detailPayload).data?.no_answer_counts ?? false,
     attemptFailure,
-    failureReason: attemptFailure?.message ?? knownFailureSentence(attemptFailure?.code),
+    failureReason: attemptFailure?.message || knownFailureSentence(attemptFailure?.code),
     machineResultRole:
       retry?.human_preference?.machine_result_role ?? null,
     reviewEnabled: retry?.human_preference?.review_enabled ?? false,
