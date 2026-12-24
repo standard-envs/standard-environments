@@ -86,6 +86,7 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
 /** Each lane of the gathering group under its state, or why there is none to list. */
 function Gathering({ workflowId, group, lanes }: { workflowId: string; group: RefinementGroup; lanes: readonly RefinementLane[] }) {
   const grouped = group.missing.length > 0 || lanes.some((lane) => lane.on && lane.grouping !== "off");
+  // Review note: with nothing in, no lane is listed, those not in yet included, as STA-1402's approved design has it.
   if (STATES.every(([key]) => group[key].length === 0)) {
     return (
       <p className="text-[11.5px] text-muted">
@@ -306,6 +307,8 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
             </div>
           ))}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Review note: a lost answer leaves this off until the workflow is read again (usePress), and the
+                service refuses a repeat while ticked plans wait. A later press asks for another master. */}
             <button
               type="button"
               className="button-secondary"
