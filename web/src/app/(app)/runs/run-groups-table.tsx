@@ -427,7 +427,10 @@ function GroupRow({
     mutationFn: () => cancelRunGroup(group.groupId),
     onSuccess: refreshGroup,
   });
+  // Review finding (an admin gets a 404 cancelling a private job) shown invalid: a group holding one is
+  // owner_only, and no list, read, lineage or replica key gives it to anyone but its submitter.
   const jobCancel = useCancelRun();
+  // Review finding (a task on two rows would lose its Cancel) shown invalid: the read builds one child per task.
   /** Tasks with one current job have Cancel on their task row, so their lineage rows do not repeat it. */
   const singleJobTaskIds = new Set(group.children.filter((child) => child.currentJobId !== null).map((child) => child.taskId));
   const pausing = useMutation({

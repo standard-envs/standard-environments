@@ -372,6 +372,8 @@ export function useCancelRun() {
 
       try {
         await cancelRun(jobId);
+        // Review findings shown invalid: group reads re-run on `run_group:` (notified by this stamp), and
+        // the Runs list already says "cancel requested" from each row's own cancelRequestedAt.
         setRequestedIds((current) => new Set(current).add(jobId));
         await queryClient.invalidateQueries({ queryKey: ["runs"] });
       } catch (error) {
