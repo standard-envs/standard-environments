@@ -5,13 +5,6 @@
   status: pass
   method: "Reread the Run group trial data paragraph from 'This can withhold a universal row' to 'refills old rows' against useViewerRunGroups and useRunGroups in run-groups-hooks.ts and list_run_groups in run_group_summaries.py. The rest of the note was not reread."
   details: "STA-1516: the Runs list draws the submitter's own withheld rows from one narrowed REST read. The Zero publication and its queries are unchanged."
-- note: "okf/architectures/docs-authoring.md"
-  by: "claude/sta-1516-own-groups"
-  at: "2026-12-24T00:50:19.853002Z"
-  kind: reread
-  status: pass
-  method: "Checked the sentence STA-1516 adds against the runs-section-0-trial-privacy paragraph in docs_seed/runs.json. The rest of the note was not checked."
-  details: "STA-1516: names the paragraph that says whose values are blank and that the submitter sees them in full."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-1516-own-groups"
   at: "2026-12-24T00:50:21.689472Z"
@@ -75,3 +68,10 @@
   status: pass
   method: "Reread the stockout expiry sentences and the added catch-up sentence against useViewerRunGroups, useRunGroups and useReadWhenStockoutsLapse in run-groups-hooks.ts, and against _collapsed_facts in run_group_summaries.py, which stores has_nonterminal_child false for a withheld group; read the catchUp paragraph (STA-757) as background. The rest of the note was not reread."
   details: "STA-1516: names the run_group:<id> subscription for the viewer's own withheld rows, that this read is not repeated when a stockout mark expires, and why it keeps the ready catch-up."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1516-own-groups"
+  at: "2026-12-24T02:17:14.369013Z"
+  kind: reread
+  status: pass
+  method: "Checked the sentence STA-1516 adds against the runs-section-0-trial-privacy paragraph in docs_seed/runs.json. The rest of the note was not checked."
+  details: "STA-1516: names the paragraph that says whose values are blank and that the submitter sees them in full in the Runs list."

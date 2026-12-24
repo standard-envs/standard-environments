@@ -78,6 +78,9 @@ export function useViewerRunGroups(
   const mine = new Map((own.data?.items ?? [])
     .filter((group) => group.trialDataVisible && group.submittedBy === devUserId)
     .map((group) => [group.groupId, group]));
+  // Review finding (a failed own read puts an error over a list that rendered) shown invalid: without it the dash would tell
+  // the submitter their own row is withheld. Review finding (a refused read keeps its old rows) shown invalid: the app's query
+  // cache drops a run group read's rows on 403 and 404 (`dropRefusedRows`).
   if (!data) return { data, error };
   const items = data.items.map((group) => (group.trialDataVisible ? group : mine.get(group.groupId) ?? group));
   return { data: { ...data, items }, error: error ?? own.error };

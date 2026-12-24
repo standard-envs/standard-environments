@@ -1,8 +1,9 @@
-import { focusManager } from "@tanstack/react-query";
+import { focusManager, type QueryClient } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as zeroReads from "@/lib/zero-reads";
 import { ApiRequestError } from "./client";
@@ -266,8 +267,8 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     return vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(rows.map((summary) => ({ groupId: summary.groupId, summary })));
   }
   /** Mount the page's rows for *viewer*. */
-  function mount(viewer = "me") {
-    const { Wrapper } = liveWrapper();
+  function mount(viewer = "me", client?: QueryClient) {
+    const { Wrapper } = liveWrapper(client);
     return renderHook(({ user }) => useViewerRunGroups(user, SOURCE, PAGE), { wrapper: Wrapper, initialProps: { user: viewer } });
   }
   /** Let a started read land. */
@@ -362,6 +363,19 @@ describe("the viewer's own withheld rows are drawn from the API", () => {
     view.rerender({ user: "me" });
     await settle();
     expect(view.result.current.data?.items).toEqual([second, refusal ? mine : full]);
+  });
+
+  it.each([403, 404])("drops the laid-over rows at once when their re-read answers %i", async (status) => {
+    const mine = row(MINE, "me", false);
+    const full = row(MINE, "me", true, false);
+    stored(mine);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValueOnce(page([full]));
+    const view = mount("me", createQueryClient());
+    await settle();
+    expect(view.result.current.data?.items).toEqual([full]);
+    fetch.mockRejectedValue(new ApiRequestError(`Run groups request failed with HTTP ${status}`, status));
+    await act(async () => { emitChange([`run_group:${MINE}`]); await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.items).toEqual([mine]);
   });
 
   it("names a failed read and keeps the stored rows on the page", async () => {
