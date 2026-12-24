@@ -161,6 +161,8 @@ function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRe
   );
 }
 
+// Review note: no owner check here. The service sends someone it is shared with no action, so their
+// rows carry no `tryAgain` and nothing is drawn.
 /** Ask again for a refinement that has not started, under its own id so it starts once. */
 function TryAgain({ row, workflowId, userId }: { row: CustomRefinement; workflowId: string; userId: string }) {
   const client = useQueryClient();
