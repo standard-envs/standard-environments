@@ -1058,6 +1058,113 @@ def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
     assert (is_team, expected) == (False, set())
 
 
+def _step_seat_trace(folder: Path, tokens: int) -> None:
+    """Write one seat's trace the way team-harness leaves it in *folder*."""
+    folder.mkdir(parents=True)
+    agent = {"name": "codex", "version": "0.174.0", "model_name": "gpt-6.3-astra"}
+    metrics = {
+        "total_prompt_tokens": tokens,
+        "total_cached_tokens": 0,
+        "total_completion_tokens": 10,
+        "total_cost_usd": 0.1,
+    }
+    document = {"agent": agent, "steps": [], "final_metrics": metrics}
+    (folder / "trajectory.json").write_text(json.dumps(document))
+
+
+def _team_of_two_steps(trial_dir: Path, agent: str = TEAM_HARNESS) -> None:
+    """A trial Harbor ran in two steps, each with its own seats' traces."""
+    for step, seat, tokens in (
+        ("one", "lead", 100),
+        ("one", "dev", 200),
+        ("two", "lead", 300),
+    ):
+        _step_seat_trace(trial_dir / "steps" / step / "agent" / seat, tokens)
+    (trial_dir / "result.json").write_text(
+        json.dumps(
+            {
+                "agent_info": {"name": agent, "version": "0.1.0"},
+                "agent_result": None,
+                "step_results": [{"step_name": "one"}, {"step_name": "two"}],
+            }
+        )
+    )
+
+
+def test_a_team_trials_totals_add_every_seat_of_every_step(tmp_path: Path) -> None:
+    """Harbor files each step's seats under that step, so none is at the trial's top."""
+    trial_dir = tmp_path / "team__1"
+    _team_of_two_steps(trial_dir)
+    summary = retained_agent_metadata.collect_retained_agent_metrics(trial_dir)
+    assert summary is not None
+    assert [t["name"] for t in summary["trajectories"]] == [
+        "one/dev",
+        "one/lead",
+        "two/lead",
+    ]
+    totals = retained_agent_metadata.collect_atif_final_metrics(trial_dir)
+    assert totals is not None
+    assert (totals["total_prompt_tokens"], totals["total_completion_tokens"]) == (
+        600,
+        30,
+    )
+
+
+def test_a_linked_seat_leaves_a_stepped_teams_totals_incomplete(tmp_path: Path) -> None:
+    """A link is counted as a seat whose trace is refused, never read or left out."""
+    trial_dir, outside = tmp_path / "team__1", tmp_path / "outside"
+    _team_of_two_steps(trial_dir)
+    _step_seat_trace(outside, 9000)
+    (trial_dir / "steps" / "two" / "agent" / "dev").symlink_to(outside)
+    summary = retained_agent_metadata.collect_retained_agent_metrics(trial_dir)
+    assert summary is not None
+    assert (summary["total_trajectories"], summary["observed_trajectories"]) == (4, 3)
+    assert summary["known_prompt_tokens"] == 600
+    assert retained_agent_metadata.collect_atif_final_metrics(trial_dir) is None
+
+
+def test_a_seat_under_a_linked_steps_folder_is_not_read(tmp_path: Path) -> None:
+    """The link check runs from the seat up to the trial, past its step's folder."""
+    real, linked = tmp_path / "team__1", tmp_path / "team__2"
+    _team_of_two_steps(real)
+    linked.mkdir()
+    (linked / "steps").symlink_to(real / "steps")
+    seat = Path("steps", "one", "agent", "dev")
+    assert retained_agent_metadata._atif_document(real / seat) is not None
+    assert retained_agent_metadata._atif_document(linked / seat) is None
+
+
+def test_harbors_totals_cover_the_traces_a_teams_step_declares() -> None:
+    """A team's step holds one context for all its seats, not one trace."""
+    seats = {
+        "lead": {"trajectory": "lead/trajectory.json"},
+        "dev": {"trajectory": "dev/trajectory.json"},
+        "idle": {"trajectory": None},
+    }
+    record = {
+        "agent_info": {"name": TEAM_HARNESS},
+        "agent_result": None,
+        "step_results": [
+            {
+                "step_name": "one",
+                "agent_result": {"metadata": {"team": {"seats": seats}}},
+            }
+        ],
+    }
+    matches = retained_job_metrics.harbor_inventory_matches
+    assert matches(record, {"total_trajectories": 2})
+    assert not matches(record, {"total_trajectories": 1})
+
+
+def test_a_single_agents_steps_are_counted_once_each(tmp_path: Path) -> None:
+    """Only a team has seats, so another agent's own subfolders are not agents."""
+    trial_dir = tmp_path / "codex__1"
+    _team_of_two_steps(trial_dir, agent="codex")
+    summary = retained_agent_metadata.collect_retained_agent_metrics(trial_dir)
+    assert summary is not None
+    assert [t["name"] for t in summary["trajectories"]] == ["one", "two"]
+
+
 async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -850,3 +850,184 @@ def test_a_hub_count_that_names_no_seat_is_never_whole(
     usage = parse_team_evidence(tmp_path, None).usage
     assert usage is not None
     assert (usage.covers_trial, usage.counts_tokens) == (False, False)
+
+
+_LINEUP = {"lead": "lead", "dev": "builder", "rev": "reviewer", "idle": "spare"}
+_PLAN = PlannedSeatSpec("lead", "codex", "gpt-6.3-astra")
+
+
+def _write_team_step(
+    trial: Path,
+    name: str,
+    ran: dict[str, tuple[int, int, float | None]],
+    messages: list[tuple[str, str]],
+    *,
+    error: str | None = None,
+    at: str = _LAUNCH,
+) -> dict[str, Any]:
+    """Write one step as Harbor leaves it (`agent/` moved into `steps/<name>/`) and
+    return its record. *ran* holds each started seat's input, output and cost."""
+    agent = trial / "steps" / name / "agent"
+    seats: dict[str, dict[str, Any]] = {}
+    for seat, role in _LINEUP.items():
+        seats[seat] = {"role": role, "cli": "codex", "model": "openai/gpt-6.3-astra"}
+        if seat in ran:
+            ended = {"error": "RuntimeError"} if seat == error else {"exit": 0}
+            seats[seat] |= {"launch_utc": at, **ended}
+    _write_json(
+        agent / "hub" / "lifecycle.json", {"ended": "all finished", "seats": seats}
+    )
+    # The hub keeps its board between steps, so each file repeats the earlier messages.
+    _write_json(
+        agent / "hub" / "messages.json",
+        [
+            {"n": n, "from": sender, "to": [to], "text": "hi", "utc": _LAUNCH}
+            for n, (sender, to) in enumerate(messages, start=1)
+        ],
+    )
+    for seat, (tokens_in, tokens_out, cost) in ran.items():
+        _write_json(
+            agent / seat / "trajectory.json",
+            _trajectory(
+                seat,
+                cli="codex",
+                model="openai/gpt-6.3-astra",
+                steps=2,
+                prompt_tokens=tokens_in,
+                cached_tokens=0,
+                completion_tokens=tokens_out,
+                cost_usd=cost,
+            ),
+        )
+    return {
+        "step_name": name,
+        "agent_result": {"metadata": {"team": {"seats": seats}}},
+        "exception_info": None,
+    }
+
+
+def _two_steps(trial: Path, *, lead_cost: float | None = 0.1) -> dict[str, Any]:
+    """Lead and dev talk in step one; in step two lead writes to rev, which fails."""
+    first = [("lead", "dev"), ("dev", "lead")]
+    return {
+        "agent_info": {"name": "team-harness", "version": "0.1.0"},
+        "agent_result": None,
+        "step_results": [
+            _write_team_step(
+                trial, "plan", {"lead": (100, 10, 0.1), "dev": (200, 20, 0.2)}, first
+            ),
+            _write_team_step(
+                trial,
+                "build",
+                {"lead": (100, 10, lead_cost), "rev": (300, 30, 0.3)},
+                [*first, ("lead", "rev")],
+                error="rev",
+                at="2026-12-16T12:50:00+00:00",
+            ),
+        ],
+    }
+
+
+def test_a_team_of_several_steps_has_one_row_per_seat_for_the_whole_trial(
+    tmp_path: Path,
+) -> None:
+    """Figures add up over the steps, and a repeated message is counted once."""
+    evidence = parse_team_evidence(
+        tmp_path,
+        _two_steps(tmp_path),
+        planned_seats={
+            seat: PlannedSeatSpec(role, "codex", "gpt-6.3-astra")
+            for seat, role in _LINEUP.items()
+        },
+    )
+    rows = {
+        m.seat_name: (
+            m.lifecycle_status,
+            m.assigned,
+            m.assignment_count,
+            m.n_steps,
+            m.n_input_tokens,
+            m.n_output_tokens,
+            m.cost_usd,
+        )
+        for m in evidence.members
+    }
+    assert rows == {
+        "lead": ("completed", True, 1, 4, 200, 20, 0.2),
+        # Not started in the second step, which leaves its first step's work as it is.
+        "dev": ("completed", True, 1, 2, 200, 20, 0.2),
+        "rev": ("errored", True, 1, 2, 300, 30, 0.3),
+        "idle": ("unassigned", False, 0, None, None, None, None),
+    }
+    assert evidence.has_artifact_evidence
+    lead, dev = (
+        next(m for m in evidence.members if m.seat_name == seat)
+        for seat in ("lead", "dev")
+    )
+    # The lead worked in both steps, so its trace is the last one ("build" sorts first).
+    assert lead.trajectory_path == "steps/build/agent/lead/trajectory.json"
+    raw = (tmp_path / lead.trajectory_path).read_bytes()
+    assert lead.trace_digest == f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    assert dev.trajectory_path == "steps/plan/agent/dev/trajectory.json"
+    assert (dev.role, dev.planned_model, dev.observed_version) == (
+        "builder",
+        "gpt-6.3-astra",
+        "2.1.348",
+    )
+
+
+def test_a_figure_missing_from_one_step_a_seat_worked_in_is_not_a_total(
+    tmp_path: Path,
+) -> None:
+    """A partial sum would read as the whole, so the cost alone stays empty."""
+    evidence = parse_team_evidence(tmp_path, _two_steps(tmp_path, lead_cost=None))
+    lead = next(m for m in evidence.members if m.seat_name == "lead")
+    assert (lead.cost_usd, lead.n_input_tokens) == (None, 200)
+
+
+def test_a_seat_keeps_its_worst_state_whatever_step_it_was_in(tmp_path: Path) -> None:
+    """A clean later step does not hide that the seat failed in an earlier one."""
+    records = [
+        _write_team_step(tmp_path, "s1", {"lead": (1, 1, 0.1)}, [], error="lead"),
+        _write_team_step(tmp_path, "s2", {"lead": (1, 1, 0.1)}, []),
+    ]
+    evidence = parse_team_evidence(tmp_path, {"step_results": records})
+    lead = next(m for m in evidence.members if m.seat_name == "lead")
+    assert lead.lifecycle_status == "errored"
+
+
+def test_a_step_that_ran_no_team_leaves_the_other_steps_as_they_are(
+    tmp_path: Path,
+) -> None:
+    """Harbor's record of a skipped step has no agent result and no agent folder."""
+    result = _two_steps(tmp_path)
+    before = parse_team_evidence(tmp_path, result, planned_seats={"lead": _PLAN})
+    (tmp_path / "steps" / "skipped" / "verifier").mkdir(parents=True)
+    result["step_results"].append({"step_name": "skipped", "agent_result": None})
+    after = parse_team_evidence(tmp_path, result, planned_seats={"lead": _PLAN})
+    assert after == before
+    assert {m.seat_name for m in after.members} == set(_LINEUP)
+
+
+def test_steps_are_read_without_a_result_and_seats_without_files(
+    tmp_path: Path,
+) -> None:
+    """An export without `result.json` takes the steps' order from their launch times,
+    and a withheld trial may lack its files."""
+    result = _two_steps(tmp_path)
+    exported = parse_team_evidence(tmp_path, None)
+    assert exported == parse_team_evidence(tmp_path, result)
+    assert len(exported.members) == len(_LINEUP)
+    withheld = parse_team_evidence(None, result)
+    assert not withheld.has_artifact_evidence
+    assert {m.seat_name for m in withheld.members} == set(_LINEUP)
+
+
+def test_a_worked_seat_without_a_trace_is_missing_in_each_step(tmp_path: Path) -> None:
+    """Each step's own launch record decides, so the trial's cost is not whole."""
+    result = _two_steps(tmp_path)
+    for step in ("plan", "build"):
+        (tmp_path / "steps" / step / "agent" / "lead" / "trajectory.json").unlink()
+    usage = parse_team_evidence(tmp_path, result).usage
+    assert usage is not None
+    assert (usage.untraced_seats, usage.covers_trial) == (2, False)

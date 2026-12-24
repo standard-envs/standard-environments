@@ -54,7 +54,8 @@ from ge_cli_core.job_history import (
     valid_artifact_path as valid_artifact_path,
 )
 from ge_cli_core.scrubber import scrub, scrub_structure
-from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
+from ge_cli_core.team import TEAM_HARNESS, is_seat_trace
+from ge_core.harbor.team_evidence import step_records
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
@@ -79,10 +80,12 @@ def trial_is_finished(trial: Trial, job: JobSubmission) -> bool:
 
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:
-    """Revisit only team roots prepared before member discovery."""
+    """Revisit only team roots prepared before member discovery, which found the
+    members of a trial with steps from v2 on."""
     source = trace_source_revision(trial, job)
     if trial.agent_name == TEAM_HARNESS:
-        return hashlib.sha256(f"team-members-v1:{source}".encode()).hexdigest()
+        version = 2 if step_records(trial.harbor_payload) else 1
+        return hashlib.sha256(f"team-members-v{version}:{source}".encode()).hexdigest()
     return source
 
 
@@ -153,7 +156,7 @@ def extract_playback(
     resolved: ResolvedTrialArtifacts, path: str, scrubber: Callable[[str], str]
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int] | None:
     """Reuse the general artifact reader and its single-step native transcript fold."""
-    if SEAT_PATH.fullmatch(path):
+    if is_seat_trace(path):
         member = read_trajectory_metrics_source(
             resolved, member_path=path, max_bytes=MAX_PLAYBACK_BYTES
         )
@@ -289,7 +292,7 @@ async def read_display(
         if preserved_ready_display(row):
             return projection_response(row)
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
-        member = loaded[0].agent_name == TEAM_HARNESS and SEAT_PATH.fullmatch(path)
+        member = loaded[0].agent_name == TEAM_HARNESS and is_seat_trace(path)
         if row is None and (
             current_display(root, *loaded)
             or (not member and preserved_ready_display(root))

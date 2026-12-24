@@ -113,7 +113,7 @@ from ge_cli_core.scrubber import (
     scrub,
     scrub_structure,
 )
-from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
+from ge_cli_core.team import TEAM_HARNESS, is_seat_trace
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
@@ -949,13 +949,13 @@ def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
 
 def _member_candidate(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     """Build a trace candidate. Listing and direct readers check visibility."""
-    if not (match := SEAT_PATH.fullmatch(path)):
+    if not is_seat_trace(path):
         return None
     return _Entry(
         name=path,
         kind="agent-trajectory",
         root=resolved.trial_dir,
-        segments=("agent", match[1]),
+        segments=tuple(path.split("/")[:-1]),
         filename="trajectory.json",
         tree=resolved.tree,
     )
@@ -971,24 +971,38 @@ def _team_entries(
         agents = prefix + "agent/"
         step_prefix = prefix + "steps/"
         for path in resolved.tree.entries:
-            if members_enabled and path.startswith(agents):
-                if path.endswith("/trajectory.json") and (
-                    entry := _member_candidate(resolved, path[len(prefix) :])
-                ):
-                    yield entry
-            elif record_step is not None and path.startswith(step_prefix):
+            in_step = path.startswith(step_prefix)
+            if record_step is not None and in_step:
                 record_step(path[len(step_prefix) :].split("/", 1)[0])
+            if (
+                members_enabled
+                and (in_step or path.startswith(agents))
+                and path.endswith("/trajectory.json")
+                and (entry := _member_candidate(resolved, path[len(prefix) :]))
+            ):
+                yield entry
         return
     if not members_enabled:
         return
-    with suppress(OSError), os.scandir(Path(resolved.trial_dir) / "agent") as members:
-        for member in members:
-            if member.is_dir(follow_symlinks=False) and (
-                entry := _member_candidate(
-                    resolved, f"agent/{member.name}/trajectory.json"
-                )
-            ):
-                yield entry
+    trial_dir = Path(resolved.trial_dir)
+    homes = ("agent", *(f"steps/{name}/agent" for name in _local_steps(trial_dir)))
+    for home in homes:
+        with suppress(OSError), os.scandir(trial_dir / home) as members:
+            for member in members:
+                if member.is_dir(follow_symlinks=False) and (
+                    entry := _member_candidate(
+                        resolved, f"{home}/{member.name}/trajectory.json"
+                    )
+                ):
+                    yield entry
+
+
+def _local_steps(trial_dir: Path) -> Iterator[str]:
+    """Stream the names of a local trial's own step folders, never a linked one."""
+    with suppress(OSError), os.scandir(trial_dir / "steps") as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                yield entry.name
 
 
 def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
@@ -1327,7 +1341,7 @@ def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | Non
     output manifest. None for a name the run's scrubber masks."""
     if not _unmasked(resolved, name):
         return None
-    if SEAT_PATH.fullmatch(name):
+    if is_seat_trace(name):
         return _team_entry(resolved, name)
     trajectories = []
     if name.startswith("steps/"):
@@ -1471,13 +1485,7 @@ def _report_entries(
 def _report_steps(resolved: ResolvedTrialArtifacts) -> Iterator[str]:
     """Inspect only report candidates in a retained tree, or stream local steps."""
     if resolved.tree is None:
-        with (
-            suppress(OSError),
-            os.scandir(Path(resolved.trial_dir) / "steps") as entries,
-        ):
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
-                    yield entry.name
+        yield from _local_steps(Path(resolved.trial_dir))
         return
     prefix = f"{resolved.trial_dir.as_posix()}/steps/"
     suffixes = tuple(f"/verifier/{row.filename}" for row in VERIFIER_DETAIL_FORMATS)
@@ -1533,18 +1541,16 @@ def artifact_page(
     for member in _team_entries(resolved, offer):
         offer(member)
     if resolved.tree is None:
-        with (
-            suppress(OSError),
-            os.scandir(Path(resolved.trial_dir) / "steps") as entries,
-        ):
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
-                    offer(entry.name)
+        for name in _local_steps(Path(resolved.trial_dir)):
+            offer(name)
     more = len(keys) > _ARTIFACT_PAGE_SIZE
     if more:
         del groups[keys.pop()]
     steps = {group for group in groups.values() if isinstance(group, str)}
-    members = (group for group in groups.values() if isinstance(group, _Entry))
+    members = sorted(
+        (group for group in groups.values() if isinstance(group, _Entry)),
+        key=lambda entry: entry.name,
+    )
     trajectories = _step_entries(resolved, steps) if steps or not has_steps else []
     catalog = _catalog(resolved, trajectories, sequential=has_steps)
     if cursor:
@@ -2092,7 +2098,8 @@ def _read_bounded_trajectories(
                     refused |= value is None
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     terminal_refusal = refused and not retryable
-    if len(documents) == 1 and entries[0].segments[0] == "agent":
+    # `steps/<step>/agent` alone is a step to combine; a seat's trace stays as written.
+    if len(documents) == 1 and len(entries[0].segments) != 3:
         return _trajectory_metrics_source(
             documents[0][1], documents, terminal_refusal=terminal_refusal
         )

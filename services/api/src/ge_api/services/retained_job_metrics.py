@@ -76,19 +76,18 @@ def _token_cost_totals(
 def harbor_inventory_matches(
     record: Mapping[str, Any], retained: Mapping[str, Any]
 ) -> bool:
-    """A Harbor aggregate covers retained inventory only when context counts agree."""
+    """A Harbor aggregate covers retained inventory only when context counts agree.
+    One context covers one trace, or all that a team declares in that context."""
     steps = record.get("step_results")
-    if isinstance(steps, list) and steps:
-        contexts = len(steps_with_agent(steps))
-    else:
-        contexts = 1
-        info = record.get("agent_info")
-        if (
-            isinstance(info, Mapping)
-            and info.get("name") == TEAM_HARNESS
-            and (seats := result_team_seats(record))
-        ):
-            contexts = sum(bool(e.get("trajectory")) for e in seats.values()) or 1
+    parts = steps_with_agent(steps) if isinstance(steps, list) and steps else [record]
+    contexts = len(parts)
+    info = record.get("agent_info")
+    if isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS:
+        contexts = sum(
+            sum(bool(e.get("trajectory")) for e in result_team_seats(part).values())
+            or 1
+            for part in parts
+        )
     return contexts == retained.get("total_trajectories") and not retained.get(
         "missing_trajectory_inventory", False
     )

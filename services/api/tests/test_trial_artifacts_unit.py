@@ -1013,3 +1013,75 @@ def test_artifact_cursor_limits_step_work_without_hiding_long_trials(monkeypatch
     assert set(names) == {path.removeprefix("j/t/") for path in files} - {
         "agent/trajectory.json"
     } | {"agent/root-trajectory.json"}
+
+
+_STEP_SEATS = [
+    "steps/one/agent/dev/trajectory.json",
+    "steps/one/agent/lead/trajectory.json",
+    "steps/two/agent/lead/trajectory.json",
+]
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["stored", "local"])
+def test_a_team_lists_and_opens_each_steps_seat_traces(tmp_path, stored):
+    """Harbor moves the seats' folders into the step, on every lane."""
+    from dataclasses import replace
+
+    files = {
+        path: json.dumps({"steps": [{"step_id": 1, "message": path}]}).encode()
+        for path in reversed(_STEP_SEATS)
+    }
+    files["steps/one/verifier/reward-details.json"] = b"{}"
+    if stored:
+        trial, _ = _stored_resolved("j/t", {"j/t/" + p: b for p, b in files.items()})
+    else:
+        for path, body in files.items():
+            (tmp_path / "t" / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "t" / path).write_bytes(body)
+        trial = ta.ResolvedTrialArtifacts(uuid4(), tmp_path / "t", tmp_path, "codex")
+    assert not set(ta.trajectory_paths(trial)) & set(_STEP_SEATS)
+    assert ta._servable_entry(trial, _STEP_SEATS[0]) is None
+
+    team = replace(trial, agent_name="team-harness")
+    assert sorted(ta.trajectory_paths(team)) == _STEP_SEATS
+    rows, more = ta.artifact_page(team, "")
+    assert more is None
+    # Seats come in step order, as an ordinary trial's steps do.
+    assert [row.name for row in rows] == [
+        *_STEP_SEATS,
+        "steps/one/verifier/reward-details.json",
+    ]
+    for path in _STEP_SEATS:
+        assert ta._servable_entry(team, path).name == path
+        source = ta.read_trajectory_metrics_source(team, member_path=path)
+        # As the seat wrote it: a combined document would relabel its steps.
+        assert source is not None and source.document == json.loads(files[path])
+    absent = "steps/two/agent/dev/trajectory.json"
+    assert ta.read_trajectory_metrics_source(team, member_path=absent) is None
+
+
+def test_a_step_seat_listing_walks_the_retained_tree_once():
+    """The walk that finds the steps finds their seats too, and hides masked names."""
+    from dataclasses import replace
+
+    class Once(dict):
+        """Count whole-tree walks of one retained manifest."""
+
+        visits = 0
+
+        def __iter__(self):
+            """Count this walk."""
+            self.visits += 1
+            return super().__iter__()
+
+    files = {f"j/t/{path}": b"{}" for path in _STEP_SEATS}
+    files["j/t/steps/two/agent/private/trajectory.json"] = b"{}"
+    trial, _ = _stored_resolved(
+        "j/t", files, scrubber=lambda s: s.replace("private", "masked")
+    )
+    entries = Once(trial.tree.entries)
+    team = replace(
+        trial, agent_name="team-harness", tree=replace(trial.tree, entries=entries)
+    )
+    assert sorted(ta.trajectory_paths(team)) == _STEP_SEATS
+    assert entries.visits == 1

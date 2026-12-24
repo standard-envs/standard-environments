@@ -134,9 +134,6 @@ two ([run outcomes](../architectures/run-outcome-classification.md#hosted-team-h
 
 ## Limits
 
-- In a task with steps, a team runs and is graded, but its Team table may lack the agents'
-  traces. Harbor moves the agent folder into each step's folder, and the table reads the
-  trial's own.
 - A gateway agent on the task's own command, with no place in it for the effort, runs the
   bare model. The key does not serve a name that ends in an effort.
 - One of our own harnesses on a raw OpenRouter key gets no prompt-cache marks from the

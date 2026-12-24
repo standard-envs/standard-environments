@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -858,3 +859,53 @@ async def test_old_team_root_queues_member_playback_and_backfill():
         missing, VIEWER, trial.trial_id, "agent/absent/trajectory.json"
     )
     assert result and result["reason"] == "artifact_absent"
+
+
+def test_a_step_seats_playback_is_that_seats_own_trace(tmp_path: Path) -> None:
+    """Each step's trace of a seat is prepared and scrubbed on its own."""
+    import json
+
+    directory = tmp_path / "trial"
+    for step in ("one", "two"):
+        folder = directory / "steps" / step / "agent" / "lead"
+        folder.mkdir(parents=True)
+        document = {"agent": {"name": "codex"}, "steps": [{"message": f"key {step}"}]}
+        (folder / "trajectory.json").write_text(json.dumps(document))
+    trial = trial_artifacts.ResolvedTrialArtifacts(
+        uuid4(), directory, tmp_path, "team-harness"
+    )
+    path = "steps/two/agent/lead/trajectory.json"
+    assert display.valid_artifact_path(path)
+    assert not display.valid_artifact_path("steps/../agent/lead/trajectory.json")
+    assert not display.valid_artifact_path("steps/two/agent/../trajectory.json")
+    result = display.extract_playback(trial, path, lambda s: s.replace("key", "masked"))
+    assert result is not None
+    assert [chunk["content"] for chunk in result[1]] == ['{"message":"masked two"}']
+
+
+async def test_only_a_team_with_steps_is_prepared_again():
+    """A trial prepared before step seats were found is revisited when it is opened,
+    and no other trial's saved page goes stale."""
+
+    def prepared_before(loaded: Loaded) -> str:
+        """The revision every team trial was saved under until now."""
+        revision = f"team-members-v1:{source_revision(*loaded)}"
+        return hashlib.sha256(revision.encode()).hexdigest()
+
+    trial, job = _loaded()
+    trial.agent_name = "team-harness"
+    assert display.source_revision(trial, job) == prepared_before((trial, job))
+    trial.agent_name = "codex"
+    trial.harbor_payload = {"step_results": [{"step_name": "one"}]}
+    assert display.source_revision(trial, job) == source_revision(trial, job)
+
+    trial.agent_name = "team-harness"
+    saved = prepared_before((trial, job))
+    root = _row((trial, job), source_revision=saved, state="unavailable")
+    view = _session((trial, job), scalar=(None, None), get=(root,))
+    shown = await display.read_display(
+        view, VIEWER, trial.trial_id, "steps/one/agent/lead/trajectory.json"
+    )
+    assert shown == PENDING
+    queued = view.scalar.await_args_list[-1].args[0]
+    assert queued.table.name == "display_projection_jobs"

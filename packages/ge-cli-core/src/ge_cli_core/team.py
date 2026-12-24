@@ -22,9 +22,19 @@ from ge_cli_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
     is_self_hosted_alias,
 )
+from ge_cli_core.task_layout import STEPS_DIR, is_step_name
 
 TEAM_HARNESS = "team-harness"
 SEAT_PATH = re.compile(r"agent/([A-Za-z0-9][A-Za-z0-9_.-]*)/trajectory\.json")
+
+
+def is_seat_trace(path: str) -> bool:
+    """Whether *path* names a seat's trace, of a whole trial or of one of its steps."""
+    if path.startswith(f"{STEPS_DIR}/"):
+        step, _, path = path.removeprefix(f"{STEPS_DIR}/").partition("/")
+        if not is_step_name(step):
+            return False
+    return SEAT_PATH.fullmatch(path) is not None
 
 
 def team_model_is_self_hosted(model: str) -> bool:

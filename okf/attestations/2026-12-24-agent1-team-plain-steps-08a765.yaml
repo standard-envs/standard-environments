@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:07.958417Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on tasks with steps against team_evidence.py (parse_team_evidence, _parse_agent_folder, _parse_messages, _first_launch, _merge_member, _merge_steps, _total) and retained_agent_metadata.py (_agent_directories, _traced_seats). The rest of the note was not re-read."
+  details: "STA-1073: a team trial with several steps keeps one Team row per seat, merged over its steps, and lists each step's seat traces; hosted and imported runs alike."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:10.650409Z"
+  kind: reread
+  status: pass
+  method: "Read the import header and Team table paragraphs against trial-review.tsx (isSeatTrace, missingSeats) and task_history.py (_team_evidence, read_attempt), and walked a one-step and a two-step team trial on worktree servers. The rest of the note was not re-read."
+  details: "STA-1073: a team trial with several steps keeps one Team row per seat, merged over its steps, and lists each step's seat traces; hosted and imported runs alike."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:13.387667Z"
+  kind: reread
+  status: pass
+  method: "Read the playback, listing and team source revision paragraph against trial_display.py (source_revision, extract_playback, read_display), trial_artifacts.py (_team_entries, artifact_page, _member_candidate) and the callers of enqueue_display. The rest of the note was not re-read."
+  details: "STA-1073: a team trial with several steps keeps one Team row per seat, merged over its steps, and lists each step's seat traces; hosted and imported runs alike."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:16.160655Z"
+  kind: reread
+  status: pass
+  method: "Read the Limits section against team_evidence.py parse_team_evidence and trial_artifacts.py _team_entries, which now read each step's folder. The rest of the ADR was not re-read."
+  details: "The limit that a task with steps may lack its agents' traces is gone (STA-1073)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:18.853543Z"
+  kind: reread
+  status: pass
+  method: "Read the team run import paragraph against task_history.py (read_attempt, _team_evidence) and job_history.py valid_artifact_path. The rest of the ADR was not re-read."
+  details: "STA-1073: a team trial with several steps keeps one Team row per seat, merged over its steps, and lists each step's seat traces; hosted and imported runs alike."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:21.556050Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-1077 and STA-1073 sentences on the trial guide against read-a-trial.json's four team blocks. The rest of the note was not re-read."
+  details: "STA-1073: a team trial with several steps keeps one Team row per seat, merged over its steps, and lists each step's seat traces; hosted and imported runs alike."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:24.343475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three bodies for trajectory, trace, SEAT_PATH, several steps, multi-step and steps/: one hit, ADR-0063's line on keeping each member's own trajectory, which still holds. The bodies were not read otherwise."
+  details: "ge_cli_core/team.py gains is_seat_trace; no lineup, model or credential rule in it changes (STA-1073)."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:24.343475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three bodies for trajectory, trace, SEAT_PATH, several steps, multi-step and steps/: one hit, ADR-0063's line on keeping each member's own trajectory, which still holds. The bodies were not read otherwise."
+  details: "ge_cli_core/team.py gains is_seat_trace; no lineup, model or credential rule in it changes (STA-1073)."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:22:24.343475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three bodies for trajectory, trace, SEAT_PATH, several steps, multi-step and steps/: one hit, ADR-0063's line on keeping each member's own trajectory, which still holds. The bodies were not read otherwise."
+  details: "ge_cli_core/team.py gains is_seat_trace; no lineup, model or credential rule in it changes (STA-1073)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:34:50.911724Z"
+  kind: reread
+  status: pass
+  method: "Read the last sentence of the paragraph on tasks with steps against retained_job_metrics.py harbor_inventory_matches. The rest of the note was not re-read."
+  details: "harbor_inventory_matches applies the traced-seat count to each step (STA-1073)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:34:53.636380Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on an import's own usage against task_history.py read_attempt. The rest of the ADR was not re-read."
+  details: "An import of a task with steps adds up each step's usage.json (STA-1073)."

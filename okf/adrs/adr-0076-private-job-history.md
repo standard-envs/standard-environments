@@ -40,7 +40,9 @@ the source execution and omit copied agent usage from its grade.
 
 A team run's import also reads the trial's `agent/hub` lifecycle, usage and message files and its
 seat trajectories, with hosted ingest's parser and read bound, for its seat rows and hub usage
-(2026-12-23, [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). `result.json`
+(2026-12-23, [STA-1077](https://linear.app/standard-environments/issue/STA-1077)), and in a task with
+steps the same files of each step (2026-12-24, STA-1073). The import's own usage adds up each step's
+`usage.json`, and leaves out a figure that one of them lacks. `result.json`
 alone names the seats when those files hold no team evidence. Importing the same files again fills
 the stored seat rows the same way without emptying a value and changes no total, grade or status. A
 deleted run's seats are left alone, and a regrade reads none of these files.
