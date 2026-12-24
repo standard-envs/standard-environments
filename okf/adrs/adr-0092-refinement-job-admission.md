@@ -66,8 +66,9 @@ charged for the machine Google says it had, not for the one the service named.
 Decision 16, the owner's saved choice of a credential, was added on 2026-12-23 for
 [STA-1441](https://linear.app/standard-environments/issue/STA-1441); a workflow's and a
 lane's settings pages show it since the same day. Decision 17, the team database, was added
-the same day for [STA-1431](https://linear.app/standard-environments/issue/STA-1431). The
-routes are built and off: both account settings are empty by default.
+the same day for [STA-1431](https://linear.app/standard-environments/issue/STA-1431); a
+workflow's and a lane's settings pages save it since 2026-12-24. The routes are built and off:
+both account settings are empty by default.
 
 ## Context
 
