@@ -1261,8 +1261,8 @@ dataset among the owners or holding one of those families (`with_creators`) is r
 only the families their dataset asks (`leaderboard_totals._store_creators`): a creator's own
 run marks no board where no group of theirs compares the family, yet their pool counts it.
 The drain has locked every dataset holding the family. An owner with rows has its filled
-families' rows cleared in one delete and inserted again per family, its scope read once
-(`leaderboard_totals.owner_scope`) and narrowed to that family's slots before rounds are
+families' rows cleared in one delete and inserted again in one statement, its scope read once
+(`leaderboard_totals.owner_scope`) and narrowed to those families' slots before rounds are
 numbered (`leaderboard_totals.family_slots`). An owner with no rows yet is stored whole.
 Since STA-254 (2026-12-02) a creator keeps rows only for the families where their pool
 differs from the community's, those holding an eligible, unpurged member trial of a run they
@@ -1383,8 +1383,8 @@ permission reads what it builds yet, so a reader other than the owner still read
 and passes the benchmark to `shared_group` at every group join and to `task_access.visible_to`
 for newer task versions, so a private benchmark's committed, approved groups are open to it.
 The campaign comparison keeps `shared_group_scope`, which opens a published benchmark's groups
-only. `reader_totals` totals that scope through `leaderboard_totals.scope_totals`, the
-per-family build `store_owner_totals` runs, and its rows carry `creator = 'audience:ordinary'`.
+only. `reader_totals` totals that scope through `leaderboard_totals.scope_totals`, the same
+build `store_owner_totals` runs, and its rows carry `creator = 'audience:ordinary'`.
 `reader_replacement` reads the owner's stored rows (`creator = ''`) for the same families, and
 `family_replacement` compares the two per `task_key`, over the families named and every family
 either side holds, on every column but `owner_kind`, `owner_id`, `creator` and
@@ -1446,9 +1446,12 @@ Since STA-878c (2026-12-16) a change the drain never sees still reaches the read
   family's debt names its families; any other debt is whole.
 - **The reader step.** `rebuild_benchmark` calls `store_reader_debt` after rounds. It
   reads the debt under the owner lock and rewrites the answer, narrowed to the debts' families
-  when every debt names some and the answer is covered, otherwise whole. It then deletes exactly
-  the debt it read, in the same commit. A failure keeps the debt and fails the pass, which the
-  workflow reruns, and `ask_owed_rebuilds` starts every benchmark with debt at the start pass.
+  when every debt names some and the answer is covered, otherwise whole. One statement reads the
+  readers' totals of all those families (`leaderboard_totals.scope_totals`): with one per family,
+  a trace re-read that left 177 owed held the owner lock for about 859 s, and a drain commit
+  waited 857 s (2026-12-24). It then deletes exactly the debt it read, in the same commit. A
+  failure keeps the debt and fails the pass, which the workflow reruns, and `ask_owed_rebuilds`
+  starts every benchmark with debt at the start pass.
 - **Dependencies.** Each manifest stores `group_ids`, the benchmark's run groups, and
   `held_families`, the families it holds by member or slot, every family a fork return ties to
   one (the forks returned to it and a held fork's parent, both from

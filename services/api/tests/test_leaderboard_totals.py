@@ -686,12 +686,43 @@ def _numbering(scope) -> str:
     ids=["dataset", "benchmark"],
 )
 def test_a_drain_numbers_only_the_familys_slots(scope):
-    """The family's slot filter is in the statement that numbers rounds, so a drain
+    """The families' slot filter is in the statement that numbers rounds, so a drain
     never numbers the owner's other families."""
-    narrowed = _numbering(leaderboard_totals.family_slots(scope, FAMILY))
+    narrowed = _numbering(leaderboard_totals.family_slots(scope, {FAMILY, SIBLING}))
     assert "row_number() OVER" in narrowed
-    for column in ("tasks.org = ", "tasks.name = "):
-        assert column in narrowed and column not in _numbering(scope)
+    kept = "(tasks.org, tasks.name) IN (SELECT unnest("
+    assert kept in narrowed and kept not in _numbering(scope)
+
+
+@pytest.mark.parametrize(
+    ("families", "slots"),
+    [
+        ({SIBLING, FAMILY}, [sorted([FAMILY, SIBLING])]),
+        ({FAMILY}, [[FAMILY]]),
+        (set(), []),
+        (None, [None]),
+    ],
+    ids=["several", "one", "none", "every"],
+)
+def test_named_families_are_totalled_in_one_statement(families, slots):
+    """However many families are named, one statement holds exactly their slots; no
+    family is no statement, and every family is one with no slot filter."""
+    statements = leaderboard_totals.scope_totals(
+        community_scope(uuid4()), STORED, families
+    )
+    found = []
+    for statement in statements:
+        compiled = statement.compile(dialect=postgresql.dialect())
+        if "(tasks.org, tasks.name) IN (SELECT unnest(" not in str(compiled):
+            found.append(None)
+            continue
+        arrays = [v for v in compiled.params.values() if isinstance(v, list)]
+        orgs, names = (
+            next(a for a in arrays if a == [f[i] for f in sorted(families)])
+            for i in (0, 1)
+        )
+        found.append(list(zip(orgs, names, strict=True)))
+    assert found == slots
 
 
 def _drain(monkeypatch, marked: list) -> AsyncMock:
@@ -1001,7 +1032,7 @@ async def test_a_gone_benchmark_or_owner_reads_no_evidence(scopes, monkeypatch, 
 
 async def test_an_owner_is_read_once_for_every_family_it_rewrites(scopes, monkeypatch):
     """A returned fork's score rewrites the fork and its parent: the benchmark and its
-    owner are read once, and one delete clears both families before an insert each."""
+    owner are read once, and one delete clears both families before one insert."""
     read = AsyncMock(return_value=Principal(user_id="owner", role=Role.CONTRIBUTOR))
     monkeypatch.setattr(
         leaderboard_totals.DatabasePrincipalRepository, "read_principal", read
@@ -1021,7 +1052,7 @@ async def test_an_owner_is_read_once_for_every_family_it_rewrites(scopes, monkey
     await leaderboard_totals.store_task_totals(session, {OWNER: {fork}})
     read.assert_awaited_once()
     session.get.assert_awaited_once()
-    assert session.execute.await_count == 3
+    assert session.execute.await_count == 2
     cleared = (
         session.execute.await_args_list[0].args[0].compile(dialect=postgresql.dialect())
     )
@@ -1033,7 +1064,7 @@ async def test_an_owner_is_read_once_for_every_family_it_rewrites(scopes, monkey
 
 async def test_a_whole_owner_read_is_not_narrowed(scopes, monkeypatch):
     """With no family, the owner's whole scope is read and all its rows go; with
-    families, one delete clears them and each family's slots are read."""
+    families, one delete clears them and one read takes all their slots."""
     read: list = []
 
     def totals(evidence: Any, owner: tuple) -> sa.Select[Any]:
@@ -1048,8 +1079,7 @@ async def test_a_whole_owner_read_is_not_narrowed(scopes, monkeypatch):
     await leaderboard_totals.store_owner_totals(session, owner, {SIBLING, FAMILY})
     assert read == [
         (owner, "community"),
-        (owner, ("community", FAMILY)),
-        (owner, ("community", SIBLING)),
+        (owner, ("community", {FAMILY, SIBLING})),
     ]
     whole, narrowed = (
         str(call.args[0].compile(dialect=postgresql.dialect()))
@@ -1094,7 +1124,7 @@ async def test_each_returned_fork_maps_to_its_own_parents():
 
 async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
     """One totals call reads the returned-fork pairs once over every owner's families,
-    and an owner holding only a fork rewrites that fork's parent too."""
+    and an owner holding only a fork rewrites that fork's parent in the same insert."""
     fork = ("org", "a-fork")
     parents = AsyncMock(return_value={fork: {FAMILY}})
     monkeypatch.setattr(leaderboard_totals, "returned_parents", parents)
@@ -1109,8 +1139,8 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
     inserted: list[tuple] = []
 
     def totals(evidence: Any, owner: tuple) -> sa.Select[Any]:
-        """Record the (owner, family) pair this insert totals."""
-        inserted.append((owner, evidence))
+        """Record the owner and families this insert totals."""
+        inserted.append((owner, sorted(evidence)))
         return sa.select(sa.literal(1))
 
     monkeypatch.setattr(leaderboard_totals, "totals_select", totals)
@@ -1121,7 +1151,7 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
     parents.assert_awaited_once()
     assert set(parents.await_args.args[1]) == {SIBLING, fork}
     assert sorted(inserted) == sorted(
-        [(STORED, FAMILY), (STORED, fork), (sibling, SIBLING)]
+        [(STORED, sorted([FAMILY, fork])), (sibling, [SIBLING])]
     )
 
 

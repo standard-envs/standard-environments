@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/score-user-first"
+  at: "2026-12-24T03:03:15.334919Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1236-1300 (the drain's totals write), 1380-1396 (the readers' totals) and 1420-1465 (routing and the reader step) against scope_totals, family_slots, store_owner_totals, store_task_totals, reader_totals, store_reader_totals and store_reader_debt. The rest of the note was not read."
+  details: "Says an owner's or readers' named families are totalled by one statement instead of one each, and records the 859 s lock hold of 2026-12-24 from the worker's rebuild log line."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/score-user-first"
+  at: "2026-12-24T03:03:18.023880Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against benchmark_reader_totals.py, store_reader_debt and scope_totals; its line references into leaderboard_groups.py, ordinary_reader.py and task_access.py were not opened."
+  details: "No text change: no decision says how many statements read the families, and the reader step still rewrites and deletes the debt in one commit under the owner lock."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/score-user-first"
+  at: "2026-12-24T03:03:20.671745Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched for scope_totals, family_slots, store_owner_totals, reader_totals, leaderboard_totals, per family and owner lock; hits, if any, do not say how many statements total the families. The note was not re-read."
