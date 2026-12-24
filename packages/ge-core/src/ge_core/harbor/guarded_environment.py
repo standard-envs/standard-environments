@@ -160,7 +160,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 self._note(
                     startup={
                         "passed": False,
-                        "error": str(exc),
+                        "error": str(exc) or type(exc).__name__,
                         "log": last_lines(lines),
                     }
                 )
@@ -179,8 +179,9 @@ class GuardedDockerEnvironment(DockerEnvironment):
         with self._last_output() as lines:
             try:
                 result = await super().service_exec(command, service=service, **kwargs)
-            except Exception as exc:
-                self._note_collector({**entry, "error": str(exc)}, lines)
+            except BaseException as exc:
+                error = str(exc) or type(exc).__name__
+                self._note_collector({**entry, "error": error}, lines)
                 raise
         self._note_collector(
             {**entry, "exit_code": result.return_code, "error": None}, lines

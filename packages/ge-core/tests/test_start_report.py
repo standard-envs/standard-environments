@@ -205,6 +205,30 @@ command = "sh /collect.sh"
 """
 
 
+@pytest.mark.parametrize("part", ["startup", "collectors"])
+async def test_a_cancelled_command_is_recorded_with_a_reason(
+    tmp_path, monkeypatch, part
+):
+    """A cancel carries no message; the record names it instead of leaving it blank."""
+    env = environment(tmp_path, COLLECT)
+
+    async def cancelled(*_args, **_kwargs):
+        """The run is cancelled while the command runs."""
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(env, "_run_docker_compose_command", cancelled)
+
+    with pytest.raises(asyncio.CancelledError):
+        if part == "startup":
+            await env.run_healthcheck(HealthcheckConfig(command="true"))
+        else:
+            await env.service_exec("sh /collect.sh", service="observer")
+
+    assert (env.trial_paths.trial_dir / ".ge-start-trial__env.json").exists()
+    recorded = report(env)[part]
+    assert (recorded if part == "startup" else recorded[0])["error"] == "CancelledError"
+
+
 async def test_a_declared_collector_keeps_its_exit_and_message(tmp_path, monkeypatch):
     """Harbor only warns on a failed collector; a command that is none is not kept."""
     env = environment(tmp_path, COLLECT)
