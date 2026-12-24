@@ -445,15 +445,36 @@ def attested_agent_trial(
         return None
 
 
-def _finished_grade(result: dict[str, Any] | None) -> bool:
-    """Whether a grader trial's record holds a grade: it raised nothing and has
-    rewards; the tree may be honest and still be incomplete."""
+def _grader_raised(
+    result: Mapping[str, Any], agent_record: Mapping[str, Any] | None
+) -> bool:
+    """Whether a grader trial's error is its own: Harbor's regrade copies the agent's
+    onto a finished grade, with the type and time *agent_record* holds (STA-1564)."""
+    error = result.get("exception_info")
+    if not error:
+        return False
+    source = agent_record.get("exception_info") if agent_record is not None else None
+    # Whether a copied error's reward counts is `graded_agent_error`'s answer, not this.
+    return not (
+        isinstance(error, Mapping)
+        and isinstance(source, Mapping)
+        and error.get("occurred_at") is not None
+        and error.get("occurred_at") == source.get("occurred_at")
+        and error.get("exception_type") == source.get("exception_type")
+    )
+
+
+def _finished_grade(
+    result: dict[str, Any] | None, agent_record: Mapping[str, Any] | None = None
+) -> bool:
+    """Whether a grader trial's record holds a grade: it raised nothing of its own and
+    has rewards; the tree may be honest and still be incomplete."""
     # Review (PR 1299): this also gates ordinary grader trials, and no error sidecar is
     # lost: none of 6,726 stored trials with rewards has them empty (2026-10-30). An
     # empty result scored nothing, as `holds_rewards` holds for every other reader.
     return (
         result is not None
-        and not result.get("exception_info")
+        and not _grader_raised(result, agent_record)
         and holds_rewards(result.get("verifier_result"))
     )
 
@@ -546,10 +567,11 @@ def _trial_reason[P: TaskPath](
 ) -> _Reason | None:
     """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
     result = _read_json(grader_trial / "result.json", root=grader_trial)
-    graded = _finished_grade(result)
+    agent_record = agent_phase_result(grader_trial)
+    graded = _finished_grade(result, agent_record)
     if not graded and (
         result is None
-        or result.get("exception_info")
+        or _grader_raised(result, agent_record)
         or not _has_started_verifier(result)
     ):
         return "batch_grader_incomplete"
@@ -596,14 +618,12 @@ def _trial_reason[P: TaskPath](
             return "batch_source_trial_mismatch"
         if not same:
             return "batch_source_trial_mismatch"
-    if not graded:
-        agent_record = _read_json(agent_trial / "result.json", root=agent_trial)
-        if (
-            result is None
-            or agent_record is None
-            or not ungraded_agent_error(result, agent_record=agent_record)
-        ):
-            return "batch_grader_incomplete"
+    if not graded and (
+        result is None
+        or agent_record is None
+        or not ungraded_agent_error(result, agent_record=agent_record)
+    ):
+        return "batch_grader_incomplete"
     return None
 
 
@@ -694,12 +714,13 @@ def inspect_batch_runs(
             # Nothing here can vouch for the source job's agent phase, but a finished
             # grade is this job's own, so its files are read and the reason says so.
             result = _read_json(trial_dir / "result.json", root=trial_dir)
-            readable = _finished_grade(result)
-            if not readable and result is not None and not result.get("exception_info"):
-                source_record = agent_phase_result(trial_dir)
-                readable = source_record is not None and ungraded_agent_error(
-                    result, agent_record=source_record
-                )
+            source_record = agent_phase_result(trial_dir)
+            readable = _finished_grade(result, source_record) or (
+                result is not None
+                and source_record is not None
+                and not _grader_raised(result, source_record)
+                and ungraded_agent_error(result, agent_record=source_record)
+            )
             classified[trial_id] = FilesystemEvidence(
                 "invalid",
                 "batch_regrade_agent_elsewhere",

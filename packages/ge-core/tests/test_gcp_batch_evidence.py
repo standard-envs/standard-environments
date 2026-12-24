@@ -7,9 +7,12 @@ import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from harbor.models.trial.result import ExceptionInfo, StepResult
+from harbor.trial.regrade import RegradeTrial
 
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
@@ -216,6 +219,132 @@ def test_a_rewardless_budget_grade_keeps_its_batch_bindings(
     tree.write_handle()
 
     assert tree.inspect() == FilesystemEvidence("invalid", reason, False)
+
+
+def _error(kind: str, occurred_at: datetime) -> ExceptionInfo:
+    """An exception as Harbor records it on a trial."""
+    return ExceptionInfo(
+        exception_type=kind,
+        exception_message="",
+        exception_traceback="",
+        occurred_at=occurred_at,
+    )
+
+
+def grade_after_agent_error(
+    tree: Tree,
+    kind: str,
+    rewards: dict[str, float],
+    *,
+    own_error: str | None = None,
+    own_error_at: int = 5,
+    timed: bool = True,
+    fields: dict | None = None,
+) -> None:
+    """Write both records of a run whose agent raised *kind*: the grader's holds that
+    error as Harbor's regrade copies it, or its own error at minute *own_error_at*."""
+    raised, verified, finished = (
+        datetime(2026, 8, 28, 12, minute, tzinfo=UTC) for minute in (0, 4, 5)
+    )
+    agent_error = _error(kind, raised)
+    regrade = object.__new__(RegradeTrial)
+    regrade.config = SimpleNamespace(override_error_policy={})
+    grader_error = (
+        _error(own_error, raised.replace(minute=own_error_at))
+        if own_error is not None
+        else regrade._source_agent_exception(
+            StepResult(step_name="", exception_info=agent_error)
+        )
+    )
+    assert grader_error is not None
+    shared = {"finished_at": finished.isoformat(), **(fields or {})}
+    for output, trial_id, error, graded in (
+        (tree.agent_out, tree.agent_trial_id, agent_error, {}),
+        (
+            tree.grader_out,
+            tree.grader_trial_id,
+            grader_error,
+            {
+                "verifier": {"started_at": verified.isoformat()},
+                "verifier_result": {"rewards": rewards},
+            },
+        ),
+    ):
+        info = error.model_dump(mode="json")
+        if not timed:
+            del info["occurred_at"]
+        path = next(output.glob("trial-*/result.json"))
+        path.write_text(
+            json.dumps(
+                {"id": str(trial_id), "exception_info": info, **shared, **graded}
+            )
+        )
+    tree.write_handle()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"own_error": "RewardFileNotFoundError"},
+        {"own_error": "VerifierTimeoutError"},
+        {"own_error": "AgentTimeoutError"},
+        {"own_error": "VerifierTimeoutError", "own_error_at": 0},
+        {"timed": False},
+    ],
+    ids=[
+        "no-reward-file",
+        "verifier-timeout",
+        "same-type-later",
+        "other-type-same-time",
+        "neither-timed",
+    ],
+)
+def test_a_grader_error_not_proved_to_be_the_agents_stays_incomplete(
+    tmp_path: Path, error: dict
+) -> None:
+    """A timed-out agent never excuses a grader that raised: only the same type at the
+    same recorded time is the agent's own error, and two missing times are no match."""
+    tree = Tree(tmp_path)
+    grade_after_agent_error(tree, "AgentTimeoutError", {"reward": 0.84}, **error)
+
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_grader_incomplete", False
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "rewards"),
+    [
+        ("AgentTimeoutError", {"reward": 0.84}),
+        ("ContextWindowExceededError", {"reward": 0.84}),
+        ("OutputTokenExceededError", {"reward": 0.84}),
+        ("NonZeroAgentExitCodeError", {"reward": 0.84}),
+        ("AgentTimeoutError", {}),
+        ("OutputTokenExceededError", {}),
+    ],
+)
+def test_a_grade_beside_the_agents_copied_error_is_attested(
+    tmp_path: Path, kind: str, rewards: dict[str, float]
+) -> None:
+    """STA-1564: since 0.28 Harbor's regrade copies the agent's error onto a grade that
+    finished, which says nothing about the grader; scoring decides if it counts."""
+    tree = Tree(tmp_path)
+    grade_after_agent_error(tree, kind, rewards)
+
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+
+
+def test_an_uncounted_agent_error_with_no_reward_stays_incomplete(
+    tmp_path: Path,
+) -> None:
+    """Only an exhausted budget scores 0 without a reward, so a copied non-zero exit
+    beside an empty result is still no grade."""
+    tree = Tree(tmp_path)
+    grade_after_agent_error(tree, "NonZeroAgentExitCodeError", {})
+
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_grader_incomplete", False
+    )
 
 
 async def test_tree_digest_matches_the_layered_store_digest(tmp_path: Path) -> None:
@@ -503,6 +632,33 @@ def test_a_rewardless_regrade_can_read_its_verifier_sidecars(tmp_path: Path) -> 
 
     assert tree.inspect() == FilesystemEvidence(
         "invalid", "batch_regrade_agent_elsewhere", True
+    )
+
+
+@pytest.mark.parametrize(
+    ("rewards", "own_error", "readable"),
+    [
+        ({"reward": 0.84}, None, True),
+        ({}, None, True),
+        ({"reward": 0.84}, "VerifierTimeoutError", False),
+    ],
+)
+def test_a_regrade_of_a_timed_out_agent_reads_its_sidecars_unless_it_raised(
+    tmp_path: Path, rewards: dict[str, float], own_error: str | None, readable: bool
+) -> None:
+    """Retry grading mounts the source job's agent phase, whose error Harbor copies onto
+    the new grade: its criteria are read, but not those of a grader that raised."""
+    tree = Tree(tmp_path)
+    grade_after_agent_error(tree, "AgentTimeoutError", rewards, own_error=own_error)
+    source_job_id = uuid4()
+    tree.write_handle(
+        regrade_source_job_id=source_job_id,
+        agent=PhaseRecord(output_digest="sha256:" + "9" * 64),
+    )
+    tree.agent_out.rename(tree.agent_out.parent / str(source_job_id))
+
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_regrade_agent_elsewhere", readable
     )
 
 
