@@ -319,6 +319,7 @@ from ge_core.harbor.reward_dimensions import (
     collect_reward_dimensions,
     is_fatal_egress_trial,
 )
+from ge_core.harbor.start_report import START_REPORT_KEY, read_start_report
 from ge_core.harbor.team_evidence import (
     PlannedSeatSpec,
     TeamMemberEvidence,
@@ -381,6 +382,15 @@ def _scrubbed(
 ) -> Any:
     """Compatibility name for the shared structured artifact scrubber."""
     return scrub_structure(value, scrub, containing_key=containing_key)
+
+
+def _start_projection(
+    evidence: _TrialEvidence, scrub: Callable[[str], str]
+) -> dict[str, Any]:
+    """The recorded start as the trial's payload keeps it, credentials masked."""
+    if evidence.start_report is None:
+        return {}
+    return {START_REPORT_KEY: _scrubbed(dict(evidence.start_report), scrub)}
 
 
 def _credential_source(declared: CredentialSource | None) -> CredentialSource:
@@ -533,6 +543,8 @@ class _TrialEvidence:
     grader_task_digest: str | None = None
     #: Lock-first explicit rubric revision read from `lock.json`.
     rubric_revision: str | None = None
+    #: What the trial's start did, as its Docker environments recorded it.
+    start_report: Mapping[str, Any] | None = None
 
     @property
     def allow_budget_zero(self) -> bool:
@@ -906,6 +918,9 @@ def _read_trial_results(
                     team_evidence_authoritative=team_evidence_authoritative,
                     grader_task_digest=lock_grader_digest,
                     rubric_revision=lock_rubric_revision,
+                    start_report=read_start_report(
+                        agent_trial or result_path.parent, result_path.parent
+                    ),
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -1336,6 +1351,7 @@ async def _receipt_replay_outcome(
                 if not isinstance(incoming_payload, dict):
                     raise ValueError("scrubbed trial payload must be an object")
                 incoming_payload.update(_evidence_projection(candidate.evidence))
+                incoming_payload.update(_start_projection(candidate.evidence, scrub))
             except (TypeError, ValueError, RecursionError):
                 unprotected_changed.append(trial_id)
                 continue
@@ -2744,6 +2760,7 @@ async def ingest_trial_result(
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
+    harbor_payload.update(_start_projection(evidence, scrub))
     harbor_payload.pop(RETAINED_REASONING_EFFORTS_KEY, None)
     if evidence.reasoning_efforts:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(

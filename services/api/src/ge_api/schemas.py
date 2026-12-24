@@ -365,6 +365,45 @@ class QualityCheckReportRead(BaseModel):
     criteria: list[QualityCheckCriterionRead]
 
 
+class GateStartContainerRead(BaseModel):
+    """One container after the start; *log* holds its last lines if it is not up."""
+
+    service: str
+    state: str
+    health: str
+    exit_code: int | None
+    up: bool
+    grader: bool
+    log: list[str]
+
+
+class GateStartStepRead(BaseModel):
+    """The `[environment.healthcheck]` step that runs before the agents."""
+
+    passed: bool
+    error: str | None
+    log: list[str]
+
+
+class GateStartCollectorRead(BaseModel):
+    """One `[[verifier.collect]]` command that ran to hand files to the grader."""
+
+    service: str
+    command: str
+    exit_code: int | None
+    error: str | None
+    log: list[str]
+
+
+class GateStartRead(BaseModel):
+    """What the newest gate run's start did, for the task's author and operators."""
+
+    containers: list[GateStartContainerRead]
+    startup: GateStartStepRead | None
+    collectors: list[GateStartCollectorRead]
+    missing_files: list[str]
+
+
 class ValidityGateRead(ORMModel):
     """The public, categorical view of the recorded SPEC 3.4 gate.
 
@@ -408,6 +447,7 @@ class ValidityGateRead(ORMModel):
     outcome: GateOutcome
     rungs: list[ValidityGateRungRead] = Field(default_factory=list)
     quality_report: QualityCheckReportRead | None = None
+    start: GateStartRead | None = None
 
     @field_validator("schema_diagnostics", mode="before")
     @classmethod

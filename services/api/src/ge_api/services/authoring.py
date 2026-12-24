@@ -35,6 +35,7 @@ from ge_api.db.tables import (
     TrialCriterionResult,
     ValidityGateRun,
 )
+from ge_api.schemas import GateStartRead
 from ge_api.services.benchmark_access import lock_task_benchmark_grants
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import (
@@ -48,6 +49,7 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.fork_admission import admit_fork
 from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
+from ge_api.services.gate_read import read_gate_start, reads_start
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.upload_secrets import check_written_files
@@ -220,6 +222,7 @@ class DraftRevisionGate:
     quality_check_status: RunStatus | None = None
     quality_failed_criteria: tuple[str, ...] = ()
     active_job: ActiveDraftGateJob | None = None
+    start: GateStartRead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1155,6 +1158,11 @@ async def read_draft_revision_gate(
     active_job = await _active_draft_gate_job(
         session, revision.revision_id, live_relay_store
     )
+    start = None
+    if reads_start(principal, draft.contributor_id):
+        start = await read_gate_start(
+            session, ValidityGateRun.draft_revision_id == revision.revision_id
+        )
     return DraftRevisionGate(
         draft_id=draft.draft_id,
         revision=revision,
@@ -1162,6 +1170,7 @@ async def read_draft_revision_gate(
         quality_check_status=quality_status,
         quality_failed_criteria=failed,
         active_job=active_job,
+        start=start,
     )
 
 

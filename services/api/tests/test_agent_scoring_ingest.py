@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,6 +27,7 @@ from harbor.models.trial.result import (
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import results
+from ge_api.services.job_logs import scrubber_for_materials
 from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
 
 
@@ -552,6 +555,7 @@ async def _capture_grade(
     evidence: results._TrialEvidence,
     *,
     deletes: list[str] | None = None,
+    scrub: Callable[[str], str] | None = None,
 ) -> tuple[dict[str, Any], list[tuple[str, float | None, str]]]:
     """Run live ingest through its PostgreSQL reward writes against a mocked session."""
 
@@ -608,6 +612,7 @@ async def _capture_grade(
             payload,
             job_id=uuid4(),
             _evidence=evidence,
+            **({"scrub": scrub} if scrub is not None else {}),
             _quality_run=None,
             _judge_env={},
             _gateway_quantizations=(None, None),
@@ -623,3 +628,67 @@ async def _capture_grade(
         )
 
     return stored, rewards
+
+
+def _write_start(trial: Path, role: str, containers: list[dict[str, Any]]) -> None:
+    """One environment's recorded start, as the Docker environment writes it."""
+    trial.joinpath(f".ge-start-{role}.json").write_text(
+        json.dumps({"containers": containers})
+    )
+
+
+@pytest.mark.parametrize("two_vm", [False, True])
+async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, two_vm: bool
+) -> None:
+    """STA-1574: the run's scrubber masks a key in a container's log, on one machine and
+    on two, and each declared file that never arrived is named."""
+    key = "made-up-run-key-9f2c41d7"
+    if two_vm:
+        fixture = Path(__file__).parents[3] / "packages/ge-core/tests"
+        spec = importlib.util.spec_from_file_location(
+            "batch_fixture", fixture / "test_gcp_batch_evidence.py"
+        )
+        assert spec is not None and spec.loader is not None
+        batch = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(batch)
+        tree = batch.Tree(tmp_path)
+        output, job_id = tree.grader_out, tree.job_id
+        agent = tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}"
+        grader = output / f"trial-{tree.grader_trial_id.hex[:8]}"
+    else:
+        output, job_id = tmp_path, None
+        agent = grader = tmp_path / "trial-a"
+        agent.joinpath("artifacts").mkdir(parents=True)
+        agent.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
+    log = [f"login refused for {key}"]
+    _write_start(agent, "environment", [{"service": "world", "log": log}])
+    _write_start(grader, "tests", [{"service": "main", "log": []}])
+    agent.joinpath("artifacts/manifest.json").write_text(
+        json.dumps(
+            [
+                {"source": "/logs/artifacts", "status": "empty"},
+                {"source": "/app/report.md", "status": "absent"},
+            ]
+        )
+    )
+    if two_vm:
+        tree.write_handle()
+    [candidate] = results._read_trial_results(
+        output, expected_platform_job_id=job_id
+    ).candidates
+    assert isinstance(candidate.result, dict)
+    scrubber, _ = scrubber_for_materials([key])
+
+    stored, _ = await _capture_grade(
+        monkeypatch, candidate.result, candidate.evidence, scrub=scrubber
+    )
+
+    start = stored["harbor_payload"]["_ge_start"]
+    assert key not in json.dumps(start)
+    assert start["containers"][0]["log"][0].startswith("login refused for ")
+    assert [(row["service"], row["grader"]) for row in start["containers"]] == [
+        ("world", False),
+        ("main", True),
+    ]
+    assert start["missing_files"] == ["/app/report.md"]

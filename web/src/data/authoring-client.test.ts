@@ -723,7 +723,13 @@ it("shares only the narrow authoring document contract", () => {
 });
 
 it("projects only an exact draft subject without fake task metadata", async () => {
-  const fetch = vi.fn().mockResolvedValue(response(draftWorkspaceWire()));
+  const validity_gate = {
+    nop_reward: 0, oracle_reward: null, nop_exceptions: 0, oracle_exceptions: null,
+    gate_error: null, canary_present: true, schema_valid: true, quality_check_passed: false,
+    checked_at: null, passed: false, outcome: "not_run",
+    start: { containers: [], startup: null, collectors: [], missing_files: ["/app/report.md"] },
+  };
+  const fetch = vi.fn().mockResolvedValue(response(draftWorkspaceWire({ validity_gate })));
   vi.stubGlobal("fetch", fetch);
   const signal = new AbortController().signal;
 
@@ -746,6 +752,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
     "forkedFromDigest",
     "gate",
     "gatePassed",
+    "gateStart",
     "kind",
     "manifestDigest",
     "name",
@@ -762,6 +769,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
   expect(JSON.stringify(workspace)).not.toMatch(/root-secret|nested-secret|title/);
   expect(workspace.document).toEqual({ instruction: "Exact draft instruction" });
   expect(workspace.baseTaskId).toBe(TASK_ID);
+  expect(workspace.gateStart?.missingFiles).toEqual(["/app/report.md"]);
   expect(fetch).toHaveBeenCalledWith(
     apiUrl(`/drafts/${DRAFT_ID}/workspace`),
     {

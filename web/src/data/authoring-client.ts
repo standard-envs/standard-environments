@@ -6,6 +6,7 @@ import type {
   AuthoringDocument,
   CriteriaSet,
   GateCheck,
+  GateStart,
   JsonValue,
   Task,
   TaskGateEvidence,
@@ -16,6 +17,7 @@ import type {
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { forkOriginFromWire, forkOriginWireSchema } from "./client";
+import { startWireSchema } from "./start-report";
 
 const uuid = z.string().uuid();
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
@@ -85,6 +87,7 @@ export const gateWireSchema = z.object({
     })
     .nullable()
     .default(null),
+  start: startWireSchema.nullish(),
 });
 
 const taskWireSchema = z.object({
@@ -308,6 +311,7 @@ export interface DraftAuthoringWorkspace {
   readonly criteria: CriteriaSet;
   readonly gate: readonly GateCheck[];
   readonly gatePassed: boolean;
+  readonly gateStart: GateStart | null;
   readonly taskToml: string;
   readonly config: Readonly<Record<string, JsonValue>>;
   readonly tree: readonly AuthoringTreeEntry[];
@@ -390,6 +394,7 @@ export async function loadDraftAuthoringWorkspace(
     criteria: mapCriteria({ ...wire.criteria, revision_id: wire.revision_id }),
     gate: gateChecks(wire.validity_gate),
     gatePassed: wire.validity_gate?.passed ?? false,
+    gateStart: wire.validity_gate?.start ?? null,
     taskToml: wire.task_toml,
     config: wire.config,
     tree: wire.tree.entries.map((entry) => ({
@@ -1135,6 +1140,7 @@ export async function loadAuthoringWorkspace(
       gate: gateChecks(draftGate.validity_gate),
       gateOutcome: draftGate.validity_gate?.outcome ?? null,
       gatePassed: draftGate.validity_gate?.passed ?? false,
+      gateStart: draftGate.validity_gate?.start ?? null,
       authorRunStatus: task.author_run_status,
       state: task.state,
       provenance: task.provenance,
@@ -1197,6 +1203,7 @@ export async function loadTaskPreviewWorkspace(
       gateOutcome: (wire.validity_gate ?? task.validity_gate)?.outcome ?? null,
       gatePassed: (wire.validity_gate ?? task.validity_gate)?.passed ?? false,
       gateEvidence: gateEvidence(wire.validity_gate ?? task.validity_gate),
+      gateStart: (wire.validity_gate ?? task.validity_gate)?.start ?? null,
       authorRunStatus: task.author_run_status,
       state: task.state,
       provenance: task.provenance,
@@ -1258,6 +1265,7 @@ export async function writeAuthoringInstruction(
       gate: gateChecks(draftGate.validity_gate),
       gateOutcome: draftGate.validity_gate?.outcome ?? null,
       gatePassed: draftGate.validity_gate?.passed ?? false,
+      gateStart: draftGate.validity_gate?.start ?? null,
     },
     criteria: mapCriteria(criteria),
   };
@@ -1308,6 +1316,7 @@ export async function updateAuthoringCriterion(
       gate: gateChecks(draftGate.validity_gate),
       gateOutcome: draftGate.validity_gate?.outcome ?? null,
       gatePassed: draftGate.validity_gate?.passed ?? false,
+      gateStart: draftGate.validity_gate?.start ?? null,
     },
     criteria: mapCriteria(criteria),
   };
@@ -1348,6 +1357,7 @@ export async function removeAuthoringCriterion(
       gate: gateChecks(draftGate.validity_gate),
       gateOutcome: draftGate.validity_gate?.outcome ?? null,
       gatePassed: draftGate.validity_gate?.passed ?? false,
+      gateStart: draftGate.validity_gate?.start ?? null,
     },
     criteria: mapCriteria(criteria),
   };

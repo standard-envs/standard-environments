@@ -1,12 +1,19 @@
-"""Validate authored Compose before any Docker lane starts its task environment."""
+"""Validate authored Compose before any Docker lane starts its task environment, and
+record what the start did beside the trial (`start_report`)."""
 
 import asyncio
+import json
 import os
+from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from harbor.environments.base import EnvironmentOptions
+from harbor.constants import MAIN_SERVICE_NAME
+from harbor.environments.base import EnvironmentOptions, ExecResult
 from harbor.environments.docker.docker import DockerEnvironment
+from harbor.models.task.config import HealthcheckConfig
 
 from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
@@ -17,6 +24,14 @@ from ge_core.harbor.compose_networks import (
     egress_controlled_phases,
     privileged_environment_unlocked,
     validate_compose_networks,
+)
+from ge_core.harbor.start_report import (
+    RECORD_TIMEOUT_SEC,
+    SHOWN_LINES,
+    collect_hooks,
+    compose_containers,
+    last_lines,
+    report_path,
 )
 
 #: Set by a Batch VM's runner when the VM holds less than its task declares: the
@@ -61,6 +76,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
             enable_ssh if requested_docker_stream is None else requested_docker_stream
         )
         self._service_env = service_channel_env()
+        self._start_report: dict[str, Any] = {}
         super().__init__(*args, **kwargs)
 
     @classmethod
@@ -120,4 +136,110 @@ class GuardedDockerEnvironment(DockerEnvironment):
     async def start(self, force_build: bool) -> None:
         """Check task files before Harbor adds its trusted generated overlays."""
         await asyncio.to_thread(self._validate_task_compose)
-        await super().start(force_build)
+        try:
+            await super().start(force_build)
+        except BaseException:
+            # Recorded before the teardown, also when Harbor cancels at its build limit.
+            await self._note_containers()
+            raise
+        await self._note_containers()
+
+    async def run_healthcheck(
+        self, healthcheck: HealthcheckConfig | None = None
+    ) -> None:
+        """Run the start-up step as Harbor does, noting whether it passed and, if not,
+        its last output lines, which Harbor drops."""
+        if healthcheck is None and self.task_env_config.healthcheck is None:
+            return
+        with self._last_output() as lines:
+            try:
+                await super().run_healthcheck(healthcheck)
+            except BaseException as exc:
+                self._note(
+                    startup={
+                        "passed": False,
+                        "error": str(exc),
+                        "log": last_lines(lines),
+                    }
+                )
+                raise
+        self._note(startup={"passed": True, "error": None, "log": []})
+
+    async def service_exec(
+        self, command: str, *, service: str | None = None, **kwargs: Any
+    ) -> ExecResult:
+        """Run a service command as Harbor does, noting a collect hook's exit."""
+        root, _ = task_environment_root(self.environment_dir)
+        hook = (service or MAIN_SERVICE_NAME, command)
+        if hook not in await asyncio.to_thread(collect_hooks, root / "task.toml"):
+            return await super().service_exec(command, service=service, **kwargs)
+        entry = {"service": hook[0], "command": command, "exit_code": None}
+        with self._last_output() as lines:
+            try:
+                result = await super().service_exec(command, service=service, **kwargs)
+            except Exception as exc:
+                self._note_collector({**entry, "error": str(exc)}, lines)
+                raise
+        self._note_collector(
+            {**entry, "exit_code": result.return_code, "error": None}, lines
+        )
+        return result
+
+    @contextmanager
+    def _last_output(self) -> Iterator[deque[str]]:
+        """Keep the last output lines of the commands run inside, as they stream, so a
+        command ended by its time limit still has them."""
+        lines: deque[str] = deque(maxlen=SHOWN_LINES)
+
+        async def keep(chunk: str, _stream: str) -> None:
+            """Hold one line Harbor read from the command."""
+            lines.append(chunk)
+
+        with self.scoped_output_callback(keep):
+            yield lines
+
+    def _note_collector(self, entry: dict[str, Any], lines: deque[str]) -> None:
+        """Add one collect hook's outcome to the report."""
+        done = self._start_report.get("collectors", [])
+        self._note(collectors=[*done, {**entry, "log": last_lines(lines)}])
+
+    async def _note_containers(self) -> None:
+        """One `ps` after a start, with the last log lines of each service not up."""
+        try:
+            listed = await self._run_docker_compose_command(
+                ["ps", "--all", "--format", "json"],
+                check=False,
+                timeout_sec=RECORD_TIMEOUT_SEC,
+            )
+            containers = compose_containers(listed.stdout or "")
+            for container in containers:
+                if container["up"]:
+                    continue
+                logs = await self._run_docker_compose_command(
+                    [
+                        "logs",
+                        "--no-color",
+                        "--no-log-prefix",
+                        f"--tail={SHOWN_LINES}",
+                        container["service"],
+                    ],
+                    check=False,
+                    timeout_sec=RECORD_TIMEOUT_SEC,
+                )
+                container["log"] = last_lines([logs.stdout or ""])
+        except Exception:
+            self.logger.warning("could not record the containers", exc_info=True)
+            return
+        if containers:
+            self._note(containers=containers)
+
+    def _note(self, **parts: Any) -> None:
+        """Rewrite this environment's report; a failed write never fails the run."""
+        self._start_report.update(parts)
+        _, role = task_environment_root(self.environment_dir)
+        try:
+            report_path(self.trial_paths.trial_dir, role).write_text(
+                json.dumps(self._start_report), encoding="utf-8"
+            )
+        except OSError:
+            self.logger.warning("could not write the start report", exc_info=True)

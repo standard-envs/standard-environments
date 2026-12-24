@@ -9,6 +9,7 @@ import { ForkToEditButton } from "@/components/fork-to-edit";
 import { HarborChecks } from "@/components/harbor-checks";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { StateChip } from "@/components/state-chip";
+import { StartReport } from "@/components/start-report";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -176,6 +177,11 @@ export function DraftWorkbench({
             onStagedChange={setHarborStaged}
           />
         </fieldset>
+        {draft.gateStart ? (
+          <div className="border-t border-border p-3">
+            <StartReport start={draft.gateStart} />
+          </div>
+        ) : null}
         <DraftRunControls workspace={draft} initialJobId={initialJobId} staged={staged} />
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">

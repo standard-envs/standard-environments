@@ -96,7 +96,7 @@ from ge_api.services.gate import (
     draft_quality_credential_id,
     enqueue_draft_gate_run_idempotent,
 )
-from ge_api.services.gate_read import read_task_validity_gate
+from ge_api.services.gate_read import read_task_validity_gate, reads_start
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.task_reads import task_read as serialize_task
 from ge_api.services.task_reads import task_reads
@@ -258,6 +258,7 @@ def _draft_validity_gate_response(
             update={
                 "quality_check_status": state.quality_check_status,
                 "quality_failed_criteria": list(state.quality_failed_criteria),
+                "start": state.start,
             }
         )
         if state.gate is not None
@@ -293,7 +294,11 @@ async def read_task_workspace(
     )
     return TaskWorkspaceRead(
         task=task_read,
-        validity_gate=await read_task_validity_gate(session, task_id),
+        validity_gate=await read_task_validity_gate(
+            session,
+            task_id,
+            with_start=reads_start(principal, workspace.task.contributor_id),
+        ),
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
         config=config,

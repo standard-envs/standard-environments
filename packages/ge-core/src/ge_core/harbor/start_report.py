@@ -1,0 +1,136 @@
+"""What a task's start did, part by part: the Docker environment writes it beside the
+trial, and ingest reads it back with the declared files that never arrived."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from harbor.models.task.config import TaskConfig
+
+from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
+from ge_core.harbor.regrade_policy import artifact_manifests
+from ge_core.task_tree import TaskPath
+
+#: The lines shown per container, start-up step and collector: STA-1574's "last log
+#: lines" (2026-12-24). The run itself is not limited.
+SHOWN_LINES = 20
+#: A one-shot deadline for the commands that only read what happened.
+RECORD_TIMEOUT_SEC = 30
+#: The trial payload key ingest keeps the report under.
+START_REPORT_KEY = "_ge_start"
+
+#: Hidden, so no listing or download of trial files serves its log lines.
+_PREFIX = ".ge-start-"
+
+
+def report_path(trial_dir: Path, role: str) -> Path:
+    """One environment's report file, so a grader's never overwrites the agent's."""
+    return trial_dir / f"{_PREFIX}{role.replace('/', '-')}.json"
+
+
+def last_lines(chunks: Iterable[str]) -> list[str]:
+    """The last `SHOWN_LINES` lines of command output."""
+    return "".join(chunks).splitlines()[-SHOWN_LINES:]
+
+
+def compose_containers(output: str) -> list[dict[str, Any]]:
+    """The services in `compose ps --format json`: an object a line, or one array.
+    Compose's warnings share the stream and are skipped."""
+    found: list[dict[str, Any]] = []
+    for line in output.splitlines():
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        for row in parsed if isinstance(parsed, list) else [parsed]:
+            if not isinstance(row, dict) or not row.get("Service"):
+                continue
+            state, health = str(row.get("State") or ""), str(row.get("Health") or "")
+            code = row.get("ExitCode")
+            # A one-shot service that exited 0 did its job.
+            up = (state == "running" and health in ("", "healthy")) or (
+                state == "exited" and code == 0
+            )
+            found.append(
+                {
+                    "service": str(row["Service"]),
+                    "state": state,
+                    "health": health,
+                    "exit_code": code,
+                    "up": up,
+                    "log": [],
+                }
+            )
+    return found
+
+
+def collect_hooks(task_toml: Path) -> frozenset[tuple[str, str]]:
+    """The `(service, command)` of each collect hook the task declares; a file that
+    cannot be read declares none."""
+    try:
+        config = TaskConfig.model_validate_toml(task_toml.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return frozenset()
+    verifiers = [config.verifier, *(step.verifier for step in config.steps or [])]
+    return frozenset(
+        (hook.service, hook.command)
+        for verifier in verifiers
+        for hook in verifier.collect
+    )
+
+
+def _json(path: TaskPath, root: TaskPath) -> Any:
+    """One trial file as JSON, or None when it is absent or unreadable."""
+    try:
+        return json.loads(
+            read_confined_bytes(path, root=root, max_bytes=MAX_INGEST_JSON_BYTES)
+        )
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _missing_files(trial_dir: TaskPath) -> list[str]:
+    """The declared artifacts Harbor recorded as not collected."""
+    missing: list[str] = []
+    for manifest in artifact_manifests(trial_dir).values():
+        rows = _json(manifest, trial_dir)
+        missing.extend(
+            str(row.get("source"))
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and row.get("status") in ("absent", "failed")
+        )
+    return list(dict.fromkeys(missing))
+
+
+def read_start_report(
+    agent_trial: TaskPath, grader_trial: TaskPath
+) -> dict[str, Any] | None:
+    """The start a trial recorded, or None. On Batch the agent's VM and the grader's
+    wrote into two trial folders; on one machine both paths are the same folder."""
+    containers: list[Any] = []
+    collectors: list[Any] = []
+    startup = None
+    recorded = False
+    for trial_dir in dict.fromkeys((agent_trial, grader_trial)):
+        for path in sorted(trial_dir.glob(f"{_PREFIX}*.json")):
+            part = _json(path, trial_dir)
+            if not isinstance(part, dict):
+                continue
+            recorded = True
+            grader = not path.name.endswith("environment.json")
+            containers.extend(
+                {**row, "grader": grader} for row in part.get("containers") or []
+            )
+            collectors.extend(part.get("collectors") or [])
+            startup = part.get("startup") or startup
+    if not recorded:
+        return None
+    return {
+        "containers": containers,
+        "startup": startup,
+        "collectors": collectors,
+        "missing_files": _missing_files(agent_trial),
+    }

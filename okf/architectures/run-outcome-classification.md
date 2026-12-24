@@ -12,6 +12,7 @@ tags:
 timestamp: "2026-10-12T12:58:57.515593+00:00"
 status: stable
 sources:
+  - resource: "packages/ge-core/src/ge_core/harbor/start_report.py"
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
   - resource: "web/src/components/benchmark-freshness.tsx"
   - resource: "web/src/lib/benchmark-session.tsx"
@@ -3293,3 +3294,40 @@ from transcripts or the gateway when the hub knew of more, because the larger am
 Harbor's sum counts as known although it holds token-price estimates when it cannot be shown to be a
 copy: a seat or trial has no cost, a trial was not read, the seats' files are missing, or the run is a
 regrade.
+
+## What a run's start did (2026-12-24, STA-1574)
+
+Our Docker environment class (`packages/ge-core/src/ge_core/harbor/guarded_environment.py`) records a
+run's start beside the trial, one hidden file per environment (`.ge-start-<folder>.json`, so no listing
+or download of trial files serves it). The file holds three things:
+
+- each Compose service from one `ps` after the start, one that failed or was cancelled included, with
+  the last 20 log lines of a service that is neither running (healthy, or with no health check) nor
+  exited 0;
+- the `[environment.healthcheck]` step: passed, or its error and last 20 output lines, a step ended by
+  its time limit included;
+- each declared `[[verifier.collect]]` command's exit or error and last 20 lines.
+
+Recording changes nothing Harbor raises or returns, and a failure to record is only logged. The rest
+of a container's log and of the start-up step's output is not kept. A collector that exits nonzero has
+its whole output in `trial.log`.
+
+Ingest (`services/api/src/ge_api/services/results.py`) reads the files from the trial folder, on GCP
+Batch from both the agent's and the grader's, adds the declared artifacts whose manifest row says
+`absent` or `failed`, and keeps the result as `harbor_payload["_ge_start"]`, masked by the run's
+credential scrubber.
+
+A container can print what a task keeps private, so only the task's author and admins get it:
+
+- `GET /tasks/{id}` and `/tasks/{id}/workspace` set `validity_gate.start` from the newest nop or
+  Harbor checks run; while that run has no record there is none, never an earlier run's.
+- A draft's gate sets it for the draft's author or an admin, not for someone who may only edit its
+  base task.
+- `GET /trials/{id}`, whose `harbor_payload` already goes only to the run's submitter or an admin,
+  drops `_ge_start` unless the viewer wrote the task or is an admin. A trial that names no task, as a
+  draft's gate run does, keeps it only for an admin.
+- Trial analysis is never given it.
+
+Lanes: `docker` and `gcpbatch` record it for every launch that uses our environment class, not only
+gate runs. Team launches (Harbor's team environment), the `gke` lane (Harbor's own environment) and
+`se task validate` on a user's machine do not record it.

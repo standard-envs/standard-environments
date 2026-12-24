@@ -59,6 +59,7 @@ from ge_core.bundle import (
     wrapper_reference,
 )
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.start_report import START_REPORT_KEY
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -761,7 +762,12 @@ async def prepare_trial_analysis(
     trial_id = trial.trial_id
     trial_name = trial.trial_name
     agent_name = trial.agent_name
-    harbor_payload = trial.harbor_payload
+    # What a start printed is the task author's to read, never an analyst's input.
+    harbor_payload = {
+        key: value
+        for key, value in trial.harbor_payload.items()
+        if key != START_REPORT_KEY
+    }
     resolved = await resolve_job_trial(
         session,
         source_job,

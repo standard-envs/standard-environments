@@ -12581,6 +12581,189 @@
         "title": "GateSchemaDiagnostic",
         "type": "string"
       },
+      "GateStartCollectorRead": {
+        "description": "One `[[verifier.collect]]` command that ran to hand files to the grader.",
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "log": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Log",
+            "type": "array"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "command",
+          "exit_code",
+          "error",
+          "log"
+        ],
+        "title": "GateStartCollectorRead",
+        "type": "object"
+      },
+      "GateStartContainerRead": {
+        "description": "One container after the start; *log* holds its last lines if it is not up.",
+        "properties": {
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "grader": {
+            "title": "Grader",
+            "type": "boolean"
+          },
+          "health": {
+            "title": "Health",
+            "type": "string"
+          },
+          "log": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Log",
+            "type": "array"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "up": {
+            "title": "Up",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "service",
+          "state",
+          "health",
+          "exit_code",
+          "up",
+          "grader",
+          "log"
+        ],
+        "title": "GateStartContainerRead",
+        "type": "object"
+      },
+      "GateStartRead": {
+        "description": "What the newest gate run's start did, for the task's author and operators.",
+        "properties": {
+          "collectors": {
+            "items": {
+              "$ref": "#/components/schemas/GateStartCollectorRead"
+            },
+            "title": "Collectors",
+            "type": "array"
+          },
+          "containers": {
+            "items": {
+              "$ref": "#/components/schemas/GateStartContainerRead"
+            },
+            "title": "Containers",
+            "type": "array"
+          },
+          "missing_files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Files",
+            "type": "array"
+          },
+          "startup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateStartStepRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "containers",
+          "startup",
+          "collectors",
+          "missing_files"
+        ],
+        "title": "GateStartRead",
+        "type": "object"
+      },
+      "GateStartStepRead": {
+        "description": "The `[environment.healthcheck]` step that runs before the agents.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "log": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Log",
+            "type": "array"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "passed",
+          "error",
+          "log"
+        ],
+        "title": "GateStartStepRead",
+        "type": "object"
+      },
       "GatewayCallDeletionStatus": {
         "description": "The caller's deletion status and generation, null before the first request.",
         "properties": {
@@ -38048,6 +38231,16 @@
           "schema_valid": {
             "title": "Schema Valid",
             "type": "boolean"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateStartRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "task_id": {
             "format": "uuid",

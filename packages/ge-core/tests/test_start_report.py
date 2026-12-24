@@ -1,0 +1,217 @@
+"""STA-1574: a Docker task's start is recorded part by part beside its trial."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from harbor.environments.base import ExecResult, HealthcheckError
+from harbor.environments.docker.docker import DockerEnvironment
+from harbor.models.task.config import EnvironmentConfig, HealthcheckConfig
+from harbor.models.trial.paths import TrialPaths
+
+from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
+
+
+def environment(tmp_path: Path, task_toml: str = "") -> GuardedDockerEnvironment:
+    """The guarded environment of a task with an `observer` beside `main`."""
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "environment" / "Dockerfile").write_text("FROM alpine\n")
+    (root / "task.toml").write_text(task_toml)
+    trial = TrialPaths(tmp_path / "trial")
+    trial.trial_dir.mkdir()
+    return GuardedDockerEnvironment(
+        environment_dir=root / "environment",
+        environment_name="report",
+        session_id="report",
+        trial_paths=trial,
+        task_env_config=EnvironmentConfig(),
+    )
+
+
+def report(env: GuardedDockerEnvironment) -> dict:
+    """What the agent environment wrote into the trial folder."""
+    path = env.trial_paths.trial_dir / ".ge-start-environment.json"
+    return json.loads(path.read_text())
+
+
+def compose(monkeypatch, env, answers: dict[str, ExecResult]) -> list[list[str]]:
+    """Answer each Compose verb from *answers*, streaming its output as Docker does."""
+    calls: list[list[str]] = []
+
+    async def run(
+        command, check=True, timeout_sec=None, stdin_data=None, on_output=None
+    ):
+        """One Compose command: record it, stream its lines, return or time out."""
+        calls.append(command)
+        answer = answers[command[0]]
+        if on_output is not None:
+            for line in (answer.stdout or "").splitlines(keepends=True):
+                await on_output(line, "stdout")
+        if answer.return_code == TIMED_OUT:
+            raise RuntimeError(f"Command timed out after {timeout_sec} seconds")
+        return answer
+
+    monkeypatch.setattr(env, "_run_docker_compose_command", run)
+    return calls
+
+
+TIMED_OUT = -9
+
+PS = "\n".join(
+    [
+        'time="now" level=warning msg="a Compose warning"',
+        json.dumps(
+            {"Service": "main", "State": "running", "Health": "", "ExitCode": 0}
+        ),
+        json.dumps({"Service": "seed", "State": "exited", "Health": "", "ExitCode": 0}),
+        json.dumps({"Service": "observer", "State": "running", "Health": "unhealthy"}),
+    ]
+)
+LOGS = "".join(f"log line {n}\n" for n in range(40))
+
+
+async def test_a_failed_start_keeps_each_service_and_a_down_ones_last_lines(
+    tmp_path, monkeypatch
+):
+    """One `ps`, logs for the unhealthy service alone, and Harbor's error unchanged."""
+    env = environment(tmp_path)
+    failure = RuntimeError("container observer is unhealthy")
+
+    async def start(_self, force_build):
+        """Fail as `compose up --wait` does."""
+        raise failure
+
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    calls = compose(
+        monkeypatch,
+        env,
+        {
+            "ps": ExecResult(stdout=PS, return_code=0),
+            "logs": ExecResult(stdout=LOGS, return_code=0),
+        },
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        await env.start(False)
+
+    assert raised.value is failure
+    assert [command[0] for command in calls] == ["ps", "logs"]
+    assert calls[1][-1] == "observer"
+    main, seed, observer = report(env)["containers"]
+    assert (main["service"], main["up"], main["log"]) == ("main", True, [])
+    assert (seed["service"], seed["up"], seed["log"]) == ("seed", True, [])
+    assert (observer["up"], observer["health"]) == (False, "unhealthy")
+    assert observer["log"] == [f"log line {n}" for n in range(20, 40)]
+
+
+async def test_a_start_harbor_cuts_off_at_its_limit_is_still_recorded(
+    tmp_path, monkeypatch
+):
+    """Harbor cancels `start` at the build limit; the containers are read first."""
+    env = environment(tmp_path)
+
+    async def start(_self, force_build):
+        """A service that never becomes healthy."""
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    compose(
+        monkeypatch,
+        env,
+        {
+            "ps": ExecResult(stdout=PS, return_code=0),
+            "logs": ExecResult(stdout=LOGS, return_code=0),
+        },
+    )
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(env.start(False), timeout=0.05)
+
+    assert [c["service"] for c in report(env)["containers"]][-1] == "observer"
+
+
+async def test_a_record_that_fails_leaves_the_start_as_it_was(tmp_path, monkeypatch):
+    """Recording is diagnostics: a broken `ps` never fails a start that worked."""
+    env = environment(tmp_path)
+
+    async def start(_self, force_build):
+        """A start that works."""
+
+    async def broken(*_args, **_kwargs):
+        """Docker cannot be asked."""
+        raise RuntimeError("docker is gone")
+
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    monkeypatch.setattr(env, "_run_docker_compose_command", broken)
+
+    await env.start(False)
+
+    assert not list(env.trial_paths.trial_dir.glob(".ge-start-*"))
+
+
+@pytest.mark.parametrize(
+    ("answer", "raised"),
+    [(1, HealthcheckError), (TIMED_OUT, RuntimeError)],
+    ids=["failed", "ended-by-its-time-limit"],
+)
+async def test_a_startup_step_that_fails_keeps_its_last_output_lines(
+    tmp_path, monkeypatch, answer, raised
+):
+    """Harbor drops the step's output, and a timed-out command returns none at all."""
+    env = environment(tmp_path)
+    compose(monkeypatch, env, {"exec": ExecResult(stdout=LOGS, return_code=answer)})
+    step = HealthcheckConfig(
+        command="sh /start-up.sh", retries=1, interval_sec=0, start_period_sec=0
+    )
+
+    with pytest.raises(raised):
+        await env.run_healthcheck(step)
+
+    startup = report(env)["startup"]
+    assert startup["passed"] is False
+    assert startup["log"] == [f"log line {n}" for n in range(20, 40)]
+    assert startup["error"]
+
+
+async def test_a_startup_step_that_passes_is_recorded_without_output(
+    tmp_path, monkeypatch
+):
+    """A step that passed says so and keeps no lines."""
+    env = environment(tmp_path)
+    compose(monkeypatch, env, {"exec": ExecResult(stdout=LOGS, return_code=0)})
+
+    await env.run_healthcheck(HealthcheckConfig(command="true"))
+
+    assert report(env)["startup"] == {"passed": True, "error": None, "log": []}
+
+
+COLLECT = """
+[[verifier.collect]]
+service = "observer"
+command = "sh /collect.sh"
+"""
+
+
+async def test_a_declared_collector_keeps_its_exit_and_message(tmp_path, monkeypatch):
+    """Harbor only warns on a failed collector; a command that is none is not kept."""
+    env = environment(tmp_path, COLLECT)
+    message = ExecResult(
+        stdout="Incomplete observer export. Missing x\n", return_code=3
+    )
+    compose(monkeypatch, env, {"exec": message})
+
+    await env.service_exec("ls /", service="observer")
+    result = await env.service_exec("sh /collect.sh", service="observer")
+
+    assert result is message
+    assert report(env)["collectors"] == [
+        {
+            "service": "observer",
+            "command": "sh /collect.sh",
+            "exit_code": 3,
+            "error": None,
+            "log": ["Incomplete observer export. Missing x"],
+        }
+    ]
