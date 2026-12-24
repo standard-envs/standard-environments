@@ -2039,6 +2039,7 @@ async def queue_missing_ttft(sessions: async_sessionmaker[AsyncSession]) -> int:
             for r in candidates
             if r.trial_id in placed
         }
+        session.info[STARTUP_DEFER_KEY] = True
         session.add_all(
             ScoreRefreshQueue(
                 task_org=org,

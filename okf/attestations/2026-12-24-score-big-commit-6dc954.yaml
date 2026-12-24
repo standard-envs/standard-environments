@@ -1,0 +1,33 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/score-big-commit"
+  at: "2026-12-24T01:56:47.724293Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1880-1968 (score drain, start-up pass) against project_pending, _removes, _queue_each, queue_missing_ttft, queue_published_nonpublic_benchmarks, _project_families and _project_queued in score_projection.py and score_drain.py. The rest of the note was not read."
+  details: "Says which two start-up passes queue many families in one commit and that _project_families takes them one per commit; adds the 2026-12-17 commit from the score worker's log."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/score-big-commit"
+  at: "2026-12-24T01:56:50.635271Z"
+  kind: reread
+  status: pass
+  method: "Read lines 340-366, 906-920, 1160-1176 and 2388-2404 (which commits wait for the drain, the startup recovery, the first-token pass, the failure-class pass) against project_pending and the start-up passes in score_projection.py. The rest of the note was not read."
+  details: "No text change: it says the startup pass marks trials with missing first-token values, which still holds; worker-loop.md now says which commit projects them."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/score-big-commit"
+  at: "2026-12-24T01:56:53.506399Z"
+  kind: reread
+  status: pass
+  method: "Read lines 40-72 (context, and how a call and the startup pass queue a job for the drain) against queue_missing_ttft in score_projection.py. The rest of the note was not read."
+  details: "No text change: the startup pass still marks the same trials; only the commit that projects them moved."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/score-big-commit"
+  at: "2026-12-24T01:56:57.059002Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because score_projection.py changed. Searched both for ttft, first-token, start-up, start pass, drain, queue, project and commit: no hit in ADR-0034, and none in ADR-0053 says which commit projects a start-up pass's rows. The notes were not re-read."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/score-big-commit"
+  at: "2026-12-24T01:56:57.059002Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because score_projection.py changed. Searched both for ttft, first-token, start-up, start pass, drain, queue, project and commit: no hit in ADR-0034, and none in ADR-0053 says which commit projects a start-up pass's rows. The notes were not re-read."
