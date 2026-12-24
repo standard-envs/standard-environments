@@ -61,6 +61,8 @@ STA-1243 (2026-12-22) adds `GET /workflows/{workflow_id}` (`api-read`) so `se wo
 
 STA-1279 adds `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}` (`file-or-stream`) for `se workflow pull`. The inventory lists `workflow-runs-client.ts` because its run-detail path ends in an expression; that client does not call this download route.
 
+STA-1417 (2026-12-24) adds `GET /workflows/{workflow_id}/archive` (`file-or-stream`), called from `web/src/data/traces-client.ts` for a workflow's download.
+
 STA-1398 (2026-12-23) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/workflows/{workflow_id}/rounds/{round_id}` (`page-read`) and `POST /refinement/workflows/{workflow_id}/rounds/{round_id}/comments` (`write`).
 
 STA-1394 (2026-12-23) adds three operations tagged `refinement`, all called from `web/src/data/refinement-client.ts`: `GET /refinement/evals` and `GET /refinement/evals/{eval_id}` (both `page-read`) and `POST /refinement/evals/{eval_id}/cancel` (`write`).

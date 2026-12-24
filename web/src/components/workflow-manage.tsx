@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
+import { useWorkflowDownload } from "@/components/workflow-download";
 import {
   deleteTraceFolder,
   fetchTraceFolderShares,
@@ -275,7 +276,7 @@ export function WorkflowSharing({
   );
 }
 
-/** Owner actions and inline panels for one workflow row: rename, share and delete. */
+/** Owner actions and inline panels for one workflow row: rename, share, download and delete. */
 export function WorkflowManage({
   folder,
   userId,
@@ -289,6 +290,7 @@ export function WorkflowManage({
 }) {
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const download = useWorkflowDownload(folder);
   if (folder.owner_id !== userId) return null;
   return (
     <>
@@ -311,6 +313,7 @@ export function WorkflowManage({
                 setSharing(true);
               },
             },
+            { label: "Download", disabled: download.running, onSelect: () => void download.start() },
             { label: "Delete…", tone: "danger", onSelect: deletion.ask },
           ]}
         />
@@ -321,6 +324,16 @@ export function WorkflowManage({
         </p>
       ) : (
         <>
+          {download.running ? (
+            <p role="status" className="w-full font-mono text-[11px] text-muted">
+              Downloading…
+            </p>
+          ) : null}
+          {download.error ? (
+            <p role="alert" className="w-full font-mono text-[11.5px] text-err">
+              {download.error}
+            </p>
+          ) : null}
           {deletion.error ? (
             <p role="alert" className="w-full font-mono text-[11.5px] text-err">
               {deletion.error}

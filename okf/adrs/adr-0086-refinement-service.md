@@ -98,6 +98,10 @@ processes that serve every page.
    service holds for it.
 8. **Without the service.** A copy of the app with no service address shows none of this:
    no page, no button, no error.
+9. **One download.** A workflow's owner can download everything kept of it, the service's
+   part included, as one zip (STA-1417). The app asks for that part with the call of
+   decision 3 and stores none of it. When the service gives no answer there is no download,
+   since a zip without its part would look whole.
 
 ## Alternatives
 

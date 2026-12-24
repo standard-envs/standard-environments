@@ -84,7 +84,8 @@ export class DatasetRequestError extends Error {
   }
 }
 
-function errorDetail(payload: unknown, status: number): string {
+/** The API's own sentence for a refusal, or its status where it gave none. */
+export function errorDetail(payload: unknown, status: number): string {
   if (payload && typeof payload === "object" && "detail" in payload) {
     const { detail } = payload;
     if (typeof detail === "string") return detail;

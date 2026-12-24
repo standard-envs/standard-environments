@@ -42,6 +42,8 @@ sources:
   - resource: "services/api/src/ge_api/routers/workflows.py"
   - resource: "services/api/src/ge_api/routers/refinement.py"
   - resource: "services/api/src/ge_api/services/refinement_service.py"
+  - resource: "services/api/src/ge_api/services/workflow_archive.py"
+  - resource: "services/api/src/ge_api/services/zip_stream.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
   - resource: "services/api/src/ge_api/services/run_end_calls.py"
   - resource: "services/api/src/ge_api/services/workflow_events.py"
@@ -58,6 +60,7 @@ sources:
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/workflow-manage.tsx"
+  - resource: "web/src/components/workflow-download.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
   - resource: "web/src/components/workflow-keys.tsx"
   - resource: "web/src/data/traces-client.ts"
@@ -83,6 +86,7 @@ covers:
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
+  - "services/api/tests/test_workflow_archive.py"
   - "services/worker/tests/test_workflow_deletion.py"
   - "services/worker/tests/test_run_save.py"
   - "packages/ge-core/tests/test_named_object_store_names.py"
@@ -1148,11 +1152,12 @@ outside every panel, so closing a panel or losing a row to a 404 does not remove
 it; **I have copied it** does, and so does a reload or leaving the Workflows
 section. The latest attempt's error shows in its own workflow's panel and clears
 when an attempt starts. Owned rows carry an Actions menu
-(`web/src/components/workflow-manage.tsx`) with Rename…, Share… and Delete….
+(`web/src/components/workflow-manage.tsx`) with Rename…, Share…, Download and Delete….
 Rename… opens an inline Workflow name form, updates the cached row and re-reads the
 folder, since the workflow's own page takes its name from that read. Share… opens the
 Share workflow dialog, which says what the person will be able to read, reads
 `GET /trace-folders/{id}/shares`, shares by exact email and removes a recipient.
+Download saves the workflow's zip ([below](#downloading-a-workflow-sta-1417)).
 Delete… asks in the row, naming the workflow and saying its runs and saved traces
 will be deleted, stored files are removed later by cleanup and its keys stay active;
 the server removes the rows and queues the file sweep, so the wording does not
@@ -1635,6 +1640,32 @@ second, is not met. Measured on 2026-12-22 with the API held to two cores: with 
 was 14 to 24 ms for a user's own `/tasks`, 25 to 35 ms for forks and 43 to 61 ms for the run page;
 at 10 batches a second in total 31, 33 and 74 ms; at 50 a second 293, 401 and 448 ms. The main cost
 is the event loop's work for each batch (key check, database steps, framework), not masking.
+
+### Downloading a workflow (STA-1417)
+
+`GET /workflows/{workflow_id}/archive` gives a workflow's owner everything kept of it as one zip:
+
+| In `workflow-<id>/` | From |
+| -- | -- |
+| `README.md` | what is in the zip, and which uploads are left out because they are still being converted |
+| `traces/<lane>/<run>/` | every object under `workflow_prefix`: `live/`, and `atif/` and `run.json` once saved |
+| `uploads/<group>/` | `group.json`, and each lane's masked `native.log` and `trajectory.json` |
+| `refinement/` | the refinement service's own tar, unpacked; left out when it holds nothing |
+
+- **Who:** the owner, signed in with a browser. Anyone else gets a 404, and an API key a 403.
+- **Made while it is sent.** Nothing is stored, no job runs and nothing is charged or metered.
+  The database session is closed before the first byte.
+- **Whole or broken off.** A missing file, an uploaded trace that isn't its stored size, an unsafe
+  name, or a service tar that stops before its end raises, and the server cuts the connection. So
+  the web client (`fetchWorkflowArchive`) reads the zip to its end in memory before it saves it.
+- **The service first.** The app opens the service's tar before it answers, so a service that
+  cannot be reached is a 503 and no zip. After a 404 the app asks the service for the workflow,
+  and only an answer that it holds none counts as nothing to include. A copy of the app with no
+  service address does not ask.
+- An upload still `uploaded` or `converting` has only its unmasked original, so it is left out.
+
+Download is in the Actions menu and in the header of the workflow's own page, both through
+`useWorkflowDownload` (`web/src/components/workflow-download.tsx`).
 
 ## Live updates
 

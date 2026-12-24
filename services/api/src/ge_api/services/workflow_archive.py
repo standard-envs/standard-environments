@@ -1,0 +1,239 @@
+"""All that is kept of a workflow, as one `.zip` for its owner (ADR-0086): its runs'
+files, its uploads and what the refinement service holds. It is whole or breaks off."""
+
+from __future__ import annotations
+
+import io
+import json
+import tarfile
+from collections.abc import AsyncIterator, Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from functools import partial
+from typing import IO, Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from anyio import CancelScope, from_thread
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import iterate_in_threadpool
+from starlette.types import Receive, Scope, Send
+
+from ge_api.db.tables import TraceGroup, TraceLane
+from ge_api.db.tables.traces import TraceGroupStatus
+from ge_api.services.refinement_service import OpenArchive
+from ge_api.services.zip_stream import Incomplete, Member, zipped
+from ge_core.gcp_batch.objects import WorkflowSaveStore
+from ge_core.ports.storage import ObjectStorage
+
+_CHUNK = 1024 * 1024
+#: What every whole tar ends with.
+_END = bytes(2 * tarfile.BLOCKSIZE)
+#: What an upload's group and each of its lanes say of themselves in `group.json`.
+_GROUP = ("group_id", "label", "source", "status", "failure", "uploaded_at")
+_LANE = ("lane_id", "parent_lane_id", "agent_id", "harness", "event_count")
+_LANE_TIMES = ("started_at", "ended_at")
+
+
+@dataclass
+class Uploads:
+    """The uploaded traces of a workflow, by the names they get."""
+
+    #: The stored digest of each file, by its path.
+    files: dict[str, str] = field(default_factory=dict)
+    #: The `group.json` of each upload, by its path.
+    about: dict[str, bytes] = field(default_factory=dict)
+    #: The labels of those whose masked copy isn't made yet.
+    converting: list[str] = field(default_factory=list)
+
+
+async def read_uploads(session: AsyncSession, folder_id: UUID) -> Uploads:
+    """Every upload of the workflow, oldest first, with each lane's saved files."""
+    groups = await session.scalars(
+        sa.select(TraceGroup)
+        .where(TraceGroup.folder_id == folder_id)
+        .order_by(TraceGroup.uploaded_at, TraceGroup.group_id)
+    )
+    lanes = await session.scalars(
+        sa.select(TraceLane)
+        .join(TraceGroup, TraceGroup.group_id == TraceLane.group_id)
+        .where(TraceGroup.folder_id == folder_id)
+        .order_by(TraceLane.depth, TraceLane.lane_id)
+    )
+    of_group: dict[UUID, list[TraceLane]] = {}
+    for lane in lanes:
+        of_group.setdefault(lane.group_id, []).append(lane)
+    found = Uploads()
+    for group in groups:
+        # Until then only the original exists, which nothing has masked.
+        if group.status in (TraceGroupStatus.UPLOADED, TraceGroupStatus.CONVERTING):
+            found.converting.append(group.label)
+            continue
+        place = f"uploads/{group.group_id}"
+        about = {name: getattr(group, name) for name in _GROUP} | {"lanes": []}
+        for lane in of_group.get(group.group_id, []):
+            files = {
+                f"{lane.lane_id}/{name}": digest
+                for name, digest in (
+                    ("native.log", lane.native_digest),
+                    ("trajectory.json", lane.atif_digest),
+                )
+                if digest
+            }
+            found.files.update({f"{place}/{name}": at for name, at in files.items()})
+            told = {name: getattr(lane, name) for name in (*_LANE, *_LANE_TIMES)}
+            about["lanes"].append(told | {"files": list(files)})
+        found.about[f"{place}/group.json"] = json.dumps(
+            about, ensure_ascii=False, indent=2, default=str
+        ).encode()
+    return found
+
+
+class _Arriving(io.RawIOBase):
+    """Bytes that arrive on the event loop, read from the thread that makes the zip."""
+
+    def __init__(self, pieces: AsyncIterator[bytes]) -> None:
+        """Nothing is read yet."""
+        super().__init__()
+        self._pieces = pieces
+        self._left = b""
+        self.last = b""
+
+    def readable(self) -> bool:
+        """Always: it only gives."""
+        return True
+
+    async def _next(self) -> bytes:
+        """The next piece, empty at the end; what broke it off is raised."""
+        return await anext(self._pieces, b"")
+
+    def readinto(self, into: Any) -> int:
+        """Give what is left of the last piece, or wait for one."""
+        if not self._left:
+            self._left = from_thread.run(self._next)
+            self.last = (self.last + self._left)[-len(_END) :]
+        count = min(len(into), len(self._left))
+        into[:count], self._left = self._left[:count], self._left[count:]
+        return count
+
+
+def _refinement(pieces: AsyncIterator[bytes]) -> Iterator[Member]:
+    """Each file of the service's tar, to be read before the next one is asked for."""
+    arriving = _Arriving(pieces)
+    with tarfile.open(fileobj=arriving, mode="r|", bufsize=_CHUNK) as tar:
+        for entry in tar:
+            yield f"refinement/{entry.name}", partial(_entry, tar, entry)
+    # What follows the last file is read too, since a break can still come in it.
+    while arriving.read(_CHUNK):
+        pass
+    if arriving.last != _END:
+        raise Incomplete("the service's tar stops before its end")
+
+
+def _entry(tar: tarfile.TarFile, entry: tarfile.TarInfo) -> IO[bytes]:
+    """One file of the tar, where the reading stands now."""
+    opened = tar.extractfile(entry)
+    if opened is None:
+        raise Incomplete(f"the service's tar has no file at {entry.name!r}")
+    return opened
+
+
+def _stored(storage: ObjectStorage, digest: str) -> IO[bytes]:
+    """A saved upload's file, which fails at its end if it isn't what was stored."""
+    size = from_thread.run(storage.stat, digest)
+    return storage.open_reader(digest, expected_size=size)
+
+
+@dataclass(frozen=True)
+class WorkflowArchive:
+    """Everything one workflow's zip is made of."""
+
+    workflow_id: UUID
+    name: str
+    #: Where the runs' files are, and each one's name below that.
+    prefix: str
+    traces: Sequence[str]
+    uploads: Uploads
+    #: Whether this copy of the app has a refinement service at all.
+    refined: bool
+    refinement: OpenArchive | None
+
+    @property
+    def root(self) -> str:
+        """The one folder that the zip unpacks to."""
+        return f"workflow-{self.workflow_id}"
+
+    def readme(self, now: datetime) -> str:
+        """What is in the zip and what is not, for the person who unpacks it."""
+        uploads, converting = self.uploads, self.uploads.converting
+        lines = [
+            f"# {self.name}",
+            "",
+            f"Workflow {self.workflow_id}, downloaded {now:%Y-%m-%d %H:%M} UTC.",
+            "",
+            f"- `traces/`: the runs its agents sent (files: {len(self.traces)}). Each "
+            "run has a folder, `<lane>/<run>/`. `live/` has the steps as they came. "
+            "Once a run has ended and is saved, `atif/` has each session as one file "
+            "and `run.json` lists them.",
+            f"- `uploads/`: the traces uploaded to it (uploads: {len(uploads.about)}). "
+            "`group.json` describes an upload. Each of its agents has a folder with "
+            "the masked log, `native.log`, and `trajectory.json` where the log could "
+            "be converted.",
+        ]
+        if self.refinement:
+            lines.append(
+                "- `refinement/`: its refinement. `records.json` has the records its "
+                "pages show, and the other files are what those pages open."
+            )
+        elif self.refined:
+            lines += ["", "Nothing of it has been refined, so there is no refinement."]
+        if converting:
+            lines += ["", "Not included, because they are still being converted:", ""]
+            lines += [f"- {label}" for label in converting]
+        secret = "Its keys and its database connection" if self.refined else "Its keys"
+        lines += ["", f"{secret} are not included."]
+        return "\n".join(lines) + "\n"
+
+    def members(
+        self, store: WorkflowSaveStore, storage: ObjectStorage
+    ) -> Iterator[Member]:
+        """Every file, the service's first since its call is open already."""
+        readme = self.readme(datetime.now(UTC)).encode()
+        yield "README.md", partial(io.BytesIO, readme)
+        if self.refinement:
+            yield from _refinement(self.refinement.pieces)
+        for path, about in self.uploads.about.items():
+            yield path, partial(io.BytesIO, about)
+        for path, digest in self.uploads.files.items():
+            yield path, partial(_stored, storage, digest)
+        for name in self.traces:
+            yield f"traces/{name}", partial(store.open_read, self.prefix + name)
+
+
+class WorkflowArchiveResponse(StreamingResponse):
+    """The zip as it is made. However it ends, the call to the service is closed."""
+
+    def __init__(
+        self, archive: WorkflowArchive, store: WorkflowSaveStore, storage: ObjectStorage
+    ) -> None:
+        """Nothing is opened until the response is sent."""
+        self._refinement = archive.refinement
+        super().__init__(
+            iterate_in_threadpool(
+                zipped(archive.members(store, storage), archive.root, whole=True)
+            ),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{archive.root}.zip"'
+            },
+        )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Send it, and hang up on the service also when the reader leaves."""
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if self._refinement:
+                with CancelScope(shield=True):
+                    await self._refinement.aclose()

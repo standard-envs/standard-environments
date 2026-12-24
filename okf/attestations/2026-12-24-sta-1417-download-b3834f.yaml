@@ -1,0 +1,63 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:31.848654Z"
+  kind: reread
+  status: pass
+  method: "Read the Actions menu paragraph and the new section Downloading a workflow against routers/workflows.download_workflow, services/workflow_archive.py, services/zip_stream.py, RefinementService.archive, fetchWorkflowArchive and workflow-download.tsx. Its other sections were read, not checked against the code."
+  details: "Adds the owner's download of a whole workflow as one zip (STA-1417)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:34.702389Z"
+  kind: reread
+  status: pass
+  method: "Read the note's body in full; checked the new paragraph against the row pnpm rest-inventory wrote for GET /workflows/{workflow_id}/archive. The other paragraphs were not checked against the code."
+  details: "Adds GET /workflows/{workflow_id}/archive (file-or-stream)."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:36.803922Z"
+  kind: reread
+  status: pass
+  method: "Read the Status, Context, Decision, Alternatives and Consequences; checked the new decision 9 against RefinementService.archive and download_workflow. The other decisions were not checked against the code."
+  details: "Decision 9: the owner's one download, and none when the service gives no answer."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:38.373842Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 and decision 7 as far as the Gateway spend bullets; checked the added bullet against download_workflow and workflow_prefix. The rest was not re-read."
+  details: "Names the whole-workflow download beside the file route."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:39.824755Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6; checked the added sentence against download_workflow, which uses neither paid_download nor MeteredStreamingResponse. Searched the rest for download, archive and workflow; it was not re-read."
+  details: "The owner's download of a whole workflow is free and not metered."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:41.262787Z"
+  kind: reread
+  status: pass
+  method: "Read the Agent traces and workflow page paragraphs; checked the added sentence against docs_seed/tasks.json. The rest of the note was not re-read."
+  details: "The guide's first Agent traces paragraph covers Download."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:42.808136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/dataset-client.ts exports errorDetail, unchanged. Searched the note for errorDetail, error detail and refusal text; no hit describes that function. The note was not re-read."
+  details: "Attestation only: no behavior of dataset-client.ts changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:44.142692Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/dataset-client.ts exports errorDetail, unchanged. Searched the note for errorDetail, error detail and refusal text; no hit describes that function. The note was not re-read."
+  details: "Attestation only: no behavior of dataset-client.ts changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1417-download"
+  at: "2026-12-24T09:39:45.689369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/dataset-client.ts exports errorDetail, unchanged. Searched the note for errorDetail, error detail and refusal text; no hit describes that function. The note was not re-read."
+  details: "Attestation only: no behavior of dataset-client.ts changed."

@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { SECTION_FRAME, sectionClass } from "@/components/benchmark-sections";
+import { WorkflowDownloadButton } from "@/components/workflow-download";
 import { counted, Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -65,9 +66,12 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
             </Link>
             <h1 className="min-w-0 break-words text-[15px] font-medium">{folder.name}</h1>
             {folder.owner_id === userId ? (
-              <Link className="button-secondary ml-auto" href={workflowSettingsHref(workflowId)}>
-                Settings
-              </Link>
+              <>
+                <WorkflowDownloadButton folder={folder} />
+                <Link className="button-secondary" href={workflowSettingsHref(workflowId)}>
+                  Settings
+                </Link>
+              </>
             ) : null}
           </header>
           <div className="space-y-3 p-4">

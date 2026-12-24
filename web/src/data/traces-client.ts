@@ -5,7 +5,7 @@ import type { AtifTrajectory } from "@/contracts/atif";
 import { API_BASE_URL } from "@/lib/api-base";
 import { isSecretFileName, redactSecrets } from "@/lib/credential-patterns.mjs";
 
-import { datasetJson, DatasetRequestError } from "./dataset-client";
+import { datasetJson, DatasetRequestError, errorDetail } from "./dataset-client";
 import { createDisplayAssembler } from "./prepared-display";
 
 export const traceStatusSchema = z.enum(["uploaded", "converting", "ready", "failed"]);
@@ -143,6 +143,20 @@ export async function renameTraceFolder(folderId: string, name: string): Promise
       { name },
     ),
   );
+}
+
+/** Everything kept of a workflow the caller owns, as one zip. A part of it is never returned. */
+export async function fetchWorkflowArchive(folderId: string): Promise<Blob> {
+  const broke = () => {
+    throw new Error("The download broke off. Try again.");
+  };
+  const path = `${API_BASE_URL}/workflows/${encodeURIComponent(folderId)}/archive`;
+  const response = await fetch(path, { cache: "no-store" }).catch(broke);
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  return response.blob().catch(broke);
 }
 
 /** Delete a workflow the caller owns; its runs and saved traces go with it. */

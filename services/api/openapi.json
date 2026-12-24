@@ -68859,6 +68859,49 @@
         ]
       }
     },
+    "/workflows/{workflow_id}/archive": {
+      "get": {
+        "description": "Its owner only: the runs' traces, the uploads and what the refinement service\nholds, zipped as it is sent. Free, stored nowhere, and whole or broken off.",
+        "operationId": "downloadWorkflow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not a workflow of the caller's own"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Download everything kept of a workflow, as one .zip",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/workflows/{workflow_id}/batches": {
       "post": {
         "description": "Store the batch after the last one; the same number twice changes nothing.\n\nTakes an SE key made for this workflow; a first batch makes the run and session.",

@@ -263,6 +263,8 @@ and trace-to-skill without slowing the single-process API.
        download under ADR-0048.
        `se workflow pull` reads the file names and hashes from `run.json` and verifies
        each file before publishing the lane and run folder locally.
+     - `GET /workflows/{workflow_id}/archive` gives the workflow's owner every object under
+       its prefix, with its uploads and refinement, in one zip, free of charge (STA-1417).
      - If the workflow disappears during a write, `add_batch` tries to delete the
        batch, queues a fresh cleanup if that fails and returns 403.
    - Live batches skip the prepaid credit check, so with no credit the live copy stays

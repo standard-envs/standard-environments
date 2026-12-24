@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -39,6 +41,15 @@ _CLAIM_CODES = ("claim_refused", "claim_expired")
 
 class _NoAnswer(Exception):
     """Why a call gave nothing to show, in words of this module's own."""
+
+
+@dataclass(frozen=True)
+class OpenArchive:
+    """A workflow's tar as the service sends it; *pieces* raises if it breaks off."""
+
+    pieces: AsyncIterator[bytes]
+    #: Hangs up, whether or not all of it came.
+    aclose: Callable[[], Awaitable[None]]
 
 
 class RefinementService:
@@ -154,6 +165,36 @@ class RefinementService:
         """What `read` gives for each of *parts*, in their order, up to the first that
         fails. One call follows another, so a long list never has two open."""
         return [await self.read(viewer_id, part, path) for part in parts]
+
+    async def archive(self, workflows: OwnedWorkflows) -> OpenArchive | None:
+        """All the service keeps of the owner's one workflow, None when that is nothing,
+        or 503. No limit of its own on the call, as for an *unhurried* one."""
+        owner, path = workflows.owner_id, f"/v1/workflows/{workflows.workflow_ids[0]}"
+        try:
+            headers = await self._headers(owner, workflows)
+            async with AsyncExitStack() as opened:
+                client = await opened.enter_async_context(
+                    httpx.AsyncClient(transport=self._transport, timeout=None)
+                )
+                reply = await opened.enter_async_context(
+                    client.stream("GET", f"{self._url}{path}/archive", headers=headers)
+                )
+                if reply.status_code == httpx.codes.OK:
+                    return OpenArchive(reply.aiter_bytes(), opened.pop_all().aclose)
+                await reply.aread()
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise _unavailable(
+                workflows, _NoAnswer(f"the call: {type(exc).__name__}")
+            ) from None
+        except _NoAnswer as exc:
+            raise _unavailable(workflows, exc) from None
+        # A 404 is also what a service without this address says, so ask what it holds.
+        if (
+            reply.status_code == httpx.codes.NOT_FOUND
+            and (await self.read(owner, workflows, path)).get("workflows") == []
+        ):
+            return None
+        raise _unavailable(workflows, _NoAnswer(f"status {reply.status_code}"))
 
     async def _headers(
         self, viewer_id: str, workflows: OwnedWorkflows
