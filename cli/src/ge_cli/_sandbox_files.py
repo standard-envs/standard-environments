@@ -191,7 +191,9 @@ def files(
             row = _row(name, login=login, client=client)
             answer = _saved(row, name, login=login, client=client)
             listed, missing = answer["files"], answer["missing"]
-            lost = not listed and bool(row.get("error"))
+            unfetched = not listed and (
+                bool(row.get("error")) or row["state"] == "saving"
+            )
             if download is not None:
                 for item in listed:
                     _check_name(item["name"])
@@ -215,7 +217,7 @@ def files(
     if as_json:
         report = {"dir": str(download), "downloaded": done, "failed": failed}
         typer.echo(json.dumps({**report, "missing": missing}, indent=2))
-        if lost:
+        if unfetched:
             typer.echo(_nothing(row), err=True)
     else:
         if listed:
@@ -225,5 +227,5 @@ def files(
         else:
             typer.echo(_nothing(row))
         _print_missing(missing)
-    if failed or lost:
+    if failed or unfetched:
         raise typer.Exit(1)

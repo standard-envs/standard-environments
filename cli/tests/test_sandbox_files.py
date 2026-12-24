@@ -169,17 +169,19 @@ def test_list_shows_whole_names_and_sizes_and_json_is_the_answer(
 
 
 @pytest.mark.parametrize(
-    ("row", "said"),
+    ("row", "said", "code"),
     [
-        (_ended(), "No saved files."),
-        (_ended(error="Files were not saved."), "Files were not saved."),
+        (_ended(), "No saved files.", 0),
+        (_ended(error="Files were not saved."), "Files were not saved.", 1),
         (
             _sandbox_row(state="saving"),
             "No saved files yet: my-team is still saving.",
+            1,
         ),
         (
             _sandbox_row(state="saving", error="The upload failed."),
             "The upload failed.",
+            1,
         ),
     ],
 )
@@ -188,19 +190,29 @@ def test_an_empty_list_never_hides_a_failed_save(
     tmp_path: Path,
     row: dict[str, Any],
     said: str,
+    code: int,
 ) -> None:
-    """By id too, the row's own sentence is what is said; a download that got
-    nothing because of that error exits 1, and a listing of it does not."""
+    """By id too, the row's own sentence is what is said; a download that failed or
+    is still saving exits 1 with nothing, and a listing of it does not."""
     _Server(monkeypatch, rows=[row])
     res = _files(FIRST)
     assert (res.exit_code, res.stdout) == (0, f"{said}\n")
-    code = int(bool(row["error"]))
     res = _files(FIRST, "--download", str(tmp_path / "out"))
     assert (res.exit_code, res.stdout) == (code, f"{said}\n")
     res = _files(FIRST, "--download", str(tmp_path / "out"), "--json")
     assert res.exit_code == code
     assert json.loads(res.stdout)["downloaded"] == []
-    assert (said in res.stderr) == bool(row["error"])
+    assert (said in res.stderr) == bool(code)
+
+
+def test_a_saving_sandbox_with_listed_files_downloads_them(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A save can be listed before its row ends, and that download exits 0."""
+    _Server(monkeypatch, {"files/a": b"a"}, rows=[_sandbox_row(state="saving")])
+    res = _files("my-team", "--download", str(tmp_path / "out"))
+    assert res.exit_code == 0, res.output
+    assert _tree(tmp_path / "out") == {"files/a": b"a"}
 
 
 def test_a_refused_link_is_asked_for_again_once_per_file(
