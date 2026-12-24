@@ -58,6 +58,7 @@ class HeldTasks(Session):
 def marks(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """The board marking a member write ends with, which these tests only count."""
     mark = AsyncMock()
+    monkeypatch.setattr(cb, "_rewrite_members", AsyncMock(return_value=set()))
     monkeypatch.setattr(cb, "_mark_member_boards", mark)
     return mark
 
@@ -65,14 +66,14 @@ def marks(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 async def _add(write: str, session: Session, *versions: Task) -> None:
     """Put *versions* in a benchmark of the owner's: an existing one, or a new one."""
     references = [(version.task_id, version.digest) for version in versions]
-    if write == "append":
-        held = benchmark()
-        await cb.append_owned_tasks(session, OWNER, held.benchmark_id, references)
-    else:
+    if write == "create":
         fields = cb.BenchmarkFields(
             "Ledger", "Books", (DOMAINS[0],), (CAPABILITY,), (), ()
         )
         await cb.create_custom_benchmark(session, OWNER, fields, references)
+    else:
+        edit = cb.append_owned_tasks if write == "append" else cb.replace_owned_tasks
+        await edit(session, OWNER, benchmark().benchmark_id, references)
 
 
 def _session(write: str, *held: Task) -> HeldTasks:
@@ -83,7 +84,7 @@ def _session(write: str, *held: Task) -> HeldTasks:
     return HeldTasks(*held, scalar=[live, live], scalars=[[]], executes=[[(0,)]])
 
 
-@pytest.mark.parametrize("write", ["append", "create"])
+@pytest.mark.parametrize("write", ["append", "replace", "create"])
 async def test_a_task_only_shared_with_the_owner_is_refused(
     write: str, marks: AsyncMock, notices: AsyncMock
 ) -> None:
