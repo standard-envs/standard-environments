@@ -164,14 +164,21 @@ function keepEdit(userId: string, roundId: string, edit: KeptEdit | null): void 
 /** One person's unsaved edit of a round's plan, held by the page and kept in the browser until saved. */
 export function useKeptEdit(userId: string, roundId: string) {
   const [edit, setEdit] = useState(() => readEdit(userId, roundId));
+  /** Whether the kept copy is this page's own words or nothing: anything else was typed in another tab. */
+  const ours = () => {
+    const kept = readEdit(userId, roundId);
+    return !kept || kept.text === edit?.text;
+  };
   return {
     edit,
-    /** Hold *next*, on the page and in the browser; null lets go of it. */
-    write: (next: KeptEdit | null) => {
+    /** Hold *next*, on the page and in the browser; null lets go of it. Only *typing* writes over another tab. */
+    write: (next: KeptEdit | null, typing = false) => {
+      if (typing || ours()) keepEdit(userId, roundId, next);
       setEdit(next);
-      keepEdit(userId, roundId, next);
     },
     /** Remove the copy kept in the browser; the page goes on showing the text. */
-    forget: () => keepEdit(userId, roundId, null),
+    forget: () => {
+      if (ours()) keepEdit(userId, roundId, null);
+    },
   };
 }

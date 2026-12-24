@@ -180,6 +180,24 @@ it("takes a refused save's words away with the edit", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+// Break: one tab letting go of its edit and taking with it the words another tab typed since.
+it("leaves another tab's later words when this tab discards its edit", async () => {
+  const user = userEvent.setup();
+  app();
+  const first = within(open().container);
+  await user.click(await first.findByRole("button", { name: "Edit the text" }));
+  await user.type(first.getByRole("textbox", { name: "Plan text" }), " Mine.");
+  const second = within(open().container);
+  await user.type(await second.findByRole("textbox", { name: "Plan text" }), " Later.");
+
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await user.click(first.getByRole("button", { name: "Discard my edit" }));
+  cleanup();
+  open();
+
+  expect(await screen.findByRole("textbox", { name: "Plan text" })).toHaveValue(`${PLAN} Mine. Later.`);
+});
+
 // Break: a late yes to Save clearing what was typed after the press.
 it("keeps what was typed after Save was pressed, on the version the save made", async () => {
   const user = userEvent.setup();

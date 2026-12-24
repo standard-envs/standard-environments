@@ -137,7 +137,7 @@ export function PlanActions({
   function type(text: string) {
     forgetRefusedSave();
     const made = data.versions.find((version) => version.version === base)?.text;
-    kept.write(text === made ? null : { version: base, text });
+    kept.write(text === made ? null : { version: base, text }, true);
   }
 
   /** The unsaved edit as a press sends it, noted as sent. */
