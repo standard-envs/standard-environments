@@ -120,7 +120,10 @@ def row_priced(
             model.provider_model_id
         ),
         observed_at=static_price_observed_at(verified, now),
-        # On an owner's own key the row's rate counts past its window (2026-12-24).
+        # An own key keeps the row's rate past its window, budgets too (2026-12-24).
+        # Review (PR 4633, budgets need a fresh rate) does not hold: past 30 days the
+        # choice was OpenRouter's rate (lower for deepseek-v4-pro, so a looser cap)
+        # or none, and a price rise goes unseen inside the window as well.
         lapses=not (own_key and static_price_is_expired(verified, now)),
     )
     reason = model.availability_reason
