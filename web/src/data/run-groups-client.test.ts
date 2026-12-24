@@ -1156,6 +1156,17 @@ it("sends a regrade as its own action and a rerun with no action at all", async 
   expect(bodies[1]).not.toHaveProperty("action");
 });
 
+it("names each asked group after the page when it reads only some", async () => {
+  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ items: [], total: 0, limit: 50, offset: 0 }));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await fetchRunGroups(datasetSource(DATASET_ID), { limit: 50, groupIds: [GROUP_ID, JOB_ID] });
+
+  expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+    `/run-groups?dataset_id=${DATASET_ID}&limit=50&offset=0&group_id=${GROUP_ID}&group_id=${JOB_ID}`,
+  );
+});
+
 it("names a custom benchmark as the only task source", async () => {
   const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
   const source = customBenchmarkSource(benchmarkId);

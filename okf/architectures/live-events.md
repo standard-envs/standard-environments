@@ -372,7 +372,11 @@ placement decision wakes its group, and a zone stockout wakes each group whose d
 that zone's region for that machine shape. A stockout ages out with no write, so a run
 group read derives `stockout.zones` and `expires_in_seconds` (the oldest mark's remaining
 life on the database clock) from the stored marks, and `useRunGroups` and `useRunGroup`
-re-read once when it is up. `dataset_pipeline_runs.publication_dataset_id` is
+re-read once when it is up. The Runs list's read of the viewer's own withheld rows
+(`useViewerRunGroups`, STA-1516) hears `run_group:<id>` for those rows only and does not re-read
+at that expiry, so a lapsed stockout badge on one of them goes with the group's next event. It
+keeps the usual catch-up, because a withheld row never says whether anything is still running.
+`dataset_pipeline_runs.publication_dataset_id` is
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched

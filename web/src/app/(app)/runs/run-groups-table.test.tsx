@@ -269,6 +269,47 @@ it("uses the fresh group visibility marker when Zero's list row is stale", async
   expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/lineage?"))).toBe(true);
 });
 
+/** The stored row is withheld from everyone, so its submitter's values come from the API and other rows keep the dash. */
+it.each([
+  ["a dataset", datasetSource(DATASET_ID)],
+  ["a custom benchmark", customBenchmarkSource("5d0c1e2f-0000-4000-8000-00000000c0de")],
+] as const)("shows the submitter their own withheld group on %s, and nobody else's", async (_name, source) => {
+  const THEIRS = "73e9790c-66c5-489b-90de-09fe18ed07fa";
+  const comparison_id = "5b1d3c9e-8f2a-4c7b-9e1d-2a3b4c5d6e7f";
+  /** A row as the shared store holds it once a trial behind it is closed to some reader. */
+  const withheld = (overrides: Record<string, unknown>) => {
+    const row: Record<string, unknown> = { ...groupWire({ trial_data_visible: false, comparison_id, ...overrides }), has_nonterminal_child: false, has_analyzable_slots: false };
+    delete row.children;
+    delete row.harbor_aggregates;
+    return { groupId: String(row.group_id), summary: row };
+  };
+  replica.rows = [withheld({}), withheld({ group_id: THEIRS, submitted_by: "someone-else" })];
+  const progress = { queued_count: 0, running_count: 0, terminal_count: 3, succeeded_count: 3, failed_count: 0, cancelled_count: 0 };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes(`&group_id=${GROUP_ID}`)) return pageOf([groupWire({ comparison_id, progress })]);
+    if (url.endsWith("/verdicts")) return Response.json([{
+      comparison_id, group_id: GROUP_ID, baseline_group_id: "g1", measure: "reward", label: "Mean reward", verdict: "no_change",
+      tasks: 19, delta: 0, ci_low: -0.1, ci_high: 0.1, mde: 0.2, wins: 1, losses: 1,
+    }]);
+    return pageOf([]);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable(undefined, undefined, source);
+
+  const mine = (await screen.findByText("3 of 3 tasks terminal")).closest("tr")!;
+  expect(within(mine).getByText("complete")).toBeVisible();
+  expect(within(mine).getByText("3 succeeded")).toBeVisible();
+  expect(await within(mine).findByText("Mean reward: No detectable change")).toBeVisible();
+  expect(within(mine).queryByLabelText("Run group details withheld")).toBeNull();
+  const theirs = screen.getByText(THEIRS.slice(0, 8)).closest("tr")!;
+  expect(within(theirs).getByLabelText("Run group details withheld")).toHaveTextContent("—");
+  expect(within(theirs).queryByText(/tasks terminal|succeeded|Mean reward/)).toBeNull();
+  const asked = fetchMock.mock.calls.map(([input]) => String(input));
+  expect(asked.filter((url) => url.includes("/run-groups?"))).toHaveLength(1);
+  expect(asked.some((url) => url.includes(THEIRS))).toBe(false);
+});
+
 /** Lineage shown after a visible read goes away when a later detail read fails. */
 it("stops showing lineage once the fresh group read fails, whatever it said before", async () => {
   const summary: Record<string, unknown> = {

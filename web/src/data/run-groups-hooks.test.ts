@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as zeroReads from "@/lib/zero-reads";
+import { ApiRequestError } from "./client";
 import * as api from "./run-groups-client";
 import {
   useExecutionLanes,
@@ -13,6 +14,7 @@ import {
   useRunGroupLineage,
   useRunGroupRetryState,
   useRunGroups,
+  useViewerRunGroups,
 } from "./run-groups-hooks";
 
 const GROUP = "0b6c4f0e-7a1d-4c3e-9d2a-5f8e1b2c3d4e";
@@ -244,5 +246,131 @@ describe("retry state reads wait for what can change a retry state", () => {
     await act(async () => { emitChange([`run_group_retry:${GROUPS[0]}`]); await vi.advanceTimersByTimeAsync(1); });
     expect(reads.get(GROUPS[0])).toBe(2);
     view.unmount();
+  });
+});
+
+describe("the viewer's own withheld rows are drawn from the API", () => {
+  const PAGE = { limit: 50, offset: 0 } as const;
+  const MINE = "0b6c4f0e-0000-4c3e-9d2a-00000000000a";
+  const THEIRS = "0b6c4f0e-0000-4c3e-9d2a-00000000000b";
+  const OPEN = "0b6c4f0e-0000-4c3e-9d2a-00000000000c";
+  /** A stored row as the replica delivers it, or the API's own read of the group when *stored* is false. */
+  const row = (groupId: string, submittedBy: string, trialDataVisible: boolean, stored = true) => ({
+    groupId, submittedBy, trialDataVisible, progress: { queuedCount: null, runningCount: null }, stockout: null,
+    ...(stored ? { summaryFacts: { hasNonterminalChild: false, hasAnalyzableSlots: false } } : {}),
+  }) as unknown as api.RunGroup;
+  const page = (items: api.RunGroup[]): api.RunGroupPage => ({ items, total: items.length, limit: 50, offset: 0 });
+  /** Let the replica hold *rows* for the benchmark. */
+  function stored(...rows: api.RunGroup[]) {
+    vi.spyOn(api, "fromStoredSummary").mockImplementation((summary) => summary as api.RunGroup);
+    return vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(rows.map((summary) => ({ groupId: summary.groupId, summary })));
+  }
+  /** Mount the page's rows for *viewer*. */
+  function mount(viewer = "me") {
+    const { Wrapper } = liveWrapper();
+    return renderHook(({ user }) => useViewerRunGroups(user, SOURCE, PAGE), { wrapper: Wrapper, initialProps: { user: viewer } });
+  }
+  /** Let a started read land. */
+  const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(1); });
+
+  it("reads only the withheld rows the viewer submitted, and leaves every other row as stored", async () => {
+    const [mine, theirs, open] = [row(MINE, "me", false), row(THEIRS, "you", false), row(OPEN, "me", true)];
+    const full = row(MINE, "me", true, false);
+    stored(theirs, mine, open);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([full]));
+    const view = mount();
+    expect(view.result.current.data?.items).toEqual([theirs, mine, open]);
+    await settle();
+    expect(fetch.mock.calls.map(([source, asked]) => [source, asked])).toEqual([[SOURCE, { limit: 50, groupIds: [MINE] }]]);
+    expect(view.result.current.data).toEqual({ ...page([theirs, full, open]), total: 3 });
+  });
+
+  it("reads nothing for a reader who submitted none of the withheld rows", async () => {
+    const rows = [row(MINE, "me", false), row(OPEN, "me", true)];
+    stored(...rows);
+    const fetch = vi.spyOn(api, "fetchRunGroups");
+    const view = mount("sharee");
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(streamSubjects()).toEqual([]);
+    expect(view.result.current.data?.items).toEqual(rows);
+  });
+
+  it("reads nothing more for a page the API already answered", async () => {
+    vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(undefined);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([row(MINE, "me", false, false)]));
+    mount();
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["someone else submitted it", row(MINE, "you", true, false)],
+    ["it is withheld there too", row(MINE, "me", false, false)],
+  ])("keeps the stored row when the API says %s", async (_name, answer) => {
+    const mine = row(MINE, "me", false);
+    stored(mine);
+    vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([answer]));
+    const view = mount();
+    await settle();
+    expect(view.result.current.data?.items).toEqual([mine]);
+  });
+
+  it("drops the laid-over rows in the render that changes account", async () => {
+    const mine = row(MINE, "me", false);
+    const full = row(MINE, "me", true, false);
+    stored(mine);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([full]));
+    const view = mount();
+    await settle();
+    expect(view.result.current.data?.items).toEqual([full]);
+    view.rerender({ user: "sharee" });
+    expect(view.result.current.data?.items).toEqual([mine]);
+    await settle();
+    expect(view.result.current.data?.items).toEqual([mine]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads when one of those groups changes, and never on a timer or the viewer's other runs", async () => {
+    stored(row(MINE, "me", false), row(OPEN, "me", true));
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page([row(MINE, "me", true, false)]));
+    mount();
+    await settle();
+    expect(streamSubjects()).toEqual([`run_group:${MINE}`]);
+    await act(async () => { emitChange(["user_runs:me", `run_group:${OPEN}`]); await vi.advanceTimersByTimeAsync(600_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { emitChange([`run_group:${MINE}`]); await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["keeps the rows already read", undefined],
+    ["drops rows a refused re-read closed", new ApiRequestError("Run groups request failed with HTTP 403", 403)],
+  ])("%s while another own row joins them", async (_name, refusal) => {
+    const [mine, second] = [row(MINE, "me", false), row(THEIRS, "me", false)];
+    const full = row(MINE, "me", true, false);
+    const replica = stored(mine);
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValueOnce(page([full]));
+    const view = mount();
+    await settle();
+    if (refusal) {
+      fetch.mockRejectedValueOnce(refusal);
+      await act(async () => { emitChange([`run_group:${MINE}`]); await vi.advanceTimersByTimeAsync(1); });
+    }
+    fetch.mockReturnValue(new Promise(() => undefined));
+    replica.mockReturnValue([second, mine].map((summary) => ({ groupId: summary.groupId, summary })));
+    view.rerender({ user: "me" });
+    await settle();
+    expect(view.result.current.data?.items).toEqual([second, refusal ? mine : full]);
+  });
+
+  it("names a failed read and keeps the stored rows on the page", async () => {
+    const mine = row(MINE, "me", false);
+    stored(mine);
+    vi.spyOn(api, "fetchRunGroups").mockRejectedValue(new Error("Run groups request failed with HTTP 500"));
+    const view = mount();
+    await settle();
+    expect(view.result.current.error?.message).toBe("Run groups request failed with HTTP 500");
+    expect(view.result.current.data?.items).toEqual([mine]);
   });
 });

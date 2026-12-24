@@ -55186,6 +55186,7 @@
     },
     "/run-groups": {
       "get": {
+        "description": "List one source's groups; each repeated `group_id` narrows the list to it.",
         "operationId": "listRunGroupsRoute",
         "parameters": [
           {
@@ -55220,6 +55221,26 @@
                 }
               ],
               "title": "Custom Benchmark Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
             }
           },
           {

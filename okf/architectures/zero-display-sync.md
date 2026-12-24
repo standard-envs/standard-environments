@@ -853,7 +853,9 @@ as the summary rows). `useZeroRunGroupList` treats the list as complete only whe
 both `runGroups.forSource` and `runGroups.idsForSource` are server-complete and every listed
 id has a summary row, so rows synced by `runGroups.ownForSource` cannot disable REST while
 a listed peer is missing or unscrubbed. This can withhold a universal row even if a current reader can
-personally open every trial. The Runs list shows the table's empty-value marker; direct REST
+personally open every trial. The Runs list shows the table's empty-value marker, except on the
+viewer's own groups, which it draws from one REST read of just those ids (`useViewerRunGroups`,
+STA-1516, [run submission](run-submission.md) § Stored run group rows); direct REST
 reads keep the submitting owner's full values, while other REST readers are checked against
 their own trial access. A row without the marker fails closed in the web reader, and the
 version 6 worker shape refills old rows. Task visibility, task state, benchmark visibility,

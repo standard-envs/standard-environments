@@ -186,9 +186,11 @@ async def list_run_groups_route(
     settings: ApiConfig,
     dataset_id: Annotated[UUID | None, Query()] = None,
     custom_benchmark_id: Annotated[UUID | None, Query()] = None,
+    group_id: Annotated[list[UUID] | None, Query()] = None,
     limit: Annotated[int, Query(ge=1)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[RunGroupRead]:
+    """List one source's groups; each repeated `group_id` narrows the list to it."""
     try:
         require_one_task_source(dataset_id, custom_benchmark_id)
     except ValueError as exc:
@@ -199,6 +201,7 @@ async def list_run_groups_route(
         principal,
         dataset_id=dataset_id,
         custom_benchmark_id=custom_benchmark_id,
+        group_ids=group_id,
         limit=limit,
         offset=offset,
     )

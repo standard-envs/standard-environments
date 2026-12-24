@@ -1055,9 +1055,10 @@ export function fromStoredSummary(summary: unknown, now: number): RunGroup | nul
   };
 }
 
+/** One page of a source's groups over REST; *groupIds* narrows it to those the viewer may list. */
 export async function fetchRunGroups(
   source: BenchmarkSource,
-  page: { readonly limit?: number; readonly offset?: number } = {},
+  page: { readonly limit?: number; readonly offset?: number; readonly groupIds?: readonly string[] } = {},
   signal?: AbortSignal,
 ): Promise<RunGroupPage> {
   const params = new URLSearchParams({
@@ -1065,6 +1066,7 @@ export async function fetchRunGroups(
     limit: String(Math.min(page.limit ?? 50, 200)),
     offset: String(page.offset ?? 0),
   });
+  for (const groupId of page.groupIds ?? []) params.append("group_id", groupId);
   const response = await fetch(`${API_BASE_URL}/run-groups?${params}`, {
     signal,
   });
