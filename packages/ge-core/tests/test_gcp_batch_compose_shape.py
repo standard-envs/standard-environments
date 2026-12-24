@@ -496,8 +496,20 @@ async def test_an_unlimited_sidecar_gets_the_configured_types_vcpus(
             {},
             "e2-highmem-8",
         ),
+        (
+            TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 8\nmemory_mb = 8192"),
+            UNLIMITED,
+            {},
+            "e2-standard-8",
+        ),
     ],
-    ids=["every service limited", "no Compose", "named type", "main above the type"],
+    ids=[
+        "every service limited",
+        "no Compose",
+        "named type",
+        "main above the type",
+        "main with more vCPUs",
+    ],
 )
 async def test_other_jobs_are_sized_as_before(
     tmp_path, monkeypatch, toml, compose, kwargs, machine

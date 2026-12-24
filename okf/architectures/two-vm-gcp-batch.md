@@ -257,8 +257,9 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    vCPUs are asked for, so under a highmem default a job sized on a standard type can get less memory
    than the default. The missing limit itself is not counted: where the need already asks that many
    vCPUs, the unlimited service gets no extra room. It sets no `LaunchNeed.floor`, because a run group
-   counts a floored need as one type and the runner may launch another. The team preview (`team_plans._agent_machine`) applies the same. `team-agent`
-   does not: its pinned environment refuses a task that has `environment/docker-compose.yaml`.
+   counts a floored need as one type and the runner may launch another. The team preview
+   (`team_plans._agent_machine`) applies the same. `team-agent` does not: its pinned environment
+   refuses a task that has `environment/docker-compose.yaml`.
    A limit that cannot be read (a variable Harbor
    fills, as `cpus: ${CPUS}` in sop-bench; zero; a number too large to convert) is skipped with a warning
    naming the service and field while every other limit still counts. A file that does not parse, or that

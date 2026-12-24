@@ -1,21 +1,21 @@
 - note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
   by: "claude/sta-1561-undeclared-service-sizing"
-  at: "2026-12-24T16:24:48.205330Z"
+  at: "2026-12-24T16:46:30.525717Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched the three notes for compose, sidecar, machine type, sized, sizing, floor, vCPU, memory, compute, shape and preview and read the matching lines, plus ADR-0080 lines 122-132; no match states how an unlimited Compose service is sized. The rest of each note was not read."
-  details: "STA-1561: an unlimited Compose service now floors the agent VM at the configured type; the rule is stated in two-vm-gcp-batch.md."
+  method: "Dependency-only: searched the three notes for compose, sidecar, machine type, sized, sizing, floor, vCPU, memory, compute, shape and preview and read the matching lines, plus ADR-0080 lines 122-132; no match states how an unlimited Compose service is sized. The rest of each note was not read."
+  details: "STA-1561: a Compose service other than main with no readable CPU or memory limit now raises a CPU agent VM's vCPUs to at least the configured type's on an ordinary launch that names no type, and floors a stored-contract hosted team at that type; two-vm-gcp-batch.md states the rule."
 - note: "okf/adrs/adr-0063-team-evaluations.md"
   by: "claude/sta-1561-undeclared-service-sizing"
-  at: "2026-12-24T16:24:48.205330Z"
+  at: "2026-12-24T16:46:30.525717Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched the three notes for compose, sidecar, machine type, sized, sizing, floor, vCPU, memory, compute, shape and preview and read the matching lines, plus ADR-0080 lines 122-132; no match states how an unlimited Compose service is sized. The rest of each note was not read."
-  details: "STA-1561: an unlimited Compose service now floors the agent VM at the configured type; the rule is stated in two-vm-gcp-batch.md."
+  method: "Dependency-only: searched the three notes for compose, sidecar, machine type, sized, sizing, floor, vCPU, memory, compute, shape and preview and read the matching lines, plus ADR-0080 lines 122-132; no match states how an unlimited Compose service is sized. The rest of each note was not read."
+  details: "STA-1561: a Compose service other than main with no readable CPU or memory limit now raises a CPU agent VM's vCPUs to at least the configured type's on an ordinary launch that names no type, and floors a stored-contract hosted team at that type; two-vm-gcp-batch.md states the rule."
 - note: "okf/adrs/adr-0082-team-credentials.md"
   by: "claude/sta-1561-undeclared-service-sizing"
-  at: "2026-12-24T16:24:48.205330Z"
+  at: "2026-12-24T16:46:30.525717Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Searched the three notes for compose, sidecar, machine type, sized, sizing, floor, vCPU, memory, compute, shape and preview and read the matching lines, plus ADR-0080 lines 122-132; no match states how an unlimited Compose service is sized. The rest of each note was not read."
-  details: "STA-1561: an unlimited Compose service now floors the agent VM at the configured type; the rule is stated in two-vm-gcp-batch.md."
+  method: "Dependency-only: searched the three notes for compose, sidecar, machine type, sized, sizing, floor, vCPU, memory, compute, shape and preview and read the matching lines, plus ADR-0080 lines 122-132; no match states how an unlimited Compose service is sized. The rest of each note was not read."
+  details: "STA-1561: a Compose service other than main with no readable CPU or memory limit now raises a CPU agent VM's vCPUs to at least the configured type's on an ordinary launch that names no type, and floors a stored-contract hosted team at that type; two-vm-gcp-batch.md states the rule."
