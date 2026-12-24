@@ -159,8 +159,8 @@ async def billed_start(
         return None
     try:
         return await read(view.task_group)
-    except Exception:  # noqa: BLE001 -- the caller keeps the time Batch gave
-        logger.warning("machine start unreadable for %s", view.name, exc_info=True)
+    except Exception as exc:  # noqa: BLE001 -- the caller keeps the time Batch gave
+        logger.warning("machine start unreadable for %s: %s", view.name, exc)
         return None
 
 
@@ -649,6 +649,8 @@ class GoogleBatchClient:
             except NotFound:
                 return None
             events = task.status.status_events
+            # Review finding shown invalid: a preempted task reruns on another machine,
+            # but `event_times` takes the first RUNNING, and the first machine is its.
             named = (_TASK_MACHINE.search(event.description or "") for event in events)
             machine = next((found for found in named if found is not None), None)
             if machine is None:
@@ -665,7 +667,10 @@ class GoogleBatchClient:
                         project=self._project,
                         zone=zone,
                         filter=f'(targetId = {instance}) (operationType = "insert")',
-                    )
+                    ),
+                    # The client's own is 600 s of retries, and a run's look waits here.
+                    retry=None,
+                    timeout=60.0,
                 )
                 ends = (_parse_gce_timestamp(create.end_time) for create in created)
                 return next((end for end in ends if end is not None), None)

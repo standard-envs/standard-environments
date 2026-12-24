@@ -1,0 +1,49 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:12:56.134849Z"
+  kind: reread
+  status: pass
+  method: "Read the live-events passage from the Batch notifications to BatchPluginJobs.executions against _looked and _merge_view in gcp_batch_runner.py, PhaseRecord in handle.py and batch_plugin_jobs.py. The rest of the note was not read."
+  details: "Adds PhaseRecord.machine_started_at: when it is read, what uses it, and that a handle leaves it out until known."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:12:57.500010Z"
+  kind: reread
+  status: pass
+  method: "Read the whole decision against batch_plugin_jobs.py: the change moves when a plugin run's time starts, not the address its launch records."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:12:58.855433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 135 to 139 on handle versions and serialized bytes against PhaseRecord.machine_started_at, left out while None; test_legacy_bytes passes unchanged. The rest was only searched for handle and was not re-read."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:13:00.203688Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for handle, worker role, service account and compute permissions: the matches are on the per-job writer account, which this change does not touch. Not otherwise re-read."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:13:01.540013Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for infra/gcpbatch, geBatchReserver, zoneOperations and RUNNING: the README is named for NAT and addresses, and main.tf's change adds one read permission to the worker's role. Not otherwise re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:13:02.868782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for infra/gcpbatch, geBatchReserver, zoneOperations, BatchPluginJobs and running_at: no passage names the worker's Compute role or when a machine's time starts. Not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:13:02.868782Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for infra/gcpbatch, geBatchReserver, zoneOperations, BatchPluginJobs and running_at: no passage names the worker's Compute role or when a machine's time starts. Not otherwise re-read."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sta-1559-machine-start"
+  at: "2026-12-24T16:13:04.227731Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for infra/gcpbatch, geBatchReserver and zoneOperations: the README is named for its gateway section, which did not change. Not otherwise re-read."

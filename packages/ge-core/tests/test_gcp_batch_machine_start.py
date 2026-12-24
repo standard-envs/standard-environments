@@ -38,6 +38,7 @@ class Compute:
         """The operations a list returns."""
         self.found = found
         self.asked: list[compute_v1.ListZoneOperationsRequest] = []
+        self.waits: list[tuple[Any, float]] = []
 
     def __enter__(self) -> Compute:
         """The client closes its connection after one read."""
@@ -46,9 +47,17 @@ class Compute:
     def __exit__(self, *_: object) -> None:
         """Nothing is held open."""
 
-    def list(self, request: compute_v1.ListZoneOperationsRequest) -> Any:
-        """The operations, with what was asked for them noted."""
+    def list(
+        self,
+        request: compute_v1.ListZoneOperationsRequest,
+        *,
+        retry: Any = "for 600 s",
+        timeout: float = 600.0,
+    ) -> Any:
+        """The operations, with what was asked for them and how long it may take noted;
+        the defaults are the real client's."""
         self.asked.append(request)
+        self.waits.append((retry, timeout))
         return iter(self.found)
 
 
@@ -89,6 +98,8 @@ async def test_the_start_is_when_compute_finished_creating_the_machine(
     [asked] = compute.asked
     assert (asked.project, asked.zone) == ("proj", "us-east1-c")
     assert asked.filter == f'(targetId = {VM}) (operationType = "insert")'
+    # A look at the run waits for this, so Compute being down must not hold it long.
+    assert compute.waits == [(None, 60.0)]
 
 
 @pytest.mark.parametrize(
@@ -120,4 +131,7 @@ async def test_a_refused_read_is_logged_and_never_raised(
         raise Forbidden("compute.zoneOperations.list")
 
     assert await billed_start(VIEW, refused) is None
-    assert "ge-1-agent" in caplog.text
+    [logged] = caplog.records
+    assert "ge-1-agent" in logged.message and "zoneOperations" in logged.message
+    # One line, as every look at the run may repeat it.
+    assert logged.exc_info is None

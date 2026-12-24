@@ -135,6 +135,8 @@ class RefinementEnds:
         ran_at, _ = event_times(view)
         if ran_at is None or view.state not in TERMINAL_STATES:
             return view, ran_at
+        # Review finding shown invalid: raising when the start is unreadable would keep
+        # the job's access and its line open, to gain about a minute of machine time.
         return view, await billed_start(view, self._machine_started) or ran_at
 
     async def _book(

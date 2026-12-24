@@ -1011,13 +1011,8 @@ class GcpBatchRunner:
         record = _merge_view(record, view)
         if record.running_at is None or record.machine_started_at is not None:
             return record
-        started = await billed_start(
-            view,
-            lambda group: self._provider_read(
-                "batch.machine_started",
-                lambda clients: clients.batch.machine_started(group),
-            ),
-        )
+        clients = await self._c()
+        started = await billed_start(view, clients.batch.machine_started)
         return record.model_copy(update={"machine_started_at": started})
 
     async def _list_jobs(

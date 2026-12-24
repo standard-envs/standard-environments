@@ -172,6 +172,8 @@ class BatchPluginJobs:
         view = _view(job)
         if view.start_time is None:
             return view
+        # Review finding shown invalid: no timer calls this; a run's workflow looks once
+        # per wake (`PluginRunWorkflow`), and the recurring look is `executions`.
         started = await billed_start(job, self._batch.machine_started)
         return replace(view, start_time=started or view.start_time)
 
