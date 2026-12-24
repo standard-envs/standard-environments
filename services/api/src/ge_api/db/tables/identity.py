@@ -127,63 +127,6 @@ class AccountProfileRow(Base):
     )
 
 
-class PeopleDirectoryRow(Base):
-    """One account as the owner reads it. Email stays off the published `users` row."""
-
-    __tablename__ = "people_directory_rows"
-
-    user_id: Mapped[str] = mapped_column(
-        sa.Text,
-        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    display_name: Mapped[str | None] = mapped_column(sa.Text)
-    email: Mapped[str | None] = mapped_column(sa.Text)
-    github_username: Mapped[str | None] = mapped_column(sa.Text)
-    linkedin_url: Mapped[str | None] = mapped_column(sa.Text)
-    website_url: Mapped[str | None] = mapped_column(sa.Text)
-    role: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    is_active: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        sa.DateTime(timezone=True), nullable=False
-    )
-    has_identity: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
-    owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
-
-
-class PeopleInvitation(Base):
-    """A pending WorkOS invitation stored for the owner's replica read."""
-
-    __tablename__ = "people_invitations"
-
-    invitation_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    email: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    state: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(
-        sa.DateTime(timezone=True), nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        sa.DateTime(timezone=True), nullable=False
-    )
-    owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
-
-
-class PeopleDirectoryState(Base):
-    """The owner's deletion-sync facts and when the pending list was last stored."""
-
-    __tablename__ = "people_directory_state"
-
-    state_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    checked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
-    interval_seconds: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    configured: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
-    invitations_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
-    invitation_epoch: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
-    snapshot_issued: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
-    snapshot_stored: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
-    owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
-
-
 class UserCapability(Base):
     """One capability grant.
 
@@ -317,17 +260,6 @@ class IdentityDeletion(Base):
     recorded_at: Mapped[datetime] = created_at()
 
 
-class IdentityEventCursor(Base):
-    """The last committed deletion event for one configured provider environment."""
-
-    __tablename__ = "identity_event_cursors"
-    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    event_id: Mapped[str | None] = mapped_column(sa.Text)
-    checked_at: Mapped[datetime] = mapped_column(
-        sa.DateTime(timezone=True), nullable=False
-    )
-
-
 class SessionRevocation(Base):
     """Durable revocation of one WorkOS session in a configured provider."""
 
@@ -335,14 +267,6 @@ class SessionRevocation(Base):
     provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     session_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     created_at: Mapped[datetime] = created_at()
-
-
-class SessionRevocationCursor(Base):
-    """The last committed session revocation event for a provider environment."""
-
-    __tablename__ = "session_revocation_cursors"
-    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
-    event_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
 
 
 class ApiKey(Base):

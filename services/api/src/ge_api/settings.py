@@ -241,7 +241,7 @@ class ApiSettings(BaseSettings):
     review_runners_service_account: str | None = None
     #: The runner VM's machine type.
     review_runners_machine_type: str = "e2-medium"
-    #: How often the deletion reconcile runs; People calls the sync stale after three.
+    #: How often a build that signs people in expects its sync to run; unused here.
     identity_sync_interval_seconds: int = Field(default=300, gt=0)
     #: The refinement service's address (ADR-0086); empty, a workflow shows no
     #: refinement, and its records and the link to a repository (ADR-0088) answer 404.

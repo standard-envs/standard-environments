@@ -476,7 +476,7 @@ class DatabasePrincipalRepository:
     async def recover_missing_profiles(self) -> int:
         """Fill missing emails and names for accounts that send no requests.
 
-        The identity sync runs this, so an account need not sign in again to be filled.
+        A build's identity sync runs this, so nobody need sign in again to be filled.
         """
         if self._profiles is None:
             return 0
