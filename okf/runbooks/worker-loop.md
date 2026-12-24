@@ -1925,6 +1925,23 @@ a pass went by family name, so it could restart at the first name again and agai
 change over several families waited its turn among thousands of re-reads. The family already being
 projected is not interrupted, and a steady stream of people's changes keeps re-reads waiting.
 
+**Empty drains (STA-1558, 2026-12-24).** The score worker can run two passes at once, its start pass
+and `score_drain_pass`, and both choose the same oldest family. One scores it. The other waits at
+that family's task keys, finds its rows gone and logs a drain with `families=0`, `owners=0` and
+about the same `total_ms`: a waiting connection, not work. Three changes were measured on a scratch
+database and left out:
+
+- A family per pass: the queue ended 8% sooner, but a new replication slot waited 3 to 4 times
+  longer, because two writers were nearly always open.
+- One pass at a time: over seven pairs of runs, queue time was 0.90 and slot wait 0.94 of main's on
+  average, but better in only 4 and 3 of the 7, so not settled.
+- A wait at the pass's end for a queue row a writer holds: a change on another family was scored
+  after 19.0 s instead of 7.2 s.
+
+Without that wait the drain runs again and again until the writer ends, about 16 empty passes a
+second on scratch. That was not seen live: of 731 empty drains in 25 hours, no two under a second
+fell in the same 10 s. A design that ends it must let a new change wake the waiting pass.
+
 Before its
 per-family loop the drain makes one pass over the whole queue in which `skip_unscored`
 drops the rows of every family whose rows are all family-wide (a task insert or edit)
