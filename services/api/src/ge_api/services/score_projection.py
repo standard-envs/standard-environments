@@ -1565,6 +1565,8 @@ async def _decide(
     with _lap(laps, "run_lock"):
         plan.closed, plan.going = await runs_ended(session, plan.jobs, planned)
         # A metric re-read changes no job's status, so it ends no run by itself.
+        # Reviews do not hold: `leave_to_drain`'s two callers write only a trial's
+        # metric row, and a board holding no task of this family counts no trial of it.
         acted = {row.job_id for row in rows if row.job_id and not row.drain_only}
         if plan.closed and acted < plan.jobs:
             plan.closed &= await settled_runs(session, acted)

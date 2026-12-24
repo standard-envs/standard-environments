@@ -2053,8 +2053,9 @@ only a genuine vault or database outage leaves a copy under `unavailable` for re
 next start (`okf/architectures/run-submission.md`).
 A deploy that bumps either version re-copies every recorded trial on the next start, and
 readers use the files until each copy is done. Until 2026-12-24 both passes ran in the control
-worker. They parse whole traces under the Python lock, so they start where no workflow waits for
-it. `job_terminalize` shares that process, so a job's end can take longer while a re-read runs.
+worker. Both parse a trial's files under the Python lock, so they start where no workflow waits for
+it. `job_terminalize` shares that process, so a job's end can take longer while a re-read runs. A
+deployment that serves no `finish` queue runs neither pass.
 The control worker runs one `ask_unsourced_listings`
 pass per start, asking a pass of each public listing missing a part's digest or stored
 under an older shape (`okf/datasets/custom-benchmarks.md`); it runs here rather than in the

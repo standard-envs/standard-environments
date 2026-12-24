@@ -1045,8 +1045,10 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                 for name, callback in control.startup:
                     start_pass(name, callback)
             if "finish" in queues:
-                # Both parse whole traces and can fill a core for hours (2026-12-24), so
-                # they start where no workflow waits for the Python lock.
+                # Both parse a trial's files in threads (a re-read filled a core on
+                # 2026-12-24), so they start where no workflow waits for the GIL.
+                # Review (they starve `job_terminalize`'s 120 s heartbeat) is invalid:
+                # beside two 220 MB parses and a tree walk the loop ran 1.5 s late.
                 for label, refresh in (
                     ("trace metrics refresh", refresh_stale_metrics),
                     (
