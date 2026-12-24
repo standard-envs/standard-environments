@@ -189,6 +189,9 @@ _CLAUDE_NON_PROMPT = (
     "<task-notification>",
     "[Request interrupted by user",
 )
+# Review of 83a291f38, invalid: "AGENTS.md text put back by a compaction cuts early".
+# Codex 0.179.0 compacting mid-turn keeps it inside the `compacted` record; as its own
+# message it only precedes a new turn's prompt, which belongs to the next run too.
 _CODEX_NON_PROMPT = (
     "<subagent_notification>",
     "<turn_aborted>",

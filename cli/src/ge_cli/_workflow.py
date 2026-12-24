@@ -469,6 +469,9 @@ def done(cli: str | None = None) -> None:
             body["lane"] = target.lane
         url = connection.endpoint(auth)
         with state.locked_leads(target) as (rows, legacy):
+            # Review of 83a291f38, invalid: "a cut between select and lock prints Ended
+            # with nothing sent". Only a run already marked `done` is ever cut, so its
+            # end was sent then or is saved for the sender to retry.
             if (
                 target.leads
                 and all(r.get("done_at") is not None for _, r in legacy)
@@ -516,6 +519,8 @@ def done(cli: str | None = None) -> None:
                     else "No run to end"
                 )
                 return
+            # Review of 83a291f38, invalid: "a 404 for a stored run drops the saved end"
+            # The platform no longer has that run, so a retry could only get 404 again.
             if status not in (200, 404):
                 if status in state.PERMANENT_REFUSALS:
                     for path, meta in pending.items():
