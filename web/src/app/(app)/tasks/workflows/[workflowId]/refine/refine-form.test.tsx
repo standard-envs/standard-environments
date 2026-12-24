@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -84,4 +84,22 @@ it("sends the run and the words, keeps both on a refusal, and renews the id once
   expect(again).toEqual(first);
   const kept = restoreDraft(USER, WF);
   expect([kept.id === first?.id, kept.wrong]).toEqual([false, "Reviews come too late\n"]);
+});
+
+it("takes one start until the next page is there, and another after Back", async () => {
+  const sent = renderForm([{ status: 200, body: {} }, { status: 200, body: {} }]);
+  await userEvent.selectOptions(await screen.findByLabelText("Run"), await screen.findByRole("option", { name: /nightly/ }));
+  type("Goal", "Faster reviews");
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  await waitFor(() => expect(push).toHaveBeenCalled());
+
+  const button = await screen.findByRole("button", { name: "Starting…" });
+  expect(button).toBeDisabled();
+  await act(async () => { fireEvent.submit(button.closest("form")!); });
+  expect(sent).toHaveLength(1);
+
+  cleanup();
+  renderForm();
+  expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+  expect(screen.getByLabelText("Goal")).toHaveValue("Faster reviews");
 });
