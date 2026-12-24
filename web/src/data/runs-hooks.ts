@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { afterCurrentQueryReads, liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroActiveRuns, useZeroConnected, useZeroJobs, useZeroReplica, useZeroRunList, useZeroRunsByFamily, useZeroRunsByIds } from "@/lib/zero-reads";
-import type { ZeroRunCursor, ZeroRunRow } from "@/lib/zero-run-types";
+import type { ZeroRunCursor, ZeroRunOutcome, ZeroRunRow } from "@/lib/zero-run-types";
 
 import { cancelRun, retryAgentRun } from "./client";
 import {
@@ -66,7 +66,10 @@ export function invalidatePreferenceReads(client: QueryClient): Promise<void> {
 }
 
 /** A `runs.byFamily` row's public json, as far as a task's run list reads it. */
-type FamilyRunJson = { status: RunStatus; trial_ids?: readonly string[]; trial_outcomes?: unknown };
+type FamilyRunJson = { status: RunStatus; trial_ids?: readonly string[]; trial_outcomes?: Readonly<Record<string, ZeroRunOutcome>> };
+
+/** A finished run as `useLiveTaskRuns` serialises it: job, trial ids, public outcomes and the reader's held parts. */
+type FinishedRun = [string, readonly string[], FamilyRunJson["trial_outcomes"] | null, ZeroRunRow["outcomeParts"] | null];
 
 /** Re-read a task's run list as a run of its family finishes or is regraded; where no replica answers,
  *  as the viewer's own runs change. */
@@ -88,12 +91,19 @@ export function useLiveTaskRuns(task: { id: string; org: string; name: string },
     seen.current = finished;
     const filter = { queryKey: queryKeys.taskRuns(task.id, devUserId), exact: true };
     void afterCurrentQueryReads(client, filter, async () => {
-      // The first answer is news only where it names a trial the list read lacks; a trial the list never
-      // holds for this reader costs that one read per page open.
+      // The first answer is news only where it names a trial the list read lacks, or scores a listed one
+      // otherwise; a trial the list never holds for this reader costs that one read per page open.
       if (first) {
-        const listed = client.getQueryData<TaskRuns>(filter.queryKey)?.items.map((run) => run.trialId);
-        const trials = (JSON.parse(finished) as [string, string[]][]).flatMap(([, ids]) => ids);
-        if (!listed || trials.every((id) => listed.includes(id))) return;
+        const items = client.getQueryData<TaskRuns>(filter.queryKey)?.items;
+        if (!items) return;
+        const listed = new Map(items.map((run) => [run.trialId, run]));
+        const news = (JSON.parse(finished) as FinishedRun[]).some(([, ids, own, parts]) => ids.some((id) => !listed.has(id))
+          || [own, ...(parts ?? []).map((part) => part.outcomes)].some((outcomes) => Object.entries(outcomes ?? {}).some(([id, { reward, solved }]) => {
+            const run = listed.get(id);
+            // A part a key opens for its grades alone states no score.
+            return run !== undefined && reward !== undefined && (run.reward !== reward || run.solved !== solved);
+          })));
+        if (!news) return;
       }
       await client.invalidateQueries(filter, { cancelRefetch: false });
     });

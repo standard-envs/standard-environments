@@ -935,7 +935,7 @@ describe("TaskRunsSection", () => {
 
 describe("TaskRunsSection follows its task's runs", () => {
   const family = vi.mocked(useZeroRunsByFamily);
-  const [, apiRun] = runs().items;
+  const apiRun = { ...runs().items[1], solved: true };
 
   afterEach(() => family.mockReset());
 
@@ -1018,6 +1018,31 @@ describe("TaskRunsSection follows its task's runs", () => {
 
     expect(await screen.findByRole("link", { name: "Open codex run" })).toBeVisible();
     expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the row's public outcome", (row: ZeroRunRow) => row],
+    ["a part the reader's key holds", (row: ZeroRunRow) => ({ ...row, row: { ...(row.row as object), trial_outcomes: {} }, outcomeParts: [{ outcomes: (row.row as { trial_outcomes: NonNullable<ZeroRunRow["outcomeParts"]>[number]["outcomes"] }).trial_outcomes }] })],
+  ])("reads once when the feed's first answer rescores a listed trial in %s", async (_case, carried) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    client.setQueryData(queryKeys.taskRuns(TASK_ID, USER), { items: [{ ...apiRun, reward: 0.5 }] });
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [apiRun] });
+
+    follow([carried(familyRow("succeeded"))], client);
+
+    expect(await screen.findByText("1.00")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads nothing when the feed's first answer scores the cached list as it stands, or names only grades", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    client.setQueryData(queryKeys.taskRuns(TASK_ID, USER), { items: [apiRun] });
+    const load = vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [apiRun] });
+
+    follow([{ ...familyRow("succeeded"), outcomeParts: [{ outcomes: { [apiRun.trialId]: { grades: ["graded-elsewhere"] } } }] }], client);
+    await act(async () => {});
+
+    expect(load).not.toHaveBeenCalled();
   });
 
   it.each([["answers", []], ["is awaited", ZERO_PENDING]] as const)("holds no stream subject while the replica %s", async (_case, answer) => {
