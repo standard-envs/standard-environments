@@ -74,8 +74,9 @@ nightly window this ADR first set.
 2. **A Cloudflare named tunnel is the edge.** The remotely managed tunnel `ge-main`
    routes `dev.standardenvs.com` (`dev.general-environments.ai` until the 2026-11-04 rename,
    #1451) to the web on `127.0.0.1:3000`. WorkOS invite-only
-   sign-in is the one gate (owner, 2026-09-29: no Cloudflare Access screen in front), so
-   WorkOS sign-up stays off in the environment the site uses.
+   sign-in is the one gate (owner, 2026-09-29: no Cloudflare Access screen in front).
+   How sign-up is limited is documented with the build that signs people in since
+   2026-12-24 (STA-1062).
    The main domain, `standardenvs.com`, is the public site in `landing/` (the landing page
    with its early-access form, About, blog and contact), a Cloudflare Worker serving
    static assets on its custom domain, off the VM entirely; the old names, `genenvs.ai`
