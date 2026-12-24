@@ -112,7 +112,7 @@ def config_dirs() -> list[str]:
         # and before this PR no `SE_CONFIG_HOME` existed, so no stored login is lost.
         if folder := os.environ.get(f"{name.upper()}_CONFIG_HOME"):
             return [folder]
-    # No `pathlib`: every hook passes here, and importing it takes milliseconds.
+    # No `pathlib`: hooks pass here, and importing it takes milliseconds.
     if (home := os.path.expanduser("~")) == "~":
         raise RuntimeError("Could not determine home directory.")
     return [os.path.join(home, ".config", name) for name in COMMAND_NAMES]
