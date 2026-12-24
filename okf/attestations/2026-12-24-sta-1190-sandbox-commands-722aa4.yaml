@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent7/sta-1190-sandbox-commands"
+  at: "2026-12-24T09:39:49.918291Z"
+  kind: reread
+  status: pass
+  method: "Read the sandbox passages of okf/architectures/repo-sources.md (lines 125-160) against the diff of cli/src/ge_cli/_sandbox.py, cli/src/ge_cli/_sandbox_ssh.py, and cli/tests/test_sandbox.py. The rest of the note was not read."
+  details: "The note's sandbox section covers only se sandbox check and validate_sandbox, which are unchanged; this PR adds ls, inspect, ttl, rm, and exec."

@@ -200,12 +200,22 @@ def include(config: Path) -> tuple[Path, bool]:
     return path, True
 
 
-def run(sandbox_id: str, command: list[str]) -> int:
+def run(
+    sandbox_id: str,
+    command: list[str],
+    *,
+    join: bool = False,
+    tty: bool = True,
+) -> int:
     """Run `ssh` on one sandbox with our config alone, and return its exit code."""
     config = str(write_config())
     # Review note: `ssh` keeps reading options after the host and consumes `--` as
     # their end (not as a remote command), so both shell and command modes work.
-    argv = ["ssh", "-F", config, f"{sandbox_id}.sandbox", "--", *command]
+    argv = ["ssh", "-F", config]
+    if not tty:
+        argv.append("-T")
+    args = [shlex.join(command)] if join else command
+    argv.extend([f"{sandbox_id}.sandbox", "--", *args])
     # Review note: only a killed `ssh` gives a negative code, and `se` still ends
     # non-zero on it (-15 becomes 241), so the code is passed on as it is.
     return subprocess.run(argv).returncode
