@@ -21,6 +21,11 @@ export interface CommentPlace {
 /** `write` where the reader may comment on the version shown, `closed` where they may have until now. */
 export type CommentMode = "write" | "closed" | "read";
 
+/** One point's saves share this, so that they go one after another. */
+export function commentScope(roundId: string, item: string): string {
+  return `plan-comment ${roundId} ${item}`;
+}
+
 /** A click on a button beside the box must not count as leaving it. */
 function stay(event: MouseEvent) {
   event.preventDefault();
@@ -59,7 +64,7 @@ export function PointComments({
   const onItsWay = useRef<string | null>(null);
   const save = useMutation({
     // One point's saves go one after another, so an older text never lands last.
-    scope: { id: `plan-comment ${roundId} ${item}` },
+    scope: { id: commentScope(roundId, item) },
     mutationFn: (text: string) => savePlanComment(workflowId, roundId, item, text),
     // Review note: saves queue per point, not per round. Two points' answers cross only if the first
     // outlasts the typing and saving of the second; both texts are saved, and a reload shows them.

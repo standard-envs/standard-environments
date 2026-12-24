@@ -312,7 +312,14 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
     asked for the machine, so giving up on it would call a press that worked failed."""
     if action == "switch":
         return bool(body and body["on"])
-    return action in ("refine", "build/retry", "settings/group")
+    return action in (
+        "refine",
+        "build/retry",
+        "settings/group",
+        "revise",
+        "approve",
+        "send",  # the service starts the master it made due before it answers
+    )
 
 
 async def _owner_press(
@@ -459,6 +466,117 @@ async def retry_refinement_build(
     """The round's records once the build is asked for. The claim names this workflow
     alone, so the service finds no round of another."""
     return await press("build/retry", of=f"/v1/rounds/{round_id}")
+
+
+class PlanEdit(BaseModel):
+    """A plan's text as a page edited it; `version` is the one it was made from."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan: StrictStr
+    version: StrictInt
+
+
+class PlanApproval(BaseModel):
+    """The version the page showed, and `plan` when its text was edited there."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: StrictInt
+    plan: StrictStr | None = None
+
+
+# Review note: the service answers 422 where only one of the two is sent and
+# saves nothing, so the app doesn't check the pair a second time.
+class PlanSend(BaseModel):
+    """An edited text with its version, or neither for the plan as it is saved."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan: StrictStr | None = None
+    version: StrictInt | None = None
+
+
+RoundId = Annotated[str, Depends(_round_id)]
+
+
+async def _round_press(
+    press: Press,
+    session: DbSession,
+    workflow_id: UUID,
+    round_id: str,
+    action: str,
+    sent: BaseModel | None = None,
+) -> dict[str, Any]:
+    """One press on a round, answered as its read is, with its run named."""
+    body = None if sent is None else sent.model_dump(exclude_unset=True)
+    of = f"/v1/rounds/{round_id}"
+    document = await press(action, body, of=of, missing=NO_SUCH_PLAN)
+    return await _with_run_names(session, workflow_id, document)
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/revise",
+    response_model=dict[str, Any],
+    summary="Send the saved comments on a plan to a planner, which revises it",
+    responses=_REFUSED,
+)
+async def revise_refinement_plan(
+    workflow_id: UUID, round_id: RoundId, session: DbSession, press: OwnerPress
+) -> dict[str, Any]:
+    """The round's records once the revision is asked for."""
+    return await _round_press(press, session, workflow_id, round_id, "revise")
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/plan",
+    response_model=dict[str, Any],
+    summary="Save an edited plan as its newest version",
+    responses=_REFUSED,
+)
+async def save_refinement_plan(
+    workflow_id: UUID,
+    round_id: RoundId,
+    sent: PlanEdit,
+    session: DbSession,
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The round's records once the text is saved."""
+    return await _round_press(press, session, workflow_id, round_id, "plan", sent)
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/approve",
+    response_model=dict[str, Any],
+    summary="Approve a plan and build it",
+    responses=_REFUSED,
+)
+async def approve_refinement_plan(
+    workflow_id: UUID,
+    round_id: RoundId,
+    sent: PlanApproval,
+    session: DbSession,
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The round's records once approved. An edit is saved with it, or neither."""
+    return await _round_press(press, session, workflow_id, round_id, "approve", sent)
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/send",
+    response_model=dict[str, Any],
+    summary="Send a lane's reviewed plan to its group's master",
+    responses=_REFUSED,
+)
+async def send_refinement_plan(
+    workflow_id: UUID,
+    round_id: RoundId,
+    sent: PlanSend,
+    session: DbSession,
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The round's records once sent. A saved edit stays if the send is refused."""
+    return await _round_press(press, session, workflow_id, round_id, "send", sent)
 
 
 class PointComment(BaseModel):

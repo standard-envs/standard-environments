@@ -152,7 +152,7 @@ export interface EventSearch {
 // One round with its plan, its comments and their words. A version or an answer the service keeps back says why.
 const roundDocumentSchema = z.object({
   // `run` is the folder the service knows the run by; the app adds the run's own name where it has one.
-  rounds: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional(), status: z.string(), failure: noteSchema })),
+  rounds: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional(), status: z.string(), failure: noteSchema, actions: z.array(actionSchema) })),
   plans: z.array(
     z.object({
       versions: z.array(z.object({ version: z.number(), source: z.string(), at: z.string().nullable(), withheld: noteSchema })),
@@ -202,14 +202,20 @@ export interface RoundPlan {
   readonly lane: string | null;
   readonly run: string | null;
   readonly status: string;
-  readonly failure: string | null;
+  /** Why the round, or its build, failed. */
+  readonly failure: Reason | null;
   /** Oldest first; empty while the round has no plan. */
   readonly versions: readonly PlanVersion[];
   readonly approved: number | null;
   /** How the last revision ended, where it did not finish. */
-  readonly problem: string | null;
-  /** Null to someone who may not act. */
+  readonly problem: Reason | null;
+  /** The plan's buttons; null to someone who may not act. */
   readonly commentAction: RefinementAction | null;
+  readonly reviseAction: RefinementAction | null;
+  readonly editAction: RefinementAction | null;
+  readonly approveAction: RefinementAction | null;
+  /** Only on a grouped lane's plan that waits for its group. */
+  readonly sendAction: RefinementAction | null;
   readonly comments: readonly PlanComment[];
 }
 
@@ -223,7 +229,7 @@ function roundPlanOf(payload: unknown): RoundPlan {
     lane: round.lane,
     run: round.run_name ?? round.run,
     status: round.status,
-    failure: round.failure?.summary ?? null,
+    failure: reasonOf(round.failure),
     versions: (plan?.versions ?? []).map((version) => {
       const stored = document.plan_texts.find((each) => each.version === version.version);
       return {
@@ -236,8 +242,12 @@ function roundPlanOf(payload: unknown): RoundPlan {
       };
     }),
     approved: plan?.approved ?? null,
-    problem: plan?.problem?.summary ?? null,
+    problem: reasonOf(plan?.problem ?? null),
     commentAction: plan ? actionOf(plan.actions, "comment") : null,
+    reviseAction: plan ? actionOf(plan.actions, "revise") : null,
+    editAction: plan ? actionOf(plan.actions, "edit") : null,
+    approveAction: plan ? actionOf(plan.actions, "approve") : null,
+    sendAction: actionOf(round.actions, "send_to_master"),
     comments: document.comments.flatMap((comment) => {
       const words = document.comment_texts.find((each) => each.id === comment.id);
       return words
@@ -262,6 +272,37 @@ export async function savePlanComment(workflowId: string, roundId: string, item:
   // Written out, as the REST inventory reads a route's caller from the path's own text.
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/comments`;
   return roundPlanOf(await datasetJson(path, undefined, false, "POST", { item, text }));
+}
+
+/** A plan's text as a page sends it: *version* is the one it was made from. */
+export interface PlanText {
+  readonly version: number;
+  readonly plan: string;
+}
+
+// The four presses on a plan. Their answers are dropped: the page reads the round again after any press.
+/** Send the saved comments to a planner, which revises the plan. */
+export async function revisePlan(workflowId: string, roundId: string): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/revise`;
+  await datasetJson(path, undefined, false, "POST");
+}
+
+/** Save an edited plan as its newest version. */
+export async function savePlanText(workflowId: string, roundId: string, sent: PlanText): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/plan`;
+  await datasetJson(path, undefined, false, "POST", sent);
+}
+
+/** Approve the version shown and build it, with its text where that was edited. */
+export async function approvePlan(workflowId: string, roundId: string, sent: { version: number; plan?: string }): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/approve`;
+  await datasetJson(path, undefined, false, "POST", sent);
+}
+
+/** Send a lane's plan to its group's master, with its text where that was edited. */
+export async function sendPlan(workflowId: string, roundId: string, edited?: PlanText): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/send`;
+  await datasetJson(path, undefined, false, "POST", edited ?? {});
 }
 
 export type RefinementDocument = z.infer<typeof documentSchema>;

@@ -56,7 +56,7 @@ export function buildWorkflowSetupPrompt(workflowId: string): string {
 }
 
 /** Small clipboard button that says briefly whether the write resolved. */
-function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
+export function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
   const [outcome, setOutcome] = useState<"Copied" | "Copy failed" | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 

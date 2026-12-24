@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 /** A comment typed on a plan's point and not yet saved. */
 export interface Typed {
@@ -73,20 +73,21 @@ function keeps(userId: string, roundId: string, item: string, words: string | un
 /** The unsaved comments of one person on one round, held by the page and kept in the browser until saved. */
 export function useTypedComments(userId: string, roundId: string) {
   const [held, setHeld] = useState(() => readRound(userId, roundId));
+  // The same map, for a change made before the page draws again: the browser's copy is written outside React.
+  const latest = useRef(held);
   // What this page has sent: a saved comment that reads so is its own, not a change made since.
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
 
   /** Replace what is held for *item* with what *next* makes of it; only *typing* writes over another tab. */
   const update = (item: string, next: (now: Typed | undefined) => Typed | null, typing = false) => {
-    setHeld((now) => {
-      const mine = now.get(item);
-      const typed = next(mine);
-      if (typing || keeps(userId, roundId, item, mine?.text)) keep(userId, roundId, item, typed);
-      const map = new Map(now);
-      if (typed) map.set(item, typed);
-      else map.delete(item);
-      return map;
-    });
+    const mine = latest.current.get(item);
+    const typed = next(mine);
+    if (typing || keeps(userId, roundId, item, mine?.text)) keep(userId, roundId, item, typed);
+    const map = new Map(latest.current);
+    if (typed) map.set(item, typed);
+    else map.delete(item);
+    latest.current = map;
+    setHeld(map);
   };
 
   return {
@@ -121,3 +122,64 @@ export function useTypedComments(userId: string, roundId: string) {
 }
 
 export type TypedComments = ReturnType<typeof useTypedComments>;
+
+/** A plan's text typed over *version* and not yet saved. */
+export interface KeptEdit {
+  readonly version: number;
+  readonly text: string;
+}
+
+/** Where one person's unsaved edit of one round's plan is kept in this browser. */
+function editSlot(userId: string, roundId: string): string {
+  return `ge.plan-edit.v1:${encodeURIComponent(userId)}:${encodeURIComponent(roundId)}`;
+}
+
+/** The unsaved edit kept in this browser, or null when there is none or storage is off. */
+function readEdit(userId: string, roundId: string): KeptEdit | null {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(editSlot(userId, roundId)) ?? "null");
+    if (typeof value !== "object" || value === null) return null;
+    const { version, text } = value as Record<string, unknown>;
+    return typeof version === "number" && typeof text === "string" ? { version, text } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep *edit* in the browser; null removes it. */
+function keepEdit(userId: string, roundId: string, edit: KeptEdit | null): void {
+  const slot = editSlot(userId, roundId);
+  try {
+    if (edit) window.localStorage.setItem(slot, JSON.stringify(edit));
+    else window.localStorage.removeItem(slot);
+  } catch {
+    // A full store must not keep older words, which a reload would give back as the newest.
+    try {
+      window.localStorage.removeItem(slot);
+    } catch {
+      // Storage is off altogether.
+    }
+  }
+}
+
+/** One person's unsaved edit of a round's plan, held by the page and kept in the browser until saved. */
+export function useKeptEdit(userId: string, roundId: string) {
+  const [edit, setEdit] = useState(() => readEdit(userId, roundId));
+  /** Whether the kept copy is this page's own words or nothing: anything else was typed in another tab. */
+  const ours = () => {
+    const kept = readEdit(userId, roundId);
+    return !kept || kept.text === edit?.text;
+  };
+  return {
+    edit,
+    /** Hold *next*, on the page and in the browser; null lets go of it. Only *typing* writes over another tab. */
+    write: (next: KeptEdit | null, typing = false) => {
+      if (typing || ours()) keepEdit(userId, roundId, next);
+      setEdit(next);
+    },
+    /** Remove the copy kept in the browser; the page goes on showing the text. */
+    forget: () => {
+      if (ours()) keepEdit(userId, roundId, null);
+    },
+  };
+}
