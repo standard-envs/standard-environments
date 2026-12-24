@@ -517,6 +517,20 @@ def test_a_run_name_of_only_spaces_is_refused_before_anything_is_sent(saved, ser
     assert server.sent == [] and server.ends == []
 
 
+def test_a_traced_session_with_off_periods_does_not_date_the_run(
+    saved, server, monkeypatch
+):
+    """Its earliest step time is of a turn said while tracing was off."""
+    _traced_with_a_turn_off(saved, monkeypatch)
+    server.__init__()  # live tracing never reached it: the push makes the run
+
+    result = _push_run(_lead(saved), "--run", "old run")
+
+    assert result.exit_code == 0, result.output
+    assert _texts(server, LEAD) == ["and then", "done"]
+    assert [body.get("started_at") for body in server.sent] == [None]
+
+
 def test_a_damaged_switch_history_stops_the_push_and_a_repaired_one_goes_on(
     saved, server, monkeypatch
 ):

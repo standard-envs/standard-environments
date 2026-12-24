@@ -1319,7 +1319,8 @@ leaves the pushed logs. Where that history has off periods, a sub-agent whose pa
 sent is held back and named. A Claude Code sub-agent's log is read only from beside its lead's,
 and one given without it stops the push. A seat left out keeps the one tracing saved.
 Its batches carry `started_at`,
-the first step time in them: only the batch
+the first step time in them, leaving out every session read as traced where that tracing has
+off periods: only the batch
 that makes the run uses it, for the run's start and folder, and a time before 1970 or after the
 server's clock counts as the server's clock. The receipt's `new_run` marks that batch, and the
 command says so when the lane already had the run.

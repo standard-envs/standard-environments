@@ -49,7 +49,9 @@ run of a workflow and starts nothing.
 3. **A sent start dates only the run it makes.** A batch may carry `started_at`. The server
    uses it for the run's start and folder when that batch creates the run. A time without a
    zone is refused; one before 1970 or after the server's clock counts as the server's clock,
-   so a wrong clock neither tops the run list nor stops the upload.
+   so a wrong clock neither tops the run list nor stops the upload. The CLI takes no time
+   from a session it reads as traced where that tracing has off periods: the session's
+   earliest one may be private.
 4. **Files are sent whole, unless this machine's tracing keeps a state, in that run, of
    that session or of one above it.** A session follows the nearest such state, its own
    first: the way up is the parent each pushed log names (Codex; Claude Code's sub-agents

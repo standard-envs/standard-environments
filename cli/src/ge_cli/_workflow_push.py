@@ -323,7 +323,13 @@ def _send(
             traced[one] = replace(
                 targets[one[0]], project=project, periods=periods, traced=True
             )
-        known = [at for at in starts.values() if at]
+        # `starts` was read with no off periods, so where tracing had some, a session's
+        # first time may be private: it orders the sessions here and is never sent.
+        known = [
+            at
+            for one, at in starts.items()
+            if at and not (one in traced and traced[one].periods.boundaries)
+        ]
         if known:
             for target in targets.values():
                 target.run["started_at"] = min(known).astimezone(UTC).isoformat()
