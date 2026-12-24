@@ -1303,6 +1303,40 @@ describe("trial traces", () => {
     expect(verifier?.exceptionType).toBeNull();
   });
 
+  it("keeps a void team trial's report criteria that carry no id", async () => {
+    // Trial 776de7ca's grading-details, trimmed: RewardKit writes `id` only when a criterion sets one.
+    const criterion = (name: string, value: number) => ({ name, value, weight: 1 });
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: null, status: "errored" }],
+      [`/trials/${TRIAL}`]: { agent_name: "team-harness", exception_type: "AgentTimeoutError" },
+      [`/trials/${TRIAL}/grading-details`]: { errors: [], evidence_invalid: true, details: {
+        pongs: { score: 0.8, kind: "programmatic", criteria: [criterion("pongs", 0.8)] },
+        startup: { score: 1, kind: "agent", criteria: [criterion("clean_startup", 1)] },
+      } },
+    }));
+
+    const verifier = await fetchTrialVerifier(TRIAL);
+
+    expect(verifier?.rewardDetails?.pongs.criteria?.map(({ id }) => id)).toEqual(["pongs"]);
+    expect(verifier?.rewardDetails?.startup.criteria?.map(({ id }) => id)).toEqual(["clean_startup"]);
+  });
+
+  it.each([
+    ["the owner", "verifier_not_scored", "grader did not score; its last output: reward: 0.84",
+      "grader did not score; its last output: reward: 0.84"],
+    ["another viewer", "verifier_not_scored", null, "The verifier did not score the run."],
+    ["another viewer of an unnamed code", "judge_model_unsupported", null, null],
+  ])("gives %s the recorded failure reason", async (_viewer, code, message, shown) => {
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "reward", value: null, status: "errored" }],
+      [`/trials/${TRIAL}`]: {
+        exception_type: "AgentTimeoutError",
+        attempt_failure: { phase: "verifier", code, message, retryable: true },
+      },
+    }));
+    expect((await fetchTrialVerifier(TRIAL))?.failureReason).toBe(shown);
+  });
+
   describe("declared grading method", () => {
     const TASK = "6d357f35-ef22-4386-b8e6-5b221efad960";
     const REGRADE = "8d8e2862-2872-41e0-b4aa-b90ed7a027e9";

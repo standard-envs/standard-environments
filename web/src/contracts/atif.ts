@@ -270,6 +270,8 @@ export interface VerifierArtifacts {
     readonly message: string | null;
     readonly retryable: boolean;
   } | null;
+  /** A failed attempt's recorded message (owner only), else its code's sentence. */
+  readonly failureReason?: string | null;
   /** Set when these results come from a succeeded regrade of the trial asked for. */
   readonly regrade?: { readonly jobId: string | null } | null;
   /** The launch's declared result role; the regraded trial's, when this is its regrade. */

@@ -137,9 +137,14 @@ export default function VerifierPanel({ config, data, actions }: Props) {
         <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.7] text-muted">
           {voided ? (
             <span className="text-warn">
-              void — {data.verifier.exceptionType} raised before a reward file was written.
+              void — {data.verifier.exceptionType}
               <br />
-              Not a score. Excluded from metrics (§8.4d).
+              {data.verifier.failureReason ? (
+                <span className="block max-h-40 overflow-auto whitespace-pre-wrap break-words">
+                  {data.verifier.failureReason}
+                </span>
+              ) : null}
+              Not a score. Excluded from metrics.
             </span>
           ) : countedZero ? (
             <>The agent worked but wrote no final answer, so it scores 0.</>

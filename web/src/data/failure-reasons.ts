@@ -30,12 +30,14 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
     "The team repository could not be checked out before grading, so the verifier could not score the team's work.",
 };
 
+/** *reason*'s sentence, or null for a code the registry does not name. */
+export function knownFailureSentence(reason: string | null | undefined): string | null {
+  return reason && Object.hasOwn(FAILURE_REASON_LABEL, reason) ? FAILURE_REASON_LABEL[reason] : null;
+}
+
 /** *reason*'s sentence; an unknown code still says the run failed. */
 export function failureReasonSentence(reason: string | null | undefined): string {
-  if (reason && Object.hasOwn(FAILURE_REASON_LABEL, reason)) {
-    return FAILURE_REASON_LABEL[reason];
-  }
-  return "The run failed for an unrecognized reason.";
+  return knownFailureSentence(reason) ?? "The run failed for an unrecognized reason.";
 }
 
 /** Grader refusals that name the task's own reference solution failing. */

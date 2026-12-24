@@ -1,0 +1,20 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T16:52:27.579022Z"
+  kind: reread
+  status: pass
+  method: "Read the one sentence added here against the new read-a-trial-grades-void block in read-a-trial.json. The rest of this note was not re-read."
+  details: "STA-1568: the trial guide gains a paragraph on the void verifier panel."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T16:52:30.478867Z"
+  kind: reread
+  status: pass
+  method: "Read the two passages changed (void panel text, id-less criteria in the retained report) against verifier-panel/module.tsx, trial-stream.ts fetchTrialVerifier, identifyCriteria, trial_projection.trial_read, visibility.viewer_owns, reward_details.parse_reward_details and results._criterion_rows. The rest of this note was not re-read."
+  details: "STA-1568: a void trial shows its recorded reason and no reward-file claim; id-less report criteria are named as ingest names them."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T16:53:05.018231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for test_reward_details.py, which gained one test of existing ingest ids; searched the note for reward-details.json and test_reward_details and read the Ingest sentence. Ingest is unchanged; the rest was not re-read."

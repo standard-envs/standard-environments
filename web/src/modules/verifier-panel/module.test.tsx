@@ -297,6 +297,32 @@ describe("the headline score", () => {
   });
 });
 
+describe("a void trial", () => {
+  const TIMED_OUT = { trialId: "void", reward: null, rewardDetails: null, exceptionType: "AgentTimeoutError" };
+
+  it("shows the recorded reason and claims nothing about a reward file", () => {
+    const failureReason = "grader did not score; its last output: reward: 0.84";
+    const { container } = renderPanel({ ...TIMED_OUT, failureReason }, NO_GATE);
+    expect(screen.getByText(failureReason)).toBeInTheDocument();
+    expect(container).toHaveTextContent("void — AgentTimeoutError");
+    expect(container).not.toHaveTextContent(/reward file|§/);
+  });
+
+  it("adds no reason when none is recorded", () => {
+    const { container } = renderPanel({ ...TIMED_OUT, failureReason: null }, NO_GATE);
+    expect(container).not.toHaveTextContent(/reward file|§/);
+    expect(screen.getByText(/Excluded from metrics/)).toBeInTheDocument();
+  });
+
+  it("shows the same run as scored once its grade is counted", () => {
+    const { container } = renderPanel(
+      { ...TIMED_OUT, reward: { reward: 0.84, pongs: 0.8, startup: 1 }, failureReason: null }, NO_GATE);
+    expect(screen.getByText("Scored")).toBeInTheDocument();
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent("0.84");
+    expect(container).not.toHaveTextContent(/void|Excluded from metrics/);
+  });
+});
+
 describe("criteria", () => {
   it("lists every real criterion with its judged answer", () => {
     renderPanel(artifactsOf(CODEX), NO_GATE);

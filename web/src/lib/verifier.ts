@@ -162,6 +162,60 @@ function isJudgeShaped(value: unknown): boolean {
   return optionalString(judge.agent) && optionalString(judge.model);
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function criteriaOf(leaf: unknown): unknown[] | null {
+  return isRecord(leaf) && Array.isArray(leaf.criteria) ? leaf.criteria : null;
+}
+
+/** One dimension's details with each id-less criterion named by `parse_reward_details`' rule. */
+function identifyLeaves(leaves: readonly unknown[], keepRepeatedNames: boolean): unknown[] {
+  const all = leaves.flatMap((leaf) => criteriaOf(leaf) ?? []).filter(isRecord);
+  const declared = new Set(all.map((criterion) => criterion.id).filter((id) => typeof id === "string"));
+  const reserved = new Set<unknown>([...declared, ...all.map((criterion) => criterion.name)]);
+  const occurrences = new Map<string, number>();
+  const seen = new Set<string>();
+  return leaves.map((leaf) => {
+    const criteria = criteriaOf(leaf);
+    if (!criteria) return leaf;
+    const explicit = new Set(criteria.filter(isRecord).map((criterion) => criterion.id));
+    const identified = criteria.flatMap((criterion) => {
+      if (!isRecord(criterion)) return [criterion];
+      const { id, name } = criterion;
+      if (typeof id === "string") seen.add(id);
+      if ((id !== undefined && id !== null) || typeof name !== "string") return [criterion];
+      if (!keepRepeatedNames) {
+        if (explicit.has(name) || seen.has(name)) return [];
+        seen.add(name);
+        return [{ ...criterion, id: name }];
+      }
+      let index = (occurrences.get(name) ?? 0) + 1;
+      let key = name;
+      if (index > 1 || declared.has(name)) {
+        index = Math.max(index, 2);
+        while (reserved.has(`${name}#${index}`)) index += 1;
+        key = `${name}#${index}`;
+      }
+      occurrences.set(name, index);
+      return [{ ...criterion, id: key }];
+    });
+    return { ...(leaf as object), criteria: identified };
+  });
+}
+
+/** Give a report's id-less criteria the ids ingest stores: without them a whole dimension is
+ *  unreadable. Only a team harness keeps a repeated name, as `name#2`. */
+export function identifyCriteria(report: RewardDetails | null, agentName: string | null | undefined): RewardDetails | null {
+  if (!report) return report;
+  const keepRepeatedNames = agentName === "team-harness";
+  return Object.fromEntries(Object.entries(report as Record<string, unknown>).map(([dimension, value]) => {
+    const leaves = identifyLeaves(Array.isArray(value) ? value : [value], keepRepeatedNames);
+    return [dimension, Array.isArray(value) ? leaves : leaves[0]];
+  })) as RewardDetails;
+}
+
 const EPSILON = 1e-4;
 
 function asRaw(value: string | number | null | undefined): string | null {

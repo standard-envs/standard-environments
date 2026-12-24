@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import type { GateResult, RealTrialRecord, RewardDetails } from "@/contracts/atif";
 
-import { deriveVerdict, mergeRewardDetails, presentGate, rewardDetailsFromCriteria } from "./verifier";
+import { deriveVerdict, identifyCriteria, mergeRewardDetails, presentGate, rewardDetailsFromCriteria } from "./verifier";
 import claudeCodeSample from "@/data/real/sample-claude-code.json";
 import codexSample from "@/data/real/sample-codex.json";
 
@@ -504,4 +506,27 @@ it.each(["", "   ", "\n\t"])("keeps a scored criterion with a blank error %j", (
   });
   expect(verdict.criteriaCount).toBe(1);
   expect(verdict.dimensions[0].note ?? "").not.toContain("errored");
+});
+
+describe("identifyCriteria", () => {
+  // `test_criterion_ids_match_the_shared_cases_the_web_reads` checks ingest against this file.
+  const CASES = JSON.parse(readFileSync("../services/api/tests/fixtures/criterion_ids_cases.json", "utf8"));
+
+  it.each([["codex", "agent"], ["team-harness", "team"]])("names a %s report's criteria as ingest does", (agent, mode) => {
+    const named = identifyCriteria(CASES.report, agent) as Record<string, unknown>;
+    const ids = Object.entries(named).flatMap(([dimension, value]) =>
+      [value].flat().flatMap((leaf) => (leaf as { criteria: { id: string }[] }).criteria.map(({ id }) => [dimension, id])));
+    expect(ids).toEqual(CASES[mode]);
+  });
+
+  it.each([["codex", ["a"]], ["team-harness", ["a", "a#2"]]])("merges a %s report with its stored rows without doubling a check", (agent, ids) => {
+    const check = { name: "a", value: 1, weight: 1 };
+    const report = { reward: { score: 1, criteria: [check, check] } } as unknown as RewardDetails;
+    const rows = ids.map((id) => ({
+      dimension: "reward", criterion_id: id, criterion_name: "a", score: 1, weight: 1, raw: null,
+      reasoning: null, description: null, error: null, kind: null, judge_agent: null, judge_model: null,
+    }));
+    const merged = mergeRewardDetails(identifyCriteria(report, agent), rewardDetailsFromCriteria(rows, { reward: 1 }));
+    expect(deriveVerdict({ reward: 1 }, merged).dimensions[0].criteria.map(({ id }) => id)).toEqual(ids);
+  });
 });
