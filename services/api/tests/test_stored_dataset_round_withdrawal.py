@@ -13,7 +13,10 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import visitors
+from sqlalchemy.sql.elements import BinaryExpression
 
+from ge_api.db.tables import JobOutcome
 from ge_api.services import (
     analyze_parts,
     analyze_stats,
@@ -209,6 +212,20 @@ def test_the_withdrawal_read_asks_for_privacy_draft_and_a_counted_trial() -> Non
     assert "trials.owner_only" in compiled
     assert "draft_revision_runs" in compiled
     assert "job_outcomes.trial_count >" in compiled
+
+
+def test_a_stored_row_that_counts_no_trial_is_no_lost_trial() -> None:
+    """A launch whose stored row says 0 trials lost none, so the read's own comparison
+    is false for 0 and true for any trial counted."""
+    trial_count = JobOutcome.__table__.c.trial_count
+    [counts] = [
+        clause
+        for clause in visitors.iterate(score_projection._withdrawable([uuid4()]))
+        if isinstance(clause, BinaryExpression) and clause.left.compare(trial_count)
+    ]
+    decide: Any = counts.operator
+    decided = [decide(stored, counts.right.value) for stored in (0, 1, 5)]
+    assert decided == [False, True, True]
 
 
 async def test_rebuild_rounds_header_fences_withdrawal_seq(
