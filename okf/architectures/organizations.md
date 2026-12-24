@@ -64,7 +64,6 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/tasks.py"
   - resource: "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - resource: "services/api/src/ge_api/services/identity.py"
-  - resource: "services/api/src/ge_api/services/workos_users.py"
 ---
 
 # Billing organizations

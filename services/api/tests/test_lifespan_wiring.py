@@ -19,7 +19,6 @@ import httpx
 import pytest
 from fastapi import APIRouter, FastAPI, Request
 from lifespan_stubs import LifespanStubs, lifespan_stubs  # noqa: F401
-from pydantic import SecretStr
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
 import ge_api.db.background as background
@@ -30,7 +29,7 @@ import ge_api.services.round_registry_ask as round_registry_ask
 import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli, deps
-from ge_api.deps import CurrentUser, WorkOSProfiles
+from ge_api.deps import CurrentUser
 from ge_api.main import create_app, lifespan
 from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
@@ -470,38 +469,27 @@ async def test_lifespan_counts_only_while_listening(
     ]
 
 
-@pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
-async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
-    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch, api_key: str | None
+async def test_oidc_without_a_registered_provider_looks_up_no_profiles(
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Startup attaches recovery to the authenticating repository only with a key."""
+    """The default OIDC repository reads this startup's sessions and has no source."""
     from ge_api.services.identity import DatabasePrincipalRepository
-    from ge_api.services.workos_users import WorkOSUsers
     from ge_core.adapters.api_key_identity import ApiKeyIdentity
     from ge_core.adapters.oidc_identity import OidcIdentity
 
     monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
     monkeypatch.setenv("GE_IDENTITY__OIDC_ISSUER", "https://api.workos.com/")
     monkeypatch.setenv("GE_IDENTITY__WORKOS_CLIENT_ID", "client_startup")
-    monkeypatch.delenv("WORKOS_API_KEY", raising=False)
     get_settings.cache_clear()
-    app = create_app(
-        ApiSettings(workos_api_key=SecretStr(api_key) if api_key else None)
-    )
+    app = create_app(ApiSettings())
     async with lifespan(app):
         identity = app.state.services.identity
         assert isinstance(identity, ApiKeyIdentity)
         assert isinstance(identity._delegate, OidcIdentity)
         repository = identity._delegate._repository
         assert isinstance(repository, DatabasePrincipalRepository)
-        recovery = repository._profiles
-        if api_key is None:
-            assert recovery is None
-        else:
-            assert isinstance(recovery, WorkOSUsers)
-            assert recovery.provider == "oidc:https://api.workos.com/:client_startup"
-            assert recovery._api_key == api_key
-            assert repository._sessions is app.state.sessionmaker
+        assert repository._profiles is None
+        assert repository._sessions is app.state.sessionmaker
 
 
 async def test_api_process_starts_with_configured_gcs_storage(
@@ -759,16 +747,14 @@ async def test_lifespan_starts_each_start_pass_with_its_sessions(
         ]
 
 
-@pytest.mark.parametrize("api_key", [None, "startup-workos-key"])
 async def test_caller_identity_and_router_follow_each_lifespan(
-    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch, api_key: str | None
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A composed route borrows this startup's provider and closes before it."""
     monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
     monkeypatch.setenv("GE_IDENTITY__OIDC_ISSUER", "https://api.workos.com/")
     monkeypatch.setenv("GE_IDENTITY__WORKOS_CLIENT_ID", "client_startup")
-    monkeypatch.delenv("WORKOS_API_KEY", raising=False)
-    settings = ApiSettings(workos_api_key=SecretStr(api_key) if api_key else None)
+    settings = ApiSettings()
     events = lifespan_stubs.events
 
     @asynccontextmanager
@@ -802,11 +788,6 @@ async def test_caller_identity_and_router_follow_each_lifespan(
         assert request.app.state.feature is lifespan_stubs.sessionmaker
         return user.user_id
 
-    @router.get("/settings/test-profiles")
-    async def read_profiles(profiles: WorkOSProfiles) -> str:
-        """Resolve the same profile client as invitation acceptance and decline."""
-        return profiles.provider
-
     app = create_app(settings, oidc_factory=provider)
     app.include_router(router)
     for start in (1, 2):
@@ -815,13 +796,6 @@ async def test_caller_identity_and_router_follow_each_lifespan(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
                 response = await client.get("/settings/test-feature")
-                profiles = await client.get("/settings/test-profiles")
-            if api_key is None:
-                assert app.state.workos_users is None
-                assert profiles.status_code == 503
-            else:
-                assert profiles.status_code == 200
-                assert profiles.json() == "oidc:https://api.workos.com/:client_startup"
             assert response.json() == f"user-{start}"
             assert response.headers["cache-control"] == "private, no-store"
         assert events[-4:] == [

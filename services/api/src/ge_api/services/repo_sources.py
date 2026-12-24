@@ -40,8 +40,8 @@ from ge_cli_core.repo_manifest import (
     parse_manifest,
 )
 
-# Review note (PR 797): no port here, like credentials.py and workos_http.py; the
-# concrete client is injected per request through `deps.Github`, which tests replace.
+# Review note (PR 797): no port here, like credentials.py; the concrete client is
+# injected per request through `deps.Github`, which tests replace.
 from ge_core.github_app import (
     Connection,
     GithubApp,

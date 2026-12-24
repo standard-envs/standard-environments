@@ -550,8 +550,6 @@ async def test_reconcile_steps_order_and_failure_isolation(
     service.mark_exited_supervisors.return_value = []
     service.held_heads.return_value = []
     service.wake_gateway_sync_asks.side_effect = _step("gateway_sync_asks", 1)
-    service.reconcile_workos_deletions.return_value = None
-    service.reconcile_workos_revocations.return_value = None
     service.recover_image_build_progress.side_effect = _step("image_build_progress", 2)
     service.reconcile_campaigns_residual.side_effect = _step("campaigns", 3)
     service.close_usage_attempts.side_effect = _step("usage_close", 5)

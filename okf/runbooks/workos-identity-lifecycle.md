@@ -40,11 +40,6 @@ sources:
   - resource: "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py"
   - resource: "services/api/migrations/versions/20260908_0100_api_keys.py"
   - resource: "services/api/migrations/versions/20260911_cheaperinference_user_byok.py"
-  - resource: "services/api/scripts/migrate_workos_identities.py"
-  - resource: "services/api/scripts/reconcile_workos_identities.py"
-  - resource: "services/api/src/ge_api/services/identity_sync.py"
-  - resource: "services/api/src/ge_api/services/workos_webhook.py"
-  - resource: "services/api/src/ge_api/routers/workos_webhook.py"
   - resource: "services/worker/src/ge_worker/schedules.py"
   - resource: "https://workos.com/docs/events/data-syncing/webhooks"
   - resource: "https://workos.com/docs/events/data-syncing/events-api"
@@ -64,6 +59,20 @@ cutover. When it landed (2026-09-05), no real WorkOS account, owner mapping, dep
 migration, or scheduler was configured; the scheduler arrived on 2026-09-25 (see
 "Scheduled reconcile and its freshness"). The operator must review the mapping and
 recovery procedure before use.
+
+Since STA-1061 slice 1.15 this repository reads nothing from WorkOS except its signing
+keys. It has no webhook route, Events API client, identity sync, profile lookup, invitation
+client, reconcile command or owner-mapping command. A build that signs people in, such as
+the production build, supplies them: its own API route, `identity_startup` and
+`identity_recovery` on the control worker, and a profile source for account storage. The
+sections below about them, and the class and function names in them, describe that build.
+
+This repository keeps what every build shares: the token check (`OidcIdentity`), account
+storage with its tombstone and revocation checks (`DatabasePrincipalRepository`), the
+identity locks (`services/identity_lifecycle.py`), and the `identity_deletions` and
+`session_revocations` tables. It writes to neither table. The `identity_event_cursors`,
+`session_revocation_cursors`, `people_directory_rows`, `people_directory_state` and
+`people_invitations` tables stay in the database with no Python class here.
 
 ## Deletion reconciliation
 
@@ -99,12 +108,8 @@ statement, rows a key write in flight under the lock may be about to delete.
 Retries are safe. An empty successful pass updates `checked_at`; a failed fetch does not
 advance it.
 
-```sh
-uv run python services/api/scripts/reconcile_workos_identities.py
-```
-
-The command drains every page (`services/identity_sync.sync_identities`), then fills
-profiles. It reads `WORKOS_API_KEY`, the existing GE API database settings, and
+That build's reconcile command runs one pass by hand. It drains every page
+(`sync_identities`), then fills profiles. It reads `WORKOS_API_KEY`, the existing GE API database settings, and
 `GE_IDENTITY__OIDC_ISSUER` / `GE_IDENTITY__WORKOS_CLIENT_ID`. Supply these through the
 operator's managed environment. It never accepts an event payload from the caller.
 Use a separate reconciliation workload identity. The key stays server-side: the
@@ -116,8 +121,8 @@ into `remote-lane-reconcile` (below); the People page, in a build that has it, m
 deletion sync stale after three missed intervals. After the deletions, each startup or manual pass also fills a missing email or name on
 every account that can still sign in (`DatabasePrincipalRepository.recover_missing_profiles`).
 It uses the sign-in lookup, cooldown and write rules, so an account does not have to sign in
-again to be filled. The pass asks the repository's `ProfileSource`, which here is
-`WorkOSUsers`. A lookup that raises `ProfileUnavailable` releases that account's claim,
+again to be filled. The pass asks the repository's `ProfileSource`, which in that build is
+its WorkOS client. A lookup that raises `ProfileUnavailable` releases that account's claim,
 and the other accounts are still filled. The pass then stores the People snapshot and
 raises the first of those errors. A failed pass logs `identity sync pass failed` at
 ERROR and exits 1, which the production error alert emails (2026-10-18,
@@ -184,13 +189,9 @@ Use a reviewed JSON array containing exact WorkOS subjects and existing GE owner
 [{"subject": "user_REVIEWED", "user_id": "existing-ge-owner-id"}]
 ```
 
-```sh
-uv run python services/api/scripts/migrate_workos_identities.py reviewed-mapping.json
-uv run python services/api/scripts/migrate_workos_identities.py reviewed-mapping.json --apply
-```
-
-The first command is a dry run. The second revalidates and inserts atomically; a conflict
-rolls back the entire batch. Neither command changes data ownership, roles or active state.
+Give the file to that build's owner-mapping command. Without `--apply` the command is a
+dry run. With `--apply` it revalidates and inserts atomically; a conflict rolls back the
+entire batch. Neither form changes data ownership, roles or active state.
 No email matching, reassignment, duplicate subjects, or multiple same-provider subjects
 per owner are accepted. Concurrent first login and migrations share the subject lock;
 concurrent owner mappings also lock the owner. Existing identical mappings are idempotent.
@@ -265,7 +266,7 @@ Identity tables, tombstones and owner mapping are unchanged.
 
 ## Scheduled reconcile and its freshness (2026-09-25; STA-577)
 
-Since STA-577 the standalone `workos-identity` schedule row is retired. When both `WORKOS_API_KEY` and `GE_IDENTITY__WORKOS_CLIENT_ID` are set, the control worker runs one full `JobService.sync_workos_identities` pass at startup (with failure-only backoff, retrying when WorkOS profile recovery — releasing the failed subject's lookup claim while continuing the rest — or invitation listing fails after storing the deletion cursor with the existing list intact, or when a concurrent write moves `invitation_epoch`), and `remote-lane-reconcile` runs `workos_deletions` (`reconcile_deletions`: drains `user.deleted` and updates `people_directory_state` without touching `people_invitations`) and `workos_revocations` (`reconcile_revocations`: drains `session.revoked`) as two isolated steps right after `gateway_sync_asks` to recover any webhook WorkOS never delivered. A worker registration's `identity_startup` replaces that startup pass and its `identity_recovery` replaces the two steps, on the control queue of a deployment that sets them (STA-1056); with either left unset, that one runs as written here. When either credential is unset, all three methods no-op cleanly. `JobService.sync_workos_identities` stays callable for open pre-deploy histories and `reconcile_workos_identities.py` still runs the same full pass manually. A failed pass logs `identity sync pass failed` at ERROR from `worker`. The `identity-sync` compose service and its shell loop were deleted on 2026-11-07. In a build with the People page, it shows the cursor's `checked_at` and marks the sync stale when it is older than three `GE_API_IDENTITY_SYNC_INTERVAL_SECONDS` intervals (300 s default, paired with `remote-lane-reconcile`) or has never run, so a stalled sync is visible to the owner. Since 2026-12-02 (STA-217) `people_directory_state` stores that cursor and `people_invitations` stores pending invitations; an open People page flips stale once at `checked_at` plus three intervals. Since STA-256 invitation snapshot writes keep a snapshot that started later, an unversioned read does not replace a stored list, and an older non-null `checked_at` is kept. A build that registers `invitation_expiries` (STA-1057) deletes expired rows at their stored `expires_at` with no repeating reads and without bumping `invitation_epoch`; this repository has no such consumer since STA-1061 slice 1.12, so here an expired row stays until the next sync or webhook replaces the list. An unconfigured directory does not treat its invitation snapshot as current. The upgrade copies the check time only when one cursor exists, and leaves the row configured. Downgrade does not mark an unchecked directory configured, because a later page read can store that same unchecked shape.
+Since STA-577 the standalone `workos-identity` schedule row is retired. When both `WORKOS_API_KEY` and `GE_IDENTITY__WORKOS_CLIENT_ID` are set, the control worker of a build that signs people in runs one full sync pass at startup (with failure-only backoff, retrying when WorkOS profile recovery — releasing the failed subject's lookup claim while continuing the rest — or invitation listing fails after storing the deletion cursor with the existing list intact, or when a concurrent write moves `invitation_epoch`), and `remote-lane-reconcile` runs `workos_deletions` (`reconcile_deletions`: drains `user.deleted` and updates `people_directory_state` without touching `people_invitations`) and `workos_revocations` (`reconcile_revocations`: drains `session.revoked`) as two isolated steps right after `gateway_sync_asks` to recover any webhook WorkOS never delivered. That build registers the startup pass as `identity_startup` and the two steps as `identity_recovery`, on the control queue (STA-1056). This repository has none of its own since STA-1061 slice 1.15, so with either left unset nothing runs in its place. When either credential is unset, that build registers empty ones. `JobService.sync_workos_identities`, kept until then for histories open at the STA-577 deploy, is gone too: production last logged its row on 2026-12-07. That build's reconcile command runs the same full pass manually. A failed pass logs `identity sync pass failed` at ERROR from `worker`. The `identity-sync` compose service and its shell loop were deleted on 2026-11-07. In a build with the People page, it shows the cursor's `checked_at` and marks the sync stale when it is older than three `GE_API_IDENTITY_SYNC_INTERVAL_SECONDS` intervals (300 s default, paired with `remote-lane-reconcile`) or has never run, so a stalled sync is visible to the owner. Since 2026-12-02 (STA-217) `people_directory_state` stores that cursor and `people_invitations` stores pending invitations; an open People page flips stale once at `checked_at` plus three intervals. Since STA-256 invitation snapshot writes keep a snapshot that started later, an unversioned read does not replace a stored list, and an older non-null `checked_at` is kept. A build that registers `invitation_expiries` (STA-1057) deletes expired rows at their stored `expires_at` with no repeating reads and without bumping `invitation_epoch`; this repository has no such consumer since STA-1061 slice 1.12 and no sync or webhook since slice 1.15, so nothing here changes the list. An unconfigured directory does not treat its invitation snapshot as current. The upgrade copies the check time only when one cursor exists, and leaves the row configured. Downgrade does not mark an unchecked directory configured, because a later page read can store that same unchecked shape.
 
 ### Safe deploy order (STA-577)
 
@@ -273,7 +274,7 @@ Enable all six events — `session.revoked`, `user.updated`, `invitation.created
 
 ## Webhook hints and catch-up
 
-WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route, which a build that signs people in supplies outside its AuthKit matcher (this repository has none since STA-1061 slice 1.13), reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). Duplicate and reordered deliveries can trigger another authenticated WorkOS API read. Writes remain idempotent.
+WorkOS delivers subscribed events to `POST /api/workos/webhook`. The web route, which a build that signs people in supplies outside its AuthKit matcher (this repository has none since STA-1061 slice 1.13), reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. That API route, which the same build supplies (this repository has none since slice 1.15), is not in the OpenAPI schema. It answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). Duplicate and reordered deliveries can trigger another authenticated WorkOS API read. Writes remain idempotent.
 
 The signed `user.deleted` hint uses its existing process-local lock, then copies the deletion cursor onto `people_directory_state` and leaves the stored invitation list as it is. Revocation catch-up can
 overlap with other deliveries. Its idempotent inserts and conditional cursor update preserve
@@ -287,9 +288,9 @@ All hints write only from authenticated WorkOS API reads, never from the webhook
 A matching revocation that has yet to appear in the feed returns 503 so WorkOS retries. Deletion and revocation events the webhook misses are recovered by `remote-lane-reconcile`'s `workos_deletions` and `workos_revocations` steps; profile filling runs at sign-in, on `user.updated` webhooks, and on the control worker's startup sync.
 
 The signing secret is created with the endpoint in the WorkOS dashboard and stored in
-`ge-main-control-plane-env` (`infra/main-vm/env.example`). The deletion fixture is a
-Staging delivery, signed in tests with a test secret using the WorkOS SDK
-(`services/api/tests/fixtures/workos_webhooks/README.md`).
+`ge-main-control-plane-env` (`infra/main-vm/env.example`). That build's
+tests verify a recorded Staging deletion delivery, signed with a test secret using the
+WorkOS SDK.
 
 ### Session revocation
 

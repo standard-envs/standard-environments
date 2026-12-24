@@ -14,7 +14,6 @@ sources:
   - "packages/ge-core/src/ge_core/ports/identity.py"
   - "services/api/src/ge_api/services/owner_key_spend.py"
   - "services/api/src/ge_api/services/user_roles.py"
-  - "services/api/src/ge_api/services/workos_invitations.py"
   - "services/api/src/ge_api/deps.py"
   - "web/src/lib/auth-config.ts"
   - "web/src/lib/api-transport.ts"

@@ -63,7 +63,7 @@ def _https_host(value: str, what: str) -> tuple[str, str]:
 
 
 def normalize_profile_name(value: str | None) -> str:
-    """Trim and validate a name shared by profile saves and WorkOS recovery."""
+    """Trim and validate a name shared by profile saves and profile recovery."""
     name = _typed(value)
     if name is None:
         raise _refuse("Enter your name")

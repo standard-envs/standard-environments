@@ -102,7 +102,6 @@ async def test_recovery_preserves_order_counts_and_failure_isolation(monkeypatch
 # The order a control worker reconciles today. A replacement keeps its neighbours.
 IDENTITY_RECOVERY_BEFORE = "gateway_sync_asks"
 IDENTITY_RECOVERY_AFTER = "local_recovery"
-BUILT_IN_IDENTITY_RECOVERY = ("workos_deletions", "workos_revocations")
 
 
 def _between(names: list[str], before: str, after: str) -> list[str]:
@@ -110,51 +109,39 @@ def _between(names: list[str], before: str, after: str) -> list[str]:
     return names[names.index(before) + 1 : names.index(after)]
 
 
-def test_omitted_identity_keeps_today_recovery_order():
-    """None keeps the built-in recovery between its neighbours."""
-    recovery = [
-        name
-        for name, _ in JobActivities(
-            Mock(), Mock(), TemporalSettings(), host_queue=None
-        )._reconcile_steps()
-    ]
-    assert _between(recovery, IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER) == (
-        list(BUILT_IN_IDENTITY_RECOVERY)
+@pytest.mark.parametrize("omitted", [None, ()])
+def test_no_identity_step_runs_until_one_is_registered(omitted):
+    """Neither None nor () puts anything between the slot's neighbours."""
+    activities = JobActivities(
+        Mock(), Mock(), TemporalSettings(), host_queue=None, identity_recovery=omitted
     )
+    names = [name for name, _ in activities._reconcile_steps()]
+    assert _between(names, IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER) == []
 
 
-def test_identity_replacement_takes_the_built_in_slots():
-    """A registration's identity callbacks stand where the built-ins do."""
+def test_registered_identity_steps_run_in_order_between_their_neighbours():
+    """A registration's identity steps keep their own order in the slot."""
 
-    async def replacement():
-        """Stand in for one built-in identity callback."""
+    async def deletions():
+        """Stand in for the first registered step."""
         return 0
 
-    service = Mock()
-    service.sync_workos_identities = AsyncMock(return_value=0)
-    replaced = JobActivities(
-        service,
+    async def revocations():
+        """Stand in for the second registered step."""
+        return 0
+
+    activities = JobActivities(
+        Mock(),
         Mock(),
         TemporalSettings(),
         host_queue=None,
-        identity_recovery=(("replacement", replacement),),
+        identity_recovery=(("deletions", deletions), ("revocations", revocations)),
     )
-    names = [name for name, _ in replaced._reconcile_steps()]
-    assert _between(names, IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER) == [
-        "replacement"
-    ]
-    for built_in in BUILT_IN_IDENTITY_RECOVERY:
-        assert built_in not in names
-
-    empty = JobActivities(
-        service, Mock(), TemporalSettings(), host_queue=None, identity_recovery=()
-    )
-    empty_names = [name for name, _ in empty._reconcile_steps()]
-    assert (
-        _between(empty_names, IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER) == []
-    )
-    for built_in in (*BUILT_IN_IDENTITY_RECOVERY, "replacement"):
-        assert built_in not in empty_names
+    steps = activities._reconcile_steps()
+    assert _between(
+        [name for name, _ in steps], IDENTITY_RECOVERY_BEFORE, IDENTITY_RECOVERY_AFTER
+    ) == ["deletions", "revocations"]
+    assert dict(steps)["deletions"] is deletions
 
 
 def test_omitted_usage_delivery_keeps_today_recovery_order():
@@ -204,8 +191,6 @@ async def test_usage_delivery_steps_run_before_remote_lanes_and_are_isolated(
     monkeypatch.setattr(replaced, "reconcile_orphans", AsyncMock(return_value=0))
     for attr in (
         "wake_gateway_sync_asks",
-        "reconcile_workos_deletions",
-        "reconcile_workos_revocations",
         "recover_image_build_progress",
         "reconcile_campaigns_residual",
         "close_usage_attempts",

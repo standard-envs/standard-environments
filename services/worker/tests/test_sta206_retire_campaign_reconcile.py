@@ -185,8 +185,6 @@ async def test_reconcile_steps_run_campaigns_before_remote_lanes(
     service.wake_gateway_sync_asks.side_effect = lambda: (
         ran.append("gateway_sync_asks") or 1
     )
-    service.reconcile_workos_deletions.return_value = None
-    service.reconcile_workos_revocations.return_value = None
     service.recover_image_build_progress.side_effect = lambda: (
         ran.append("image_build_progress") or 2
     )

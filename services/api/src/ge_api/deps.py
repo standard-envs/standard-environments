@@ -54,7 +54,6 @@ from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.refinement_service import RefinementService
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
-from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_object_storage, build_services
 from ge_core.adapters.model_catalogs import (
@@ -661,20 +660,6 @@ async def get_blog_reviewer(request: Request, session: DbSession) -> BlogReviewe
 
 
 BlogReviewerToken = Annotated[BlogReviewer, Depends(get_blog_reviewer)]
-
-
-def get_workos_users(request: Request) -> WorkOSUsers:
-    """The client that reads WorkOS profiles; 503 where sign-in is not WorkOS."""
-    users = getattr(request.app.state, "workos_users", None)
-    if users is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="WorkOS sign-in is not configured on this deployment",
-        )
-    return cast(WorkOSUsers, users)
-
-
-WorkOSProfiles = Annotated[WorkOSUsers, Depends(get_workos_users)]
 
 
 #: Starts `RepoImportWorkflow` for one import (stage 3 of repository task sources).

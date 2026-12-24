@@ -695,11 +695,12 @@ wakes rows whose Batch job changed with no event received, logging `batch event 
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription. The weekly vault orphan sweep (`secret-gc`) was removed
 on 2026-12-07 (STA-576; see Gateway cleanup), so the reconcile is the only periodic row left. The trigger renewal (`plugin-trigger-renew`) is retired into `ge_worker.plugin_triggers.trigger_renewals` on `QUEUE_CHANNEL` (one loop per plugin at its `RENEW_AT_KEY` deadline, with `JobService.renew_plugin_triggers` kept callable for open `HousekeepingWorkflow` runs). Note that
-`workos-identity` is retired (STA-577) into control-worker startup
-(`sync_workos_identities`) plus `remote-lane-reconcile`'s `workos_deletions` and
-`workos_revocations` steps (with webhooks refreshing profiles and invitations on change,
-and, in a build that registers one, an `invitation_expiries` consumer (STA-1057) deleting
-expired `people_invitations` at their stored `expires_at`),
+`workos-identity` is retired (STA-577). Since STA-1061 slice 1.15 its work exists only in
+a build that signs people in, which registers a control-worker startup pass
+(`identity_startup`), the `workos_deletions` and `workos_revocations` steps of
+`remote-lane-reconcile` (`identity_recovery`) and an `invitation_expiries` consumer
+(STA-1057) deleting expired `people_invitations` at their stored `expires_at`; its webhooks
+refresh profiles and invitations on change. Also,
 `campaign-reconcile` is retired into startup plus `remote-lane-reconcile`'s `campaigns`
 step (deadlines live in `campaign_expiries` and follow/publish asks in `campaign_follows`),
 and `harness-release-sync` is replaced by a control-worker startup pass and on-demand refreshes; its activity remains for open histories. `orphan-reconcile`, `usage-close`, and `review-runner-relaunch` are folded into

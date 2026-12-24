@@ -514,8 +514,9 @@ retry through `retry_beside`. Shutdown cancels unfinished startup passes and wai
 consumers alongside the Temporal drain. A fail-fast signal also cancels the
 registered consumers. Put ordered recovery callbacks in `recovery` to share the
 [deployment reconcile](../architectures/temporal-orchestration.md#task-queues).
-Set `identity_startup` or `identity_recovery` to replace the built-in identity
-startup pass and its two recovery steps; leave either unset and that one runs.
+Set `identity_startup` to run identity passes at the control worker's start, and
+`identity_recovery` to run identity steps in the deployment reconcile (STA-1056). There is
+no built-in one of either since STA-1061 slice 1.15, so leaving them unset runs none.
 Set `invitation_expiries` to run an invitation expiry consumer on `control` (STA-1057);
 there is no built-in one since STA-1061 slice 1.12, so leaving it unset runs none.
 Set `usage_delivery_consumers` and `usage_delivery_recovery` to run a usage delivery
