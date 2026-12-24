@@ -36,6 +36,10 @@ _RELAY_CHUNK_BYTES = 65536
 _STALE_KEY_DIR_AGE_SECONDS = 3600
 _PID_RE = re.compile(r"SSH_AGENT_PID=(\d+);")
 
+# Review: "a line break in the host passes the `Match`". True, and left open (ADR-0090):
+# it takes tcsh and an OpenSSH before 9.6 without the backported check, a pattern cannot
+# name a line break, and `ProxyCommand` has no safer token for the host.
+
 #: `ssh` takes the first value it reads, so these win over the person's own. A
 #: `ProxyCommand` turns off every later `ProxyJump`, so `%C` is `SHA1(%l%h%p%r)`.
 _CONFIG = """\
