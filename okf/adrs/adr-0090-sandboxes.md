@@ -8,6 +8,7 @@ status: stable
 timestamp: "2026-12-22"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/harness_package.py"
+  - "cli/src/ge_cli/_sandbox_mcp.py"
   - "web/src/app/(app)/tasks/tasks-sections.ts"
 related:
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
@@ -105,7 +106,10 @@ allows a person to reconnect and retry the save.
 `se sandbox` uses the names and meanings of Docker's `sbx` commands so existing
 workflows remain familiar. These include `create`, `run`, `ls`, `inspect`, `exec`,
 `ttl`, `stop`, `attach`, `rm` and `setup ssh`, as well as commands for secrets,
-ports, schedules, MCP, templates and copying files. `check`, `build`, `files`, `ssh`
+ports, schedules, MCP, templates and copying files. The MCP commands are
+`se sandbox mcp ls [SANDBOX]`, `se sandbox mcp auth SERVER`,
+`se sandbox mcp auth status [SERVER]` and `se sandbox mcp auth rm SERVER`; server
+names come from the server's registry, never a hardcoded list. `check`, `build`, `files`, `ssh`
 and `resume` are also available; `check` is local and needs no server. `ttl` shows time
 left or adds time without shortening it. Stop and resume come with STA-1186, and attach
 after it. Commands that need a server print "This server does not

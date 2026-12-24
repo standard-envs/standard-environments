@@ -39,6 +39,11 @@ def _open_browser(url: str) -> None:
         webbrowser.open(url)
 
 
+def _stdout_is_tty() -> bool:
+    """Whether standard output is a terminal."""
+    return sys.stdout.isatty()
+
+
 def _connections(login: _push.Login, client: httpx.Client) -> dict[str, Any]:
     """Read the registry and connections once, or name a server without sandboxes."""
     try:
@@ -198,7 +203,19 @@ def mcp_ls(
             if sandbox is not None:
                 detail = _sandbox_detail(sandbox, login=login, client=http)
                 rows = _connections(login, http)["connections"]
-                owner = detail.get("organization_id")
+                if "organization_id" not in detail:
+                    raise _sandbox.InvalidResponse(
+                        "server response missing 'organization_id'", 200
+                    )
+                raw_owner = detail["organization_id"]
+                if raw_owner is None:
+                    owner = None
+                else:
+                    owner = _sandbox._uuid_str(str(raw_owner))
+                    if owner is None:
+                        raise _sandbox.InvalidResponse(
+                            "server response has an invalid 'organization_id'", 200
+                        )
                 entries = [
                     (str(name), _find_row(rows, str(name), owner))
                     for name in (detail.get("mcp") or [])
@@ -347,9 +364,10 @@ def _sign_in(
             f"The connection was lost; run `{again}` again"
         ) from None
     except _sandbox.ServerError as exc:
-        raise _push.PushRefused(
-            f"HTTP {exc.status}: {_sandbox._cell(str(exc))}; run `{again}` again"
-        ) from None
+        message = _sandbox._cell(str(exc))
+        if not message.startswith("HTTP "):
+            message = f"HTTP {exc.status}: {message}"
+        raise _push.PushRefused(f"{message}; run `{again}` again") from None
     except _sandbox.InvalidResponse:
         raise _push.PushRefused(
             f"The server's answer could not be read; run `{again}` again"
@@ -359,6 +377,8 @@ def _sign_in(
     except _sandbox.Refused as exc:
         if 400 <= exc.status < 500:
             message = _sandbox._cell(str(exc))
+            if exc.status == 404:
+                raise _push.PushRefused(f"{message}; run `{again}` again") from None
             raise _push.PushRefused(
                 f"{message}; run `{again}` again to use the same connection"
             ) from None
@@ -371,6 +391,13 @@ def _sign_in(
     ):
         raise _push.PushRefused("the server returned an unusable sign-in address")
     return url
+
+
+_AUTH_USAGE = (
+    f"use `{COMMAND} sandbox mcp auth SERVER`, "
+    f"`{COMMAND} sandbox mcp auth status [SERVER]` or "
+    f"`{COMMAND} sandbox mcp auth rm SERVER`"
+)
 
 
 def _parse_args(
@@ -435,7 +462,7 @@ def _run_auth(server: str, org: str | None, as_json: bool) -> None:
         typer.echo(f"Open this address to sign in to {_sandbox._cell(key)}:")
         typer.echo(url)
         typer.echo(f"Finish there, then run: {_status_command(key, organization)}")
-    if not as_json and _sandbox._is_tty():
+    if not as_json and _sandbox._is_tty() and _stdout_is_tty():
         _open_browser(url)
 
 
@@ -557,25 +584,15 @@ def _run_rm(server: str, org: str | None, force: bool, as_json: bool) -> None:
     "auth", context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
 )
 def mcp_auth(ctx: typer.Context) -> None:
-    """Authorize MCP servers: `SERVER`, `status [SERVER]` or `rm SERVER`.
-
-    Options: `--org ID`, `--json`, and `-f/--force` for `rm`.
-    """
+    """Authorize a server, show `status`, or `rm` it with `--org`, `--json` or `-f`."""
     with _sandbox._errors():
         args = list(ctx.args)
         if not args:
-            raise _push.PushRefused(
-                f"use `{COMMAND} sandbox mcp auth SERVER`, "
-                f"`{COMMAND} sandbox mcp auth status [SERVER]` or "
-                f"`{COMMAND} sandbox mcp auth rm SERVER`"
-            )
+            raise _push.PushRefused(_AUTH_USAGE)
         positional, org, as_json, forced = _parse_args(args, force=True)
         if not positional:
-            raise _push.PushRefused(
-                f"use `{COMMAND} sandbox mcp auth SERVER`, "
-                f"`{COMMAND} sandbox mcp auth status [SERVER]` or "
-                f"`{COMMAND} sandbox mcp auth rm SERVER`"
-            )
+            raise _push.PushRefused(_AUTH_USAGE)
+        # `status` and `rm` are reserved subcommands, not server keys.
         command, rest = positional[0], positional[1:]
         if command == "status":
             if forced:

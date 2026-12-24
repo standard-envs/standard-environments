@@ -154,6 +154,8 @@ class _StandIn:
                 raise httpx.ConnectError("connection dropped", request=request)
             if kind == "badjson":
                 return httpx.Response(200, content=b"not json")
+            if kind == "raw":
+                return httpx.Response(detail, content=b"<html>bad gateway</html>")
             if kind == 204:
                 return httpx.Response(204)
             return httpx.Response(kind, json={"detail": detail})
@@ -308,6 +310,23 @@ def test_mcp_ls_sandbox_joins_started_servers_and_marks_not_connected(
     assert server.seen == before
 
 
+def test_mcp_ls_sandbox_requires_a_valid_organization_id(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sandbox detail without a usable organization_id is refused."""
+    row = _sandbox_row(name="my-team", mcp=["linear"])
+    del row["organization_id"]
+    server = _StandIn(sandboxes=[row]).install(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", "my-team"])
+    assert res.exit_code == 2
+    assert "missing 'organization_id'" in res.stderr
+    row["organization_id"] = "not-a-uuid"
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "ls", "my-team"])
+    assert res.exit_code == 2
+    assert "invalid 'organization_id'" in res.stderr
+    assert server.rows == []
+
+
 def test_mcp_auth_creates_once_then_reuses_and_prints_url(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -381,6 +400,7 @@ def test_mcp_auth_opens_browser_only_on_a_terminal(
     opened: list[str] = []
     monkeypatch.setattr("webbrowser.open", opened.append)
     monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    monkeypatch.setattr("ge_cli._sandbox_mcp._stdout_is_tty", lambda: True)
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
     monkeypatch.delenv("SSH_TTY", raising=False)
     _StandIn().install(monkeypatch)
@@ -403,6 +423,10 @@ def test_mcp_auth_opens_browser_only_on_a_terminal(
     assert opened == []
     monkeypatch.delenv("SSH_TTY")
     res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear", "--json"])
+    assert res.exit_code == 0, res.output
+    assert opened == []
+    monkeypatch.setattr("ge_cli._sandbox_mcp._stdout_is_tty", lambda: False)
+    res = CliRunner().invoke(app, ["sandbox", "mcp", "auth", "linear"])
     assert res.exit_code == 0, res.output
     assert opened == []
 
@@ -508,6 +532,8 @@ def test_mcp_auth_refused_create_shows_server_words(
         ((400, "provider refused"), "provider refused"),
         (("drop", None), "The connection was lost"),
         ((503, "start failed"), "HTTP 503: start failed"),
+        (("raw", 502), "HTTP 502;"),
+        ((404, "Connection not found"), "Connection not found"),
         (("badjson", None), "The server's answer could not be read"),
     ],
 )
@@ -530,6 +556,11 @@ def test_mcp_auth_sign_in_failure_names_the_retry_and_never_the_url(
     assert f"auth linear --org {ORG}" in res.stderr
     if fault[0] == 400:
         assert "again to use the same connection" in res.stderr
+    if fault[0] == 404:
+        assert "run `se sandbox mcp auth linear --org " + ORG + "` again" in res.stderr
+        assert "same connection" not in res.stderr
+    if fault == ("raw", 502):
+        assert "HTTP 502: HTTP 502" not in res.stderr
 
 
 def test_mcp_auth_refuses_a_non_https_or_control_sign_in_address(
