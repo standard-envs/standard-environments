@@ -1439,7 +1439,9 @@ class _BuildServer:
         self.image_states: list[dict[str, Any]] = []
         self.setup_status: int | None = None
         self.image_start_error: tuple[int, str] | None = None
+        self.image_start_raise: BaseException | None = None
         self.get_setup_status: int | None = None
+        self.get_setup_steps: list[httpx.Response] = []
         self.setup_calls: list[dict[str, Any]] = []
         self.image_calls: list[dict[str, Any]] = []
         self.get_setup_calls: list[dict[str, str]] = []
@@ -1491,6 +1493,8 @@ class _BuildServer:
                     422, json={"detail": "expected optional revision_id"}
                 )
             self.image_calls.append(body)
+            if self.image_start_raise is not None:
+                raise self.image_start_raise
             if self.image_start_error is not None:
                 code, detail = self.image_start_error
                 return httpx.Response(code, json={"detail": detail})
@@ -1506,6 +1510,8 @@ class _BuildServer:
             return httpx.Response(200, json={"id": self.image_id})
         if path == f"/sandbox-setups/{self.setup_id}" and request.method == "GET":
             self.get_setup_calls.append(dict(request.url.params))
+            if self.get_setup_steps:
+                return self.get_setup_steps.pop(0)
             if self.get_setup_status is not None:
                 return httpx.Response(
                     self.get_setup_status, json={"detail": "no such setup"}
@@ -1776,3 +1782,84 @@ def test_build_refuses_missing_dockerfile_and_standin_enforces_server_rules(
             json={"organization_id": SECOND},
         )
         assert img_res.status_code == 422
+
+
+def test_build_retries_read_503_drains_paged_logs_and_handles_edge_failures(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests 503 retry in _wait_live, log draining on fail, early Ctrl-C, bad JSON."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+    sleeps: list[float] = []
+    monkeypatch.setattr("ge_cli._sandbox.time.sleep", sleeps.append)
+
+    # 1. Transient 503 on GET setup inside _wait_live retries with backoff and succeeds.
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        ),
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        ),
+    ]
+    server.get_setup_steps = [httpx.Response(503, json={"detail": "busy"})]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert sleeps == [2.0]
+    assert len(server.get_setup_calls) == 2
+
+    # 2. Terminal failed state drains remaining log pages until empty.
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    ts = datetime.now(UTC).isoformat()
+    server.image_states = [
+        {
+            "id": server.image_id,
+            "state": "failed",
+            "error": "boom",
+            "lines": [{"entry_id": "e1", "logged_at": ts, "line": "page-1"}],
+        },
+        {
+            "id": server.image_id,
+            "state": "failed",
+            "error": "boom",
+            "lines": [{"entry_id": "e2", "logged_at": ts, "line": "page-2"}],
+        },
+        {"id": server.image_id, "state": "failed", "error": "boom", "lines": []},
+    ]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 1
+    assert "page-1" in res.output and "page-2" in res.output
+    assert server.get_setup_calls == [
+        {"image_id": server.image_id},
+        {"image_id": server.image_id, "log_after": "e1"},
+        {"image_id": server.image_id, "log_after": "e2"},
+    ]
+
+    # 3. Ctrl-C while starting image prints billing note and exits 130 cleanly.
+    server = _BuildServer()
+    server.image_start_raise = KeyboardInterrupt()
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 130
+    assert "billed" in res.stderr and not isinstance(res.exception, KeyboardInterrupt)
+
+    # 4. Missing required field in latest_image returns error exit 2, not KeyError.
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    server.image_states = [{"id": server.image_id, "lines": []}]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", str(folder)])
+    assert res.exit_code == 2
+    assert "'state'" in res.stderr

@@ -100,13 +100,18 @@ def _wait_live[T](
                         if (done := on_wake()) is not None:
                             return done
                 raise _StreamDropped
-        except _StreamDropped:
+        except (_StreamDropped, ServerError, httpx.HTTPError):
             pass
-        except httpx.HTTPError:
-            pass
-        # polling-allowed: failure-only SSE reconnect backoff in _wait_live
+        # polling-allowed: retry _wait_live failure-only SSE reconnect backoff
         time.sleep(wait)
         wait = min(wait * 2, _gateway_trace._BACKOFF_MAX)
+
+
+def _field(row: Any, key: str, status: int = 200) -> Any:
+    """Return *row[key]* from a JSON object or raise `InvalidResponse`."""
+    if not isinstance(row, dict) or key not in row or row[key] is None:
+        raise InvalidResponse(f"server response missing {key!r}", status)
+    return row[key]
 
 
 class CreditRefused(Refused):
@@ -169,49 +174,61 @@ def build(
                 headers={"Content-Type": "application/gzip"},
                 content=archive,
             )
+            setup_id = str(_field(saved, "setup_id"))
+            revision_id = str(_field(saved, "revision_id"))
+            number = _field(saved, "number")
             typer.echo(
-                f"Setup    {_cell(section.name)}, revision {saved['number']} "
+                f"Setup    {_cell(section.name)}, revision {number} "
                 f"({len(files)} files)",
                 err=as_json,
             )
-            started = request(
-                "POST",
-                f"/sandbox-setups/{saved['setup_id']}/images",
-                login=login,
-                client=http,
-                json={"revision_id": saved["revision_id"]},
-            )
-            image_id = str(started["id"])
-            typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
-            user_id = _push.whoami(login, http)
+            image_id: str | None = None
             log_after: str | None = None
 
             def _read_build() -> dict[str, Any] | None:
-                """Re-read this image build and emit unseen log lines."""
+                """Re-read this image build and drain unseen log lines."""
                 nonlocal log_after
-                params = {"image_id": image_id}
-                if log_after is not None:
-                    params["log_after"] = log_after
-                detail = request(
-                    "GET",
-                    f"/sandbox-setups/{saved['setup_id']}",
-                    login=login,
-                    client=http,
-                    params=params,
-                )
-                image = detail.get("latest_image")
-                if not isinstance(image, dict):
-                    raise _push.PushRefused("server returned no image status")
-                lines = image.get("lines") or []
-                for entry in lines:
-                    typer.echo(_cell(entry.get("line", "")), err=as_json)
-                if lines:
-                    log_after = str(lines[-1]["entry_id"])
-                if image["state"] in ("ready", "failed"):
-                    return image
-                return None
+                assert image_id is not None
+                while True:
+                    params = {"image_id": image_id}
+                    if log_after is not None:
+                        params["log_after"] = log_after
+                    detail = request(
+                        "GET",
+                        f"/sandbox-setups/{setup_id}",
+                        login=login,
+                        client=http,
+                        params=params,
+                    )
+                    image = _field(detail, "latest_image")
+                    state = _field(image, "state")
+                    _field(image, "id")
+                    lines = image.get("lines") or []
+                    if not isinstance(lines, list):
+                        raise InvalidResponse("server response has invalid 'lines'")
+                    last_id = log_after
+                    for entry in lines:
+                        line_id = str(_field(entry, "entry_id"))
+                        typer.echo(_cell(str(entry.get("line", ""))), err=as_json)
+                        last_id = line_id
+                    advanced = last_id != log_after
+                    log_after = last_id
+                    if state not in ("ready", "failed"):
+                        return None
+                    if not lines or not advanced:
+                        return image
 
             try:
+                started = request(
+                    "POST",
+                    f"/sandbox-setups/{setup_id}/images",
+                    login=login,
+                    client=http,
+                    json={"revision_id": revision_id},
+                )
+                image_id = str(_field(started, "id"))
+                typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
+                user_id = _push.whoami(login, http)
                 image = _wait_live(
                     f"sandboxes:{user_id}",
                     _read_build,
@@ -219,18 +236,21 @@ def build(
                     client=http,
                 )
             except KeyboardInterrupt:
-                typer.echo(
+                note = (
                     f"Build {_cell(image_id)} keeps running on the server and is "
-                    "billed for builder time.",
-                    err=True,
+                    "billed for builder time."
+                    if image_id is not None
+                    else "Build interrupted while starting; if accepted, it keeps "
+                    "running on the server and is billed for builder time."
                 )
+                typer.echo(note, err=True)
                 raise typer.Exit(130) from None
     if as_json:
         typer.echo(
             json.dumps(
                 {
-                    "setup_id": saved["setup_id"],
-                    "revision_id": saved["revision_id"],
+                    "setup_id": setup_id,
+                    "revision_id": revision_id,
                     "image_id": image["id"],
                     "state": image["state"],
                     "error": image.get("error"),
