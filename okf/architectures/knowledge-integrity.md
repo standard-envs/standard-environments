@@ -182,8 +182,8 @@ operational reminder scheduler. Triage and review dates still need attention.
 4. Graph exports (`okf/graph.json`, `graph.jsonl`, `graph.graphml`,
    `GRAPH_REPORT.md`) are git-ignored and never committed. The shared post-merge,
    post-checkout, post-commit, post-applypatch and post-rewrite hooks rebuild them
-   in the background (`.githooks/okf-graph-refresh`) with the hooks' own checkout's
-   `ge-okf`, never the checked-out branch's code, one run at a time per worktree
+   in the background (`.githooks/okf-graph-refresh`) with the `ge-okf` of the checkout that
+   holds the hook, one run at a time per worktree
    with the last request always run; the export itself refuses an output directory
    that is a symlink, closing the gap between the hooks' own check and the write.
    `make install-hooks` sets an absolute `core.hooksPath` so every

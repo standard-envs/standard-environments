@@ -69,7 +69,8 @@ def test_a_checkout_without_the_script_has_no_code_layer(tmp_path: Path) -> None
 
 
 def test_the_map_runs_from_this_tool_never_from_the_checkout(repo: Path) -> None:
-    """The graph hook runs on any branch, so a branch's script must not be imported."""
+    """The map comes from the tool's own install, so a script planted in the repository
+    passed to it is not run."""
     planted = "import pathlib\npathlib.Path(__file__).with_name('ran').touch()\n"
     (repo / "scripts/surface_map.py").write_text(planted)
     module = load_surface_map(repo)
@@ -80,8 +81,8 @@ def test_the_map_runs_from_this_tool_never_from_the_checkout(repo: Path) -> None
 def test_the_map_loads_without_the_repository_root_on_the_path(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The installed command runs with the checkout off the path, so the map finds its
-    sibling, and a map that fails to load leaves the path as it was."""
+    """The ge-okf command runs with the repository root off sys.path, so the map still
+    imports its sibling `repo_scans`; a map that fails to load restores sys.path."""
     entries = [entry for entry in sys.path if Path(entry or ".").resolve() != ROOT]
     monkeypatch.setattr(sys, "path", entries)
     for name in ("repo_scans", "scripts"):
