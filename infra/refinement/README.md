@@ -27,11 +27,12 @@ login, a session and its locks, and what doesn't, is in one table in the private
 A hijacked job can still read and change all of its owner's rows, in all of that owner's workflows, as
 long as it can sign in or has a session. Postgres shares its advisory locks across the database, so it
 can also hold up another person's work by taking a lock under their name. Nothing limits what one job's
-login uses of the server, which the app's own database shares: its connections, its table of locks and
-its disk. On a scratch server with 400 connections one login filled the table of locks in half a second.
-Then nobody could sign in to any database there or write to one, and the service couldn't close the
-login, until that login's own session was over. A restart of the server ends it too. Rows fill the disk
-as well as large objects do.
+login uses of the server: its connections, its table of locks and its disk. On a scratch server with 400
+connections one login filled the table of locks in half a second. Then nobody could sign in to any
+database there or write to one, and the service couldn't close the login, until that login's own session
+was over. A restart of the server ends it too. Rows fill the disk as well as large objects do. That is why
+this service has a server of its own, `ge-refinement-pg`: a job can stop refinement for everyone, and the
+app goes on.
 
 A file deleted from the bucket is gone at once, with no copy to restore.
 
@@ -65,20 +66,36 @@ destroy it. Anyone who reads a version can work out the passwords of the jobs th
 ## Close the database, once
 
 Terraform cannot set Postgres grants. Until this has run, any database user on the instance can
-connect to `refinement`. After the first apply, as a user who can create roles:
+connect to `refinement`. After the first apply, as the app's migrator account, which can create roles
+there, open the way to the server:
 
 ```bash
 cloud-sql-proxy --port 55432 --auto-iam-authn \
-  --impersonate-service-account "$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)" \
-  "$(terraform -chdir=infra/control-plane/dev output -raw instance_connection_name)" &
-psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=refinement sslmode=disable" \
-  -v service_user=ge-refinement@general-envs-poc-20260824.iam \
+  --impersonate-service-account ge-dev-migrator@general-envs-poc-20260824.iam.gserviceaccount.com \
+  general-envs-poc-20260824:us-east1:ge-refinement-pg &
+server="host=127.0.0.1 port=55432 user=ge-dev-migrator@general-envs-poc-20260824.iam sslmode=disable"
+```
+
+Close the two databases that every new server has, then run the script:
+
+```bash
+psql "$server dbname=postgres" -v ON_ERROR_STOP=1 \
+  -c 'SET ROLE cloudsqlsuperuser' -c 'REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC'
+psql "$server dbname=refinement" -v service_user=ge-refinement@general-envs-poc-20260824.iam \
   -f infra/refinement/grant_refinement.sql
 ```
 
-It stops before changing anything if that user cannot create roles, if Terraform has not made the
-service's login, or if that login could connect to another database. It names those databases. Close
-each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
+The script stops before changing anything if that user cannot create roles, if Terraform has not made the
+service's login, or if that login could connect to another database. It names those databases. If it names
+only `cloudsqladmin`, which is Google's own, add `-v left_open=cloudsqladmin` and run it again. If it names
+any other, stop and ask. To see who owns each database and who may connect:
+
+```bash
+psql "$server dbname=postgres" -c 'SELECT datname, datallowconn, pg_get_userbyid(datdba), datacl FROM pg_database'
+```
+
+These steps ran on a scratch Postgres only, never yet on Cloud SQL. There `template1` may belong to Google
+as well: the `REVOKE` then only warns, and the script names `template1`.
 
 It accepts three starting states only: a new database, exactly what an earlier run made, or exactly
 what its version from before jobs had logins made, with people already in it.

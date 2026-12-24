@@ -9,9 +9,9 @@ output "deploy" {
     job_account     = google_service_account.this["job"].email
     job_topic       = google_pubsub_topic.job_events.id
     bucket          = google_storage_bucket.files.name
-    database        = google_sql_database.refinement.name
+    database        = google_sql_database.this.name
     # The connection name, for the proxy beside the service and the updates job.
-    database_instance = "${var.project_id}:${var.region}:${var.cloud_sql_instance}"
+    database_instance = "${var.project_id}:${var.region}:${google_sql_database_instance.this.name}"
     updates_job       = google_cloud_run_v2_job.updates.name
     job_keys_secret   = google_secret_manager_secret.job_keys.secret_id
     push_account      = google_service_account.this["push"].email

@@ -2,11 +2,6 @@ variable "project_id" { type = string }
 
 variable "region" { type = string }
 
-variable "cloud_sql_instance" {
-  description = "The app's instance (infra/control-plane/dev), which also holds this service's database."
-  type        = string
-}
-
 # One pull subscription per name, which is the stack's `Settings.deployment`. Production runs as `prod`.
 variable "event_deployments" {
   type    = set(string)

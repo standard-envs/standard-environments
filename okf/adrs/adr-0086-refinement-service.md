@@ -44,9 +44,10 @@ processes that serve every page.
 1. **One service.** One private service, the refinement service, and the jobs it starts
    run beside the app. A private repository builds and deploys its image. It has its own
    database, so the app's database keeps its two migration chains and never holds the
-   service's tables. Its cloud resources stay in this repository's Terraform, which
-   carries their names only and never what the code does. Another service needs its own
-   ADR.
+   service's tables. That database is on a server of its own, so a job that uses up the
+   server stops this service and not the app. Its cloud resources stay in this
+   repository's Terraform, which carries their names only and never what the code does.
+   Another service needs its own ADR.
 2. **What the app holds.** The pages, a thin layer that forwards their requests, the
    access check, people's saved keys and sign-ins, the balance, and GitHub access. Before
    a job starts, the service asks the app, which runs its usual launch check

@@ -325,17 +325,18 @@ job's VM belongs to.
 Of these accounts, only the service reaches the bucket, reads the secret `ge-refinement-job-keys` and
 has a user in the database. All its jobs run as one account and work on files an agent wrote: with
 more, one job could read every other job's data. So that account may read the images, report to Batch,
-write logs, call the service and open the way to `ge-dev-pg` alone, where it has no user. A job's
+write logs, call the service and open the way to `ge-refinement-pg` alone, where it has no user. A job's
 VM asks the service for its own run's access and gets a database login on its owner's rows, a storage
 token for its run's folder, which lasts an hour at most, and a key for the app's internal routes.
 Nothing closes the login at the job's end yet (STA-1371): until then it can sign in for as long as the
 job could have run, and a session that is open goes on ([README](../../infra/refinement/README.md)).
 
-The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
-2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before
-(the sum of each database's highest hour). A job on 4 processors held at most 4 at once, one for each
-processor (counted on 2026-12-23 on a local server). Nothing caps the service's share, or what one
-job's login may open. Count again before 25 jobs run at once.
+The database, `refinement`, is on a server of its own, `ge-refinement-pg` (`db-custom-1-3840`), because
+one job's login can fill a server's table of locks, and then nobody can sign in to any database there. On
+its own server that stops refinement and not the app. The server takes 100 connections, Google's default
+for its size. A job on 4 processors held at most 4 at once, one for each processor (counted on 2026-12-23
+on a local server). Nothing caps the service's share, or what one job's login may open. Count again before
+20 jobs run at once. The alerts on `ge-dev-pg` don't watch this server.
 
 ## Billing export dataset (2026-10-04)
 

@@ -169,7 +169,7 @@ run "each_account_holds_only_its_own_project_roles" {
     condition = (
       google_project_iam_member.job_reaches_the_database_server.role == "roles/cloudsql.client"
       && google_project_iam_member.job_reaches_the_database_server.member == "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com"
-      && google_project_iam_member.job_reaches_the_database_server.condition[0].expression == "resource.name == \"projects/general-envs-poc-20260824/instances/ge-dev-pg\" && resource.service == \"sqladmin.googleapis.com\""
+      && google_project_iam_member.job_reaches_the_database_server.condition[0].expression == "resource.name == \"projects/general-envs-poc-20260824/instances/ge-refinement-pg\" && resource.service == \"sqladmin.googleapis.com\""
     )
     error_message = "A job's account may open the way to the service's own database server and to no other."
   }
@@ -337,7 +337,7 @@ run "no_grant_or_output_names_the_private_repository" {
   assert {
     condition = (
       output.deploy.updates_job == "ge-refinement-updates"
-      && output.deploy.database_instance == "general-envs-poc-20260824:us-east1:ge-dev-pg"
+      && output.deploy.database_instance == "general-envs-poc-20260824:us-east1:ge-refinement-pg"
     )
     error_message = "The release finds the updates job, and the database's proxy the instance, by these names."
   }
@@ -348,14 +348,23 @@ run "the_service_signs_in_to_its_database_as_itself" {
 
   assert {
     condition = (
-      google_sql_database.refinement.name == "refinement"
-      && google_sql_database.refinement.instance == "ge-dev-pg"
+      google_sql_database.this.name == "refinement"
+      && google_sql_database.this.instance == "ge-refinement-pg"
       && google_sql_user.service.name == "ge-refinement@test.iam"
       && google_sql_user.service.type == "CLOUD_IAM_SERVICE_ACCOUNT"
-      && google_sql_user.service.instance == "ge-dev-pg"
+      && google_sql_user.service.instance == "ge-refinement-pg"
       && length(coalesce(google_sql_user.service.database_roles, [])) == 0
     )
     error_message = "The service signs in as itself, with no password and no Postgres role."
+  }
+
+  assert {
+    condition = (
+      google_sql_user.migrator.name == "ge-dev-migrator@general-envs-poc-20260824.iam"
+      && google_sql_user.migrator.instance == "ge-refinement-pg"
+      && google_sql_user.migrator.database_roles == tolist(["cloudsqlsuperuser"])
+    )
+    error_message = "The grant script runs as a user of this server who may create roles."
   }
 }
 

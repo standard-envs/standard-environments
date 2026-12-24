@@ -45,8 +45,8 @@ resource "google_project_iam_member" "job_reaches_the_database_server" {
   role    = "roles/cloudsql.client"
   member  = local.members["job"]
   condition {
-    title      = "${var.cloud_sql_instance} only"
-    expression = "resource.name == \"projects/${var.project_id}/instances/${var.cloud_sql_instance}\" && resource.service == \"sqladmin.googleapis.com\""
+    title      = "${google_sql_database_instance.this.name} only"
+    expression = "resource.name == \"projects/${var.project_id}/instances/${google_sql_database_instance.this.name}\" && resource.service == \"sqladmin.googleapis.com\""
   }
 }
 

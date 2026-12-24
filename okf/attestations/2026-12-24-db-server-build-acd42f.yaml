@@ -1,0 +1,35 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/db-server-build"
+  at: "2026-12-24T07:35:22.726092Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section against infra/refinement/database.tf, main.tf and README.md, and the alerts' filters in infra/control-plane/dev/main_vm.tf and zero.tf. The connection default is from Google's page on flags. The rest was not re-read."
+  details: "The refinement database is on a server of its own, ge-refinement-pg, with 100 connections and none of ge-dev-pg's alerts."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/db-server-build"
+  at: "2026-12-24T07:35:24.758693Z"
+  kind: reread
+  status: pass
+  method: "Read Decision point 1, Alternatives and Consequences against infra/refinement/database.tf. The rest was not re-read."
+  details: "The service's database is on a server of its own, and why."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/db-server-build"
+  at: "2026-12-24T07:35:26.797660Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/database.tf, main.tf and README.md. The rest was not re-read."
+  details: "TB6: a job that uses up the database server stops refinement and not the app."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/db-server-build"
+  at: "2026-12-24T07:35:28.918828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Cloud SQL, connections, database server and ge-dev-pg, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: their Cloud SQL figures are the app's server's, which this leaves as it is."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/db-server-build"
+  at: "2026-12-24T07:35:28.918828Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Cloud SQL, connections, database server and ge-dev-pg, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: their Cloud SQL figures are the app's server's, which this leaves as it is."
