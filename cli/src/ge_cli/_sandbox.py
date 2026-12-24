@@ -6,7 +6,8 @@ import getpass
 import json
 import re
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -17,7 +18,8 @@ from uuid import UUID
 import httpx
 import typer
 
-from ge_cli import COMMAND, _push, _sandbox_ssh
+from ge_cli import COMMAND, _gateway_trace, _push, _sandbox_ssh
+from ge_cli_core.harness_package import local_files, pack
 from ge_cli_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
     MAX_MANIFEST_BYTES,
@@ -51,6 +53,90 @@ class Refused(_push.PushRefused):
         """Keep the status so a caller can hide a value before printing."""
         super().__init__(detail)
         self.status = status
+
+
+class _StreamDropped(Exception):
+    """SSE stream ended or returned a transient status; reconnect with backoff."""
+
+
+def _wait_live[T](
+    subject: str,
+    on_wake: Callable[[], T | None],
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+) -> T:
+    """Follow `/live/stream` for *subject* and run *on_wake* only on real wakes."""
+    wait = _gateway_trace._BACKOFF_START
+    while True:
+        try:
+            with client.stream(
+                "GET",
+                f"{login.url}/live/stream",
+                params={"s": subject},
+                headers=login.headers,
+                timeout=_gateway_trace._STREAM_TIMEOUT,
+            ) as response:
+                if response.status_code in _gateway_trace._TRANSIENT:
+                    raise _StreamDropped
+                if not response.is_success:
+                    response.read()
+                    raise Refused(_push._detail(response), response.status_code)
+                ready = False
+                for name, data in _gateway_trace.iter_sse_events(response.iter_lines()):
+                    if name == "ready":
+                        if not _gateway_trace._names(data, subject):
+                            raise _push.PushRefused(
+                                "Live sandbox updates are not enabled on this server."
+                            )
+                        ready = True
+                        wait = _gateway_trace._BACKOFF_START
+                        if (done := on_wake()) is not None:
+                            return done
+                    elif ready and (
+                        name == "resync"
+                        or (name == "message" and _gateway_trace._names(data, subject))
+                    ):
+                        if (done := on_wake()) is not None:
+                            return done
+                raise _StreamDropped
+        except (_StreamDropped, ServerError, httpx.HTTPError):
+            pass
+        # polling-allowed: retry _wait_live failure-only SSE reconnect backoff
+        time.sleep(wait)
+        wait = min(wait * 2, _gateway_trace._BACKOFF_MAX)
+
+
+def _field(row: Any, key: str, status: int = 200) -> Any:
+    """Return *row[key]* from a JSON object or raise `InvalidResponse`."""
+    if not isinstance(row, dict) or key not in row or row[key] is None:
+        raise InvalidResponse(f"server response missing {key!r}", status)
+    return row[key]
+
+
+def _workspace(
+    login: _push.Login, client: httpx.Client
+) -> tuple[UUID | None, str | None]:
+    """Return `(organization_id, name)` where launches go, or explain a 404."""
+    try:
+        payload = request("GET", "/sandbox-workspace", login=login, client=client)
+    except Refused as exc:
+        if exc.status == 404:
+            # Check whether the server lacks sandboxes altogether or just this route.
+            request("GET", "/sandboxes", login=login, client=client)
+            raise Refused("This server is too old for this command.", 404) from None
+        raise
+    if not isinstance(payload, dict) or "organization_id" not in payload:
+        raise InvalidResponse("server response missing 'organization_id'", 200)
+    raw_org = payload["organization_id"]
+    if raw_org is None:
+        return None, None
+    try:
+        org_id = UUID(str(raw_org))
+    except ValueError as exc:
+        raise InvalidResponse(f"invalid workspace organization id: {exc}", 200) from exc
+    name = payload.get("name")
+    return org_id, str(name) if name is not None else None
 
 
 class CreditRefused(Refused):
@@ -89,6 +175,157 @@ def _load(folder: Path) -> SandboxSection:
             raise SandboxInvalid("sandbox.dockerfile must name an existing file")
         return section
     raise SandboxInvalid(f"missing {DEFAULT_MANIFEST_PATH}")
+
+
+@app.command()
+def build(
+    path: Annotated[Path, typer.Argument(help="Repository root.")] = Path("."),
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit JSON instead of text.")
+    ] = False,
+) -> None:
+    """Save a sandbox setup folder and build its image."""
+    with _errors():
+        section = _load(path)
+        files = local_files(path)
+        # Only [sandbox] text fields are scanned (_load); the owner's setup
+        # archive is not published to others, and local_files skips .git,
+        # .env secrets, symlinks, and gitignored files. Refusing here would
+        # add an unrequested gate (CLAUDE.md Code rule 14).
+        archive = pack(files)
+        login = _push.load_login()
+        with _push.client() as http:
+            org_id, _org_name = _workspace(login, http)
+            user_id = _push.whoami(login, http)
+            setup_params = (
+                {"organization_id": str(org_id)} if org_id is not None else None
+            )
+            saved = request(
+                "POST",
+                "/sandbox-setups",
+                login=login,
+                client=http,
+                params=setup_params,
+                headers={"Content-Type": "application/gzip"},
+                content=archive,
+            )
+            setup_id = str(_field(saved, "setup_id"))
+            revision_id = str(_field(saved, "revision_id"))
+            number = _field(saved, "number")
+            typer.echo(
+                f"Setup    {_cell(section.name)}, revision {number} "
+                f"({len(files)} files)",
+                err=as_json,
+            )
+            if not section.start.command:
+                typer.echo(
+                    "A blank start.command opens an idle shell and skips the image's "
+                    "CMD.",
+                    err=as_json,
+                )
+            image_id: str | None = None
+            log_after: str | None = None
+
+            def _read_build() -> dict[str, Any] | None:
+                """Re-read this image build and drain unseen log lines."""
+                nonlocal log_after
+                assert image_id is not None
+                while True:
+                    params = {"image_id": image_id}
+                    if log_after is not None:
+                        params["log_after"] = log_after
+                    detail = request(
+                        "GET",
+                        f"/sandbox-setups/{setup_id}",
+                        login=login,
+                        client=http,
+                        params=params,
+                    )
+                    image = _field(detail, "latest_image")
+                    state = _field(image, "state")
+                    _field(image, "id")
+                    lines = image.get("lines") or []
+                    if not isinstance(lines, list):
+                        raise InvalidResponse(
+                            "server response has invalid 'lines'", 200
+                        )
+                    last_id = log_after
+                    for entry in lines:
+                        line_id = str(_field(entry, "entry_id"))
+                        typer.echo(_cell(str(entry.get("line", ""))), err=as_json)
+                        last_id = line_id
+                    advanced = last_id != log_after
+                    log_after = last_id
+                    if state not in ("ready", "failed"):
+                        return None
+                    if not lines or not advanced:
+                        return image
+
+            def _running_note(started_id: str | None) -> str:
+                """Return the billed-build notice for an interrupted or aborted wait."""
+                if started_id is not None:
+                    return (
+                        f"Build {_cell(started_id)} keeps running on the server and "
+                        "is billed for builder time."
+                    )
+                return (
+                    "Build interrupted while starting; if accepted, it keeps running "
+                    "on the server and is billed for builder time."
+                )
+
+            try:
+                try:
+                    started = request(
+                        "POST",
+                        f"/sandbox-setups/{setup_id}/images",
+                        login=login,
+                        client=http,
+                        json={"revision_id": revision_id},
+                    )
+                    image_id = str(_field(started, "id"))
+                except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+                    detail = str(exc) or type(exc).__name__
+                    raise _push.PushRefused(
+                        f"{detail}; the build may be running on the server and is "
+                        "billed for builder time, run the same command again to "
+                        "follow it"
+                    ) from exc
+                typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
+                try:
+                    image = _wait_live(
+                        f"sandboxes:{user_id}",
+                        _read_build,
+                        login=login,
+                        client=http,
+                    )
+                except _push.PushRefused:
+                    typer.echo(_running_note(image_id), err=True)
+                    raise
+            except KeyboardInterrupt:
+                typer.echo(_running_note(image_id), err=True)
+                raise typer.Exit(130) from None
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "setup_id": setup_id,
+                    "revision_id": revision_id,
+                    "image_id": image["id"],
+                    "state": image["state"],
+                    "error": image.get("error"),
+                },
+                indent=2,
+            )
+        )
+    if image["state"] == "failed":
+        typer.secho(
+            f"error: {_cell(image.get('error') or 'image build failed')}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(1)
+    if not as_json:
+        typer.echo(f"Image    ready ({_cell(image['id'])})")
 
 
 @app.command()
@@ -141,10 +378,12 @@ def request(
 ) -> Any:
     """Call the server with the stored login; return its JSON or raise `PushRefused`."""
     active = login or _push.load_login()
+    extra_headers = kwargs.pop("headers", None)
+    headers = {**active.headers, **extra_headers} if extra_headers else active.headers
     cm = nullcontext(client) if client is not None else _push.client()
     with cm as http:
         response = http.request(
-            method, f"{active.url}{path}", headers=active.headers, **kwargs
+            method, f"{active.url}{path}", headers=headers, **kwargs
         )
     if response.status_code == 404 and path in _COLLECTION_PATHS:
         raise Refused("This server does not run sandboxes.", 404)
