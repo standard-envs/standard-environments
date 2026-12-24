@@ -231,6 +231,23 @@ it("lists saved preference decisions when the trial has no readable verdict", as
   expect(await screen.findByRole("region", { name: "Human preference" })).toHaveTextContent("Preferred 1 of 1");
 });
 
+/** A rewards read that fails is a failed read, not a trial without a grade. */
+it.each([500, 403])("shows the error and Retry, not Not graded, when the rewards read answers %i", async (status) => {
+  renderPage(TRIAL);
+  let failing = true;
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    (failing && String(url).includes("/rewards") ? new Response("{}", { status }) : null)
+    ?? rewardsRead(String(url), [{ dimension: "reward", value: 1, status: "scored" }])
+    ?? new Response("{}", { status: 404 }));
+
+  const failure = await screen.findByText(`Unable to load Harbor rewards: Trial traces request failed with HTTP ${status}`);
+  expect(screen.queryByText("Not graded")).toBeNull();
+
+  failing = false;
+  await userEvent.click(within(failure).getByRole("button", { name: "Retry" }));
+  expect(await appears(() => screen.queryByLabelText("trial reward"))).toHaveTextContent("1.00");
+});
+
 it("names a worked no-answer's 0 without claiming a board counts this trial", async () => {
   renderPage(TRIAL, undefined, { score_reason: "no_answer", no_answer_counts: true });
   vi.mocked(fetch).mockImplementation(async (url) =>
@@ -567,7 +584,7 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
   "verdict read failed": async () => {
     vi.spyOn(trialStream, "fetchTrialVerifier").mockRejectedValue(new Error("rewards unavailable"));
     const { queries } = renderRead(readState());
-    await screen.findByText("Not graded");
+    await screen.findByText("Unable to load Harbor rewards: rewards unavailable");
     expect(queries.getQueryState(["trial", TRIAL, "verifier", "dev-contributor"])?.status).toBe("error");
   },
   "transcript and verdict read": async () => {

@@ -1,0 +1,14 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/reward-read-failed"
+  at: "2026-12-24T15:25:13.083975Z"
+  kind: reread
+  status: pass
+  method: "Re-read the verdict and Grades-pane passages added here against the Grades pane in trial-review.tsx, RetainedHarborVerifier in workbench.tsx, fetchTrialVerifier in trial-stream.ts, verifier-panel/module.tsx's detailsError line and query-client.ts's dropped-rows rule. The rest of the note was not read."
+  details: "A failed rewards read shows the error and Retry; an unread regrade keeps the original's grading with the details line."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/reward-read-failed"
+  at: "2026-12-24T15:25:14.737017Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the new read-a-trial-grades-unread-p block in docs_seed/read-a-trial.json and the trial-guide paragraphs around it. The rest of the note was not read."
+  details: "Records the trial guide's new paragraph about a failed read."
