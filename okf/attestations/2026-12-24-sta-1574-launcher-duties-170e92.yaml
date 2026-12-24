@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1574-launcher-duties"
+  at: "2026-12-24T20:59:11.991120Z"
+  kind: reread
+  status: pass
+  method: "Read the Upload requirements paragraph against upload-requirements.json at this change. The rest of the note was not re-read."
+  details: "Names the page's two new statements: getting a task ready changes only where things are, and what an author's launcher does during a run needs a service or a member."
