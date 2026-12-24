@@ -173,7 +173,10 @@ it("maps a team's workflow with the builder alone, once the time limit the run n
   const made = app(formDoc({ folders: [], team: teamDoc() }));
   renderForm();
   const map = await screen.findByRole("button", { name: "Map the workflow" });
-  expect(screen.getByText("made-up-member", { exact: false })).toBeVisible();
+  const member = screen.getByText("made-up-member", { exact: false });
+  expect(member).toBeVisible();
+  // Who is in the team is listed with the type, not after every other field.
+  expect(member.compareDocumentPosition(screen.getByLabelText("Task type")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryAllByRole("group", { name: /^(Solver|Judge|Review)$/ })).toEqual([]);
   expect(map).toBeDisabled();
   expect(screen.getByText("Choose a team time limit.")).toBeVisible();

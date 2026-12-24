@@ -425,9 +425,9 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
             </div>
           ))}
         </div>
+        {team ? <Team team={team} clis={form.roles.flatMap((role) => role.clis)} /> : null}
         <div className="grid gap-3 sm:grid-cols-2">
           {rest.map(control)}
-          {team ? <Team team={team} clis={form.roles.flatMap((role) => role.clis)} /> : null}
           {form.team?.reason ? <p className="text-[11.5px] text-muted sm:col-span-2">{form.team.reason.summary}</p> : null}
         </div>
         <fieldset className="flex flex-wrap gap-4">
@@ -460,7 +460,7 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
 /** Who is in the team whose workflow the eval maps. */
 function Team({ team, clis }: { team: EvalTeam; clis: EvalFormRole["clis"] }) {
   return (
-    <fieldset className="space-y-1 sm:col-span-2">
+    <fieldset className="space-y-1">
       <legend className="text-[12.5px]">
         Team
         {team.folder && team.folder !== "." ? <> in <span className="font-mono">{team.folder}</span></> : null}
