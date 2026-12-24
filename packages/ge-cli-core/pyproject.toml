@@ -1,6 +1,6 @@
 [project]
 name = "standardenvs-core"
-version = "0.2.1"
+version = "0.2.2"
 description = "The contracts the se CLI shares with the Standard Environments platform."
 readme = "README.md"
 requires-python = ">=3.12"
