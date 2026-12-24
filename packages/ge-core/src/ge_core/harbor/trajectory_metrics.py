@@ -353,6 +353,21 @@ def with_known_trial_cost(
     return result
 
 
+def with_known_trial_tokens(
+    summary: Mapping[str, Any], counts: Sequence[int | None]
+) -> dict[str, Any]:
+    """`summary` with input, cached and output *counts* known but not whole, so one
+    trajectory at least is short of each: readers take full coverage for a total."""
+    result = dict(summary)
+    short = max(result.get("total_trajectories", 0) - 1, 0)
+    for (_, field), count in zip(METRIC_FIELDS[:3], counts, strict=True):
+        covered = f"{field}_covered_trajectories"
+        result[covered] = min(result.get(covered, 0), short)
+        if count:
+            result[f"known_{field}"] = count
+    return result
+
+
 def with_recorded_job_cost(
     summary: Mapping[str, Any] | None, cost: int | float | None
 ) -> dict[str, Any] | None:

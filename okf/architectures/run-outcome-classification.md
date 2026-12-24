@@ -3116,16 +3116,18 @@ metadata-only replays when rows already exist.
 A `team-harness` trial's input, cached and output tokens are stored together, from the first source
 that counted every seat (`_team_tokens`, STA-1077), because Harbor's sum leaves out seats whose CLI it
 does not count. The order is: the hub's totals when `TeamUsageSummary.counts_tokens` holds (its count
-names a seat, and every seat that worked or left a trace, each with input or output tokens); the
+names a seat, and every seat that worked or left a trace, each with input and output tokens); the
 traces' totals when `untraced_seats` is 0; the gateway's when it metered the run, which has no cached
 count. A source with a total below an amount already known is passed over. When none is left, all three
 columns are null and `_ge_retained_metrics.known_*` keeps the largest of the hub's, the traces' and the
 recorded amount (the gateway's where Harbor recorded none), and of what an earlier read of the trial
-stored there, so the trial page reads `X · partial`. `_project_team_run` stores the sum of the trials'
+stored there, so the trial page reads `X · partial`. A count with no total covers one trace fewer than
+expected at most (`with_known_trial_tokens`), because leaderboards and public run labels read full
+coverage as a total. `_project_team_run` stores the sum of the trials'
 totals on the job when it read every trial and each has one, and no total otherwise.
 `backfill_cost_metrics` leaves a team trial's tokens as ingest stored them.
 Two limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the
-seat's whole count is 0, and a replay that carries only `result.json` marks a whole count as partial.
+seat's whole input or output is 0, and a replay that carries only `result.json` marks a whole count as partial.
 
 A `team-harness` trial's Harbor cost adds up only the seats that report one to Harbor, and the hub's
 total skips calls it has no price for, so neither is the trial's cost by itself (STA-1077).

@@ -76,7 +76,7 @@ class TeamUsageSummary:
     requests: int | None = None
     #: The hub priced every call, and no seat that worked is outside its count.
     covers_trial: bool = False
-    #: Every seat that worked is in the hub's count, each with tokens.
+    #: Every seat that worked is in the hub's count, each with input and output.
     counts_tokens: bool = False
     #: Seats that worked but neither left nor declared a trace.
     untraced_seats: int = 0
@@ -419,7 +419,7 @@ def parse_team_evidence(
             and total_usage.unpriced_requests == 0,
             counts_tokens=every_seat
             and all(
-                usage_map[seat].n_input_tokens or usage_map[seat].n_output_tokens
+                usage_map[seat].n_input_tokens and usage_map[seat].n_output_tokens
                 for seat in called
             ),
             untraced_seats=len(untraced),

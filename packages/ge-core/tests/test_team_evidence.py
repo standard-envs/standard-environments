@@ -807,9 +807,10 @@ def test_a_hub_total_that_names_no_seat_never_covers_a_trial(
     [
         ({"requests": 3, "unpriced": 3, "tokens": {"input": 9, "output": 2}}, True),
         ({"requests": 3, "unpriced": 0, "tokens": {"input": 0, "output": 0}}, False),
+        ({"requests": 3, "unpriced": 0, "tokens": {"input": 0, "output": 2}}, False),
         (None, False),
     ],
-    ids=["unpriced-calls", "calls-without-tokens", "outside-the-hub"],
+    ids=["unpriced-calls", "calls-without-tokens", "output-alone", "outside-the-hub"],
 )
 def test_the_hubs_tokens_are_whole_only_when_each_seat_that_worked_has_some(
     tmp_path: Path, agent1: dict[str, Any] | None, whole: bool

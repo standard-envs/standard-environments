@@ -327,12 +327,13 @@ async def _project_team_run(
         ),
     }
     # Until here the row holds Harbor's sums, which may miss seats.
-    for index, field in enumerate(
-        ("n_input_tokens", "n_cache_tokens", "n_output_tokens"), start=1
-    ):
-        counts = [row[index] for row in rows]
-        whole = every_trial_read and None not in counts
-        values[field] = metric_sum(counts, count=True) if whole else None
+    values |= dict.fromkeys(("n_input_tokens", "n_cache_tokens", "n_output_tokens"))
+    if every_trial_read and all(isinstance(row[0], Mapping) for row in rows):
+        for index, field in enumerate(
+            ("n_input_tokens", "n_cache_tokens", "n_output_tokens"), start=1
+        ):
+            counts = [row[index] for row in rows]
+            values[field] = None if None in counts else metric_sum(counts, count=True)
     await session.execute(sa.update(Job).where(Job.job_id == job_id).values(**values))
 
 

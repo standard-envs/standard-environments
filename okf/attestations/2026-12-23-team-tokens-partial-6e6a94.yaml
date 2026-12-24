@@ -26,3 +26,10 @@
   status: pass
   method: "Read the team token paragraph and the _backfill_replayed_usage paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' after the rebase onto f03c0b041. Checked them against every_seat and counts_tokens in team_evidence.py, _known_tokens, _team_tokens and the unread branch of _backfill_replayed_usage in results.py, and the token columns of _project_team_run in retained_job_metrics.py. The rest of the note was not re-read."
   details: "A replay keeps the token amounts an earlier read stored, a team run has no token total unless every trial was read and has one, and files that come later leave an unknown cost unknown (STA-1077)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-tokens-partial"
+  at: "2026-12-24T01:17:35.847207Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again after the review fixes. Checked it against counts_tokens in team_evidence.py, with_known_trial_tokens in trajectory_metrics.py, _complete in leaderboard_usage.py, _complete_tokens in public_run_labels.py, _known_tokens and _team_tokens in results.py, and the token columns of _project_team_run in retained_job_metrics.py. The rest of the note was not re-read."
+  details: "A token count with no total never covers every trace, and the hub's count is whole only when each seat has input and output (STA-1077)."

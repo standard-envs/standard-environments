@@ -325,6 +325,7 @@ from ge_core.harbor.trajectory_metrics import (
     cost_is_estimated,
     harness_estimate_total,
     with_known_trial_cost,
+    with_known_trial_tokens,
     with_measured_trial_cost,
     with_recorded_job_cost,
 )
@@ -391,6 +392,8 @@ _JOB_STAT_COLUMNS = (
     "n_output_tokens",
     "cost_usd",
 )
+#: The known amounts of a summary: input, cached and output tokens, then the cost.
+_KNOWN_AMOUNTS = tuple(f"known_{field}" for _, field in METRIC_FIELDS)
 _EVIDENCE_AUTHORITY = "_ge_evidence_authority"
 _GRADER_WINDOW = "_ge_grader_window"
 _EVIDENCE_REASON = "_ge_evidence_reason"
@@ -1378,7 +1381,7 @@ async def _backfill_replayed_usage(
             known = [atif_number(s or {}, "known_cost_usd") for s in (stored, summary)]
             if any(known):
                 summary = with_known_trial_cost(summary, max(k or 0 for k in known))
-            summary = {**(summary or {}), **tokens}
+            summary = with_known_trial_tokens(summary or {}, tokens)
         owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
         # logs, since it selects on the missing levels alone.
@@ -3049,7 +3052,7 @@ async def ingest_trial_result(
                 ).label("harbor_root_cost"),
                 *(
                     Trial.harbor_payload[RETAINED_METRICS_KEY][known].label(known)
-                    for known in (f"known_{field}" for _, field in METRIC_FIELDS)
+                    for known in _KNOWN_AMOUNTS
                 ),
                 CostAttribution.trial_id.label("ledger_trial_id"),
             )
@@ -3264,13 +3267,10 @@ async def ingest_trial_result(
         cost, cost_source = (team_known, cost_source) if whole else (None, None)
     known_tokens: tuple[int | None, ...] = (None, None, None)
     if harness == TEAM_HARNESS:
-        earlier = {
-            known: getattr(previous_trial, known, None)
-            for known in (f"known_{field}" for _, field in METRIC_FIELDS)
-        }
+        earlier = {k: getattr(previous_trial, k, None) for k in _KNOWN_AMOUNTS}
         read = _known_tokens(evidence.retained_metrics, earlier)
         (n_input, n_cache, n_output), known_tokens = _team_tokens(
-            [(n_input, n_cache, n_output), tuple(read.values())],
+            [(n_input, n_cache, n_output), read],
             evidence.atif_final_metrics or {},
             hub,
             trial_gateway,
@@ -3301,14 +3301,13 @@ async def ingest_trial_result(
             retained["total_trajectories"] += hub.untraced_seats
         if cost is not None:
             retained = with_measured_trial_cost(retained, cost)
-        for field, value, known in zip(
-            ("prompt_tokens", "cached_tokens", "completion_tokens"),
-            (n_input, n_cache, n_output),
-            known_tokens,
-            strict=True,
+        if harness == TEAM_HARNESS:
+            retained = with_known_trial_tokens(retained, known_tokens)
+        for field, value in (
+            ("prompt_tokens", n_input),
+            ("cached_tokens", n_cache),
+            ("completion_tokens", n_output),
         ):
-            if known:
-                retained[f"known_{field}"] = known
             if value is not None:
                 retained[f"known_{field}"] = value
                 retained[f"{field}_covered_trajectories"] = retained[
@@ -3868,15 +3867,10 @@ def _planned_team_seats(
     }
 
 
-def _known_tokens(*reads: Mapping[str, Any] | None) -> dict[str, int | None]:
+def _known_tokens(*reads: Mapping[str, Any] | None) -> tuple[int | None, ...]:
     """The most input, cached and output tokens that one of the summaries knows of."""
-    return {
-        known: max(
-            (n for r in reads if (n := atif_count(r or {}, known)) is not None),
-            default=None,
-        )
-        for known in (f"known_{field}" for _, field in METRIC_FIELDS[:3])
-    }
+    counts = ([atif_count(r or {}, k) for r in reads] for k in _KNOWN_AMOUNTS[:3])
+    return tuple(max((n for n in ns if n is not None), default=None) for ns in counts)
 
 
 def _team_tokens(
@@ -3894,6 +3888,7 @@ def _team_tokens(
     )
     whole: list[tuple[int | None, ...]] = [hub_counts] if hub.counts_tokens else []
     if not hub.untraced_seats:
+        # `complete_metrics` made these, so a count one trace lacks is None here.
         whole.append(tuple(atif_count(traces, total) for total, _ in METRIC_FIELDS[:3]))
     if gateway is not None and gateway.requests:
         whole.append((gateway.prompt_tokens, None, gateway.completion_tokens))

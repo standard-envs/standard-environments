@@ -140,6 +140,12 @@ def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
         ({"without_tokens": "agent8"}, None, _TRACED, 2),
         ({"counted": (), "hub": ("agent8",)}, None, _SEATS["orchestrator"], 0),
         ({"harbor": (900, 300, 60)}, None, (900, 410, 85), 2),
+        (
+            {"counted": tuple(_SEATS), "hub": None, "harbor": (900, 300, 60)},
+            None,
+            (900, 410, 85),
+            2,
+        ),
         ({"harbor": None}, _ALL, _ALL, 3),
         ({"counted": tuple(_SEATS), "idle": True}, (0, 0, 0), (0, 0, 0), 3),
     ],
@@ -153,6 +159,7 @@ def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
         "calls-without-tokens",
         "hub-saw-one-seat",
         "harbor-counted-more",
+        "harbor-counted-more-than-every-trace",
         "harbor-counted-nothing",
         "every-trace-counts-zero",
     ],
@@ -245,6 +252,15 @@ async def test_a_metered_run_without_transcripts_keeps_the_gateways_cost(
     assert (job.get("cost_usd"), PARTIAL_TRIAL_COST_KEY in job) == (0.9, False)
 
 
+async def test_a_run_never_adds_a_trial_it_did_not_read_to_its_tokens(
+    tmp_path: Path,
+) -> None:
+    """The other trial's stored row may hold a sum of some seats from an older read."""
+    unread = ({"total_trajectories": 3}, *_SEATS["orchestrator"], None, None)
+    job = await _job_update(_candidate(tmp_path), expected_trials=2, unread=unread)
+    assert [job[field] for field in _FIELDS] == [None, None, None]
+
+
 async def test_a_team_run_that_read_no_trial_has_no_token_total() -> None:
     """The run's row holds Harbor's sum by then, which may miss seats."""
     job = await _run_update([], 0, candidates=[], expected_trials=1)
@@ -254,13 +270,17 @@ async def test_a_team_run_that_read_no_trial_has_no_token_total() -> None:
 async def test_files_that_come_later_add_tokens_and_leave_the_cost_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A read without them knew Harbor's tokens and no cost, which is not $0."""
-    candidate = _candidate(tmp_path, hub=None, harbor=(500, 300, 90))
+    """A read without them knew Harbor's tokens and no cost, which is not $0. The row
+    has no total, so no summary may cover every seat, which a board reads as one."""
+    candidate = _candidate(
+        tmp_path, counted=tuple(_SEATS), hub=None, harbor=(500, 300, 90)
+    )
     first = await _ingest_row(replace(candidate, evidence=results._TrialEvidence()))
     trial, run = await _replay(monkeypatch, candidate, first["harbor_payload"])
     for summary in (trial, run):
         assert summary["known_cost_usd"] is None
-        assert [summary[f"known_{kind}"] for kind in _KINDS] == [540, 310, 90]
+        assert [summary[f"known_{kind}"] for kind in _KINDS] == [740, 410, 90]
+        assert {summary[f"{kind}_covered_trajectories"] for kind in _KINDS} == {2}
 
 
 async def test_the_cost_backfill_leaves_a_teams_tokens_as_ingested(
