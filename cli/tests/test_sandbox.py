@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _push, _sandbox, _sandbox_ssh
+from ge_cli import _push, _sandbox_ssh
 from ge_cli.main import app
 
 MINIMAL = '[sandbox]\nname="build"\nsize="large"\n'
@@ -1458,7 +1457,7 @@ def test_secret_rm_names_what_it_deletes(
     """A variable finds its preset, unless a secret has that very name."""
     extra = [_entry(name="GH_TOKEN", secret_id=THEIRS)] if custom else []
     store, _ = _secret(monkeypatch, _preview(_entry(name="GITHUB"), *extra))
-    monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: True)
     res = CliRunner().invoke(
         app, ["sandbox", "secret", "rm", "GH_TOKEN", "--json"], input="y\n"
     )
@@ -1483,7 +1482,7 @@ def test_secret_rm_asks_first_and_no_keeps_it(
 ) -> None:
     """The question says running sandboxes lose it; anything but yes deletes nothing."""
     store, _ = _secret(monkeypatch, _both("X"))
-    monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: True)
     res = CliRunner().invoke(app, ["sandbox", "secret", "rm", "X", *flags], input="\n")
     assert res.exit_code == 1, res.output
     assert res.stderr == (
@@ -1596,6 +1595,8 @@ def test_secret_ls_table(sandbox_env: Path, monkeypatch: pytest.MonkeyPatch) -> 
     _, seen = _secret(monkeypatch, preview)
     res = CliRunner().invoke(app, ["sandbox", "secret", "ls", "--org", ORG])
     assert res.exit_code == 0, res.output
+    import re
+
     rows = [re.split(r" {2,}", line) for line in res.stdout.splitlines()]
     assert rows == [
         ["NAME", "OWNER", "AGENT GETS", "HOSTS", "NOTE"],
