@@ -24,6 +24,8 @@ from google.auth import compute_engine
 from google.auth import credentials as auth_credentials
 from google.auth.compute_engine import _metadata
 from google.auth.exceptions import RefreshError
+from sqlalchemy import event
+from sqlalchemy.util.concurrency import await_only, greenlet_spawn
 
 from ge_api.db import cloud_sql, session
 from ge_api.settings import ApiSettings, get_api_settings
@@ -770,6 +772,41 @@ async def test_without_an_instance_the_url_is_used_as_is() -> None:
         assert session._cloud_sql is None
     finally:
         await session.dispose_engine()
+
+
+class _FakeBackend:
+    """The server side of one new connection: keeps each statement it is sent."""
+
+    def __init__(self) -> None:
+        """Start with no statement seen."""
+        self.sent: list[str] = []
+
+    async def fetchrow(self, statement: str) -> dict[str, Any]:
+        """Answer as `pg_stat_activity` does for this connection's own row."""
+        self.sent.append(statement)
+        return {"pid": 41, "backend_start": datetime(2026, 12, 24, tzinfo=UTC)}
+
+
+async def test_a_new_pooled_connection_turns_jit_off_for_its_whole_session() -> None:
+    """A connection's one opening statement sets it, and still names the backend."""
+    await session.dispose_engine()
+    engine = session.get_engine(
+        ApiSettings(database_url="postgresql+asyncpg://ge:ge@localhost:5432/ge_x")
+    )
+    try:
+        assert event.contains(engine.sync_engine, "connect", session._note_backend)
+    finally:
+        await session.dispose_engine()
+    backend = _FakeBackend()
+    connection = SimpleNamespace(run_async=lambda call: await_only(call(backend)))
+    record = SimpleNamespace(info={})
+    await greenlet_spawn(session._note_backend, connection, record)
+    (statement,) = backend.sent
+    assert "set_config('jit', 'off', false)" in statement
+    assert record.info[session._BACKEND_KEY] == (
+        41,
+        datetime(2026, 12, 24, tzinfo=UTC),
+    )
 
 
 def test_an_instance_with_a_url_missing_the_iam_user_is_refused() -> None:

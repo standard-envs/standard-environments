@@ -370,11 +370,12 @@ _ends: set[asyncio.Task[None]] = set()
 
 
 def _note_backend(dbapi_connection: Any, record: Any) -> None:
-    """Record a new connection's backend pid and start, for `_end_dropped_backends`."""
+    """Record a new connection's backend pid and start, for `_end_dropped_backends`, and
+    turn its JIT off: compiling a large read took longer than running it."""
     row = dbapi_connection.run_async(
         lambda conn: conn.fetchrow(
-            "select pid, backend_start from pg_stat_activity"
-            " where pid = pg_backend_pid()"
+            "select pid, backend_start, set_config('jit', 'off', false)"
+            " from pg_stat_activity where pid = pg_backend_pid()"
         )
     )
     record.info[_BACKEND_KEY] = (row["pid"], row["backend_start"])

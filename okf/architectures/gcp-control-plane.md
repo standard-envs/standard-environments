@@ -142,6 +142,12 @@ no restart): Postgres logs a waiter and the holding pid after `deadlock_timeout`
 `cloud_sql_lock_waits` in `main_vm.tf` alerts when 10 or more client sessions wait on
 locks for 10 minutes ([lock pile-ups](../runbooks/main-vm.md#lock-pile-ups)).
 
+Every connection from `get_engine`'s pool (the API, the workers, the dataset orchestrator
+and `ge-ingest`) turns PostgreSQL's JIT off for its session, in the one statement
+`_note_backend` (`ge_api/db/session.py`) sends as it opens: on a local copy, compiling a
+large read took longer than running it. Not covered, and still on the server's own
+setting: `connect_one` (the control lease and `LISTEN`), the migration engine and Zero.
+
 Development is zonal with daily backups and seven-day PITR (plus the
 [nightly dumps](../runbooks/nightly-database-dumps.md), kept on the operator's Mac as the read-only
 `ge-dev-db-dump` account, which outlive the instance and the project); the reviewed plan
