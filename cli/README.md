@@ -400,8 +400,9 @@ see it in the terminal: run `se workflow done --cli <cli>` when the work is
 finished or the user says to stop, not before and not after every answer, and
 do not end a shared `SE_WORKFLOW_RUN` unless asked. Grok ignores passive hook
 output, so `se workflow connect --cli grok` prints one line with the same words
-to add to `AGENTS.md`. Claude Code gets the instruction through its plugin; for
-another CLI connected with an earlier version, run `connect` with `--cli` again.
+to add to `AGENTS.md`. Claude Code passes it only with a `live-traces` plugin newer
+than 0.1.2, as 0.1.2 discards the hook's output. For another CLI connected with an
+earlier `se`, run `connect` with `--cli` again.
 If nobody runs `done`, the lead session and its subagents
 share one run that ends with the lead and reopens on resume; after `done`,
 resuming leaves the run closed until your next prompt. After `/clear`, a new

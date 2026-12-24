@@ -175,8 +175,9 @@ and trace-to-skill without slowing the single-process API.
      `PI_SESSION_ID`, or `GROK_SESSION_ID` when present), or when no session variable
      is set the project's sole open run (refusing and listing open runs when more than
      one is open).
-   - When sending is on for a lead session outside a named run, Claude Code (via the
-     `live-traces` plugin), Codex, Antigravity, and Pi quietly pass `run_end_instruction(cli)`
+   - When sending is on for a lead session outside a named run, Claude Code (with a
+     `live-traces` plugin newer than 0.1.2, which discards the output), Codex,
+     Antigravity, and Pi quietly pass `run_end_instruction(cli)`
      at session start through `se workflow hook <cli> --session-start` (Pi via
      `before_agent_start`, with `session_start_uploads=False`, one more try after a
      failed call and reset on `session_compact`); Grok ignores passive session-start output, so `se workflow
