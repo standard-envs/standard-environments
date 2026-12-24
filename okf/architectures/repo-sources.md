@@ -159,7 +159,7 @@ launch only the options given on the command line, so the uploaded file decides
 the rest, and `--secret` or `--static-mcp` replaces the file's list. In a shared
 organization, the caller's own keys that the file names are confirmed once before
 anything is built; with no terminal the command exits 2 and prints every
-`--secret` to add. `run NAME` of a running sandbox opens its shell and launches
+`--secret` to add. `run NAME` of a ready sandbox opens its shell and launches
 nothing, and says so when that leaves options or a folder of that name unused.
 `run --json` is refused without `--detach`. The `ssh` and `rm` commands they
 print for a new sandbox carry its id, never its name: your own and your
