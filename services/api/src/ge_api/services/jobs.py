@@ -3823,6 +3823,8 @@ async def validate_models_for_selected_credential(
                 + detail
             )
             if unavailable:
+                # Review, shown invalid: "another list may be fresh": a job's role reads
+                # one list, and a launch shows this text, with every reason in it.
                 raise ModelListUnread(message, next(iter(unavailable.values())))
             raise JobSubmissionRefused(message)
     return served_cache

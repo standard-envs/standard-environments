@@ -124,7 +124,8 @@ def role_refusals(role: str) -> Iterator[None]:
     except PluginRunRefused as exc:
         code = exc.code
     except ModelListUnread as exc:
-        # Asking again helps, unless the provider refused the credential itself.
+        # Only a refused credential is a verdict. Review, shown invalid: "ask again only
+        # if `retryable`": a list still being made (`LISTING`) is not `retryable`.
         refused = exc.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
         code = "credential_unusable" if refused else "provider_unavailable"
     except JobSubmissionRefused:
