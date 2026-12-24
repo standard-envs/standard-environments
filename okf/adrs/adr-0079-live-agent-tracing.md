@@ -161,7 +161,8 @@ and trace-to-skill without slowing the single-process API.
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
      `/clear`, ending only at `se workflow done`. After `done`, later batches keep
-     sending without `reopen` so the run stays closed, and `status` tells the user to
+     sending without `reopen` so the run stays closed, also from a session of the same
+     project on that machine that first joins afterwards, and `status` tells the user to
      choose a new `SE_WORKFLOW_RUN` for new work. A Codex session joins only from its
      own process in a terminal, such as `codex --no-daemon`; its shared background
      process gives hooks another terminal's variables, so there these and

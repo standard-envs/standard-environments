@@ -420,7 +420,8 @@ the platform has a batch from the lead or a subagent, even if the next run
 has started.
 
 Reusing a run name joins the existing run, so choose a new name for each run.
-After `done` on a named run, further work is added without reopening it and
+After `done` on a named run, further work is added without reopening it, also from a
+session of the same project on that machine that joins later, and
 `status` reminds you to set a new `SE_WORKFLOW_RUN` for new work.
 
 #### Codex

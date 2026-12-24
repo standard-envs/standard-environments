@@ -544,7 +544,9 @@ After `/clear`, a new session starts a new run.
 `SessionStart` with source `resume` (or a prompt after a plain close) requests
 reopening only when `done` is false; after `done`, resuming stays closed until the
 next prompt starts a new run (or, for `SE_WORKFLOW_RUN`, keeps sending late batches
-without `reopen`). Ending on the page sets no local flag.
+without `reopen`). A session that first joins a named run after its `done` does the
+same: `_load_meta` starts its lead record as done when a lead of that project, workflow,
+lane and run already is (`ended_named_run`). Ending on the page sets no local flag.
 
 A forked Claude Code or Grok session has its own id and a log that opens with a copy
 of the parent's turns. The uploader finds where the copy ends once, before the reader

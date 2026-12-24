@@ -93,6 +93,8 @@ def _load_meta(
     named_run: str,
 ) -> dict[str, Any]:
     """Load or initialize the per-CLI-session lead routing record."""
+    from ge_cli import _workflow_state as state
+
     try:
         meta = json.loads(path.read_text())
     except (FileNotFoundError, ValueError):
@@ -105,6 +107,8 @@ def _load_meta(
             run=named_run or accepted.session_id,
             seq=1,
             named=bool(named_run),
+            # A session joining a named run after its `done` must not reopen it.
+            done=state.ended_named_run(project, workflow) is not None,
             root=str(accepted.root),
             file=str(accepted.file),
         )
@@ -242,6 +246,8 @@ def _flush(
     if len(seen) != known:
         state.write_state(meta_path, meta)
     children = {s.row["session"]: (s, data) for s, data in group if s is not lead}
+    # An ended parent sends nothing more, but its turns still tell what was public.
+    rows = {active.row["session"]: active.row for active, _ in group}
     group = [(s, data) for s, data in group if s is lead]
     if not lead.cutting and not waiting:
         for name, (child, data) in children.items():
@@ -254,7 +260,6 @@ def _flush(
             group.append((child, data))
 
     group = _parents_first(group)
-    rows = {active.row["session"]: active.row for active, _ in group}
     stopped = dict(row.get("stopped", {}))
     for active, data in group:
         name = active.row["session"]
@@ -352,6 +357,9 @@ def _cut_and_flush(
             IsADirectoryError,
         ):
             lead_data = b""
+        # Review #4422 (5039857056), not built: "a Grok rewrite moves the saved cut".
+        # The only rewrites seen came from a person using /rewind or Ctrl+C. Such a
+        # turn can join the ended run; following it would rework how Grok is read.
         checked, found = find_next_prompt(
             target.cli,
             lead,

@@ -482,6 +482,9 @@ def done(cli: str | None = None) -> None:
             cut_at = time.time()
             pending = {}
             for path, meta in rows:
+                # Review #4422 (5039857043), not built: "a prompt can land while `/end`
+                # is answered after a plain close". Only forcing that order showed it;
+                # the position is then read after the reply, past that one prompt.
                 if not meta.get("named") and not meta.get("ended"):
                     pending[path] = meta.copy()
                     if not meta.get("done"):

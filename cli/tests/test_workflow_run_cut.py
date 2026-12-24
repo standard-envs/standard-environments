@@ -149,6 +149,13 @@ def _codex_event(
     )
 
 
+def _codex_started() -> str:
+    """Build the record Codex writes when a turn begins."""
+    payload = {"type": "task_started"}
+    record = {"timestamp": _now_iso(), "type": "event_msg", "payload": payload}
+    return json.dumps(record) + "\n"
+
+
 class _FakePlatform:
     """Minimal in-memory platform matching contract sections 4 and 5."""
 
@@ -3428,3 +3435,116 @@ def test_child_first_batch_before_later_failure(
     upload(_codex_event(second, sid, "PostToolUse", agent_id="second"), cli="codex")
     assert platform.runs["default", sid]["ended"]
     assert platform.ends == [{"run": sid}, {"run": sid}]
+
+
+@pytest.mark.parametrize("ended", [True, False], ids=["ended", "open"])
+@pytest.mark.parametrize("cli", ["claude-code", "codex", "pi"])
+def test_late_session_keeps_an_ended_named_run_closed(
+    env: tuple[Path, _FakePlatform],
+    monkeypatch: pytest.MonkeyPatch,
+    cli: str,
+    ended: bool,
+) -> None:
+    """A session first seen after `done` adds all its turns without reopening."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "team")
+    first = _claude_log(root)
+    first.write_text(
+        _line("user", "one") + _assistant("m1", [{"type": "text", "text": "a1"}])
+    )
+    upload(_event(first, "Stop"))
+    if ended:
+        assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+
+    def turn(n: int) -> str:
+        """One prompt and its reply in the late session's own log shape."""
+        ask, answer = f"ask {n}", f"answer {n}"
+        if cli == "codex":
+            return _codex_user(ask) + _codex_assistant(answer)
+        if cli == "pi":
+            now = time.time()
+            return _pi_msg("user", ask, now) + _pi_msg("assistant", answer, now)
+        text = [{"type": "text", "text": answer}]
+        return _line("user", ask) + _assistant(f"late-{n}", text)
+
+    if cli == "pi":
+        path, sid = _pi_log(root, "late"), "late"
+        path.write_text(_pi_rec("session", time.time(), id=sid) + turn(1))
+        # Pi's startup counts as a resume when its file already exists.
+        hooks = [("session_start", "startup"), ("turn_end", None)]
+        for kind, reason in hooks:
+            upload(_pi_event(path, sid, kind, reason), cli=cli)
+        later = [_pi_event(path, sid, "turn_end")]
+    else:
+        path, sid = _codex_log(root) if cli == "codex" else (_claude_log(root), "")
+        sid = sid or path.stem
+        path.write_text(turn(1))
+        for kind in ("Stop", "SessionEnd"):
+            upload(_codex_event(path, sid, kind), cli=cli)
+        upload(_codex_event(path, sid, "SessionStart", source="resume"), cli=cli)
+        later = [_codex_event(path, sid, k) for k in ("UserPromptSubmit", "Stop")]
+    with path.open("a") as log:
+        log.write(turn(2))
+    for event in later:
+        upload(event, cli=cli)
+
+    late = [b for b in platform.batches if b["session"] == sid]
+    assert [s["message"] for b in late for s in b["steps"]] == [
+        "ask 1",
+        "answer 1",
+        "ask 2",
+        "answer 2",
+    ]
+    assert list(platform.runs) == [("default", "team")]
+    assert platform.runs[("default", "team")]["ended"] is ended
+    # Until `done`, a resumed session still reopens the run as before.
+    assert any(b["reopen"] for b in late) is not ended
+
+
+def test_ended_codex_parent_still_vouches_for_a_later_grandchild(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its saved turns show the grandchild is public, and it sends nothing more."""
+    from ge_cli._workflow_upload import upload
+    from ge_cli_core.claude_code_projection import TracingPeriods
+
+    root, platform = env
+    switched = time.time() - 60
+    periods = TracingPeriods((switched, switched + 5))
+    monkeypatch.setattr(state, "off_periods", lambda _project: periods)
+    path, sid = _codex_log(root, "lead")
+    path.write_text(_codex_started() + _codex_user("ask") + _codex_assistant("spawn"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+
+    parent = _codex_child_log(root, sid, "parent")
+    grand = _codex_child_log(root, "parent", "grand")
+    for log, name in ((parent, "child"), (grand, "grand")):
+        with log.open("a") as handle:
+            handle.write(
+                _codex_started()
+                + _codex_user(f"{name} ask")
+                + _codex_assistant(f"{name} answer")
+            )
+    stop = _codex_event(
+        path,
+        sid,
+        "SubagentStop",
+        agent_id="parent",
+        agent_transcript_path=str(parent),
+    )
+    upload(stop, cli="codex")
+    assert [e.get("session") for e in platform.ends] == ["parent"]
+    before = [b for b in platform.batches if b["session"] == "parent"]
+    assert before
+
+    upload(_codex_event(grand, sid, "SubagentStart", agent_id="grand"), cli="codex")
+    assert [
+        s["message"]
+        for b in platform.batches
+        if b["session"] == "grand"
+        for s in b["steps"]
+    ] == ["grand ask", "grand answer"]
+    assert [b for b in platform.batches if b["session"] == "parent"] == before
+    assert [e.get("session") for e in platform.ends] == ["parent"]
