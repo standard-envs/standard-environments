@@ -2236,6 +2236,20 @@ held refusal, so a viewer given access sees the board. This holds for custom ben
 dataset and model setup boards (2026-12-13, STA-932: Terra's refused board went back to Loading
 at each re-read).
 
+A Standard board stays on screen while a rebuild's new page loads (2026-12-23, STA-1501). On a
+custom benchmark the stored page holds it (`metricsPage`), the default group's included: that page
+names no group, so `pageGroupId` takes the row's. `useRowLosses` compares each new list with the
+last one for the same group and partition: Zero's whole list, or the one page of 50 a REST reader
+holds. It skips a page still building or whose source is unavailable. When a run group is gone, or has fewer
+attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key`) and shows
+"Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
+does the same, and so does Zero withdrawing the page. This covers custom benchmark and dataset groups. A
+model setup's board has no such check. No answer read before a loss is drawn after it, though the query cache
+still holds it: the count of losses is part of the board's read keys (`revision`), and each loss removes the
+benchmark's board reads that nothing shows, so leaving Analyze and opening it again asks anew. A list that
+only shrank while Analyze was closed is not compared. A custom benchmark asks anew there too, as its read keys
+hold the page's stamp, but a dataset group shows its cached board until the next status answer.
+
 Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back. A
 definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the row
 gone and Metrics unmounts `AnalyzeBoard` until REST answers; before this, every card came back on

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { qaRequest, type QaAnalyzeSelection, type QaContext } from "./task-qa-client";
 import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
-import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary, type BenchmarkLeaderboardPage } from "./custom-benchmark-leaderboard";
+import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary, pageGroupId, type BenchmarkLeaderboardPage } from "./custom-benchmark-leaderboard";
 import { fetchEveryModelGroup, modelGroupKey, modelGroupScopes, type ModelGroupPage } from "./leaderboard-model-groups";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
@@ -124,10 +124,11 @@ export function forgetQaAnalyzeSelection(userId: string, benchmarkId: string) {
 }
 
 /** Take every graded attempt from a matching complete page, or leave the whole selection unresolved. */
-function selectedTrials(page: BenchmarkLeaderboardPage | ModelGroupPage | undefined, selection: Selectors) {
+function selectedTrials(page: BenchmarkLeaderboardPage | ModelGroupPage | undefined, selection: Selectors, asked: string | null) {
   const models = selection.grouping === "models";
+  // Review finding (another group's page that names none passes as the asked group's) shown invalid: the read is keyed by *asked* and keeps no earlier answer.
   if (!page || page.building || page.offset !== (selection.metricsOffset ?? 0)
-    || (page.group_id ?? null) !== selection.group_id || (page.partition_id ?? null) !== selection.partition_id
+    || pageGroupId(page, asked) !== selection.group_id || (page.partition_id ?? null) !== selection.partition_id
     || page.revision !== selection.revision) return;
   // A Model groups page repeats its unfinished groups in `incomplete`; one not run yet stays selected and adds no attempts.
   const rows = models ? (page as ModelGroupPage).items.filter(row => selection.candidate_ids.includes(GROUPING_ROWS.models.rowId(row.model_group_id)))
@@ -200,8 +201,8 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   // A handoff is stale once the chosen grouping moved since it was saved and its rows no longer fit it.
   const chosen = selection && "preference" in selection ? selection.preference === "models" : models;
   const regrouped = Boolean(selection) && activeModels !== undefined && models !== activeModels && chosen !== activeModels;
-  const trials = useMemo(() => selection?.pending && !resolvingDefault ? selectedTrials(page.data, selection) : undefined,
-    [selection, resolvingDefault, page.data]);
+  const trials = useMemo(() => selection?.pending && !resolvingDefault ? selectedTrials(page.data, selection, models ? null : effectiveGroupId ?? null) : undefined,
+    [selection, resolvingDefault, page.data, models, effectiveGroupId]);
   const unavailable = changed || mismatch || regrouped || (draft && !resolvingDefault && !trials);
   useEffect(/** Finish the reserved handoff if Analyze unmounted before its checked page arrived. */ () => {
     if (!enabled || !benchmarkId || !selection || !saved || !trials || unavailable || resolutionError) return;

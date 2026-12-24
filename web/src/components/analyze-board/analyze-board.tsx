@@ -258,7 +258,7 @@ function holdRefusal<R extends { isPending: boolean }>(queryClient: QueryClient,
 }
 
 /** Build the status query key for one board snapshot. */
-const boardStatusKey = (board: readonly unknown[], revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }) =>
+const boardStatusKey = (board: readonly unknown[], revision?: number | string, scores?: { scores_updating?: boolean; scores_stale?: boolean }) =>
   [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null] as const;
 
 /** Whether a shared read's answer is a withdrawal of the row it showed. */
@@ -277,7 +277,7 @@ const withStatus = (read: BoardRead | undefined, ids: BoardStatus | undefined) =
   ? { ...read, ...ids, board: { ...read.board, stats: { ...read.board.stats, ...viewerStats(ids) } } } : read);
 
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
-export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true, splitPage = false) {
+export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number | string, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true, splitPage = false) {
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
@@ -348,7 +348,7 @@ export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
 export function AnalyzeBoard({ source, revision, scores, splitPage, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
-  source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; splitPage?: boolean; userId: string;
+  source: BoardSource; revision?: number | string; scores?: { scores_updating?: boolean; scores_stale?: boolean }; splitPage?: boolean; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   /** The selection id a row carries in the page's URL; the board's own unless the page names rows another way. */
   rowIdOf?: (c: BoardConfiguration) => string;

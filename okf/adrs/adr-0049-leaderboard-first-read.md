@@ -159,6 +159,22 @@ the summary or the named page also hides the early result. The evidence GET
 still needs a group ID. Until the summary supplies it, Refresh asks for the
 summary. An unnamed GET would score the legacy comparison.
 
+The default group's stored page names no group, so its row's group ID stands in
+([STA-1501](https://linear.app/standard-environments/issue/STA-1501)). Until then
+that page was refused, and each rebuild took the default group's board off until
+the full page had loaded. A page that names another group than its row is still
+refused.
+
+An open board now stays through a rebuild and changes in place. It starts over
+when the new stored list has lost a run group or any of its attempts, because the
+reader may have lost access to them. This holds for saved, default and dataset
+groups. Zero holds the whole list, so a run group that only moves to another page
+of 50 keeps the board. A reader on REST holds one page, so there the same move
+starts the board over. A page still building is not compared: the finished one is
+compared with the list before it. A page Zero withdraws counts as a loss too. A
+board answer read before a loss is never drawn after it, from the cache included.
+A model setup's board has no such check yet.
+
 On a visible cold open from this split page, the first board status read
 waits up to one second for `benchmark_analyses` on the current stream.
 Otherwise the first ready frame can repeat the read. The subscription

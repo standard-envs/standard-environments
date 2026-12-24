@@ -605,7 +605,8 @@ and the draft's UUID. Even a repeat pick needs a fresh read because a new
 grade can arrive without a revision change. When Task QA confirms the draft,
 it keeps that UUID in the browser so the default partition can use the same
 answer. A failed read leaves the draft pending for retry.
-The offset, group, partition and revision must match. A page still Building,
+The offset, group, partition and revision must match. The default group's page
+names no group, so it counts as the group asked for (STA-1501). A page still Building,
 a missing row or incomplete trial evidence leaves the selection unresolved.
 The checksum includes attempts from incomplete rounds. Before publishing it,
 the browser checks that another selection or a discard has not superseded it.

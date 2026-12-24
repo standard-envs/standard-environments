@@ -1204,3 +1204,324 @@ it("reloads the groups summary when the stored row of the shown group updates", 
   await screen.findByText(/of 82/);
   await waitFor(() => expect(summaryReads()).toBeGreaterThan(summaries));
 });
+
+/** The stored row of a benchmark's first group. One never saved is the default: its page names no group, as the server writes it, so only the row does. */
+function firstRow(args: Parameters<typeof pageRow>[0], calculation = 1, rows = groupPage.items.length, group_id: string | null = null) {
+  const row = splitRow(args, rows, calculation);
+  return {...row, page: {...row.page, group_id, items: row.page.items.slice(0, rows), incomplete: []}};
+}
+
+/** Open Analyze on a benchmark's first group, saved or the default, each complete page held until the test answers it. */
+function openFirstGroup(saved = false) {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  const group_id = saved ? groupPage.group_id : null;
+  const summary = {...groupsSummary, groups: [{...groupsSummary.groups[0], name: "Group 1", legacy: !saved}]};
+  const reads: PromiseWithResolvers<unknown>[] = [];
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    if (answer === groupsSummary) return summary;
+    if (answer !== groupPage) return answer;
+    reads.push(Promise.withResolvers());
+    return reads.at(-1)!.promise;
+  });
+  const replica = pageReplica(args => firstRow(args, 1, 2, group_id));
+  synced.zero = replica;
+  const view = mount("custom", createQueryClient());
+  /** Answer the newest held page as the server does for this group. */
+  const answer = (change: Record<string, unknown> = {}) => act(async () => reads.at(-1)!.resolve({...groupPage, benchmark_id: FIRST, group_id, incomplete: [], ...change}));
+  return {replica, reads, view, answer};
+}
+
+it("keeps the default group's board on screen while a regrade's new page loads", async () => {
+  const {replica, reads, answer} = openFirstGroup();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  const lineup = await screen.findByRole("region", {name: "Lineup"});
+  const [first] = BOARD_READ.board.configurations;
+  const regraded = {...first, model: "gpt-regraded"};
+  vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValue({...BOARD_STATUS, computed_at: "2026-10-23T15:00:00+00:00"} as never);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({...BOARD_READ, computed_at: "2026-10-23T15:00:00+00:00",
+    board: {...BOARD_READ.board, configurations: [regraded, ...BOARD_READ.board.configurations.slice(1)]}} as never);
+  act(() => replica.publish(args => firstRow(args, 2)));
+  expect(lineup).toBeInTheDocument();
+  await waitFor(() => expect(reads).toHaveLength(2));
+  // The new figures land in the same board while its complete page is still held.
+  expect(await within(lineup).findByRole("button", {name: `Remove ${labelFor(regraded)}`})).toBeInTheDocument();
+  expect(screen.queryByText("Loading model rows…")).toBeNull();
+  await answer();
+  expect(lineup).toBeInTheDocument();
+});
+
+it("hides the default group's board at once when Zero withdraws its page, and keeps it hidden when REST refuses", async () => {
+  const {replica, reads, answer} = openFirstGroup();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await act(async () => reads[1].reject(new CustomBenchmarkRequestError("Forbidden", 403)));
+  expect(await screen.findByText("Forbidden")).toBeInTheDocument();
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
+it.each([["default", "replicated"], ["default", "over REST"], ["saved", "replicated"], ["saved", "over REST"]])(
+"drops a run group the reader lost when its withdrawal arrives with the rebuild, on a %s group with the board %s", async (group, served) => {
+  const [kept, lost] = storedBoard.configurations;
+  const viaZero = served === "replicated";
+  const document = viaZero ? storedBoard : BOARD_READ.board;
+  const label = labelFor((viaZero ? lost : BOARD_READ.board.configurations[1]) as never);
+  if (viaZero) {
+    synced.publishBoard(BOARD_STATUS.board_id, storedParts);
+    vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValue({...BOARD_STATUS, replicated: true} as never);
+  }
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  await userEvent.setup().click(await screen.findByRole("button", {name: "+ Add run group"}));
+  expect(document.configurations.length).toBeGreaterThan(1);
+  expect(screen.getByRole("checkbox", {name: label})).toBeInTheDocument();
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  act(() => {
+    if (viaZero) synced.publishBoard(BOARD_STATUS.board_id, storedParts.map((p) => p.part === '["board"]'
+      ? {...p, digest: "without", content: {...(p.content as object), configurations: [kept]}} : p));
+    replica.publish(args => firstRow(args, 2, 1, group === "saved" ? groupPage.group_id : null));
+  });
+  // The menu closes when the board starts over, so the board itself must be gone too.
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(window.document.body.textContent).not.toContain(label);
+  expect(screen.queryByRole("checkbox", {name: label})).toBeNull();
+});
+
+it.each(["default", "saved"])("starts a %s group's board over when the rebuild took one of its attempts from the reader", async (group) => {
+  const group_id = group === "saved" ? groupPage.group_id : null;
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  act(() => replica.publish(args => {
+    const row = firstRow(args, 2, 2, group_id);
+    const [first, ...others] = row.page.items;
+    return {...row, page: {...row.page, items: [{...first, evidence_count: first.evidence_count - 1}, ...others]}};
+  }));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});
+
+it("keeps the board on screen when a regrade only moves a run group to another page of the list", async () => {
+  const {replica, reads, answer} = openFirstGroup();
+  /** The stored page of 51 run groups, one more than a page shows. */
+  const longRow = (args: Parameters<typeof pageRow>[0], calculation: number) => {
+    const row = firstRow(args, calculation);
+    return {...row, page: {...row.page, total: 51, items: Array.from({length: 51}, (_, i) => ({...row.page.items[0], configuration_id: `run-group-${i}`}))}};
+  };
+  act(() => replica.publish(args => longRow(args, 1)));
+  await waitFor(() => expect(reads.length).toBeGreaterThan(0));
+  await answer();
+  const lineup = await screen.findByRole("region", {name: "Lineup"});
+  act(() => replica.publish(args => {
+    const row = longRow(args, 2);
+    return {...row, page: {...row.page, items: row.page.items.toReversed()}};
+  }));
+  expect(lineup).toBeInTheDocument();
+});
+
+it("keeps the board through a REST page that is still building, then starts over when the finished page lost a run group", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", "/?view=analyze");
+  synced.zero = pageReplica(() => undefined);
+  let page: Record<string, unknown> = {...groupPage, incomplete: []};
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => groupsResponse(path) === groupPage ? page : groupsResponse(path));
+  const client = createQueryClient();
+  mount("custom", client);
+  const lineup = await screen.findByRole("region", {name: "Lineup"});
+  /** Read every page again, as a live event does. */
+  const readAgain = async (next: Record<string, unknown>) => { page = next; await act(async () => client.invalidateQueries({predicate: ({queryKey}) => !queryKey.includes("status")})); };
+  await readAgain({...groupPage, building: true, total: 0, items: [], incomplete: []});
+  expect(lineup).toBeInTheDocument();
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  await readAgain({...groupPage, total: 1, items: groupPage.items.slice(0, 1), incomplete: []});
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
+it("shows no default rows once the checked list names another first group", async () => {
+  const {replica, reads} = openFirstGroup();
+  const other = groupsSummary.groups[1];
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    if (answer === groupsSummary) return {...groupsSummary, groups: [other]};
+    return answer === groupPage ? new Promise(() => undefined) : answer;
+  });
+  await waitFor(() => expect(pageReads().at(-1)?.[0]).toContain(`group_id=${other.group_id}`));
+  expect(replica.requests.length).toBeGreaterThan(0);
+  expect(reads).toHaveLength(0);
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
+it("refuses a stored page that names another group than its row", async () => {
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const {summary, split, replica} = holdIncompletePage();
+  render(<QueryClientProvider client={client}><PageAccess /></QueryClientProvider>);
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  act(() => replica.publish(() => ({...split, pageId: FIRST, page: {...split.page, group_id: groupsSummary.groups[1].group_id}})));
+  expect(screen.getByText("Hidden")).toBeInTheDocument();
+});
+
+it("finishes a default-group selection in Task QA that was made before the page read answered", async () => {
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  const {reads, view, answer} = openFirstGroup();
+  await screen.findByRole("region", {name: "Lineup"});
+  await waitFor(() => expect(reads).toHaveLength(1));
+  view.rerender(<QaSelection />);
+  await answer();
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST",
+    expect.objectContaining({group_id: groupPage.group_id, candidate_ids: [XHIGH_ROW]}), expect.any(AbortSignal));
+});
+
+it("drops a run group the reader lost from a dataset group's board when its withdrawal arrives with the rebuild", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  // A dataset reads its stored page only for a group the link names.
+  window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${groupPage.group_id}`);
+  const replica = pageReplica(args => ({...pageRow(args), datasetId: FIRST}));
+  synced.zero = replica;
+  const label = labelFor(BOARD_READ.board.configurations[1] as never);
+  mount("dataset", createQueryClient());
+  await screen.findByRole("region", {name: "Lineup"});
+  await userEvent.setup().click(await screen.findByRole("button", {name: "+ Add run group"}));
+  expect(screen.getByRole("checkbox", {name: label})).toBeInTheDocument();
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  const page = {...groupPage, total: 1, items: groupPage.items.slice(0, 1), incomplete: []};
+  act(() => replica.publish(args => ({...pageRow(args, {total: 1, items: page.items, calculation: 2}), datasetId: FIRST, page})));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(document.body.textContent).not.toContain(label);
+});
+
+it.each([["default", "Zero"], ["default", "REST"], ["saved", "Zero"], ["saved", "REST"]])(
+"starts a %s group's board over once when Zero withdraws its page and %s sends it back without one run group", async (group, sender) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  // A board that starts over while it loads never reaches its lineup, so its loading line counts too.
+  const shown: string[] = [];
+  /** Note each board put on the page, loading or drawn. */
+  const note = (changes: MutationRecord[]) => {
+    for (const node of changes.flatMap(({addedNodes}) => [...addedNodes])) {
+      if (node.textContent === "Loading stored statistics…") shown.push("loading");
+      else if (node instanceof Element && (node.matches("[aria-label=Lineup]") || node.querySelector("[aria-label=Lineup]"))) shown.push("drawn");
+    }
+  };
+  const watcher = new MutationObserver(note);
+  watcher.observe(document.body, {childList: true, subtree: true});
+  onTestFinished(/** Stop watching. */ () => watcher.disconnect());
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  await waitFor(() => expect(reads).toHaveLength(2));
+  if (sender === "REST") await answer({total: 1, items: groupPage.items.slice(0, 1)});
+  act(() => replica.publish(args => firstRow(args, 2, 1, group === "saved" ? groupPage.group_id : null)));
+  if (sender === "Zero") await answer({total: 1, items: groupPage.items.slice(0, 1)});
+  await screen.findByRole("region", {name: "Lineup"});
+  await act(async () => undefined);
+  expect(shown).toEqual(["loading", "drawn"]);
+});
+
+it.each(["default", "saved"])("drops a %s group's board drawn while a withdrawn page was building, once the finished page lost a run group", async (group) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await answer({building: true, total: 0, items: []});
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  act(() => replica.publish(args => firstRow(args, 2, 1, group === "saved" ? groupPage.group_id : null)));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
+/** Hold every later status and board read, so a board that shows was drawn from an earlier answer. */
+function holdBoardReads() {
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(new Promise(() => undefined));
+  vi.mocked(fetchAnalyzeBoard).mockReturnValue(new Promise(() => undefined));
+}
+
+it.each(["default", "saved"])("draws no earlier board when a lost attempt sends a %s group back to REST, where it opened", async (group) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  act(() => replica.publish(args => firstRow(args, 1, 2, group === "saved" ? groupPage.group_id : null)));
+  await waitFor(() => expect(reads).toHaveLength(2));
+  await answer();
+  holdBoardReads();
+  act(() => replica.publish(() => undefined));
+  await waitFor(() => expect(reads).toHaveLength(3));
+  const [first, ...others] = groupPage.items;
+  await answer({items: [{...first, evidence: first.evidence.slice(1)}, ...others]});
+  expect(await screen.findByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+});
+
+it.each(["default", "saved"])("draws no earlier board when a %s group's list lost an attempt under the same stamp", async (group) => {
+  const {replica, reads, answer} = openFirstGroup(group === "saved");
+  await waitFor(() => expect(reads).toHaveLength(1));
+  await answer();
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  act(() => replica.publish(args => {
+    const row = firstRow(args, 1, 2, group === "saved" ? groupPage.group_id : null);
+    const [first, ...others] = row.page.items;
+    return {...row, page: {...row.page, items: [{...first, evidence_count: first.evidence_count - 1}, ...others]}};
+  }));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});
+
+it.each(["custom", "dataset"] as const)("draws no board from before a lost run group when a %s benchmark's Analyze opens again", async (kind) => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${groupPage.group_id}`);
+  const replica = pageReplica(args => ({...pageRow(args), datasetId: FIRST}));
+  synced.zero = replica;
+  const client = createQueryClient();
+  const view = mount(kind, client);
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  const page = {...groupPage, total: 1, items: groupPage.items.slice(0, 1), incomplete: []};
+  // The same stamp on a custom benchmark, so its reads differ from the earlier ones by the loss alone.
+  act(() => replica.publish(args => ({...pageRow(args, {total: 1, items: page.items}), datasetId: FIRST, page})));
+  view.unmount();
+  mount(kind, client);
+  await screen.findByLabelText("Leaderboard group");
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});
+
+it("draws no board from before a withdrawal when a dataset's Analyze is left and opened before the new list answers", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${groupPage.group_id}`);
+  const client = createQueryClient();
+  // A first visit over REST leaves its answers in the cache, under the keys the last visit reads again.
+  synced.zero = pageReplica(() => undefined);
+  const cold = mount("dataset", client);
+  await screen.findByRole("region", {name: "Lineup"});
+  cold.unmount();
+  const replica = pageReplica(args => ({...pageRow(args), datasetId: FIRST}));
+  synced.zero = replica;
+  const view = mount("dataset", client);
+  await screen.findByRole("region", {name: "Lineup"});
+  holdBoardReads();
+  const asked = vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length;
+  act(() => replica.publish(() => undefined));
+  view.unmount();
+  mount("dataset", client);
+  // A board drawn from an earlier answer asks nothing.
+  await waitFor(() => expect(vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length).toBeGreaterThan(asked));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+});

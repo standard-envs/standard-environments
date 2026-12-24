@@ -17,7 +17,7 @@ import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
 import { GROUP_OWNERS, groupScopes, type GroupOwnerKind } from "@/data/leaderboard-group-owners";
-import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
+import { pageGroupId, type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
@@ -271,12 +271,13 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // The checked first-position row can name the board before the catalog names the evidence GET. One that ranks
   // nothing waits for the catalog, which may open another group.
   const split = enabled && ownerKind === "custom" && needsFullPage && navigationRestored && navigation.hydrated
-    && live.row?.pageId && "benchmarkId" in live.row && live.page?.group_id && live.page.group_id === live.row.groupId
+    && live.row?.pageId && "benchmarkId" in live.row && live.page && pageGroupId(live.page, live.row.groupId) === live.row.groupId
     && (live.page.partition_id ?? "") === live.row.partitionId && live.page.revision && !live.page.building && !live.page.source_unavailable
     && !groupsQuery.isError && !selectedGroup?.unavailable && (groupSettings ? selectedGroup?.group_id === live.row.groupId
       : effectiveGroupId === null ? live.page.items.length > 0 || drawnId === live.row.groupId : effectiveGroupId === live.row.groupId) ? live.page : undefined;
-  if (split?.group_id && effectiveGroupId === null && drawnId !== split.group_id) setOpening({ owner: ownerScope, id: split.group_id, named: false });
-  const pageScope = groupScopes.page(ownerKey, effectiveGroupId ?? split?.group_id ?? null, partitionId);
+  const splitGroupId = split && live.row && "benchmarkId" in live.row ? live.row.groupId : null;
+  if (splitGroupId && effectiveGroupId === null && drawnId !== splitGroupId) setOpening({ owner: ownerScope, id: splitGroupId, named: false });
+  const pageScope = groupScopes.page(ownerKey, effectiveGroupId ?? splitGroupId, partitionId);
   const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
@@ -410,7 +411,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, metricsPage, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, metricsPage, metricsGroupId: metricsPage ? splitGroupId : null, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */
