@@ -353,7 +353,7 @@ def run_lane(connection: Connection, cli: str, session: str, named_run: str) -> 
     project, workflow = connection.project, connection.workflow
     if lead_path(workflow, lane, cli, session, named_run=named_run).is_file():
         return lane
-    # An unnamed run's record is renamed by `done`; a 0.2.1 checkpoint has no `named`.
+    # `done` renames an unnamed run, so match by `named`, which 0.2.1 did not keep.
     kept = [
         (path, row)
         for path, row in _routes(project, workflow)

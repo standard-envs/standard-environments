@@ -300,11 +300,11 @@ workflow. `se workflow status` prints the lane and where it is named.
 
 Once a session has sent, it keeps the lane a file or the default gave its run, so a
 change to a file moves only new sessions. `SE_WORKFLOW_LANE` applies to the process
-that has it. Give every agent of a named run the same lane: share a checkout or set
-`SE_WORKFLOW_LANE`. For a named run, `se workflow done` ends it in
-`SE_WORKFLOW_LANE`, else where the calling session sent it, else in the lane a new run
-takes. A plain terminal does not know which CLI's file to read, so where those files
-name the lanes, add `--cli`.
+that has it. Give every agent of a named run the same lane: share a checkout whose
+file names it, or set `SE_WORKFLOW_LANE`. For a named run, `se workflow done` ends it
+in `SE_WORKFLOW_LANE`, else where the calling session sent it, else in the lane a new
+run takes. A plain terminal does not know which CLI's file to read, so where those
+files name the lanes, add `--cli`.
 
 To trace every project in a CLI, run
 `se workflow connect <workflow-id> --cli claude-code --all-projects`.
@@ -579,8 +579,9 @@ is its own run. To join a
 named run, set them and start `codex --no-daemon`. A named Codex run needs a terminal,
 so `codex exec` in a script or CI is its own run: it keeps `SE_WORKFLOW_KEY`
 and `SE_WORKFLOW_URL` if both are set, and `SE_WORKFLOW_ID` with them, and ignores the
-other variables, so its lane comes from a file. `se workflow status` does read `SE_WORKFLOW_ID` and `SE_WORKFLOW_LANE`, and `se workflow done` reads
-the ID, run and lane. Both read the key and address. Unset those
+other variables, so only a file can name its lane. `se workflow status` does read
+`SE_WORKFLOW_ID` and `SE_WORKFLOW_LANE`, and `se workflow done` reads the ID, run and
+lane. Both read the key and address. Unset those
 before you check or end a run that ignored them. In the background process, exact
 masking covers only what it started with: its provider keys, and the values of
 environment variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Known
@@ -611,8 +612,8 @@ Antigravity hooks use the `SE_WORKFLOW_` variables from their own terminal proce
 Hooks from a shared server or an unreadable caller ignore them, so each lead session
 uses the project file or the Antigravity default and starts its own run. Hooks from a
 headless process keep `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` if both are set, and
-`SE_WORKFLOW_ID` with them, ignore the other variables, so their lane comes from a
-file, and start their own run.
+`SE_WORKFLOW_ID` with them, ignore the other variables, so only a file can name their
+lane, and start their own run.
 `se workflow status` still reads `SE_WORKFLOW_ID`, `SE_WORKFLOW_SEAT` and `SE_WORKFLOW_LANE`.
 `se workflow done` reads the ID, run and lane. Both read the key and address. Unset those overrides before checking
 or ending a run that ignored them. The installed hooks keep the Python, the `se`

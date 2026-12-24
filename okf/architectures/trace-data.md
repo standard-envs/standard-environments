@@ -152,11 +152,12 @@ project connected.
 server's rule (`ge_cli_core.workflow_names.clean_lane`) before it asks for the key. A new run
 takes `SE_WORKFLOW_LANE`, else `lane` in the project file, else in the CLI's file, else
 `default` (`configured_lane`), also when `SE_WORKFLOW_ID` names another workflow than the
-project file. The uploader (`run_lane`) takes the variable, else the lane this session's lead
-record or earlier checkpoint of the run already has, so an edit of a file cannot split it,
-unless the variable named that lane (`lane_from_variable`): that one stays with its process.
-An edit before a session's first record is written can still move it. `status` prints the
-lane a new run takes and where it is named.
+project file. The uploader (`run_lane`) takes the variable; else the lane this session's lead
+record or earlier checkpoint of the run already has, so an edit of a file cannot split it;
+else the lane a new run takes. A lane the variable named (`lane_from_variable`) is not
+carried over from a record: it stays with its process. An edit before a session's first
+record is written can still move it. `status` prints the lane a new run takes and where it
+is named.
 Each hook runs the Python and package that ran `connect` (`hook_command`), because a CLI
 runs hooks outside its sandbox and a bare `se` could be the project's own. `-PE` keeps the
 project folder off the import path and ignores Python's settings, in the hook and in the
@@ -273,7 +274,7 @@ shell, `done` falls back to open-run selection), or the project's sole open run
 (refusing and listing open runs when more than one is open). It sends
 `SE_WORKFLOW_LANE` when set. Otherwise a named override takes the lane of the calling
 session's record of that run, else the lane a new run takes, and a run selected from local
-leads uses its recorded lane. Of one session's records in two lanes, open ones count first,
+leads uses its recorded lane. Of one session's unnamed runs in two lanes, open ones count first,
 then the lane a new run takes. Antigravity prefers
 the root ID. A conversation ID can match a lead or a child in its recorded files.
 After a cut, the child must have a checkpoint in the current run. An unknown
@@ -1364,7 +1365,7 @@ other than letters, digits and `-`, or when another run in the lane already has 
 `se workflow push` (`_workflow_push`, STA-1382) sends a run recorded elsewhere, over the
 connection `done` would use. Without `--lane` it takes the order tracing does, reading the
 settings file of the CLI whose logs it sends, or the connection's where those CLIs' lanes
-differ (`_traced_lane`), so it finds the state tracing saved. It finds each
+differ (`_traced_lane`), so it finds what tracing saved of the run in that lane. It finds each
 CLI's logs by their own folders, sends each session through the live uploader's
 `Session.send` from its start, so the server's counters decide what is still missing, and ends
 the run, with the run-ended event only under `--run-ended`. A session follows the saved state

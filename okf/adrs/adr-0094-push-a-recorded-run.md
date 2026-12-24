@@ -44,7 +44,7 @@ run of a workflow and starts nothing.
    Code sub-agent's log is read from beside its lead's: given with it, it is left to it,
    and given without it, the push stops. Without `--lane`, the lane is the one tracing would
    take (STA-1456): the variable, the project file, the settings file of the CLI whose logs are
-   sent, else `default`, so the push finds what tracing saved (4).
+   sent, else `default`, so the push finds in that lane what tracing saved (4).
 2. **Only the end says a run is over.** The push ends the run with a plain end. The
    run-ended event of [ADR-0093](adr-0093-workflow-run-ended-event.md) goes only with
    `--run-ended`, also on a later push. Uploading alone starts nothing.
