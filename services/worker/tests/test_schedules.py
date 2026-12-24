@@ -621,14 +621,6 @@ def test_no_row_polls_a_public_provider_list() -> None:
     assert "sync_platform_catalogs" not in {row.method for row in _every_row()}
 
 
-def test_workos_identity_row_is_retired_while_sync_method_stays_callable() -> None:
-    """`workos-identity` is gone from the registry; `sync_workos_identities` remains."""
-    rows = {row.schedule_id: row for row in _every_row()}
-    assert "workos-identity" not in rows
-    assert "identity_sync" not in inspect.signature(housekeeping).parameters
-    assert inspect.iscoroutinefunction(JobService.sync_workos_identities)
-
-
 @pytest.mark.parametrize(
     "unset",
     [

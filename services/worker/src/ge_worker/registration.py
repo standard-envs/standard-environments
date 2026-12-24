@@ -50,11 +50,11 @@ class WorkerRegistration:
     consumers: tuple[tuple[str, Callable[[asyncio.Event], Awaitable[None]]], ...] = ()
     startup: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = ()
     recovery: tuple[RecoveryStep, ...] = ()
-    #: None keeps the built-in identity startup; a tuple, including (), replaces it.
+    #: Identity passes a build registers at start; this repository has none.
     identity_startup: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] | None = (
         None
     )
-    #: None keeps the built-in identity recovery; a tuple, including (), replaces it.
+    #: Identity recovery steps a build registers; this repository has none.
     identity_recovery: tuple[RecoveryStep, ...] | None = None
     #: Invitation expiry loops a build registers; this repository has none.
     invitation_expiries: (

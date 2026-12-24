@@ -373,13 +373,10 @@ class DatabasePrincipalRepository:
         sessions: async_sessionmaker[AsyncSession],
         *,
         profiles: ProfileSource | None = None,
-        workos_users: ProfileSource | None = None,
     ) -> None:
-        """Keep account storage and the optional source that fills missing profiles.
-        `workos_users` is the older name of `profiles`, which some builds still pass."""
+        """Keep account storage and the optional source that fills missing profiles."""
         self._sessions = sessions
-        # Review note: no build passes both names, so giving both is not refused.
-        self._profiles = profiles if profiles is not None else workos_users
+        self._profiles = profiles
 
     async def resolve(
         self,

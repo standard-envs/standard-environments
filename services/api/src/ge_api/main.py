@@ -98,7 +98,6 @@ from ge_api.routers import (
     trials,
     uploads,
     workflows,
-    workos_webhook,
 )
 from ge_api.routers import (
     cli_proxy as cli_proxy_router,
@@ -201,7 +200,6 @@ from ge_api.services.transfer_accounting import (
     transfer_accounting_scope,
 )
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
-from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import (
     PRODUCT_NAME,
     ApiSettings,
@@ -210,7 +208,6 @@ from ge_api.settings import (
 )
 from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
-from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import IdentityBackend, Settings, get_settings
 from ge_core.ports.identity import IdentityProvider
 from ge_core.process_logging import configure_process_logging, start_cpu_line
@@ -268,24 +265,16 @@ async def _ports_lifespan(
     app.state.stream_shutdown = asyncio.Event()
     app.state.refinement_service = RefinementService(api_settings)
     app.state.sessionmaker = get_sessionmaker(api_settings)
-    app.state.workos_users = None
     oidc_factory: OidcFactory | None = getattr(app.state, "oidc_factory", None)
     provider = None
     principal_repository = None
     if core_settings.identity.backend is IdentityBackend.OIDC:
-        if api_settings.workos_api_key:
-            app.state.workos_users = WorkOSUsers(
-                api_settings.workos_api_key.get_secret_value(),
-                workos_provider(core_settings.identity),
-            )
         if oidc_factory is not None:
             provider = await resources.enter_async_context(
                 oidc_factory(core_settings, api_settings, app.state.sessionmaker)
             )
         else:
-            principal_repository = DatabasePrincipalRepository(
-                app.state.sessionmaker, profiles=app.state.workos_users
-            )
+            principal_repository = DatabasePrincipalRepository(app.state.sessionmaker)
     app.state.services = build_services(
         core_settings,
         principal_repository=principal_repository,
@@ -919,7 +908,6 @@ def create_app(
     app.include_router(internal_gateway_router.router)
     app.include_router(internal_refinement_router.router)
     app.include_router(cli_proxy_router.router)
-    app.include_router(workos_webhook.router)
     app.include_router(review_runners.router)
     app.include_router(plugin_slack.router)
     app.include_router(plugin_sign_in.router)

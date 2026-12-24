@@ -51,9 +51,8 @@ async def review_runner_webhook(
     if job is None:
         return Response(status_code=status.HTTP_200_OK)
     # Tests put fakes on the app's state; production builds both per delivery.
-    # Review finding shown invalid: the WorkOS route takes its stand-ins from app state
-    # too, and GitHub's delivery log is the only record of a failed start, so the route
-    # answers after the work.
+    # Review finding shown invalid: GitHub's delivery log is the only record of a
+    # failed start, so the route answers after the work.
     runners = cast(
         Runners | None, getattr(request.app.state, "review_runners_github", None)
     )

@@ -243,29 +243,6 @@ async def _reconcile_campaigns_at_start(
         return
 
 
-async def _sync_workos_identities_at_start(
-    service: JobService,
-    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
-) -> None:
-    """Run one full WorkOS identity sync at start; retry failures on backoff."""
-    attempt = 0
-    while True:
-        try:
-            synced = await service.sync_workos_identities()
-        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
-            delay = _backoff_delay(attempt)
-            logger.warning(
-                "workos identity sync at start failed type=%s; retrying in %ss",
-                type(exc).__name__,
-                delay,
-            )
-            await sleep(delay)
-            attempt += 1
-            continue
-        logger.info("synced workos identities at start count=%d", synced)
-        return
-
-
 async def _sync_platform_catalogs_at_start(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
@@ -1049,15 +1026,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                     _reconcile_campaigns_at_start,
                     service,
                 )
-                identity_startup = control.identity_startup
-                if identity_startup is None:
-                    identity_startup = (
-                        (
-                            "workos identity sync at start",
-                            partial(_sync_workos_identities_at_start, service),
-                        ),
-                    )
-                for name, callback in identity_startup:
+                for name, callback in control.identity_startup or ():
                     start_pass(name, callback)
                 start_pass(
                     "runner image preparation",

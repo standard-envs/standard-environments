@@ -39,7 +39,7 @@ async def lifecycle(monkeypatch, tmp_path):
         job_temporal=TemporalSettings().for_deployment("test"),
         deployment="test",
         is_local_environment=True,
-        identity=SimpleNamespace(workos_client_id=None),
+        identity=SimpleNamespace(),
         gcpbatch=GcpBatchSettings(),
     )
     api = ApiSettings(  # type: ignore[call-arg]  # pydantic-settings reads _env_file
@@ -47,8 +47,6 @@ async def lifecycle(monkeypatch, tmp_path):
         database_url="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_t14b_lifecycle",
         cloud_sql_instance="",
         cloud_sql_impersonate="",
-        workos_api_key=None,
-        identity_sync_interval_seconds=300,
     )
     services = SimpleNamespace(
         runners={},
@@ -79,7 +77,6 @@ async def lifecycle(monkeypatch, tmp_path):
         list_cli_models=AsyncMock(return_value=0),
         request_stale_cli_lists=AsyncMock(return_value=0),
         reconcile_campaigns=AsyncMock(return_value=0),
-        sync_workos_identities=AsyncMock(return_value=0),
     )
     lease = SimpleNamespace(
         release=AsyncMock(side_effect=lambda: events.append("lease released"))
@@ -373,35 +370,6 @@ async def test_only_control_queue_starts_display_consumer(lifecycle, scope):
     )
     assert lifecycle.events[-2:] == expected
     lifecycle.listener.close.assert_awaited_once()
-
-
-@pytest.mark.parametrize(
-    ("key", "client_id"),
-    [
-        ("sk_test_synthetic", "client_01TEST"),
-        (None, "client_01TEST"),
-        ("sk_test_synthetic", None),
-    ],
-)
-async def test_the_control_worker_starts_the_reconcile_without_identity_sync_row(
-    lifecycle, key, client_id
-):
-    """`ensure_reconcile` starts without `identity_sync`; sync runs elsewhere."""
-    lifecycle.api.workos_api_key = SecretStr(key) if key else None
-    lifecycle.api.identity_sync_interval_seconds = 600
-    lifecycle.core.identity.workos_client_id = client_id
-    running = asyncio.create_task(main.run())
-    try:
-        await asyncio.wait_for(lifecycle.entered.wait(), 2)
-        reconcile = cast(AsyncMock, main.ensure_reconcile)
-        assert reconcile.await_args is not None
-        assert "identity_sync" not in reconcile.await_args.kwargs
-        lifecycle.signals[signal.SIGTERM]()
-        await asyncio.wait_for(running, 2)
-    finally:
-        if not running.done():
-            running.cancel()
-        await asyncio.gather(running, return_exceptions=True)
 
 
 @pytest.mark.parametrize("project", ["proj", None])
@@ -1510,37 +1478,28 @@ def _identity_slot(callbacks: list) -> list:
     return names[before + 1 : after]
 
 
-async def test_identity_startup_order(lifecycle, monkeypatch):
-    """Omitting the field keeps the built-in pass between its two neighbours."""
-    order = _record_passes(monkeypatch)
-    await _serve_until_entered(lifecycle)
-    assert _identity_slot(order) == [main._sync_workos_identities_at_start]
-    lifecycle.service.sync_workos_identities.assert_awaited()
-
-
-@pytest.mark.parametrize("replacement", ["one", "none"])
-async def test_identity_startup_replacement(lifecycle, monkeypatch, replacement):
-    """A tuple replaces the built-in pass, and () starts nothing in its slot."""
+@pytest.mark.parametrize("registered", ["one", "none", "omitted"])
+async def test_identity_startup_runs_only_what_a_build_registers(
+    lifecycle, monkeypatch, registered
+):
+    """A registered pass starts in the identity slot; None and () start nothing."""
     order = _record_passes(monkeypatch)
     ran: list[str] = []
 
     async def once():
-        """Record that the replacement ran."""
-        ran.append("replacement")
+        """Record that the registered pass ran."""
+        ran.append("registered")
 
-    registered = (("replacement", once),) if replacement == "one" else ()
+    startup = {"one": (("registered", once),), "none": (), "omitted": None}[registered]
 
     @asynccontextmanager
     async def bind(_context):
-        """Replace the built-in identity startup."""
-        yield WorkerRegistration(identity_startup=registered)
+        """Register this case's identity startup."""
+        yield WorkerRegistration(identity_startup=startup)
 
     await _serve_until_entered(lifecycle, bind)
-    slot = _identity_slot(order)
-    assert slot == ([once] if replacement == "one" else [])
-    assert main._sync_workos_identities_at_start not in slot
-    lifecycle.service.sync_workos_identities.assert_not_awaited()
-    assert ran == (["replacement"] if replacement == "one" else [])
+    assert _identity_slot(order) == ([once] if registered == "one" else [])
+    assert ran == (["registered"] if registered == "one" else [])
 
 
 def _record_consumers(monkeypatch) -> tuple[list, asyncio.Event]:

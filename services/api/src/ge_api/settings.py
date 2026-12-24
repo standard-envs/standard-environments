@@ -192,11 +192,11 @@ class ApiSettings(BaseSettings):
     #: Cap on the host's materialised task bundles (`Settings.bundle_root`).
     bundle_cache_max_bytes: int = Field(default=16 * 1024**3, gt=0)
     bundle_cache_max_files: int = Field(default=500_000, gt=0)
-    #: The WorkOS key People invites with; the deletion reconcile reads it too.
+    #: The WorkOS server key for a build that signs people in; unused here.
     workos_api_key: SecretStr | None = Field(
         default=None, validation_alias="WORKOS_API_KEY", exclude=True
     )
-    #: The WorkOS webhook's signing secret; unset, `/workos/webhook` answers 404.
+    #: The WorkOS webhook's signing secret for such a build; unused here.
     workos_webhook_secret: SecretStr | None = Field(
         default=None, validation_alias="WORKOS_WEBHOOK_SECRET", exclude=True
     )
