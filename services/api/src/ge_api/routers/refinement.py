@@ -5,7 +5,7 @@ and whose credentials its agents use, kept here (ADR-0092)."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
@@ -237,8 +237,20 @@ class Mark(RunPressed):
     refined: StrictBool
 
 
-#: One press, `press(action, body)`, for the records the service answers it with.
-Press = Callable[..., Awaitable[dict[str, Any]]]
+class Press(Protocol):
+    """One press, for the records the service answers it with."""
+
+    def __call__(
+        self,
+        action: str,
+        body: dict[str, Any] | None = None,
+        *,
+        of: str | None = None,
+        read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
+    ) -> Awaitable[dict[str, Any]]:
+        """Send *action*. *of*: what is pressed on, if not the workflow. *read*: facts
+        the app adds."""
+        ...
 
 
 # Review note: the service's answers name no press that starts work, so they are listed
@@ -272,8 +284,7 @@ async def _owner_press(
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
-        """Send one press for a workflow the caller owns, and tell its open pages.
-        *of*: what is pressed on, if not the workflow. *read*: facts the app adds."""
+        """Send one press for a workflow the caller owns, and tell its open pages."""
         try:
             await require_owned_folder(session, principal, workflow_id)
         except TraceNotFound:

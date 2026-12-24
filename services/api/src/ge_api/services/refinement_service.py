@@ -106,6 +106,8 @@ class RefinementService:
             await changed([name.strip() for name in named.split(",")[1:]])
         elif reply.status_code >= httpx.codes.INTERNAL_SERVER_ERROR:
             await changed([])
+        # Review note: a 404 is not passed on. The service gives it for an address it
+        # does not have too, so "not found" could be said of a run that is there.
         if reply.status_code in (
             httpx.codes.CONFLICT,
             httpx.codes.UNPROCESSABLE_ENTITY,
