@@ -2201,6 +2201,17 @@ because only the status carries the calculation time, the flags, the regrades an
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no
 score source version to prompt it.
 
+A board the replica does not deliver has no parts to watch, so it is asked for again when its own
+rows show a new build (2026-12-23, STA-1034; until then a model setup's or dataset group's board
+left open kept its old charts). The page reads the rows again on each `leaderboard:` event, which names the
+benchmark or dataset and not the board. `AnalyzeBoard` gets their calculation time and
+`scores_updating` (`rowsBuild`), and reads the status once when the time changes, or when the rows
+stop updating while the status still says scores are updating or a run is in progress (a rebuild
+that changed no figure keeps its time). So one rebuild costs each open page one status read, and
+another board's rebuild none. Rows scored live for the reader carry no time, so every re-read of
+them asks once. A Standard custom board does not use this: its rows' read time is part of its
+status key (`revision`), so it asks once per event.
+
 Since 2026-12-23 (STA-1392, [ADR-0089](../adrs/adr-0089-analyze-first-view-parts.md)) the page
 draws from the first view and reads the rest later. `useZeroBoardView` returns a board's
 `["board"]`, `["tasks"]` and `["stale"]` parts, or every part when a built board has no
@@ -2258,12 +2269,12 @@ last one for the same group and partition: Zero's whole list, or the one page of
 holds. It skips a page still building or whose source is unavailable. When a run group is gone, or has fewer
 attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key`) and shows
 "Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
-does the same, and so does Zero withdrawing the page. This covers custom benchmark and dataset groups. A
-model setup's board has no such check. No answer read before a loss is drawn after it, though the query cache
+does the same, and so does Zero withdrawing the page. This covers custom benchmark and dataset groups, and
+since STA-1034 (2026-12-23) a model setup's board, whose saved groups are compared through its REST rows. No answer read before a loss is drawn after it, though the query cache
 still holds it: the count of losses is part of the board's read keys (`revision`), and each loss removes the
 benchmark's board reads that nothing shows, so leaving Analyze and opening it again asks anew. A list that
 only shrank while Analyze was closed is not compared. A custom benchmark asks anew there too, as its read keys
-hold the page's stamp, but a dataset group shows its cached board until the next status answer.
+hold the page's stamp, but a dataset group or a model setup shows its cached board until the next status answer.
 
 Since 2026-12-15 (STA-977) each card's display choices outlive a board that leaves and comes back. A
 definition mark drops the shown page's Zero key, so `useOwnedZeroLeaderboardPage` reports the row
@@ -2531,8 +2542,9 @@ so the "Worth analyzing" count does too. The row's page columns (`page_trial_ids
 during the run, which can leave the page covering trials the document does not: a
 leaderboard read is checked against the page's set, a board read against the document's. The status read
 says `run_in_progress` for a held board, so a viewer Zero does not serve gets the same
-notice, which also tells that viewer to reload when the run finishes: nothing reads their
-status again then, as the page sets no timer. Where the replica has delivered the board's
+notice, and the rebuild at the run's end reads their status again through the rows (STA-1034). Only
+a published benchmark's reader over REST is still told to reload: the shared answer is stored after
+the rebuild's event and sends none of its own. Where the replica has delivered the board's
 parts, the page takes the notice from them and not from the status read (2026-11-13):
 the run's end swaps the score mark for a data mark without refetching the status, and the
 build clears the mark while the refetch it starts still holds the old `run_in_progress`,

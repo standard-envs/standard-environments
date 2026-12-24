@@ -421,7 +421,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // Over REST the rows, read again on every rebuild event of the benchmark, say which one was this board's: they
   // name another build, or stop saying scores are updating where the rebuild changed no figure.
   const { at: builtAt, updating = false } = rows ?? {};
-  const overRest = !grant && !Array.isArray(parts);
+  const overRest = !Array.isArray(parts);
   const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);
   const seenRows = useRef<{ key: string; builtAt: string | number; updating: boolean }>(undefined);
   useEffect(() => {
