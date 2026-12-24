@@ -26,9 +26,12 @@ def _gate_without_mise(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _clear_workflow_session_env_vars(monkeypatch):
-    """Clear every CLI row's session env vars so ambient shells cannot steer done."""
+    """Clear every CLI row's session env vars, and a shell's own workflow key and
+    address, so ambient shells cannot steer done."""
     from ge_cli._workflow_cli import WORKFLOW_CLIS
 
+    for var in ("SE_WORKFLOW_KEY", "SE_WORKFLOW_URL"):
+        monkeypatch.delenv(var, raising=False)
     for row in WORKFLOW_CLIS.values():
         for var in row.session_env_vars:
             monkeypatch.delenv(var, raising=False)

@@ -148,6 +148,9 @@ user-held key, status (including how to correct an invalid API address), off, th
 named runs, seats, lanes and ending a run. It explains per-CLI defaults,
 credential and address selection, permission warnings and the loss of unsent
 work through the latest change to `standardenvs.json`.
+Its `cli-workflow-environment-*` blocks (STA-1272) cover a machine with no login: the three
+variables, which key and address are used together, `connect` without a login, and the Codex and
+Antigravity flags and Codex setting that decide whether the variables are seen.
 It explains how `se workflow done` handles an upgrade and a shared run across CLIs,
 how a lead or subagent upload triggers a saved end, and where the closing
 turn and next prompt go.

@@ -22,6 +22,8 @@ OTHER = "87654321-4321-4321-8321-cba987654321"
 SAVED = "saved-fixture-credential"
 INLINE = "inline-fixture-credential"
 URL = "https://example.test/api/ge"
+ENV_KEY = "environment-fixture-credential"
+ENV_URL = "https://environment.test/api/ge"
 
 
 @pytest.fixture
@@ -281,6 +283,199 @@ def test_recipients(
         assert INLINE not in calls[0].content.decode()
     if saved and workflow == WORKFLOW:
         assert SAVED not in calls[0].content.decode()
+
+
+def _lower_pair(settings: Path, lower: str) -> None:
+    """Leave the named key and address below the environment: a file's or a login's."""
+    if lower == "file without an ID":
+        settings.write_text(json.dumps(dict(api_key=INLINE, api_url=URL)))
+    elif lower != "file":
+        settings.unlink()
+    if lower == "saved":
+        _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+        path = state.key_path(WORKFLOW)
+        path.parent.mkdir(parents=True)
+        path.write_text(SAVED)
+
+
+NEEDS_URL = "set SE_WORKFLOW_URL with SE_WORKFLOW_KEY"
+DIFFERS = "SE_WORKFLOW_URL differs"
+
+
+@pytest.mark.parametrize(
+    ("key", "url", "lower", "recipient", "reason"),
+    [
+        (ENV_KEY, ENV_URL, "none", (ENV_URL, ENV_KEY), "Sending: on"),
+        (ENV_KEY, ENV_URL, "file", (ENV_URL, ENV_KEY), "Sending: on"),
+        (ENV_KEY, ENV_URL, "saved", (ENV_URL, ENV_KEY), "Sending: on"),
+        (ENV_KEY, ENV_URL, "file without an ID", (ENV_URL, ENV_KEY), "Sending: on"),
+        (ENV_KEY, "http://environment.test", "file", None, "https"),
+        (ENV_KEY, "", "none", None, NEEDS_URL),
+        (ENV_KEY, "", "file", None, NEEDS_URL),
+        (ENV_KEY, "", "saved", None, NEEDS_URL),
+        ("", ENV_URL, "none", None, "no key"),
+        ("", ENV_URL, "file", None, DIFFERS),
+        ("", ENV_URL, "saved", None, DIFFERS),
+        ("", URL + "/", "file", (URL, INLINE), "Sending: on"),
+        ("", URL + "/", "saved", (URL, SAVED), "Sending: on"),
+        (" ", " ", "file", (URL, INLINE), "Sending: on"),
+        (" ", " ", "saved", (URL, SAVED), "Sending: on"),
+    ],
+)
+def test_environment_recipients(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    url: str,
+    lower: str,
+    recipient: tuple[str, str] | None,
+    reason: str,
+) -> None:
+    """A key goes only to the address it came with, whichever of the two is set here."""
+    stamp = settings.stat().st_ctime + 5
+    _lower_pair(settings, lower)
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+    monkeypatch.setenv("SE_WORKFLOW_KEY", key)
+    monkeypatch.setenv("SE_WORKFLOW_URL", url)
+    event = _event(settings)
+    Path(event["transcript_path"]).write_text(
+        _message(f"hello {ENV_KEY} {INLINE} {SAVED}", stamp)
+    )
+    upload(event)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "named")
+    result = CliRunner().invoke(app, ["workflow", "done"])
+    status = CliRunner().invoke(app, ["workflow", "status"])
+    assert reason in status.output
+    written = [p for p in state.home().rglob("*") if p.is_file()]
+    for secret in (ENV_KEY, INLINE):
+        assert secret not in result.output + status.output
+        assert all(secret not in p.read_text() for p in written)
+    if recipient is None:
+        assert result.exit_code == 1 and calls == []
+        return
+    assert result.exit_code == 0, result.output
+    address, sent_key = recipient
+    assert [str(r.url) for r in calls] == [
+        f"{address}/workflows/{WORKFLOW}/{route}" for route in ("batches", "end")
+    ]
+    assert {r.headers["Authorization"] for r in calls} == {f"Bearer {sent_key}"}
+    [step] = json.loads(calls[0].content)["steps"]
+    assert "hello" in step["message"] and sent_key not in step["message"]
+
+
+def test_environment_pair_respects_a_disabled_cli(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file's switch stops this CLI even when the environment has the key."""
+    stamp = settings.stat().st_ctime + 5
+    settings.write_text(json.dumps(dict(enabled=False)))
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+    monkeypatch.setenv("SE_WORKFLOW_KEY", ENV_KEY)
+    monkeypatch.setenv("SE_WORKFLOW_URL", ENV_URL)
+    event = _event(settings)
+    Path(event["transcript_path"]).write_text(_message("hello", stamp))
+    upload(event)
+    assert calls == []
+    assert "Sending: off" in CliRunner().invoke(app, ["workflow", "status"]).output
+
+
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        ("https://user:hidden@environment.test/api/ge", ENV_URL),
+        ("", "not set"),
+    ],
+)
+def test_status_names_the_environment_sources(
+    settings: Path, monkeypatch: pytest.MonkeyPatch, url: str, address: str
+) -> None:
+    """Status says which variables were used, without the key or a URL's password."""
+    monkeypatch.setenv("SE_WORKFLOW_KEY", ENV_KEY)
+    monkeypatch.setenv("SE_WORKFLOW_URL", url)
+    result = CliRunner().invoke(app, ["workflow", "status", "--cli", "claude-code"])
+    assert result.exit_code == 0, result.output
+    assert "Key: SE_WORKFLOW_KEY\n" in result.output
+    assert f"Address: {address} (SE_WORKFLOW_URL)\n" in result.output
+    assert ENV_KEY not in result.output and "hidden" not in result.output
+
+
+@pytest.mark.parametrize("all_projects", [False, True])
+def test_connect_uses_the_environment_pair(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    all_projects: bool,
+) -> None:
+    """A signed-out machine connects and gets its hooks without saving the key."""
+    settings.unlink()
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(Path.home() / "pi"))
+    monkeypatch.setenv("SE_WORKFLOW_KEY", ENV_KEY)
+    monkeypatch.setenv("SE_WORKFLOW_URL", ENV_URL + "/")
+    command = ["workflow", "connect", WORKFLOW, "--cli", "pi"]
+    result = CliRunner().invoke(app, command + ["--all-projects"] * all_projects)
+    assert result.exit_code == 0, result.output
+    assert "Workflow API key" not in result.output
+    assert "SE_WORKFLOW_KEY" in result.output and ENV_KEY not in result.output
+    [check] = calls
+    assert str(check.url) == f"{ENV_URL}/workflows/{WORKFLOW}"
+    assert check.headers["Authorization"] == f"Bearer {ENV_KEY}"
+    written = [p for p in Path.home().rglob("*") if p.is_file()]
+    assert any("workflow" in p.read_text() for p in written if p.suffix == ".ts")
+    assert all(ENV_KEY not in p.read_text() for p in written)
+    assert not state.key_path(WORKFLOW).exists()
+    assert Path(".se/workflow.json").exists() is not all_projects
+
+
+@pytest.mark.parametrize("stdin", [False, True])
+@pytest.mark.parametrize(
+    ("name", "value", "login", "message"),
+    [
+        ("KEY", ENV_KEY, None, NEEDS_URL),
+        ("KEY", ENV_KEY, URL, NEEDS_URL),
+        ("URL", ENV_URL, URL, DIFFERS),
+        ("URL", ENV_URL, None, "Sign in first"),
+    ],
+)
+def test_connect_refuses_half_a_pair(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    stdin: bool,
+    name: str,
+    value: str,
+    login: str | None,
+    message: str,
+) -> None:
+    """One variable alone gets the refusal that sending gives, before any prompt."""
+    if login:
+        _push.save_login(_push.Login(url=login, key="login-fixture-value"))
+    monkeypatch.setenv(f"SE_WORKFLOW_{name}", value)
+    result = CliRunner().invoke(
+        app,
+        ["workflow", "connect", WORKFLOW, *["--key-stdin"] * stdin],
+        input=SAVED,
+    )
+    assert result.exit_code == 1 and message in result.output
+    assert "Workflow API key" not in result.output
+    assert calls == [] and not Path(".se").exists()
+
+
+def test_connect_key_stdin_wins_over_the_environment_pair(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key given on standard input still goes to the login's address and is saved."""
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    monkeypatch.setenv("SE_WORKFLOW_KEY", ENV_KEY)
+    monkeypatch.setenv("SE_WORKFLOW_URL", ENV_URL)
+    result = CliRunner().invoke(
+        app, ["workflow", "connect", WORKFLOW, "--key-stdin"], input=SAVED
+    )
+    assert result.exit_code == 0, result.output
+    assert [(str(r.url), r.headers["Authorization"]) for r in calls] == [
+        (f"{URL}/workflows/{WORKFLOW}", f"Bearer {SAVED}")
+    ]
+    assert state.key_path(WORKFLOW).read_text() == SAVED
 
 
 @pytest.mark.parametrize("change", [{"mine": 1}, {"api_key": SAVED}])

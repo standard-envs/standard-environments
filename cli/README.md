@@ -309,6 +309,35 @@ A nonempty `SE_WORKFLOW_ID` takes precedence over the project's
 Use a UUID. `SE_WORKFLOW_SEAT` overrides `agent_id`. The command keeps an
 existing seat and otherwise uses the CLI name.
 
+On a machine with no login, such as a cloud machine, set the connection where the
+agent starts, with the key from that machine's secret store:
+
+```bash
+export SE_WORKFLOW_ID=<workflow-id>
+export SE_WORKFLOW_URL=https://<site>/api/ge
+export SE_WORKFLOW_KEY=<workflow-key>
+```
+
+`SE_WORKFLOW_KEY` is used before a key in `standardenvs.json` or one saved by
+`connect`, and goes to `SE_WORKFLOW_URL` only. With the key set and no address,
+sending stops. `SE_WORKFLOW_URL` without `SE_WORKFLOW_KEY` sends no other key there:
+it must match the address the key in use already has, or sending stops. A blank key or
+address counts as unset. `se workflow status` names the variables it used and never prints the
+key.
+
+The key has your account's access, not only this workflow's, and commands the agent runs can
+read it from the environment, as they can from a saved file. Make a key for that machine alone,
+with an expiry, and revoke it under Settings > API keys when the machine is gone.
+
+Claude Code then needs only its plugin. For Codex, Antigravity, Pi and Grok, run
+`se workflow connect <workflow-id> --cli <cli>` once to add the hooks. With the key and
+address set it asks for no login and no key, checks the key at `SE_WORKFLOW_URL` and does
+not save it. With `--key-stdin` it uses your login's address and saves the key you give it.
+Start a terminal session with `codex --no-daemon` or `agy --no-server`, since hooks from
+their shared background process ignore these variables. If your Codex settings turn on
+`shell_environment_policy`'s default excludes, commands Codex runs do not see
+`SE_WORKFLOW_KEY`, so run `se workflow done` from your own shell.
+
 If a project's file names a workflow you have a saved key for, the project
 sends sessions there unless you run `se workflow off` for that project.
 This applies even to a fresh clone when tracing is enabled, the project
@@ -317,9 +346,9 @@ ID wins and the key and address match.
 By default, the key saved for that workflow goes to the address from `se auth`.
 If the file gives a different address, sending stops. To use the file without
 signing in, add `api_key` privately and use `chmod 600` on the file. Never
-paste the key into chat. This key takes precedence for the file's workflow
-and goes to its own `api_url` only. To change that pairing with the command,
-remove or update the key yourself first. Without a matching key, sending stops.
+paste the key into chat. Unless `SE_WORKFLOW_KEY` is set, this key takes
+precedence for the file's workflow and goes to its own `api_url` only. To change
+that pairing with the command, remove or update the key yourself first. Without a matching key, sending stops.
 
 Run `se workflow status --cli <cli>` to see where each value came from.
 Status warns if others can read the file's key. Without
@@ -465,12 +494,14 @@ stays open after `/clear`, end it on the run page.
 
 Plain `codex` runs every terminal's hooks in one background process that keeps the
 settings of the terminal that started it. Hooks from that process ignore
-`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`: the
+every `SE_WORKFLOW_` variable: the
 workflow comes from `.se/workflow.json` or the Codex default. Each lead session
 is its own run. To join a
 named run, set them and start `codex --no-daemon`. A named Codex run needs a terminal,
-so `codex exec` in a script or CI is its own run. `se workflow status` does read
-`SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
+so `codex exec` in a script or CI is its own run: it keeps `SE_WORKFLOW_KEY`
+and `SE_WORKFLOW_URL` if both are set, and `SE_WORKFLOW_ID` with them, and ignores the
+other variables. `se workflow status` does read `SE_WORKFLOW_ID`, and `se workflow done` reads
+the ID, run and lane. Both read the key and address. Unset those
 before you check or end a run that ignored them. In the background process, exact
 masking covers only what it started with: its provider keys, and the values of
 environment variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Known
@@ -497,12 +528,13 @@ sending waits until Antigravity reports that session idle; steps already sent st
 and an idle stop while tracing is off also counts. Antigravity records without fractional timestamps
 in the same second as `connect` or `off` are not sent.
 
-Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
-`SE_WORKFLOW_SEAT` from their own terminal process. Hooks from a shared server, a
-headless process or an unreadable caller ignore them, so each lead session uses the
-project file or the Antigravity default and starts its own run.
+Antigravity hooks use the `SE_WORKFLOW_` variables from their own terminal process.
+Hooks from a shared server or an unreadable caller ignore them, so each lead session
+uses the project file or the Antigravity default and starts its own run. Hooks from a
+headless process keep `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL` if both are set, and
+`SE_WORKFLOW_ID` with them, ignore the other variables and start their own run.
 `se workflow status` still reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`.
-`se workflow done` reads the ID, run and lane. Unset those overrides before checking
+`se workflow done` reads the ID, run and lane. Both read the key and address. Unset those overrides before checking
 or ending a run that ignored them. The installed hooks keep the Python, the `se`
 package and the user package folder that ran connect. Run connect again after moving
 installations. Anyone who can write to a project can change a package installed inside it.
@@ -527,7 +559,7 @@ more. A long command shows once it finishes. Quitting or `/new` sends the last s
 and ends the run; resuming or `--continue` reopens it. A fork or clone does not
 resend records copied from the parent before its new session header. If a turn
 crosses a tracing switch, replies and tool results after the switch are skipped
-until your next prompt. The four
+until your next prompt. The
 `SE_WORKFLOW_` variables are seen by the extension's hooks, so named runs, lane
 and seat work as they do for Claude Code. Pi uses the same workflow ID precedence.
 The worker reads only the session file the extension names
@@ -570,8 +602,7 @@ before confirmation, keeps its masked results on your disk until you resume it w
 tracing on. `toolResultTruncated` can be true with nothing missing, so
 results are kept whole and never labelled cut on that flag.
 
-Grok hooks inherit the terminal's `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`,
-`SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` variables. `--continue` resumes with the same
+Grok hooks inherit the terminal's `SE_WORKFLOW_` variables. `--continue` resumes with the same
 session ID and reopens the run. A fork (`--fork` or `/fork`) sends only its own turns, not
 those copied from its parent, even if the parent was never traced. If Grok's record of
 the parent or the parent's transcript is missing, the copied turns are sent too. The

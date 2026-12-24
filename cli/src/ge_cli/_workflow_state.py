@@ -156,8 +156,12 @@ class Settings:
             return True
 
     def has_key(self, workflow: str) -> bool:
-        """Whether *workflow* has an inline or a saved key."""
-        return self.has_inline_key(workflow) or key_path(workflow).is_file()
+        """Whether the environment, this file or `connect` supplies a key to try."""
+        return (
+            bool(environment_pair()[0])
+            or self.has_inline_key(workflow)
+            or key_path(workflow).is_file()
+        )
 
     @property
     def seat(self) -> str | None:
@@ -202,8 +206,11 @@ class Connection(NamedTuple):
         settings = self.settings
         inline = settings.key if settings else ""
         data = settings.data if settings else {}
+        given, given_address = environment_pair()
         try:
-            use_file = bool(inline and str(UUID(data["workflow_id"])) == self.workflow)
+            use_file = bool(
+                inline and not given and str(UUID(data["workflow_id"])) == self.workflow
+            )
         except (KeyError, ValueError) as exc:
             raise _push.PushRefused("Invalid workflow_id for api_key") from exc
         try:
@@ -214,12 +221,19 @@ class Connection(NamedTuple):
             login = _push.load_login()
         except _push.PushRefused:
             login = None
+        if given:
+            chosen = given, given_address or None, KEY_VARIABLE, URL_VARIABLE
+        elif use_file and settings:
+            chosen = inline, data.get("api_url"), str(settings.path), str(settings.path)
+        else:
+            source = "saved by connect" if saved else "missing"
+            chosen = saved, login.url if login else None, source, "se auth"
+        login_key = login.key if login and isinstance(login.key, str) else ""
         return Credentials(
-            inline if use_file else saved,
-            data.get("api_url") if use_file else login.url if login else None,
-            use_file,
-            login is not None,
-            (inline, saved, login.key if login and isinstance(login.key, str) else ""),
+            *chosen,
+            paired=bool(given or use_file),
+            signed_in=login is not None,
+            secrets=(given, inline, saved, login_key),
         )
 
     def endpoint(self, auth: Credentials) -> str:
@@ -228,12 +242,13 @@ class Connection(NamedTuple):
 
         if not auth.key:
             raise _push.PushRefused("no key")
-        if not auth.signed_in and not auth.inline:
+        if not auth.signed_in and not auth.paired:
             raise _push.PushRefused("not signed in: run se auth")
+        check_environment(auth.address, self.workflow)
         url = workflow_url(auth.address, self.workflow)
         if (
             self.settings
-            and not auth.inline
+            and not auth.paired
             and "api_url" in self.settings.data
             and workflow_url(self.settings.data["api_url"], self.workflow) != url
         ):
@@ -247,7 +262,9 @@ class Credentials:
 
     key: str
     address: str | None
-    inline: bool
+    key_source: str
+    address_source: str
+    paired: bool
     signed_in: bool
     secrets: tuple[str, ...] = field(compare=False)
 
@@ -292,6 +309,31 @@ def run_name() -> str:
 def lane_name() -> str:
     """Strip lane overrides before selecting the default lane."""
     return os.environ.get("SE_WORKFLOW_LANE", "").strip()
+
+
+KEY_VARIABLE, URL_VARIABLE = "SE_WORKFLOW_KEY", "SE_WORKFLOW_URL"
+
+
+def environment_pair() -> tuple[str, str]:
+    """Return the key and address overrides, with a blank one like an unset one."""
+    key, address = (os.environ.get(n, "").strip() for n in (KEY_VARIABLE, URL_VARIABLE))
+    return key, address
+
+
+def check_environment(address: object, workflow_id: str) -> None:
+    """Refuse an environment key with no address of its own, and an environment
+    address that is not *address*, the one the key in use was set with."""
+    from ge_cli import _push
+
+    key, given = environment_pair()
+    if key and not given:
+        raise _push.PushRefused(f"set {URL_VARIABLE} with {KEY_VARIABLE}")
+    if (
+        given
+        and not key
+        and workflow_url(given, workflow_id) != workflow_url(address, workflow_id)
+    ):
+        raise _push.PushRefused(f"{URL_VARIABLE} differs from the key's own address")
 
 
 # A finite JSON boundary earlier than any representable transcript timestamp.
