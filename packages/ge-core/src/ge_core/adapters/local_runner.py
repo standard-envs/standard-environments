@@ -2581,6 +2581,9 @@ def _pid_reused(handle: RunHandle) -> bool:
     if recorded is None or handle.external_ref is None:
         return False
     current = process_start_identity(int(handle.external_ref))
+    # Review finding shown invalid: unreadable still signals. On Linux that pid is then
+    # gone or another user's (`killpg` errors are suppressed). A Mac's `ps` can fail
+    # while our supervisor lives, and skipping the signal would leave the run going.
     return current is not None and current != recorded
 
 
