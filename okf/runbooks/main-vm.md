@@ -192,7 +192,8 @@ The control-plane digest can repeat across releases when Build reuses unchanged 
 content. `ge-release.sh` still attempts the explicit `api` and `web` swaps on each
 apply. Workers use ordinary Compose reconciliation: a repeated digest and unchanged
 resolved config need no worker recreation. Since 2026-11-02, `api` and `web` are
-replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
+replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded
+and its routes and agent classes are built (`early build step=... seconds=...` in its log; `early build failed` stops nothing),
 and the web through the image's `reuse-port.cjs` preload, which also attaches `SIGTERM`/`SIGINT`
 handlers once per HTTP server at `listen` time so idle, 0-byte, partial-header, and upgraded
 sockets are destroyed at once and each socket's active (including pipelined) responses drain
