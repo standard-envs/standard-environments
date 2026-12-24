@@ -47,16 +47,19 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.evaluation_config_lineage import team_operator_classes
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import GcpBatchSettings, Settings
 from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.gcp_batch.operator_exec import OperatorLaunch
+from ge_core.harbor import provider_support
 from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.harbor.team_contract import effective_contract
 from ge_core.harbor.trajectory_metrics import METRIC_FIELDS
-from ge_core.models.credential import CredentialProvider
+from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.market import CredentialSource
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import JobSpec
+from ge_core.ports.runner import JobSpec, TeamRolePayload
 from ge_core.reward_map import DEFAULT_ROW
 from ge_core.runner_images import TeamOperatorBinding
 
@@ -604,6 +607,113 @@ def test_a_hosted_trial_stores_its_local_lineups_setup() -> None:
         assert evaluate_configuration(hosted, team_operator=other, **evidence) is (
             refused
         )
+
+
+def _plain_payload(tmp_path: Path, **runner: Any) -> dict[str, Any]:
+    """The team payload with the config the ordinary runner gives Harbor for a team:
+    one agent on a raw key and one on the gateway."""
+    gateway = "https://gateway.example.org"
+    anthropic, openai = CredentialProvider.ANTHROPIC, CredentialProvider.OPENAI
+    kind = CredentialKind.API_KEY
+    raw = provider_support.team_seat_run(
+        provider_support.team_cli_route("claude-code", anthropic, kind),
+        "claude-opus-5-5",
+    )
+    routed = provider_support.team_seat_run(
+        provider_support.team_cli_route("codex", openai, kind),
+        "gpt-6.3-astra",
+        upstream=gateway,
+    )
+    roles = {
+        "schema_version": 1,
+        "job_id": uuid4(),
+        "roster": {
+            "members": [{"name": name, **seat} for name, seat in TEAM_SEATS.items()]
+        },
+        "seats": {
+            "orchestrator": {
+                "credential": env_for(anthropic, kind, "made-up"),
+                "run": raw,
+            },
+            "agent1": {
+                "gateway_runtime": GatewayRuntime(key="made-up", base_url=gateway),
+                "run": routed,
+            },
+        },
+    }
+    spec = JobSpec(
+        job_id=roles["job_id"],
+        harbor_job_config={
+            "tasks": [{"path": "/tasks/team"}],
+            "agents": [{"name": TEAM_HARNESS}],
+        },
+        team_roles=TeamRolePayload.model_validate(roles),
+    )
+    lane = LocalHarborRunner(
+        tmp_path, harbor_bin="true", environment="docker", **runner
+    )
+    job = JobConfig.model_validate(lane._render_config(spec))
+    [agent] = job.agents
+    config = TrialConfig(
+        task=job.tasks[0],
+        trials_dir=job.jobs_dir / job.job_name,
+        agent=agent,
+        environment=job.environment,
+        verifier=job.verifier,
+    )
+    return {**_team_payload(), "config": config.model_dump(mode="json")}
+
+
+@pytest.mark.parametrize("builds", [False, True], ids=["prebuilt", "built"])
+def test_a_plain_teams_trial_stores_its_lineups_setup(
+    tmp_path: Path, builds: bool
+) -> None:
+    """A team run as one ordinary task gets its lineup's one setup, another lineup gets
+    another, and an entry the runner never writes leaves the trial with none."""
+    evidence: dict[str, Any] = {
+        "credential_source": CredentialSource.OWNER_KEYS,
+        "judge_env": {},
+    }
+    payload = _plain_payload(
+        tmp_path, source_image_builds=builds, source_build_images={}
+    )
+    [agent, environment] = [payload["config"][k] for k in ("agent", "environment")]
+    assert agent["import_path"] == "team_harness.harbor:PlainTeam"
+    model_hosts = {"api.anthropic.com", "gateway.example.org"}
+    assert model_hosts <= set(agent["extra_allowed_hosts"])
+    assert environment["extra_allowed_hosts"]
+    local = evaluate_configuration(_team_payload(), team_seats=TEAM_SEATS, **evidence)
+    assert not isinstance(local, UnrecordedReason)
+    stored = evaluate_configuration(payload, team_seats=TEAM_SEATS, **evidence)
+    # How the image was made is recorded, and splits no setup, as in an ordinary run.
+    environment = {"type": "team", "source_build": builds}
+    assert stored == ({**local[0], "environment": environment}, local[1])
+    other = {**TEAM_SEATS, "agent1": {**TEAM_SEATS["agent1"], "model": "gpt-6-luna"}}
+    changed = evaluate_configuration(payload, team_seats=other, **evidence)
+    assert not isinstance(changed, UnrecordedReason)
+    assert changed[1] != local[1]
+
+    for role, name, value in (
+        ("agent", "import_path", "example:Agent"),
+        ("agent", "env", {}),
+        ("agent", "env", {**agent["env"], "EXTRA": "1"}),
+        ("agent", "env", {"TEAM_SEATS_FILE": "/etc/seats.json"}),
+        ("agent", "kwargs", {"extra": 1}),
+        ("environment", "extra_allowed_hosts", ["unknown.example.org"]),
+        ("environment", "import_path", "example:Environment"),
+    ):
+        edited = {**payload["config"][role], name: value}
+        config = {**payload["config"], role: edited}
+        assert evaluate_configuration(
+            {**payload, "config": config}, team_seats=TEAM_SEATS, **evidence
+        ) is (UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED), (name, value)
+    # A job that froze an operator accepts that operator's classes alone.
+    assert evaluate_configuration(
+        payload,
+        team_seats=TEAM_SEATS,
+        team_operator=TeamClasses(**OPERATOR_CLASSES),
+        **evidence,
+    ) is (UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED)
 
 
 def _stub_ingest(

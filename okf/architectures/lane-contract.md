@@ -148,6 +148,10 @@ registration in `build_services` (`packages/ge-core/src/ge_core/adapters/factory
 
 ## Hosted team execution
 
+A hosted team launched since 2026-12-23 is an ordinary job on either lane
+([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)). The rest of this section covers a job
+that stored an operator contract.
+
 The [hosted team operator](two-vm-gcp-batch.md#hosted-team-operator)
 uses the Batch VM's existing supervisor and phase receipts. A trusted
 runtime must supply a separate operator binding for `team-harness`.

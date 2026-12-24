@@ -8,10 +8,22 @@ import pytest
 from fastapi import HTTPException
 
 from ge_api.routers import team_plans
+from ge_api.services import task_tree
+from ge_api.services.authoring import MAX_FILE_BYTES
+from ge_api.services.jobs import DraftRunSubject
 from ge_api.services.task_tree import TaskTreeNotFound
+from ge_api.services.team_submission import team_job_config
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.config import GcpBatchSettings
+from ge_core.gcp_batch.gpus import task_gpu_requests
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
+from ge_core.gcp_batch.testing import DIGEST, Harness
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import TeamRolePayload
+from ge_core.runner_code import RunnerCode
+
+BATCH = GcpBatchSettings(machine_type="e2-standard-4")
 
 
 def _services(**fields) -> Mock:
@@ -19,18 +31,21 @@ def _services(**fields) -> Mock:
     return Mock(spec_set=list(fields), **fields)
 
 
-async def stored(storage, declaration):
-    """Store a manifest whose task declares the given workflow."""
-    task = await storage.put_bytes(b'[task]\nname="a/b"\n' + declaration)
-    entry = LayerEntry(path="task.toml", digest=task.digest, size=task.size_bytes)
-    return (await storage.put_bytes(encode_layer_manifest((entry,)))).digest
+async def stored(storage, declaration, compose=None):
+    """Store a manifest whose task declares the given workflow and Compose file."""
+    files = {"task.toml": b'[task]\nname="a/b"\n' + declaration}
+    if compose is not None:
+        files["environment/docker-compose.yaml"] = compose
+    entries = []
+    for path, data in sorted(files.items()):
+        blob = await storage.put_bytes(data)
+        entries.append(LayerEntry(path=path, digest=blob.digest, size=blob.size_bytes))
+    return (await storage.put_bytes(encode_layer_manifest(tuple(entries)))).digest
 
 
 async def plan_tasks_without_prices(body, principal, session, storage):
     """Exercise the original planner contract with pricing isolated."""
-    services = _services(
-        settings=SimpleNamespace(gcpbatch=SimpleNamespace(machine_type="e2-standard-4"))
-    )
+    services = _services(settings=SimpleNamespace(gcpbatch=BATCH))
     with patch.object(team_plans, "price_plans", AsyncMock()):
         return await team_plans.plan_tasks(
             body, principal, session, storage, services, Mock(spec_set=[])
@@ -309,11 +324,18 @@ async def test_preview_large_rosters_continue_in_request_order(
     assert result.next_offset == 1 and result.trials == "2"
 
 
-async def test_preview_pages_by_total_task_bytes(monkeypatch, bundle_storage):
-    """Even small seat counts can carry large model strings."""
+@pytest.mark.parametrize(
+    ("compose", "limit"),
+    [(None, len(TEAM) + 40), (b"#" * 1000, 2 * len(TEAM) + 1500)],
+    ids=["task.toml", "compose"],
+)
+async def test_preview_pages_by_total_task_bytes(
+    monkeypatch, bundle_storage, compose, limit
+):
+    """Even small seat counts can carry large model strings or Compose files."""
     ids = [uuid4() for _ in range(2)]
-    digest = await stored(bundle_storage, TEAM)
-    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", len(TEAM) + 40)
+    digest = await stored(bundle_storage, TEAM, compose)
+    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", limit)
     monkeypatch.setattr(
         team_plans,
         "read_visible_task_digests",
@@ -327,6 +349,32 @@ async def test_preview_pages_by_total_task_bytes(monkeypatch, bundle_storage):
     )
     assert list(result.tasks) == ids[:1]
     assert result.next_offset == 1 and result.trials == "1"
+
+
+async def test_a_compose_file_is_read_only_for_a_task_on_the_page(
+    monkeypatch, bundle_storage
+):
+    """A page holds the Compose files it counts, not every task's in the batch."""
+    composes = [b"#" * 1000, b"-" * 1000]
+    digests = {uuid4(): await stored(bundle_storage, TEAM, c) for c in composes}
+    read, original = [], task_tree.read_entry
+
+    async def record(storage, entry, *, cap):
+        """Note the Compose files that are fetched."""
+        raw = await original(storage, entry, cap=cap)
+        read.extend([raw] if raw in composes else [])
+        return raw
+
+    monkeypatch.setattr(task_tree, "read_entry", record)
+    monkeypatch.setattr(team_plans, "MAX_FILE_BYTES", 2 * len(TEAM) + 1500)
+    access = AsyncMock(return_value=digests)
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
+    body = team_plans.TeamPlanRequest(
+        tasks={task: team_plans.SeatChoices() for task in digests}
+    )
+    page = await plan_tasks_without_prices(body, object(), AsyncMock(), bundle_storage)
+    assert page.next_offset == 1
+    assert read == composes[:1]
 
 
 @pytest.mark.parametrize("declared", [None, "1"])
@@ -412,83 +460,110 @@ def test_judge_rejects_arbitrary_environment():
 
 
 def test_team_preview_counts_full_machine_and_peak_concurrency():
-    """An 11-seat team needs the selected VM's capacity, twice at concurrency two."""
-    raw = b"[environment]\ncpus=1\nmemory_mb=2048\n" + b"".join(
+    """An 11-seat team takes the task's own machine, twice at concurrency two."""
+    raw = b"[environment]\ncpus=8\nmemory_mb=16384\n" + b"".join(
         f'[[metadata.team.members]]\nname="seat{i}"\ncli="agent"\nmodel="example"\n'.encode()
         for i in range(11)
     )
-    result = team_plans.plan_version(
-        raw, team_plans.SeatChoices(), 3, 2, machine_type="e2-standard-4"
-    )
+    result = team_plans.plan_version(raw, team_plans.SeatChoices(), 3, 2, batch=BATCH)
     assert result is not None and result.compute is not None
     assert result.compute.model_dump() == {
-        "machine_type": "e2-standard-16",
-        "vcpus": 16,
-        "memory_mib": 65536,
+        "machine_type": "e2-standard-8",
+        "vcpus": 8,
+        "memory_mib": 32768,
         "peak_vms": 2,
-        "peak_vcpus": 32,
-        "peak_memory_mib": 131072,
+        "peak_vcpus": 16,
+        "peak_memory_mib": 65536,
     }
+
+
+SIZED = b"[environment]\ncpus=1\nmemory_mb=2048\n"
+SIDECAR = b"services:\n  main: {}\n  db: {image: x, cpus: 8, mem_limit: 16g}\n"
+BIG_GRADER = SIZED + b"[verifier.environment]\ncpus=8\nmemory_mb=16384\n"
+STEPPED = BIG_GRADER + b'[[steps]]\nname="one"\n'
 
 
 @pytest.mark.parametrize(
-    ("limits", "configured", "machine", "cpus", "memory"),
+    ("limits", "compose", "machine"),
     [
-        (
-            b"[verifier.environment]\ncpus=8\nmemory_mb=16384\n",
-            "e2-standard-4",
-            "e2-standard-8",
-            8,
-            32768,
-        ),
-        (
-            b"[environment]\ncpus=1\n[verifier.environment]\ncpus=2\nmemory_mb=16384\n",
-            "e2-standard-4",
-            "e2-highmem-4",
-            4,
-            32768,
-        ),
-        (
-            b"[environment]\ncpus=1\nmemory_mb=2048\n[verifier.environment]\ncpus=2\n",
-            "e2-standard-16",
-            "e2-standard-16",
-            16,
-            65536,
-        ),
-        (
-            b"[environment]\ncpus=1\nmemory_mb=2048\n",
-            "e2-standard-4",
-            "e2-standard-4",
-            4,
-            16384,
-        ),
-        (b"[environment]\ngpus=1\n", "e2-standard-4", None, None, None),
+        (SIZED, None, "e2-standard-2"),
+        (b"", None, "e2-standard-4"),
+        (SIZED, SIDECAR, "e2-standard-16"),
+        (BIG_GRADER, None, "e2-standard-2"),
+        (STEPPED, None, "e2-standard-8"),
+        (b"[environment]\ngpus=1\n", None, "n1-standard-4+nvidia-tesla-t4:1"),
     ],
+    ids=["small", "unsized", "sidecar", "own grader", "graded in place", "gpu"],
 )
-def test_preview_sizes_play_and_verification_separately(
-    limits, configured, machine, cpus, memory
+async def test_the_preview_shows_the_machine_an_ordinary_launch_takes(
+    tmp_path, monkeypatch, bundle_storage, limits, compose, machine
 ):
-    """Use hosted limits and the verifier floor, leaving GPU demand unestimated."""
-    raw = limits + (
-        b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
-        b'[[metadata.team.members]]\nname="worker"\ncli="agent"\nstart="on_message"\n'
-    )
-    plan = team_plans.plan_version(
-        raw, team_plans.SeatChoices(), 3, 2, machine_type=configured
-    )
-    assert plan is not None
-    if machine is None:
-        assert plan.compute is None
-        return
-    assert plan.compute is not None
-    assert plan.compute.model_dump() == {
-        "machine_type": machine,
-        "vcpus": cpus,
-        "memory_mib": memory,
-        "peak_vms": 2,
-        "peak_vcpus": 2 * cpus,
-        "peak_memory_mib": 2 * memory,
-    }
+    """A team's preview, its launch and an ordinary run of the task get one machine."""
+
+    toml = b'[task]\nname="a/b"\n' + limits + b"[[metadata.team.members]]\n"
+    toml += b'name="lead"\ncli="agent"\n'
+    files = {"task.toml": toml}
+    if compose is not None:
+        files["environment/docker-compose.yaml"] = compose
+    entries = []
+    for path, data in sorted(files.items()):
+        blob = await bundle_storage.put_bytes(data)
+        entries.append(LayerEntry(path=path, digest=blob.digest, size=blob.size_bytes))
+    manifest = await bundle_storage.put_bytes(encode_layer_manifest(tuple(entries)))
+    task = uuid4()
+    access = AsyncMock(return_value={task: manifest.digest})
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
+    body = team_plans.TeamPlanRequest(tasks={task: team_plans.SeatChoices()})
+    plan = await plan_tasks_without_prices(body, object(), AsyncMock(), bundle_storage)
+
+    async def read(_storage, _digest, patterns):
+        """The same task files, as the runner reads them from the bundle store."""
+        return {path: data for path, data in files.items() if path in patterns}
+
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner.read_bundle_files", read)
+    gpus = task_gpu_requests(toml.decode())
+    kwargs = {"gpus": {k: v.model_dump(mode="json") for k, v in gpus.items()}}
+    if limits == STEPPED:
+        kwargs[GRADED_IN_PLACE] = True
+    monkeypatch.setattr(RunnerCode, "carries", AsyncMock(return_value=True))
+    subject = DraftRunSubject(None, uuid4(), uuid4(), DIGEST, DIGEST, "a")
+    launched = []
+    for name, agents in (
+        ("ordinary", [{"name": "oracle"}]),
+        ("team", team_job_config(subject)["agents"]),
+    ):
+        harness = Harness(tmp_path / name)
+        spec = harness.spec(**kwargs)
+        fields = {
+            "harbor_job_config": {
+                **spec.harbor_job_config,
+                "n_attempts": 1,
+                "agents": agents,
+            }
+        }
+        if name == "team":
+            fields["credential"] = None
+            fields["team_roles"] = TeamRolePayload(
+                schema_version=1, job_id=spec.job_id, roster={"members": []}, seats={}
+            )
+        await harness.launch(spec.model_copy(update=fields))
+        launched.append(harness.batch.requests[0].machine_type)
+    shown = plan.tasks[task].compute
+    assert shown is not None
+    assert [shown.machine_type, *launched] == [machine] * 3
+
+
+async def test_a_compose_file_too_large_to_read_leaves_the_tasks_own_size(
+    monkeypatch, bundle_storage
+):
+    """The preview neither reads such a file nor refuses the task over it."""
+    compose = SIDECAR.ljust(MAX_FILE_BYTES + 1, b"#")
+    task, digest = uuid4(), await stored(bundle_storage, SIZED + TEAM, compose)
+    access = AsyncMock(return_value={task: digest})
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", access)
+    body = team_plans.TeamPlanRequest(tasks={task: team_plans.SeatChoices()})
+    plan = await plan_tasks_without_prices(body, object(), AsyncMock(), bundle_storage)
+    assert plan.tasks[task].compute.machine_type == "e2-standard-2"
 
 
 async def test_preview_prices_only_identified_gateway_models(
@@ -540,7 +615,7 @@ async def test_preview_prices_only_identified_gateway_models(
         team_plans, "list_credentials", AsyncMock(return_value=[]), raising=False
     )
     settings = SimpleNamespace(
-        gcpbatch=SimpleNamespace(machine_type="e2-standard-4"),
+        gcpbatch=BATCH,
         is_local_environment=False,
     )
     services = _services(
@@ -604,7 +679,7 @@ async def test_preview_unpriceable_keyed_model_does_not_break_page(monkeypatch):
             }
         }
     )
-    plan = team_plans.plan_version(member, choices, 1, 1, machine_type="e2-standard-4")
+    plan = team_plans.plan_version(member, choices, 1, 1, batch=BATCH)
     body = team_plans.TeamPlanRequest(tasks={task: choices})
     credential = SimpleNamespace(
         credential_id=key,
@@ -660,7 +735,7 @@ async def test_preview_does_not_price_oauth_or_owner_route_for_non_owner(monkeyp
             }
         }
     )
-    plan = team_plans.plan_version(raw, choices, 1, 1, machine_type="e2-standard-4")
+    plan = team_plans.plan_version(raw, choices, 1, 1, batch=BATCH)
     credentials = [
         SimpleNamespace(
             credential_id=key,
@@ -700,9 +775,7 @@ def test_invalid_sizing_metadata_does_not_refuse_team_preview():
         b'[metadata.ge]\nhost_kernel_min="invalid"\n'
         b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
     )
-    result = team_plans.plan_version(
-        raw, team_plans.SeatChoices(), 2, 1, machine_type="e2-standard-4"
-    )
+    result = team_plans.plan_version(raw, team_plans.SeatChoices(), 2, 1, batch=BATCH)
     assert result is not None
     assert result.trials == "2"
     assert result.compute is None
@@ -750,7 +823,7 @@ async def test_saved_api_key_uses_its_owned_gateway_price(monkeypatch):
             }
         }
     )
-    plan = team_plans.plan_version(raw, choices, 1, 1, machine_type="e2-standard-4")
+    plan = team_plans.plan_version(raw, choices, 1, 1, batch=BATCH)
     credential = SimpleNamespace(
         credential_id=key,
         provider=CredentialProvider.OPENROUTER,
@@ -923,9 +996,7 @@ async def test_saved_key_seats_price_as_their_launch_does(monkeypatch, broken):
         env={"REWARDKIT_JUDGE": "openai/byok/deepseek/deepseek-flash"},
         credential_id=ds_key,
     )
-    plan = team_plans.plan_version(
-        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
-    )
+    plan = team_plans.plan_version(raw, choices, 1, 1, judge, batch=BATCH)
     credentials = [
         SimpleNamespace(
             credential_id=key,
@@ -1041,9 +1112,7 @@ async def test_gateway_price_uses_stored_alias_for_seat_and_judge(
         env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}
     )
     body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
-    plan = team_plans.plan_version(
-        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
-    )
+    plan = team_plans.plan_version(raw, choices, 1, 1, judge, batch=BATCH)
     observed = datetime(2026, 12, 1, tzinfo=UTC)
     row = CatalogModel(
         provider_model_id="cheaperinference/glm-5.3-flash",
@@ -1092,9 +1161,7 @@ async def test_self_hosted_judge_does_not_borrow_public_model_rate(monkeypatch):
     choices = team_plans.SeatChoices()
     judge = team_plans.TeamJudge(env={"REWARDKIT_JUDGE": "openai/sh-deadbeef-model"})
     body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
-    plan = team_plans.plan_version(
-        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
-    )
+    plan = team_plans.plan_version(raw, choices, 1, 1, judge, batch=BATCH)
     observed = datetime(2026, 12, 1, tzinfo=UTC)
     row = CatalogModel(
         provider_model_id="openai/sh-deadbeef-model",
@@ -1192,9 +1259,7 @@ async def test_own_key_judge_keeps_its_selected_public_rate(
         credential_id=key if key_provider else None,
     )
     body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
-    plan = team_plans.plan_version(
-        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
-    )
+    plan = team_plans.plan_version(raw, choices, 1, 1, judge, batch=BATCH)
     credential = SimpleNamespace(
         credential_id=key,
         provider=CredentialProvider(key_provider or "openai"),
@@ -1382,9 +1447,7 @@ async def test_pricing_releases_session_before_routing_seats(monkeypatch):
         env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}
     )
     body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
-    plan = team_plans.plan_version(
-        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
-    )
+    plan = team_plans.plan_version(raw, choices, 1, 1, judge, batch=BATCH)
     credential = SimpleNamespace(
         credential_id=key,
         provider=CredentialProvider.OPENROUTER,
@@ -1531,7 +1594,7 @@ async def test_pricing_reads_the_current_snapshot_on_each_request(monkeypatch):
     )
     rates = []
     for _ in range(2):
-        plan = team_plans.plan_version(raw, choices, 1, 1, machine_type="e2-standard-4")
+        plan = team_plans.plan_version(raw, choices, 1, 1, batch=BATCH)
         await team_plans.price_plans(
             {task: plan},
             body,
@@ -1611,9 +1674,7 @@ async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
     raw = "".join(
         f'[[metadata.team.members]]\nname="{name}"\ncli="agent"\n' for name in picks
     )
-    plan = team_plans.plan_version(
-        raw.encode(), choices, 1, 1, machine_type="e2-standard-4"
-    )
+    plan = team_plans.plan_version(raw.encode(), choices, 1, 1, batch=BATCH)
     tasks = {task: choices}
     plans = {task: plan}
     if provider == "openrouter":
@@ -1627,7 +1688,7 @@ async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
             }
         )
         plans[other] = team_plans.plan_version(
-            raw.encode(), tasks[other], 1, 1, machine_type="e2-standard-4"
+            raw.encode(), tasks[other], 1, 1, batch=BATCH
         )
     rows = Rows(models)
     monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())

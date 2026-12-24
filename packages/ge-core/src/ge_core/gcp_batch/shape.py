@@ -5,6 +5,7 @@ Constants are Google's ceilings and overheads measured on real jobs.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import tomllib
@@ -13,6 +14,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from ge_cli_core.task_layout import IMAGE_POLICY_ON_DEMAND
+from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 
 if TYPE_CHECKING:
     from ge_core.ports.runner import (
@@ -21,6 +23,10 @@ if TYPE_CHECKING:
         TeamResources,
     )
 
+logger = logging.getLogger(__name__)
+
+#: The Compose file Harbor starts beside `main`; a `.yml` beside it is never run.
+ENVIRONMENT_COMPOSE = f"environment/{EXECUTED_COMPOSE_FILE}"
 #: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
 #: 7 for FLEX_START and for A3 with NO_RESERVATION.
 BATCH_MAX_RUN_SECONDS = 14 * 24 * 3600
@@ -178,8 +184,8 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         ok = isinstance(value, int | float) and not isinstance(value, bool)
         return float(value) if ok and math.isfinite(value) and value > 0 else default
 
-    # Compose services are counted by the runner (`_with_compose`), which reads their
-    # files; this reads task.toml alone.
+    # Compose services are counted by `with_compose`, which reads their file; this
+    # reads task.toml alone.
     env = table("environment")
     agent_sec = number(table("agent").get("timeout_sec"))
     verifier_sec = number(table("verifier").get("timeout_sec"), 600.0)
@@ -625,6 +631,75 @@ class LaunchNeed:
             reserve=self.reserve,
             floor=self.floor is not None,
         )
+
+
+def phase_need(
+    cpus: int,
+    memory_mib: int,
+    compose: tuple[int, int] = (0, 0),
+    *,
+    at_once: int = 1,
+    trials: int = 1,
+    floor: str | None = None,
+) -> LaunchNeed:
+    """What one CPU phase of an ordinary run needs: its own sizes or, when larger, the
+    sum of its *compose* services."""
+    # Compose only raises the need: task.toml alone says whether both sizes are
+    # declared, so a sidecar cannot turn an unsized `main` into a smaller VM.
+    return LaunchNeed(
+        cpus=max(cpus, compose[0]),
+        memory_mib=max(memory_mib, compose[1]),
+        at_once=at_once,
+        trials=trials,
+        declared=bool(cpus and memory_mib),
+        reserve=compose[1] > memory_mib,
+        floor=floor,
+    )
+
+
+def agent_phase_need(task: DeclaredTask, *, in_place: bool, **run: Any) -> LaunchNeed:
+    """What an ordinary run's agent VM holds, for the launch and a team's preview alike:
+    graded in place, one VM holds the task and its verifier in turn."""
+    cpus, memory_mib = (
+        (task.cpus, task.memory_mib)
+        if in_place
+        else (task.task_cpus, task.task_memory_mib)
+    )
+    compose = (task.compose_cpus, task.compose_memory_mib)
+    return phase_need(cpus, memory_mib, compose, **run)
+
+
+def _skipped_limit(service: str, field: str) -> None:
+    """Warn that a Compose service's *field* limit cannot be read and is not counted."""
+    logger.warning(
+        "Compose limit %s of service %s unreadable; not counted", field, service
+    )
+
+
+def with_compose(
+    task: DeclaredTask, files: Mapping[str, bytes], *, strict: bool = False
+) -> DeclaredTask:
+    """Sum declared Compose limits, requiring a complete count in strict mode."""
+    from ge_core.harbor.compose_networks import resolved_bounded_compose
+    from ge_core.task_resources import compose_demand
+
+    if (data := files.get(ENVIRONMENT_COMPOSE)) is None:
+        return task
+    try:
+        document = resolved_bounded_compose(data.decode(), name=ENVIRONMENT_COMPOSE)
+        cpus, memory = compose_demand(
+            document,
+            task.task_cpus,
+            task.task_memory_mib,
+            unlimited=(0.0, 0),
+            unreadable=None if strict else _skipped_limit,
+        )
+    except (ValueError, OverflowError) as exc:
+        if strict:
+            raise ValueError("environment Compose sizes unreadable") from exc
+        logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
+        return task
+    return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
 
 
 @dataclass(frozen=True)

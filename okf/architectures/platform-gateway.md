@@ -216,7 +216,7 @@ The last stream releases its lease and an idle node disconnects after a minute.
 The worker prepares a separate `kind="team"` grant for each proxy seat
 (`ProxyUse.team_seat`) and the proxy judge (`ProxyUse.team_judge`).
 Both private tailnet and public HTTPS proxy keys stay behind
-`/api/cli-proxy/<credential_id>`. Batch enables `supports_team_harness` with an installed operator ([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)).
+`/api/cli-proxy/<credential_id>`. A lane sets `supports_team_harness` when the release carries the team package ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)).
 Public proxy rows reject tokens not claiming `kind="team"` before
 reading the secret store; public team hops resolve via `public_address`, refuse
 non-public or mixed DNS answers, and pin the checked IP with `Host` and TLS SNI
@@ -2099,8 +2099,10 @@ row has a NULL credential, secret reference and catalog time. Native keys, Gemin
 sign-ins, CLI proxies and scripts get no seat route.
 
 `role_route_id(job_id, "seat/<seat_name>")` names the virtual key
-(`ge-job-<route_id>`), its vault reference and its served model
-(`ge-seat-<route_id>`). That model maps to the private deployment for the
+(`ge-job-<route_id>`) and its vault reference. The key serves the binding's real model
+name, which is what the agent's CLI sends ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)).
+A job launched for a hub, which translated the name, stored `ge-seat-<route_id>` instead,
+and its key still serves that. The name maps to the private deployment for the
 credential and upstream model, or to the platform's entry for the model when the
 seat has no saved key. A saved key's row stores the admitted rates, which can be unknown,
 and the submitter pays through that key. A seat with no saved key stores none: the

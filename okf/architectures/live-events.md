@@ -259,9 +259,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   retries. A retryable read failure still recovers on the next heartbeat.
 - GCP Batch reads the selected policy's last stored runner image check. The API probes the
   Docker daemon on a Local Docker readiness read and at task launch. Batch
-  team support comes from the [installed operator](../adrs/adr-0080-hosted-team-harness-execution.md#implementation-boundary)
+  and Docker team support comes from the [release's wheels](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)
   at each readiness read. A hosted team uses the same job and transcript
-  notices throughout its single phase. Choose Recheck readiness
+  notices as an ordinary run. Choose Recheck readiness
   after a Docker daemon change. If an explicitly chosen grading lane becomes unavailable,
   both grading actions wait for a ready or preparable lane selection.
 - The dataset leaderboard (`useDatasetLeaderboard`: its completed and progress sections; and

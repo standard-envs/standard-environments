@@ -1087,20 +1087,21 @@ def pi_launch(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Launch:
 
 
 async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
-    """Two Pi seats sharing a key need distinct served names and virtual keys."""
+    """Two Pi seats sharing a key each get a virtual key of their own, and every key
+    answers to the real model name the CLI sends."""
     launch = pi_launch
     job = await launch.submit(_body())
     routes = launch.session.of(PluginRunGatewayRoute)
     assert {route.role for route in routes} == {"seat/worker-1", "seat/worker-2"}
     assert len(routes) == 2
-    for attr in ("route_id", "key_alias", "cli_model", "secret_ref"):
+    for attr in ("route_id", "key_alias", "secret_ref"):
         assert len({getattr(route, attr) for route in routes}) == 2
     assert routes[0].deployment_alias == routes[1].deployment_alias
     for route in routes:
         assert route.run_id == job.job_id
         assert route.credential_id == WORKER_KEY
         assert route.credential_secret_ref == SAVED[WORKER_KEY].secret_ref
-        assert route.model == "deepseek/deepseek-flash"
+        assert route.model == route.cli_model == "deepseek/deepseek-flash"
         assert route.protocol == "openai_compatible"
         assert (route.input_cost_per_token, route.output_cost_per_token) == (2e-6, 4e-6)
         assert route.token_id is route.minted_at is None
@@ -1112,7 +1113,7 @@ async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
 async def test_a_retry_prices_new_seat_routes(
     monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
 ) -> None:
-    """A new attempt has fresh aliases and reads the current rates."""
+    """A new attempt has fresh keys and reads the current rates."""
     source = await pi_launch.submit(_body())
     old = pi_launch.session.of(PluginRunGatewayRoute)
     pi_launch.services.model_gateway = None
@@ -1124,7 +1125,7 @@ async def test_a_retry_prices_new_seat_routes(
     routes = session.of(PluginRunGatewayRoute)
     assert {r.role for r in routes} == {"seat/worker-1", "seat/worker-2"}
     assert {r.run_id for r in routes} == {replacement.job_id}
-    assert {r.cli_model for r in routes}.isdisjoint(r.cli_model for r in old)
+    assert {r.key_alias for r in routes}.isdisjoint(r.key_alias for r in old)
     assert all(r.input_cost_per_token is None for r in routes)
 
 
@@ -1717,46 +1718,24 @@ def test_a_single_agent_launch_compares_no_lineup() -> None:
     ) == ["team lineup"]
 
 
-@pytest.mark.parametrize("before_classes", [False, True])
-async def test_installed_slot_freezes_archive(
-    launch: Launch, monkeypatch: pytest.MonkeyPatch, before_classes: bool
+@pytest.mark.parametrize("in_place", [False, True])
+async def test_a_team_job_takes_the_sandbox_an_ordinary_run_of_its_task_takes(
+    launch: Launch, monkeypatch: pytest.MonkeyPatch, in_place: bool
 ) -> None:
-    """Bind the original lineup to the package without publishing commands."""
-    from ge_core.config import GcpBatchSettings
-
-    launch.services.settings.gcpbatch = GcpBatchSettings(
-        team_operator=dict(
-            contract_id=str(TASK_ID),
-            image="registry.example/operator@sha256:" + "d" * 64,
-            agent="example:Agent",
-            environment="example:Environment",
-            verifier="example:Verifier",
-        )
-    )
-    launch.task.state = ReviewState.ACCEPTED
-    launch.task.archive_digest = "sha256:" + "e" * 64
-    raw = TEAM + b"\n# se-team-package-sha256=" + b"b" * 64 + b"\n"
+    """A draft task with only a Dockerfile and no package stamp launches, and is graded
+    on its agents' machine only when the task's own admission said so."""
+    kwargs = {"project_id": "p", "region": "r", "images": {"base:1": "copy:1"}}
+    if in_place:
+        kwargs["graded_in_place"] = True
     monkeypatch.setattr(
-        team_submission, "read_bundle_files", AsyncMock(return_value={"task.toml": raw})
+        router, "resolve_sandbox", AsyncMock(return_value=("gcpbatch", kwargs))
     )
-    approved = AsyncMock(return_value={})
-    monkeypatch.setattr(team_submission, "hosted_team_images", approved, raising=False)
+    launch.task.state = ReviewState.DRAFT
     job = await launch.submit(_body())
-    assert job.sandbox_graded_in_place
-    [lineup] = launch.session.of(JobTeamLineup)
-    public = job.harbor_job_config["team_execution"]
-    assert public["task_digest"] == "sha256:" + "e" * 64
-    assert public["lineup_digest"] == lineup.lineup_digest
-    assert public["package_fingerprint"] == "b" * 64
-    assert "members" not in public and "seats" not in public
-    assert job.harbor_job_config["team_operator"] == {
-        "agent": "example:Agent",
-        "environment": "example:Environment",
-        "verifier": "example:Verifier",
-    }
-    approved.assert_awaited_once()
-    if before_classes:  # still active from before jobs froze them: the same request
-        del job.harbor_job_config["team_operator"]
+    assert job.environment_kwargs == kwargs
+    config = job.harbor_job_config
+    assert config["agents"] == [{"name": "team-harness"}]
+    assert {"team_execution", "team_operator", "environment"}.isdisjoint(config)
     _replay(launch, job)
     launch.ceiling.reset_mock()
     assert await launch.submit(_body()) is job
@@ -1868,7 +1847,8 @@ async def test_an_owner_paid_seat_replays_and_retries_as_launched(
         ]
     [route] = session.of(PluginRunGatewayRoute)
     assert route.run_id == new.job_id
-    assert route.cli_model != old.cli_model
+    assert route.key_alias != old.key_alias
+    assert route.cli_model == old.cli_model == OWNER_MODEL
     assert (route.credential_id, route.deployment_alias) == (None, OWNER_MODEL)
     source.status = RunStatus.PENDING
     _replay(owner_launch, source)

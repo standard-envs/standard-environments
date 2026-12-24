@@ -31,6 +31,12 @@ from ge_core.ports.runner import (
     TeamResources,
 )
 
+#: The class that runs a whole team in one ordinary task, the variable naming its
+#: seats file, and that file's name in the job's secrets folder.
+PLAIN_TEAM_CLASS = "team_harness.harbor:PlainTeam"
+TEAM_SEATS_ENV = "TEAM_SEATS_FILE"
+TEAM_SEATS_FILE = "team-seats.json"
+
 
 class _Frozen(BaseModel):
     """Reject undeclared fields and keep input values out of validation messages."""

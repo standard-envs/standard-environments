@@ -760,7 +760,7 @@ def team_seat_run(
 ) -> TeamSeatRun:
     """The agent entry an ordinary run of this pick gives Harbor. *upstream* is what
     the hub relays this seat to, or None for a seat that signs in itself."""
-    from ge_core.harbor.harness_hosts import run_hosts
+    from ge_core.harbor.harness_hosts import provider_hosts, run_hosts
     from ge_core.harbor.harness_releases import harness_release
     from ge_core.harbor.launch_options import EFFORT_OPTION
     from ge_core.pinned_clis import UPDATE_OFF
@@ -783,7 +783,12 @@ def team_seat_run(
         hub = "{base_url}"
         kwargs |= channel.agent_kwargs_for(base_url=hub, gateway_model=model)
         env = channel.runtime_env(key="{key}", base_url=hub)
-    hosts = run_hosts(route.harness, model_name, (upstream,) if upstream else ())
+    endpoints: tuple[str, ...] = (upstream,) if upstream else ()
+    if not upstream and route.mode == "gemini":
+        # Harbor's Antigravity row names no Google key, so no host would open for one.
+        google = provider_hosts(frozenset(["google"]))
+        endpoints = tuple(f"https://{host}" for host in google)
+    hosts = run_hosts(route.harness, model_name, endpoints)
     relayed = urlsplit(upstream).hostname if upstream else None
     return TeamSeatRun(
         name=route.harness,

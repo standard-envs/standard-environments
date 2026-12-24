@@ -240,7 +240,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    size runs with no Harbor limit, so its grader takes the configured type. Since 2026-11-11 the agent
    phase also counts its environment's Compose services, because `[environment]` `cpus` and `memory_mb`
    size `main` alone: `_derived_shape` reads `environment/docker-compose.yaml`, the one file Harbor passes
-   to `docker compose`, beside `task.toml`, and `_with_compose` adds every service's `cpus`, `mem_limit` or
+   to `docker compose`, beside `task.toml`, and `shape.with_compose` adds every service's `cpus`, `mem_limit` or
    `deploy.resources.limits` (times `scale` or `replicas`) through `task_resources.compose_demand`,
    with `main` at the larger of its Compose limit and task.toml's. That sum is at
    least every service's `cpus`, which Docker refuses above the VM's vCPUs (a 2-CPU `main` earned an
@@ -1469,7 +1469,7 @@ A duplicate terminal notice reads back the saved outcome.
 launch's team in the form of `task.toml`'s `[metadata.team]`. A job with a roster
 (`JobSpec.plain_team`) runs and is graded as an ordinary task is, with manifest
 schema 1 and handle schema 9. The rules above for a descriptor or an operator do
-not apply to it. No launch builds such a job yet.
+not apply to it. Every new team launch is one ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)).
 
 - **When it is on.** `GcpBatchRunner.submit` takes the job when the release
   carries a `team_harness-*` wheel. Without one it answers "hosted team
@@ -1481,12 +1481,16 @@ not apply to it. No launch builds such a job yet.
   `team_harness.harbor:PlainTeam`, and the variable `TEAM_SEATS_FILE` names a
   `0600` file on the runner's host. The file holds `team` (the roster) and `seats`
   (`picked`, `name`, `model_name`, `kwargs` and `env` for each agent with a grant).
+  `name` is Harbor's name for the harness, or `module:Class` for one of our own.
 - **Sign-ins.** The runner fills `{key}` and `{base_url}` for an agent behind the
   gateway or a CLI proxy. A sign-in file goes in a folder of the agent's own,
   since two agents on one CLI would write the same file name.
 - **Hosts.** Setup may reach the package hosts (`INSTALLER_HOSTS`) and every
   agent's install hosts. The run may reach the model hosts of all agents. They
   share one container, so each can reach the others' hosts.
+- **Machine.** The agent VM is sized as any other task's. `shape.agent_phase_need` holds
+  that sum for the launch and for the
+  [team preview](run-submission.md#team-workflow-preview-sta-1070).
 - **Secret size.** One secret holds every agent's sign-in, and Secret Manager
   takes 65,536 bytes. `SecretPayload.for_phase` leaves out the base64 copy of a
   Codex login, which only a verifier reads. `SecretPayload.stored` compresses the
@@ -1593,10 +1597,9 @@ a failed bundle read, an unparseable Compose file or an unreadable declared
 limit or replica count leaves no shape or kept quota need. Ordinary jobs
 keep the Compose fallback described above.
 
-`shape.hosted_team_shape` and the [team preview](run-submission.md#team-workflow-preview-sta-1070)
-share `hosted_team_resources`. The preview uses the roster and `task.toml`
-without Compose services, operator requests or verifier overlap. Batch also
-uses the bundle and frozen descriptor and sizes the disk and deadline.
+`shape.hosted_team_shape` takes the bundle and frozen descriptor and sizes the
+machine, disk and deadline of a job that stored an operator contract. The team
+preview no longer uses this calculation.
 
 The calculation takes the largest vCPU, memory and storage totals
 independently across these intervals. Add each interval's operator requests

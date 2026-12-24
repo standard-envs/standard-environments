@@ -119,7 +119,7 @@ class Attempt:
                 gateway_id=self.gateway.gateway_id,
                 key_alias=f"ge-job-{route_id}",
                 model=model,
-                cli_model=f"ge-seat-{route_id}",
+                cli_model=model,
                 protocol="openai_compatible",
                 secret_ref=self.gateway.secret_ref(route_id),
                 credential_id=key.credential_id,
@@ -166,7 +166,7 @@ class Attempt:
                 gateway_id=self.gateway.gateway_id,
                 key_alias=f"ge-job-{route_id}",
                 model=model,
-                cli_model=f"ge-seat-{route_id}",
+                cli_model=model,
                 protocol="openai_compatible",
                 secret_ref=self.gateway.secret_ref(route_id),
                 provider=provider,
@@ -212,7 +212,7 @@ class Attempt:
 async def test_seats_mint_once_and_adopt_their_own_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Grant the exact seat alias, price and payer even when a login is shared."""
+    """Grant the seat's real model, price and payer even when a login is shared."""
     attempt = Attempt(monkeypatch)
     first = await attempt.activate()
     assert set(first) == {"a", "b", "c"}
@@ -225,13 +225,30 @@ async def test_seats_mint_once_and_adopt_their_own_keys(
         alias, runtime = first[name]
         assert request.job_id == route_id
         assert request.user_id == "alice"
-        assert request.model == alias == f"ge-seat-{route_id}"
+        assert request.model == alias == "deepseek/deepseek-flash"
         assert request.deployment_alias == login_deployment_alias(
             UUID(int=rate), "deepseek/deepseek-flash"
         )
         assert runtime.key == f"sk-{route_id}"
         assert runtime.model_pricing == {"input": rate, "output": 4}
     assert attempt.gateway.released == []
+
+
+async def test_a_job_launched_for_the_hub_keeps_its_made_up_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored route that froze the name the hub translates still gets its key."""
+    attempt = Attempt(monkeypatch)
+    _only_owner_paid(attempt)
+    names = [f"ge-seat-{route.route_id}" for route in attempt.routes]
+    for route, name in zip(attempt.routes, names, strict=True):
+        route.cli_model = name
+    first = await attempt.activate()
+    assert [name for name, _ in first.values()] == names
+    assert [
+        (request.model, request.deployment_alias)
+        for request in attempt.gateway.prepared
+    ] == list(zip(names, (OWNER_MODEL, DEEPSEEK_MODEL), strict=True))
 
 
 async def test_reserved_names_stay_in_the_seat_namespace(
@@ -417,7 +434,7 @@ async def test_unusable_seat_does_not_mint(
         route.token_id = "old"
         route.minted_at = datetime.now(UTC) - timedelta(days=30)
     elif problem == "alias":
-        route.cli_model = attempt.routes[1].cli_model
+        route.cli_model = f"ge-seat-{attempt.routes[1].route_id}"
     elif problem == "protocol":
         route.protocol = "anthropic_compatible"
     elif problem == "credential":
@@ -528,11 +545,12 @@ async def test_an_owner_paid_seat_mints_on_the_gateways_own_entry(
     first = await attempt.activate()
     assert await attempt.activate() == first
     assert [
-        (request.job_id, request.user_id, request.deployment_alias)
+        (request.job_id, request.user_id, request.model, request.deployment_alias)
         for request in attempt.gateway.prepared
     ] == [
-        (uuid5(attempt.job.job_id, "seat/open"), "alice", OWNER_MODEL),
-        (uuid5(attempt.job.job_id, "seat/deep"), "alice", DEEPSEEK_MODEL),
+        # The platform's entry already has the model's name, so the key names no other.
+        (uuid5(attempt.job.job_id, "seat/open"), "alice", OWNER_MODEL, None),
+        (uuid5(attempt.job.job_id, "seat/deep"), "alice", DEEPSEEK_MODEL, None),
     ]
     assert {name: runtime.model_pricing for name, (_, runtime) in first.items()} == {
         "open": {"input": 3, "output": 5},
@@ -614,6 +632,7 @@ class Launch(Attempt):
                 model="deepseek-flash",
                 options={},
                 is_scripted=False,
+                is_override=False,
             )
             for grant in self.grants
         ]
@@ -718,6 +737,7 @@ class Launch(Attempt):
                 model=binding["model"],
                 reasoning=binding["effort"],
                 is_scripted=False,
+                is_override=False,
                 **{"options": {}, **row},
             )
         )
@@ -778,7 +798,7 @@ async def test_launch_delivers_minted_seats_without_a_shared_key(
         assert wire["team_roles"]["seats"][name].get("binding") == {
             "protocol": "chat_completions",
             "allowed_model": "deepseek-flash",
-            "served_model": f"ge-seat-{uuid5(attempt.job.job_id, 'seat/' + name)}",
+            "served_model": "deepseek/deepseek-flash",
             "channel_kind": "byok",
             "upstream_base": "https://gateway.test",
             "auth_mode": "bearer",
@@ -887,7 +907,7 @@ async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
         protocol="openai",
     )
     route.provider = CredentialProvider.OPENAI
-    route.model = route.upstream_model = "openai/gpt-6-luna"
+    route.model = route.cli_model = route.upstream_model = "openai/gpt-6-luna"
     route.deployment_alias = login_deployment_alias(grant.credential_id, route.model)
     route.input_cost_per_token = route.output_cost_per_token = None
     attempt.service._services.settings.meter.runtime_base_url_for = lambda _: (
@@ -900,7 +920,7 @@ async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
     assert wire["seats"]["c"].get("binding") == {
         "protocol": "openai",
         "allowed_model": "gpt-6-luna",
-        "served_model": f"ge-seat-{uuid5(attempt.job.job_id, 'seat/c')}",
+        "served_model": "openai/gpt-6-luna",
         "channel_kind": "byok",
         "upstream_base": "https://lane.test",
         "auth_mode": "bearer",
@@ -988,11 +1008,18 @@ def _claims(key: UserCredential, material: Any) -> dict[str, Any]:
     return json.loads(data["sub"])
 
 
-@pytest.mark.parametrize("local", [True, False])
+@pytest.mark.parametrize(
+    "local, operator",
+    [(True, False), (False, False), (False, True)],
+    ids=["local", "batch", "batch with an operator record"],
+)
 async def test_team_regrade_delivers_only_the_mediated_judge(
-    monkeypatch: pytest.MonkeyPatch, local: bool
+    monkeypatch: pytest.MonkeyPatch, local: bool, operator: bool
 ) -> None:
-    """A Batch regrade drops agents, and a local one can still name team-harness."""
+    """A Batch regrade drops agents, and a local one can still name team-harness.
+    Only a source with an operator's record needs that operator to grade it."""
+    from ge_core.config import GcpBatchSettings
+
     attempt = Launch(monkeypatch)
     judge = _add_proxy_judge(attempt, monkeypatch)
     attempt.job.source_agent_job_id = attempt.lineup.job_id
@@ -1004,12 +1031,26 @@ async def test_team_regrade_delivers_only_the_mediated_judge(
     if not local:
         del attempt.job.harbor_job_config["agents"]
         attempt.job.environment = "gcpbatch"
+    if operator:
+        revision = str(uuid4())
+        attempt.job.harbor_job_config["team_execution"] = {"contract_id": revision}
+        attempt.service._require_job_compose = AsyncMock()
+        attempt.service._services.settings.gcpbatch = GcpBatchSettings(
+            team_operator=dict(
+                contract_id=revision,
+                image="registry.example/operator@sha256:" + "d" * 64,
+                agent="example:Agent",
+                environment="example:Environment",
+                verifier="example:Verifier",
+            )
+        )
     with pytest.raises(store.StaleRun, match="submitted"):
         await attempt.launch(approved=local)
     spec = attempt.runner.submit.await_args.args[0]
     assert spec.team_roles is spec.team_execution is None
     assert attempt.job.credential_source is CredentialSource.BYO_API_KEY
     assert spec.credential is spec.gateway_runtime is spec.litellm_key is None
+    assert spec.team_regrade is operator
     assert not attempt.gateway.prepared
     payload = SecretPayload.for_phase(spec, BatchPhase.GRADER)
     assert "team_roles" not in payload.model_dump()
@@ -1027,7 +1068,8 @@ async def test_team_regrade_delivers_only_the_mediated_judge(
     )
     assert materials.issubset(payload.judge_credential.env.values())
     assert "synthetic-" not in str(scrub_materials(payload))
-    assert "judge_credential" not in set(spec.model_dump())
+    # As with any ordinary job, a plain team's private channels are its spec's own.
+    assert ("judge_credential" in set(spec.model_dump())) is not operator
     assert "team_regrade" not in set(spec.model_dump())
 
 
@@ -1413,9 +1455,10 @@ async def test_a_native_key_runs_with_or_without_an_upstream(
     assert junie.run.model_name == "openrouter/z-ai/m"
 
 
-@pytest.mark.parametrize("change", ["missing", "script", "binding", "route"])
+@pytest.mark.parametrize("approved", [True, False], ids=["hub", "plain"])
+@pytest.mark.parametrize("change", ["missing", "script", "binding", "route", "count"])
 async def test_reject_incomplete_or_changed_seat_before_mint(
-    monkeypatch: pytest.MonkeyPatch, change: str
+    monkeypatch: pytest.MonkeyPatch, change: str, approved: bool
 ) -> None:
     """Missing or invalid grants cannot fall through to ambient auth."""
     attempt = Launch(monkeypatch)
@@ -1425,26 +1468,135 @@ async def test_reject_incomplete_or_changed_seat_before_mint(
         attempt.grants[0].seat_name = "script"
     elif change == "binding":
         attempt.grants[0].binding = None
+    elif change == "count":
+        attempt.lineup.n_seats += 1
     else:
         binding = attempt.grants[0].binding
         assert binding is not None
         binding["route"] = "native"
-    await attempt.launch()
+    await attempt.launch(approved=approved)
     assert not attempt.runner.submit.called and not attempt.gateway.prepared
     assert attempt.service._nack.called or attempt.fail.called
 
 
-async def test_no_descriptor_never_activates_a_participant(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("stored", ["nothing", "an operator record"])
+async def test_a_team_without_its_stored_launch_runs_no_agent(
+    monkeypatch: pytest.MonkeyPatch, stored: str
 ) -> None:
-    """The harness name and lineup alone cannot authorize execution."""
+    """The harness name alone starts nothing, and a job frozen for an operator is
+    never run as an ordinary task when its record no longer matches."""
     attempt = Launch(monkeypatch)
+    if stored == "nothing":
+        attempt.lineup.job_id = uuid4()
+    else:
+        attempt.job.harbor_job_config["team_execution"] = {"harness": "team-harness"}
     await attempt.launch(approved=False)
     assert not attempt.gateway.prepared and not attempt.runner.submit.called
-    assert (
-        attempt.service._nack.await_args.kwargs["failure_reason"]
-        == "credential_configuration"
-    )
+    assert attempt.service._nack.await_args.kwargs["failure_retryable"] is False
+
+
+async def test_a_team_with_no_operator_record_launches_as_an_ordinary_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner gets the stored roster and each agent's own key. A gateway agent
+    asks for the whole name its key serves, on the task's own command or picked."""
+    attempt = Launch(monkeypatch)
+    team = attempt.lineup.effective_team
+    team["members"][0]["command"] = team["members"][1]["command"] = "pi {model}"
+    # Swapped to another profile of the task, whose command it then runs.
+    attempt.seats[1].is_override = True
+    # Swapped to a catalog model, which drops the task's command.
+    attempt.seats[2].is_override = True
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    spec = attempt.runner.submit.await_args.args[0]
+    roles = spec.plain_team
+    assert spec.team_execution is spec.team_contract is roles.contract_digest is None
+    assert [(m["name"], m["model"]) for m in roles.roster["members"]] == [
+        ("a", "deepseek/deepseek-flash"),
+        ("b", "deepseek/deepseek-flash"),
+        ("c", "deepseek-flash"),
+        ("script", None),
+    ]
+    assert team["members"][0]["model"] == "deepseek-flash"
+    assert {name: seat.picked for name, seat in roles.seats.items()} == {
+        "a": False,
+        "b": False,
+        "c": True,
+    }
+    for route in attempt.routes:
+        seat = roles.seats[route.role.removeprefix("seat/")]
+        assert seat.binding is None
+        assert seat.gateway_runtime.key == f"sk-{route.route_id}"
+        # Pi drops the first part, so the gateway hears the name its key serves.
+        assert seat.run.model_name == "openai/deepseek/deepseek-flash"
+        assert route.cli_model == "deepseek/deepseek-flash"
+    assert attempt.job.credential_source is CredentialSource.BYO_API_KEY
+
+
+async def test_a_team_of_scripts_launches_with_no_grants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A team with no model still tells the runner who is on it."""
+    attempt = Launch(monkeypatch)
+    attempt.grants.clear()
+    attempt.routes.clear()
+    attempt.seats = attempt.seats[-1:]
+    members = attempt.lineup.effective_team["members"]
+    attempt.lineup.effective_team["members"] = members[-1:]
+    attempt.lineup.n_seats = 1
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    roles = attempt.runner.submit.await_args.args[0].plain_team
+    assert roles.seats == {}
+    assert [member["name"] for member in roles.roster["members"]] == ["script"]
+
+
+async def test_an_ordinary_teams_raw_keys_go_straight_to_their_providers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no hub to relay them, only a CLI proxy and our gateway set an address."""
+    attempt = Launch(monkeypatch)
+    _add_proxy_judge(attempt, monkeypatch)
+    claude = ("claude-code", "anthropic", "api_key", "native", "messages")
+    attempt.seat(4, "native", _binding(*claude, "claude-opus-5"))
+    google = ("antigravity-cli", "google", "api_key", "gemini", "gemini")
+    attempt.seat(5, "gemini", _binding(*google, "gemini-3.8-flash"))
+    codex = ("codex", "openai", "api_proxy", "proxy", "responses")
+    attempt.seat(6, "proxy", _binding(*codex, "gpt-6-luna"))
+    attempt.lineup.effective_team["members"] += [
+        {"name": seat.seat_name, "cli": seat.cli, "model": seat.model}
+        for seat in attempt.seats[4:]
+    ]
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    seats = attempt.runner.submit.await_args.args[0].plain_team.seats
+    native, gemini, proxy = (seats[name] for name in ("native", "gemini", "proxy"))
+    assert native.binding is gemini.binding is proxy.binding is None
+    for seat, key, model, host in (
+        (
+            native,
+            "ANTHROPIC_API_KEY",
+            "anthropic/claude-opus-5",
+            "api.anthropic.com",
+        ),
+        (
+            gemini,
+            "GEMINI_API_KEY",
+            "google/gemini-3.8-flash",
+            "generativelanguage.googleapis.com",
+        ),
+    ):
+        assert seat.credential.env[key].startswith("synthetic-")
+        assert seat.credential.proxy_url is None
+        assert "{key}" not in str(seat.run) and "{base_url}" not in str(seat.run)
+        assert seat.run.model_name == model
+        assert host in seat.run.extra_allowed_hosts
+    assert proxy.run.env == {
+        "OPENAI_API_KEY": "{key}",
+        "OPENAI_BASE_URL": "{base_url}/v1",
+    }
+    assert proxy.credential.proxy_url
 
 
 @pytest.mark.parametrize("revoked", [True, False])

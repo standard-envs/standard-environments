@@ -1030,7 +1030,8 @@ a self-hosted judge, including when the model ID has a provider prefix.
 After a confirmed preview, a ready lane that advertises team support can submit
 one run group per selected team task. Each request keeps that task's seat choices
 and a key reused when retrying its failure; successful groups remain linked.
-The current lanes do not advertise team support. A standalone workbench keeps
+A lane advertises it when the release carries the team package
+([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)). A standalone workbench keeps
 preview and download without submission.
 
 Runs using private Task QA skill revisions retain owner-only groups and execution

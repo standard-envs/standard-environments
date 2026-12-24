@@ -204,12 +204,12 @@ its harness calls. The judge CLI's version is neither checked nor stored.
 
 ## Worker launch
 
-Require an explicit execution descriptor to prepare participants. Match
-its lineup digest and seat count to the frozen lineup. Check the seat names
-against the roster and the credential routes against `team_cli_route`.
+Check the stored seat names against the frozen lineup's roster and the credential
+routes against `team_cli_route`. A job that stored an operator contract must also
+match its lineup digest and seat count.
 Refresh distinct sign-ins in one locked batch, even when seats share one
 with each other or with the judge. Resolve the judge from its own selector
-and credential. A regrade needs no participant grants or descriptor.
+and credential. A regrade needs no participant grants.
 
 Store the job's single `credential_source` with the participant grants.
 Following the OAuth-first rule (R24), record `byo_oauth` if any model seat
@@ -229,11 +229,15 @@ protocol operations (including explicit native Gemini
 
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
-[ADR-0080](adr-0080-hosted-team-harness-execution.md) defines when Batch admits a team.
+[ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on) defines when a lane admits a team.
 A Spot replacement receives a new job ID and resolves its grants again.
 Regrading retained output uses the judge alone.
 
 ## Private seat transport
+
+Only a job that stored an operator contract has the transport this section describes.
+A team that runs as one ordinary task has no hub relay
+([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-an-agent-runs-with)): a raw key goes straight to its provider.
 
 For STA-1073, the worker puts the admitted protocol and client model in
 the [private seat grant](../architectures/two-vm-gcp-batch.md#hosted-team-wire-format).
@@ -273,7 +277,10 @@ and needs no table of its own.
 - The host lists are an ordinary run's (`run_hosts`), without the address that
   only the hub calls.
 - In [a team that runs as an ordinary task](../architectures/two-vm-gcp-batch.md#a-team-as-an-ordinary-task)
-  the runner fills `{key}` and `{base_url}` with the agent's own key and address.
+  the runner fills `{key}` and `{base_url}` with the agent's own key and address, and
+  names one of our own harnesses by its class, which is how Harbor finds it.
+- An Antigravity or Gemini seat on a Google key may reach Google's API hosts. Harbor's own
+  row for Antigravity names no Google key, so `team_seat_run` adds them.
 
 When a seat's own command has a `{model}` and no `{reasoning}`, the CLI asks for
 the name with its tier. The hub must accept that name, send the bare model
@@ -312,7 +319,7 @@ The slash keeps these roles separate from plugin roles. The judge keeps
 its own key and lifetime.
 
 Two seats on the same credential and upstream model share the gateway's
-private login entry. Each has its own served alias and price record.
+private login entry. Each has its own key and price record.
 The payer must own the credential, so the same submitter can pay for both
 seats at the same rate.
 

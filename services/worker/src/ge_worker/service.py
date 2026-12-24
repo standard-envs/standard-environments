@@ -1763,13 +1763,14 @@ class JobService:
     ) -> tuple[
         list[JobSeatCredential], dict[str, TeamSeatPayload], CredentialMaterial | None
     ]:
-        """Resolve each role separately after refreshing shared logins once."""
+        """Resolve each role separately after refreshing shared logins once. With no
+        *descriptor* the team runs as an ordinary task, so no hub relays a raw key."""
         owner = job.submitted_by
         if owner is None:
             raise CredentialUnusable("team credentials require a submitter")
         seats: list[JobSeatCredential] = []
         roster: dict[str, JobTeamSeat] = {}
-        if descriptor is not None:
+        if job.source_agent_job_id is None:
             lineup = await session.get(JobTeamLineup, job.job_id)
             roster = {
                 row.seat_name: row
@@ -1780,9 +1781,12 @@ class JobService:
             seats = await self._seat_grants(session, job.job_id)
             if (
                 lineup is None
-                or lineup.lineup_digest != descriptor.lineup_digest
-                or lineup.n_seats != descriptor.seat_count
-                or len(roster) != descriptor.seat_count
+                or len(roster) != lineup.n_seats
+                or (
+                    descriptor is not None
+                    and (lineup.lineup_digest, lineup.n_seats)
+                    != (descriptor.lineup_digest, descriptor.seat_count)
+                )
                 or {s.seat_name for s in seats}
                 != {name for name, row in roster.items() if not row.is_scripted}
             ):
@@ -1834,23 +1838,20 @@ class JobService:
                 if route.mode == "login":
                     logins[key.credential_id] = material
             transport = None
-            upstream = route.catalog_provider.upstream
+            model = binding["model"]
+            base = material.proxy_url if route.mode == "proxy" else None
+            if route.mode == "proxy" and not base:
+                raise CredentialUnusable("missing seat relay")
+            if descriptor is not None:
+                upstream = route.catalog_provider.upstream
+                if route.mode == "gemini":
+                    base = GoogleModelsCatalog.ENDPOINT.removesuffix("/v1beta/models")
+                elif route.mode == "native" and upstream is not None:
+                    base = upstream.api_base.removesuffix("/v1")
             # A provider with no upstream row (Cursor, Meta) has no address to relay to,
             # and a `direct` CLI takes none: each gets the key, as in an ordinary run.
-            if route.mode in ("proxy", "gemini") or (
-                route.mode == "native" and upstream is not None
-            ):
-                model = binding["model"]
+            if descriptor is not None and base is not None:
                 protocol = binding["protocol"]
-                if route.mode == "proxy":
-                    base = material.proxy_url
-                    if not base:
-                        raise CredentialUnusable("missing seat relay")
-                elif route.mode == "gemini":
-                    base = GoogleModelsCatalog.ENDPOINT.removesuffix("/v1beta/models")
-                else:
-                    assert upstream is not None
-                    base = upstream.api_base.removesuffix("/v1")
                 transport = TeamSeatBinding(
                     protocol=protocol,
                     allowed_model=model,
@@ -1861,10 +1862,13 @@ class JobService:
                     if route.mode == "proxy"
                     else TeamSeatBinding.direct_auth(protocol),
                 )
+            # Review finding accepted, no change (PR 4594: agents can read each other's
+            # sign-ins): a plain team's agents share one user in one container, for one
+            # task and one owner, whose sign-ins these are (ADR-0095).
             materials[seat.seat_name] = TeamSeatPayload(
                 credential=material.model_copy(deep=True),
                 binding=transport,
-                run=await self._seat_run(session, seat, transport),
+                run=await self._seat_run(session, seat, model, base),
             )
 
         judge_id = bindings.get(CredentialRole.JUDGE)
@@ -1913,9 +1917,11 @@ class JobService:
         self,
         session: AsyncSession,
         seat: JobSeatCredential,
-        transport: TeamSeatBinding | None,
+        model: str,
+        upstream: str | None,
     ) -> TeamSeatRun:
-        """This seat's agent entry, on the release and options its page shows."""
+        """This seat's agent entry, on the release and options its page shows, reaching
+        *model* through *upstream* or, with none, at its provider's own address."""
         row = await session.get(JobTeamSeat, (seat.job_id, seat.seat_name))
         binding = seat.binding
         assert row is not None and binding is not None
@@ -1938,8 +1944,8 @@ class JobService:
         return await asyncio.to_thread(
             team_seat_run,
             route,
-            transport.allowed_model if transport else binding["model"],
-            upstream=transport.upstream_base if transport else None,
+            model,
+            upstream=upstream,
             effort=binding["effort"],
             options=row.options,
             version=version,
@@ -1955,9 +1961,9 @@ class JobService:
         seats: Sequence[JobSeatCredential],
         materials: dict[str, TeamSeatPayload],
     ) -> bool:
-        """Mint after runner preparation and commit the private grants together."""
+        """Mint after runner preparation and commit the private grants together, with
+        the operator's contract or the roster of a team that runs as one task."""
         descriptor = spec.team_execution
-        assert descriptor is not None
         await self._require_launch_owner(session, job, run_id, lock=True)
         if await self._stopped_before_launch(session, job):
             return False
@@ -1970,6 +1976,15 @@ class JobService:
                     alias, runtime = runtimes[name]
                     binding = seat.binding
                     assert binding is not None
+                    if descriptor is None:
+                        # No hub renames it, so the CLI asks for what its key serves.
+                        materials[name] = TeamSeatPayload(
+                            gateway_runtime=runtime,
+                            run=await self._seat_run(
+                                session, seat, binding["model"], runtime.base_url
+                            ),
+                        )
+                        continue
                     transport = TeamSeatBinding(
                         protocol=binding["protocol"],
                         allowed_model=binding["model"].partition("/")[2],
@@ -1986,13 +2001,22 @@ class JobService:
                     materials[name] = TeamSeatPayload(
                         gateway_runtime=runtime,
                         binding=transport,
-                        run=await self._seat_run(session, seat, transport),
+                        run=await self._seat_run(
+                            session,
+                            seat,
+                            transport.allowed_model,
+                            transport.upstream_base,
+                        ),
                     )
-                spec.team_roles = TeamRolePayload(
-                    schema_version=1,
-                    job_id=job.job_id,
-                    contract_digest=descriptor.contract_digest,
-                    seats=materials,
+                spec.team_roles = (
+                    TeamRolePayload(
+                        schema_version=1,
+                        job_id=job.job_id,
+                        contract_digest=descriptor.contract_digest,
+                        seats=materials,
+                    )
+                    if descriptor is not None
+                    else await self._plain_team(session, job, seats, materials)
                 )
                 job.credential_source = spec.credential_source
                 await session.commit()
@@ -2002,6 +2026,39 @@ class JobService:
             await session.refresh(job)
             raise
         return True
+
+    async def _plain_team(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        seats: Sequence[JobSeatCredential],
+        materials: Mapping[str, TeamSeatPayload],
+    ) -> TeamRolePayload:
+        """The stored roster and grants of a team that runs as one ordinary task."""
+        lineup = await session.get(JobTeamLineup, job.job_id)
+        assert lineup is not None
+        roster = lineup.effective_team
+        own_command = {m["name"] for m in roster["members"] if m.get("command")}
+        picked, served = {}, {}
+        for seat in seats:
+            name = seat.seat_name
+            row = await session.get(JobTeamSeat, (job.job_id, name))
+            assert row is not None and seat.binding is not None
+            # A swap to another of the task's own profiles still runs its command.
+            picked[name] = row.is_override and name not in own_command
+            if not picked[name] and seat.binding["route"] == "byok":
+                # The task's command must ask the gateway for the name its key serves.
+                served[name] = {"model": seat.binding["model"]}
+        members = [{**m, **served.get(m["name"], {})} for m in roster["members"]]
+        return TeamRolePayload(
+            schema_version=1,
+            job_id=job.job_id,
+            roster={**roster, "members": members},
+            seats={
+                name: grant.model_copy(update={"picked": picked[name]})
+                for name, grant in materials.items()
+            },
+        )
 
     async def _launch_gateway_runtimes(
         self,
@@ -3297,6 +3354,13 @@ class JobService:
                 team_execution, team_contract = await self._frozen_team(session, job)
             except ValueError:
                 team_execution = None
+        # With no operator record, a team is one ordinary task from its stored lineup.
+        plain_team = (
+            team_job
+            and source is None
+            and team_execution is None
+            and "team_execution" not in job.harbor_job_config
+        )
         if source is not None:
             # CAS regrades have no agents. Read the source identity, never its grants.
             team_job = team_job or await session.get(JobTeamLineup, source) is not None
@@ -3315,7 +3379,10 @@ class JobService:
             )
         if (
             unavailable
-            or (source is None and team_job != (team_execution is not None))
+            or (
+                source is None
+                and team_job != (team_execution is not None or plain_team)
+            )
             or (
                 team_job
                 and (job.gateway_route is not None or job.litellm_key is not None)
@@ -3633,7 +3700,11 @@ class JobService:
             job,
             team_execution=team_execution,
             team_contract=team_contract,
-            team_regrade=team_job and source is not None,
+            team_regrade=(
+                team_job
+                and source is not None
+                and "team_execution" in job.harbor_job_config
+            ),
             # Rows name tasks by reference; only the local lane needs host paths.
             harbor_job_config=(
                 job.harbor_job_config
@@ -3678,7 +3749,7 @@ class JobService:
 
         # Terminal ingest uses the committed tier. A hosted team records it
         # with its seat grants once the worker has activated the gateway keys.
-        if team_execution is None:
+        if team_execution is None and not plain_team:
             job.credential_source = spec.credential_source
         await session.commit()
         try:
@@ -3718,7 +3789,9 @@ class JobService:
             # Policy identity can await, so recheck stop intent before handoff.
             if await self._stopped_before_launch(session, job):
                 return job
-            if team_execution is not None and not await self._commit_team_seats(
+            if (
+                team_execution is not None or plain_team
+            ) and not await self._commit_team_seats(
                 session, job, run_id, spec, seat_grants, seat_materials
             ):
                 return job
