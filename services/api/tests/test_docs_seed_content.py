@@ -825,7 +825,7 @@ def test_cli_guide_says_how_to_make_a_workflow_its_key_and_add_the_plugin():
 
 
 def test_cli_guide_says_which_release_the_workflow_section_needs():
-    """0.2.2 lacks `--lane`, `status --check`, `push` and the notice."""
+    """The section states one floor, 0.2.3, for every command it names."""
     # Literal, not the pin: what the section needs does not move with each release.
     text = _inline(_block("cli", "cli-workflow-key-p")["content"])
     assert "(this section needs standardenvs 0.2.3 or later)" in text

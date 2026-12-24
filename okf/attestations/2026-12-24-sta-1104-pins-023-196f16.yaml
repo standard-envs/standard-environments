@@ -51,3 +51,10 @@
   status: pass
   method: "Read lines 533-541 against cli.json's install and workflow blocks, test_docs_seed_content.py and the PyPI JSON. The rest of the note was not read against code."
   details: "The dated sentence says 0.2.3 is on PyPI."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1104-pins-023"
+  at: "2026-12-24T15:18:39.281455Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 98-107 after the local review. The rest of the note was not read."
+  details: "The 0.2.3 entry no longer also says the install commands stay on 0.2.1."
