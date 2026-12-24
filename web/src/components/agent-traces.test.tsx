@@ -703,6 +703,17 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   const terminal = within(panel).getByLabelText("Your terminal commands");
   expect(terminal.textContent).toContain(`se auth --url ${expectedApi}`);
   expect(terminal.textContent).toContain(`se workflow connect ${created.folder_id}`);
+  const lane = within(panel).getByLabelText(/Lane or process name/);
+  const connectLine = () => terminal.textContent?.split("\n")[1];
+  expect(connectLine()).toBe(`se workflow connect ${created.folder_id}`);
+  for (const [typed, given] of [
+    ["  general ", "general"], ["night run", "'night run'"], ["$(id)", "'$(id)'"], ["user's", "'user'\\''s'"],
+  ]) {
+    fireEvent.change(lane, { target: { value: typed } });
+    expect(connectLine()).toBe(`se workflow connect ${created.folder_id} --lane ${given}`);
+  }
+  fireEvent.change(lane, { target: { value: " " } });
+  expect(connectLine()).toBe(`se workflow connect ${created.folder_id}`);
   expect(within(panel).getByText(/1\. Paste this into Claude Code/)).toBeVisible();
   expect(within(panel).getByText(/2\. Run these in your own terminal/)).toHaveTextContent(
     "se auth asks for an API key (from Settings → API keys, or this workflow's key); se workflow connect asks for this workflow's key:",
@@ -734,6 +745,27 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   fireEvent.click(within(notice).getByRole("button", { name: "I have copied it" }));
   expect(screen.queryByText(secret)).toBeNull();
   expect(screen.getByRole("button", { name: "Create workflow" })).toBeEnabled();
+});
+
+it("starts the next new workflow's panel with no lane from the last one", async () => {
+  const first = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000011", name: "First" };
+  const second = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000012", name: "Second" };
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(createdKey("ge-sk-one.secret"));
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+  renderSection();
+
+  await submitWorkflow(first.name);
+  await findKeyNotice(first.name);
+  fireEvent.change(screen.getByLabelText(/Lane or process name/), { target: { value: "general" } });
+  expect(screen.getByLabelText("Your terminal commands")).toHaveTextContent("--lane general");
+  fireEvent.click(screen.getByRole("button", { name: "I have copied it" }));
+
+  await submitWorkflow(second.name);
+  await findKeyNotice(second.name);
+  const commands = screen.getByLabelText("Your terminal commands");
+  expect(commands).toHaveTextContent(second.folder_id);
+  expect(commands).not.toHaveTextContent("--lane");
 });
 
 it("lists only this workflow's live keys behind Setup and lets the owner create another", async () => {

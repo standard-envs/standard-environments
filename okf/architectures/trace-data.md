@@ -1133,7 +1133,9 @@ marketplace add standard-envs/live-traces`, and `claude plugin install
 live-traces`, never containing or asking for the key), and step 2 terminal
 connect commands (derived from `window.location.origin` + `API_BASE_URL`, with a
 line saying `se auth` asks for an API key, from Settings → API keys or this
-workflow's, and `se workflow connect` asks for this workflow's) behind
+workflow's, and `se workflow connect` asks for this workflow's; an optional Lane or
+process name, kept only in the panel, adds `--lane` to the second, quoted when the
+shell needs it) behind
 a `Setup` toggle; the panel opens automatically right after creation. Each copy
 button says "Copied", or "Copy failed" when the clipboard cannot be written.
 `AgentTraces` owns one key slot: idle, creating (a workflow, or a key for one

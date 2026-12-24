@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1456-lane-row"
+  at: "2026-12-24T18:12:10.789456Z"
+  kind: reread
+  status: pass
+  method: "Read the Create workflow and setup panel paragraph (lines 1120-1142) against WorkflowSetupPanel and buildWorkflowTerminalCommands in web/src/components/workflow-keys.tsx. The rest of the note was not read."
+  details: "The setup panel's optional Lane or process name adds --lane to the connect command."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1456-lane-row"
+  at: "2026-12-24T18:12:12.305170Z"
+  kind: reread
+  status: pass
+  method: "Read the saved-lane item (STA-1456) against connect in cli/src/ge_cli/_workflow.py and buildWorkflowTerminalCommands in web/src/components/workflow-keys.tsx. The rest of the note was not read."
+  details: "The Setup panel writes the lane option into its command."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1456-lane-row"
+  at: "2026-12-24T18:12:13.805359Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI guide's workflow tracing paragraphs (lines 144-160) against the cli-workflow-create-p and cli-workflow-lane blocks in docs_seed/cli.json. The rest of the note was not read."
+  details: "cli-workflow-create-p names the Setup panel's Lane or process name."

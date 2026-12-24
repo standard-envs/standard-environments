@@ -34,9 +34,15 @@ export function workflowApiBaseUrl(): string {
     : `${window.location.origin}${API_BASE_URL}`;
 }
 
-/** Build the two terminal commands, each of which prompts for an API key. */
-export function buildWorkflowTerminalCommands(workflowId: string): string {
-  return `se auth --url ${workflowApiBaseUrl()}\nse workflow connect ${workflowId}`;
+/** Quote *text* as one shell word, or leave it as typed when it needs no quotes. */
+function shellWord(text: string): string {
+  return /^[\w.-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** Build the two terminal commands, each of which prompts for an API key; a blank *lane* is left out. */
+export function buildWorkflowTerminalCommands(workflowId: string, lane: string): string {
+  const name = lane.trim();
+  return `se auth --url ${workflowApiBaseUrl()}\nse workflow connect ${workflowId}${name ? ` --lane ${shellWord(name)}` : ""}`;
 }
 
 /** Build an install-only prompt for Claude Code that never contains or asks for the key. */
@@ -192,7 +198,7 @@ export function CreateWorkflowForm({
   );
 }
 
-/** Workflow id, setup prompt, terminal commands, and keys. */
+/** Workflow id, optional lane, setup prompt, terminal commands, and keys. */
 export function WorkflowSetupPanel({
   workflow,
   apiKeys,
@@ -217,6 +223,8 @@ export function WorkflowSetupPanel({
 }) {
   const labelId = useId();
   const daysId = useId();
+  const laneId = useId();
+  const [lane, setLane] = useState("");
   const [label, setLabel] = useState("");
   const [days, setDays] = useState(String(DEFAULT_KEY_DAYS));
   const parsedDays = Number(days);
@@ -228,7 +236,7 @@ export function WorkflowSetupPanel({
       && key.revokedAt === null
       && (key.expiresAt === null || Date.parse(key.expiresAt) > now),
   );
-  const terminalCommands = buildWorkflowTerminalCommands(workflow.folder_id);
+  const terminalCommands = buildWorkflowTerminalCommands(workflow.folder_id, lane);
   const setupPrompt = buildWorkflowSetupPrompt(workflow.folder_id);
 
   /** Ask AgentTraces for the key, and clear the form once it exists. */
@@ -255,6 +263,23 @@ export function WorkflowSetupPanel({
             Close
           </Button>
         ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={laneId} className="font-mono text-[10.5px] uppercase tracking-wide text-faint">
+          Lane or process name (optional)
+        </label>
+        <input
+          id={laneId}
+          type="text"
+          placeholder="default"
+          className="input h-7 w-40 max-w-full"
+          value={lane}
+          onChange={(event) => setLane(event.target.value)}
+        />
+        <span className="font-mono text-[11px] text-muted">
+          Groups this project&apos;s runs inside the workflow. It goes into the commands in step 2.
+        </span>
       </div>
 
       {keyError ? <p role="alert" className="font-mono text-[11.5px] text-err">{keyError}</p> : null}
