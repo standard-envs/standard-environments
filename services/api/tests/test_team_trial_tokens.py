@@ -261,6 +261,16 @@ async def test_a_run_never_adds_a_trial_it_did_not_read_to_its_tokens(
     assert [job[field] for field in _FIELDS] == [None, None, None]
 
 
+async def test_a_run_has_no_token_total_beside_a_trial_without_one() -> None:
+    """Both trials were read, and the seats of one were not all counted."""
+    rows = [
+        ({"total_trajectories": 3}, *tokens, None, None)
+        for tokens in (_ALL, (None, None, None))
+    ]
+    job = await _run_update(rows, 2, candidates=[], expected_trials=2)
+    assert [job[field] for field in _FIELDS] == [None, None, None]
+
+
 async def test_a_team_run_that_read_no_trial_has_no_token_total() -> None:
     """The run's row holds Harbor's sum by then, which may miss seats."""
     job = await _run_update([], 0, candidates=[], expected_trials=1)
