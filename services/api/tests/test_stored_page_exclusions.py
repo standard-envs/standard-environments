@@ -694,8 +694,9 @@ def test_attempts_are_counted_by_the_family_that_ran():
     """A returned fork's attempt fills its parent's slot, and a group's boundary reads
     the task it ran, so the count reads each attempt's own family, not `task_key`."""
     totals = sa.select(leaderboard_totals.LeaderboardTaskTotals).subquery("folded")
-    sql = str(leaderboard_totals.attempt_counts(totals))
-    outer = sql.split("FROM", 1)[0] + sql.rsplit("GROUP BY", 1)[1]
-    assert "attempt.org" in outer and "attempt.name" in outer
+    counts = leaderboard_totals.attempt_counts(totals)
+    sql = str(counts)
+    keys = ["folded.round_pool", "attempt.org", "attempt.name"]
+    assert [str(column) for column in counts.selected_columns] == [*keys, "count(*)"]
+    assert sql.rsplit("GROUP BY ", 1)[1].split(", ") == keys
     assert "unnest(folded.task_orgs, folded.family_names)" in sql
-    assert "task_key" not in outer
