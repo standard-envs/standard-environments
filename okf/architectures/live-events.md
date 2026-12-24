@@ -183,6 +183,19 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - Settings > Activity, owner only, re-reads its counts when work starts, ends or launches. A
   non-owner who asks for the `activity` subject hears nothing.
 
+- A task page's Runs list is read again as a run of the task's family finishes or is regraded,
+  whoever launched it. No stream subject names a task, so it watches the family's Zero rows
+  (`runs.byFamily`, `useLiveTaskRuns` in `web/src/data/runs-hooks.ts`), which the reader's keys
+  already scope. Trial rows are written as a run ends, so a run in flight re-reads nothing.
+  Where no replica answers, the list hears only `user_runs:<viewer>`, the viewer's own runs and
+  regrades; another person's shows on reload. It takes no `trial:` subject per listed row,
+  which on a task with many runs would pass the stream request's size bound. `user_runs:` is also
+  sent as stored run rows and group summaries are written, so one run can re-read the list there
+  several times. Harbor checks and validity-gate runs have no row in the family feed. A check of the
+  shown version re-reads the list anyway: the header's card, on `harbor_checks:<task>`, re-reads the
+  task's keys once it reads a new recording, and the list's key sits under the task's. A gate run,
+  and a check on another version, wait for a reload.
+
 - An open page re-reads as soon as the change it waits on commits. After a frame, a stream
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
   second. These browser queries do not poll; backend reads listed below remain. The one change no write announces, a zone

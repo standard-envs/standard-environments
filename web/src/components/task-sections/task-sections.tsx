@@ -29,6 +29,7 @@ import { fetchJob } from "@/data/client";
 import { taskArchiveUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
 import { queryKeys, useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hooks";
 import { passes } from "@/data/runs-client";
+import { useLiveTaskRuns } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { displayModelName } from "@/lib/self-hosted";
@@ -340,6 +341,7 @@ export function TaskRunsSection({ task, devUserId, scrollRoot }: {
   scrollRoot?: RefObject<HTMLElement | null>;
 }) {
   const runs = useTaskRuns(task, devUserId, true);
+  useLiveTaskRuns(task, devUserId);
   return <div className={styles.root}><RunsWorkspace runs={runs} devUserId={devUserId} scrollRoot={scrollRoot} /></div>;
 }
 

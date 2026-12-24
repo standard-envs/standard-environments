@@ -287,6 +287,9 @@ trials. A mismatched boundary ID restarts the read once immediately. A second mi
 the load. A changed total or an unexpected duplicate uses the shared query client's single
 retry. An HTTP 403 displays
 **Runs unavailable** immediately. The error view offers **Try again** to reload the history.
+Since STA-1539 the section is read again as a run of the task's family finishes or is regraded,
+so its row fills in with no reload (`useLiveTaskRuns`). A Harbor check of the shown version already
+arrived through the header's card (`useHarborChecks`); gate runs do not (`okf/architectures/live-events.md`).
 The count, mean duration and total cost cover the API and bundled corpus rows together.
 API rows take their `v<N>` chip from `task_version`. The paged `fetchTaskRuns` overload for sharing
 reads one exact task version.
