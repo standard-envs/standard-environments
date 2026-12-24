@@ -442,13 +442,15 @@ def _follow_start(
 
 def _emit_row(row: dict[str, Any]) -> None:
     """Print the sandbox as JSON, with its SSH name only when it can be reached."""
-    extra = {"ssh": f"{row['name']}.sandbox"} if _connectable(row) else {}
+    # By id: your own and an organization's sandbox can share a name.
+    extra = {"ssh": f"{row['sandbox_id']}.sandbox"} if _connectable(row) else {}
     typer.echo(json.dumps({**row, **extra}, indent=2))
 
 
 def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
     """Print how the start ended and return the exit code."""
     name, state = _cell(row["name"]), row["state"]
+    sandbox_id = _cell(row["sandbox_id"])
     code = 0
     if _connectable(row):
         typer.echo("Starting ... ready", err=as_json)
@@ -456,7 +458,7 @@ def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
         _print_error(_cell(row["error"]))
         typer.echo(
             f"{name} still runs and costs money. Delete it with "
-            f"`{COMMAND} sandbox rm {name}`.",
+            f"`{COMMAND} sandbox rm {sandbox_id}`.",
             err=True,
         )
         code = 1
@@ -473,7 +475,7 @@ def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
     if as_json:
         _emit_row(row)
     elif _connectable(row):
-        typer.echo(f"ssh {name}.sandbox")
+        typer.echo(f"ssh {sandbox_id}.sandbox")
     return code
 
 
@@ -522,13 +524,13 @@ def _create(
                 row = request("POST", "/sandboxes", login=login, client=http, json=body)
                 # Review (`KeyError` after launch), invalid: every key read later is a
                 # required field of the server's row, so a 201 cannot lack one.
-                _field(row, "sandbox_id")
+                sandbox_id = _cell(_field(row, "sandbox_id"))
                 name = _cell(_field(row, "name"))
             except (httpx.TransportError, ServerError, InvalidResponse) as exc:
                 raise _push.PushRefused(
                     f"{exc}; the sandbox may be running, {look}"
                 ) from exc
-            remove = f"`{COMMAND} sandbox rm {name}`"
+            remove = f"`{COMMAND} sandbox rm {sandbox_id}`"
             note = f"{name} keeps running and costs money; delete it with {remove}."
             _print_summary(row, err=as_json)
             try:

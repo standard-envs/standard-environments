@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from ge_cli import _push, _sandbox_ssh
+from ge_cli._sandbox import find
 from ge_cli.main import app
 
 MINIMAL = '[sandbox]\nname="build"\nsize="large"\n'
@@ -2180,7 +2182,7 @@ def test_create_builds_launches_once_and_prints_ssh(
         "traffic are extra)",
         "Expires  2030-01-02 14:10 UTC (in 1h 0m)",
         "Starting ... ready",
-        "ssh my-team.sandbox",
+        f"ssh {SANDBOX}.sandbox",
     ]
 
 
@@ -2261,7 +2263,7 @@ def test_create_never_sends_a_lost_launch_again(
         (
             {"state": "running", "error": "The start command failed."},
             1,
-            "still runs and costs money. Delete it with `se sandbox rm my-team`",
+            f"still runs and costs money. Delete it with `se sandbox rm {SANDBOX}`",
         ),
         (
             {"state": "failed", "error": "No machine."},
@@ -2308,14 +2310,41 @@ def test_create_json_names_ssh_and_refusal_while_waiting_says_it_may_run(
     folder, server = _launch_setup(tmp_path, monkeypatch)
     res = CliRunner().invoke(app, ["sandbox", "create", "--json", str(folder)])
     assert res.exit_code == 0, res.output
-    assert json.loads(res.stdout)["ssh"] == "my-team.sandbox"
+    assert json.loads(res.stdout)["ssh"] == f"{SANDBOX}.sandbox"
 
     server.reads = [httpx.Response(404, json={"detail": "no such sandbox"})]
     res = CliRunner().invoke(app, ["sandbox", "create", "--json", str(folder)])
     assert res.exit_code == 2, res.output
     assert "no such sandbox; my-team may still be running" in res.stderr
-    assert "`se sandbox rm my-team`" in res.stderr
+    assert f"`se sandbox rm {SANDBOX}`" in res.stderr
     assert json.loads(res.stdout)["state"] == "starting"
+
+
+def test_create_prints_commands_that_pick_out_the_new_sandbox(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another live `my-team` makes the name ambiguous to `ssh` and `rm`."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [_sandbox_row(), server.row()]
+    create = ["sandbox", "create", str(folder)]
+
+    def _picks_new(said: str, pattern: str) -> None:
+        """The CLI's own lookup takes what was printed to the new sandbox."""
+        printed = re.search(pattern, said, re.MULTILINE)
+        assert printed, said
+        assert find(printed[1], rows=server.rows)["sandbox_id"] == SANDBOX
+
+    rm = r"`se sandbox rm (\S+)`"
+    _picks_new(CliRunner().invoke(app, create).stdout, r"^ssh (\S+)$")
+    res = CliRunner().invoke(app, [*create, "--json"])
+    _picks_new(json.loads(res.stdout)["ssh"], "(.+)")
+    # A start that fails, then a follow that fails, then Ctrl-C during the wait.
+    server.reads = [server.row("running", error="The start command failed.")]
+    _picks_new(CliRunner().invoke(app, create).stderr, rm)
+    server.reads = [httpx.Response(404, json={"detail": "no such sandbox"})]
+    _picks_new(CliRunner().invoke(app, create).stderr, rm)
+    server.stream_steps = [server._wake(), KeyboardInterrupt()]
+    _picks_new(CliRunner().invoke(app, create).stderr, rm)
 
 
 def test_create_failed_build_launches_nothing(

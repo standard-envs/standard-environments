@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read lines 156-165 of okf/architectures/repo-sources.md against _named_running, _note_running and run_sandbox in cli/src/ge_cli/_sandbox.py. The rest of the note was not read."
   details: "Added that run NAME of a running sandbox launches nothing and says when options or a same-named folder are not used."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-4-run"
+  at: "2026-12-24T13:35:48.540743Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 156-167 of okf/architectures/repo-sources.md against _emit_row, _report_start and _create in cli/src/ge_cli/_sandbox.py. The rest of the note was not read."
+  details: "Added that the ssh and rm commands create and run print carry the sandbox id, not its name."
