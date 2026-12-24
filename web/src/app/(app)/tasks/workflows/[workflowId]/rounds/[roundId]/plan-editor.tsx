@@ -2,6 +2,8 @@
 
 import { useId } from "react";
 
+import { CopyButton } from "@/components/workflow-keys";
+
 /** The plan's whole text as Markdown, with what keeps it, lets go of it or says why it can't be saved. */
 export function PlanEditor({
   text,
@@ -79,10 +81,7 @@ export function PlanEditor({
       {closed ? (
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-err">This plan was approved, so your edit can&apos;t be saved.</p>
-          {/* Review note: a refused copy loses nothing: the text stays on screen in the box above, to select. */}
-          <button type="button" className="button-secondary" onClick={() => void navigator.clipboard.writeText(text)}>
-            Copy
-          </button>
+          <CopyButton text={text} label="Copy" />
           <button type="button" className="button-secondary" onClick={onDiscard}>
             Discard
           </button>

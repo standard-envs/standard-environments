@@ -290,6 +290,22 @@ it("sends nothing to the planner when a comment can't be saved", async () => {
   expect(made.presses.map((press) => press.to)).toEqual(["/comments"]);
 });
 
+// Break: a refused copy that says nothing, so that Discard beside it loses the text.
+it("says when a copy of an edit that can't be saved is refused", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  open();
+  await type(user, " Mine.");
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new DOMException("denied", "NotAllowedError"));
+  made.read = roundDoc({ approved: 1 });
+  await notice(made);
+
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+
+  expect(await screen.findByRole("button", { name: "Copy failed" })).toBeInTheDocument();
+  expect(editor()).toHaveValue(`${PLAN} Mine.`);
+});
+
 // Break: one page's approval taking the other page's unsaved words with it.
 it("keeps what a second page typed when the first one approves", async () => {
   const user = userEvent.setup();
