@@ -70,6 +70,8 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
   const own = connections.find((each) => each.lane === lane);
   const inherited = lane ? connections.find((each) => each.lane === "") : undefined;
   /** Read the connections again after a change. */
+  // Review note: a re-read that fails is not silent. The query turns to error with its old data kept,
+  // and `WorkflowDatabase` shows "Could not load the database." with Retry above this view.
   const reread = () => client.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId) });
   const save = useMutation({
     mutationFn: (connection: DatabaseWrite) => saveWorkflowDatabase(workflowId, connection, lane),
@@ -109,6 +111,7 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
       <SavedConnection connection={own} userId={userId} />
       {step === "removal" ? (
         <div className="flex flex-wrap items-center gap-2">
+          {/* Review note: asked for with STA-1431; it says what confirming does, nothing about a figure. */}
           {inherited ? <span className="text-muted">The lane goes back to the workflow&apos;s database.</span> : null}
           <Button disabled={remove.isPending} onClick={() => go("view")}>Cancel</Button>
           <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>Confirm removal</Button>
@@ -243,7 +246,8 @@ function DatabaseForm({ saved, userId, save, onCancel }: {
             {keys.data?.map((each) => (
               <option key={each.tailnet_id} value={each.tailnet_id}>{keyName(each)}</option>
             ))}
-            {/* The saved choice stays chosen while the list is unread. */}
+            {/* Review note: the app won't remove a key a saved connection uses (`remove_tailnet` answers
+                409), so the saved one is missing here only while the list is unread. */}
             {tailnet && !keys.data?.some((each) => each.tailnet_id === tailnet) ? (
               <option value={tailnet}>Linked Tailscale key</option>
             ) : null}
