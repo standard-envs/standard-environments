@@ -3764,7 +3764,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   run group (another job, outside one), and started at or after the moment the failed attempt ended. The
   failure must also have run a task version (`trial_outcomes.task_version`) some counted run of the board used, which
   a legacy group's versionless rows do not check themselves. A
-  regrade ran no agent and an attempt with no end time has no order, so neither qualifies. Each such
+  regrade ran no agent, an attempt with no end time has no order, and one whose launcher's account was
+  deleted names nobody, so none of them qualifies. Each such
   attempt is named in `relaunched`, and `RETRIED` adds its spend, whoever caused the failure. The cost
   therefore includes attempts lost to grading and account trouble.
   On a custom benchmark's boards, Standard and model setups alike, `_add_attempts` also takes such an

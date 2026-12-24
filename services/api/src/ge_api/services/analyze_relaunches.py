@@ -36,7 +36,7 @@ class Launch:
     task: tuple[str, str]
     version: int
     run: UUID
-    person: str
+    person: str | None
     started_at: datetime | None
     finished_at: datetime | None
     regrade: bool = False
@@ -55,7 +55,8 @@ def launched_again(failed: Launch, counted: Iterable[Launch]) -> list[Launch]:
     """The *counted* runs that followed *failed*: the same task, launched by the same
     person in another run group, started once it had ended; none for a regrade."""
     ended = failed.finished_at
-    if failed.regrade or ended is None:
+    # A deleted account leaves None, which names nobody: two of them are no match.
+    if failed.regrade or ended is None or failed.person is None:
         return []
     return [
         run
@@ -80,6 +81,8 @@ async def launches(session: AsyncSession, trials: Iterable[str]) -> dict[str, La
     """Each of *trials*' `Launch`, a regrade's being that of the run it grades."""
     wanted = TrialOutcome.trial_id == sa.any_(uuid_array(map(UUID, trials)))
     root = sa.orm.aliased(Trial, name="launched_trial")
+    # Review (a job in two run groups gives two rows) does not hold: a launch and a
+    # retry each write a new job, for their own run group alone.
     member = group_job_membership(
         job_ids=sa.select(TrialOutcome.root_agent_job_id).where(wanted)
     )

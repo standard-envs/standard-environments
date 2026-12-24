@@ -106,3 +106,10 @@
   status: pass
   method: "Read the bullet on a measure no run group passes on against the c-retried card in board-cards.tsx, for the card's title. The rest of the note was not re-read."
   details: "The card's new title in one more place."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1518-relaunched-attempts"
+  at: "2026-12-24T00:15:29.543252Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on what does not qualify as launched again against launched_again in analyze_relaunches.py, and submitted_by's ON DELETE SET NULL in tables/jobs.py. The rest of the note was not re-read."
+  details: "A failed attempt whose launcher's account was deleted does not qualify."

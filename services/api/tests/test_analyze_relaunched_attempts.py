@@ -191,6 +191,7 @@ async def test_only_the_run_groups_that_ran_it_again_get_the_failure(
         ({}, {"started_at": None}, False),
         ({"finished_at": None}, {}, False),
         ({}, {"person": "ben"}, False),
+        ({"person": None}, {"person": None}, False),
         ({}, {"run": OUTSIDE}, False),
         ({}, {"task": ("acme", "two")}, False),
         ({"regrade": True}, {}, False),
