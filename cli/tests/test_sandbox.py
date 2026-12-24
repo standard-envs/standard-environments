@@ -1056,6 +1056,13 @@ def test_secret_set_names_the_registry_for_an_unknown_name(
 ) -> None:
     """A name outside the presets exits 2 and lists the names `set` knows."""
     _, seen = _secret(monkeypatch, _preview())
+    read: list[bytes] = []
+    monkeypatch.setattr(
+        "ge_cli._sandbox._read_value", lambda name: read.append(name.encode()) or ""
+    )
+    res = CliRunner().invoke(app, ["sandbox", "secret", "set", "NOPE"])
+    assert res.exit_code == 2
+    assert read == []
     res = CliRunner().invoke(
         app, ["sandbox", "secret", "set", "GH_TOKEN"], input=SECRET_VALUE + "\n"
     )
@@ -1130,14 +1137,17 @@ def test_secret_second_create_and_lost_answer(
     assert res.exit_code == 2
     assert "LINEAR_API_KEY: sandbox secret name already in use" in res.stderr
 
-    store.status["POST"] = (503, "sandbox secret commit outcome unknown")
-    res = CliRunner().invoke(
-        app,
-        ["sandbox", "secret", "set", "LINEAR_API_KEY"],
-        input=SECRET_VALUE + "\n",
-    )
-    assert res.exit_code == 2
-    assert "may have landed" in res.stderr and "again" in res.stderr
+    for status in (500, 503):
+        store.status["POST"] = (status, f"failed on {SECRET_VALUE}")
+        res = CliRunner().invoke(
+            app,
+            ["sandbox", "secret", "set", "LINEAR_API_KEY"],
+            input=SECRET_VALUE + "\n",
+        )
+        assert res.exit_code == 2
+        assert f"HTTP {status}" in res.stderr
+        assert "may have landed" in res.stderr and "again" in res.stderr
+        assert SECRET_VALUE not in res.stdout and SECRET_VALUE not in res.stderr
 
 
 def test_secret_put_removed_meanwhile(
@@ -1215,6 +1225,45 @@ def test_secret_hidden_prompt_and_closed_input(
         app, ["sandbox", "secret", "set", "LINEAR_API_KEY"], input=b""
     )
     assert store.created[-1]["value"] == ""
+
+
+def test_secret_server_without_sandboxes(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 on the secret list says the server runs no sandboxes."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Refuse the secret routes as a server without them."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandbox-secrets":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        if path == "/organizations":
+            return httpx.Response(
+                200,
+                json={
+                    "organizations": [
+                        {
+                            "organization_id": ORG,
+                            "name": "shared",
+                            "kind": "shared",
+                            "role": "member",
+                        }
+                    ],
+                    "invitations": [],
+                },
+            )
+        raise AssertionError(path)
+
+    _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(app, ["sandbox", "secret", "set", "LINEAR_API_KEY"])
+    assert res.exit_code == 2
+    assert "This server does not run sandboxes." in res.stderr
+    res = CliRunner().invoke(
+        app, ["sandbox", "secret", "set", "--org", "shared", "LINEAR_API_KEY"]
+    )
+    assert res.exit_code == 2
+    assert "Not Found" in res.stderr
+    assert "does not run sandboxes" not in res.stderr
 
 
 def test_secret_org_named_twice(
