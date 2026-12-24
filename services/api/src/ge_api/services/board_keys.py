@@ -391,11 +391,14 @@ async def drain_public_asks(
             await writer.execute(
                 sa.delete(watch).where(watch.board_id == sa.any_(uuid_array(removed)))
             )
+        # A page may keep the last answer's charts while its board waits, so what that
+        # answer covered stays watched until an answer or a refusal replaces the wait.
+        keep = expand | {b for b, state in wanted_states.items() if state["waiting"]}
         added: list[tuple[UUID, UUID]] = []
         dropped: list[tuple[UUID, UUID]] = []
         for b in valid & inputs.keys():
             previous = seen[b][1]
-            ids = inputs[b] | previous if b in expand else inputs[b]
+            ids = inputs[b] | previous if b in keep else inputs[b]
             added.extend((source_id, b) for source_id in sorted(ids - previous))
             dropped.extend((source_id, b) for source_id in sorted(previous - ids))
         if dropped:

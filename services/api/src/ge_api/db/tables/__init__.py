@@ -58,6 +58,7 @@ from ge_api.db.tables.analyze_stats import (
     PublicAnalyzeInput,
     PublicAnalyzeMarker,
     PublicAnalyzePending,
+    PublicAnalyzeRebuild,
     PublicAnalyzeState,
 )
 from ge_api.db.tables.authoring import (
@@ -438,6 +439,7 @@ __all__ = [
     "PublicAnalyzeInput",
     "PublicAnalyzeMarker",
     "PublicAnalyzePending",
+    "PublicAnalyzeRebuild",
     "PublicAnalyzeState",
     "JobOutcome",
     "ScoreRefreshQueue",

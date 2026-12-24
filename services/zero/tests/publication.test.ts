@@ -238,5 +238,5 @@ test('a public Analyze answer and outcome replicate every column the selection a
   assert.deepEqual(columns('public_analyze_states'), ['benchmark_id', 'board_id', 'group_id', 'is_default', 'key', 'partition_id', 'settings_id', 'waiting']);
   // A grant's `parts` and `judgeParts` relations send these columns to every signed-in reader.
   assert.deepEqual(columns('analyze_board_parts'), ['board_id', 'digest', 'part', 'value']);
-  for (const name of ['public_analyze_asks', 'public_analyze_inputs', 'public_analyze_pending', 'public_analyze_markers']) assert.equal(columns(name), undefined, name);
+  for (const name of ['public_analyze_asks', 'public_analyze_inputs', 'public_analyze_pending', 'public_analyze_rebuilds', 'public_analyze_markers']) assert.equal(columns(name), undefined, name);
 });

@@ -290,6 +290,15 @@ class PublicAnalyzePending(Base):
     withdraw: Mapped[bool] = mapped_column(sa.Boolean, primary_key=True)
 
 
+class PublicAnalyzeRebuild(Base):
+    """Distinct stored-board ids a rebuild touched in this transaction, drained in
+    pass five, which leaves their boards waiting."""
+
+    __tablename__ = "public_analyze_rebuilds"
+    txid: Mapped[int] = mapped_column(sa.BigInteger, primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+
+
 class PublicAnalyzeMarker(Base):
     """Defer the public grant lock until earlier projections have settled."""
 
