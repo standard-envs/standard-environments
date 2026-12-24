@@ -1,0 +1,35 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/file-read-fewer"
+  at: "2026-12-24T12:32:02.205994Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence and the paragraph around it against locate_trial_artifacts, _locate_job_trial, job_output_reference and build_run_scrubber_with_fingerprint, and every caller of the finder (rg over services). The rest of the note was not re-read."
+  details: "Finding a trial's files loads the job without its side tables; masking still loads the whole job."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/file-read-fewer"
+  at: "2026-12-24T12:32:04.508493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for trial_artifacts, resolve_trial, locate_trial, session.get, raiseload and side table, and read the one passage each search found: they say which tree is read, not how the job row is loaded. Not read otherwise."
+  details: "trial_artifacts.py: the finder loads the job without its side tables; which files are found and who may read them is unchanged."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/file-read-fewer"
+  at: "2026-12-24T12:32:04.508493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for trial_artifacts, resolve_trial, locate_trial, session.get, raiseload and side table, and read the one passage each search found: they say which tree is read, not how the job row is loaded. Not read otherwise."
+  details: "trial_artifacts.py: the finder loads the job without its side tables; which files are found and who may read them is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/file-read-fewer"
+  at: "2026-12-24T12:32:04.508493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the three notes for trial_artifacts, resolve_trial, locate_trial, session.get, raiseload and side table, and read the one passage each search found: they say which tree is read, not how the job row is loaded. Not read otherwise."
+  details: "trial_artifacts.py: the finder loads the job without its side tables; which files are found and who may read them is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/file-read-fewer"
+  at: "2026-12-24T12:32:06.790050Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for dataset-loading, trial_artifacts, locate_trial, resolve_trial and side table and read its one body reference to the changed note. Workflows and the rest were not read."
+  details: "dataset-loading-pipeline.md gained one sentence on how the finder loads the job."

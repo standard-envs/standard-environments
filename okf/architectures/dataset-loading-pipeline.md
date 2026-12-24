@@ -697,7 +697,10 @@ migration) raises `LaneOutputUnavailable` and the routes answer 503, never the 4
 that means "no such trial". `run_outputs.job_output_reference` is the one seam all three readers share:
 `resolve_trial_artifacts` (through `resolve_job_trial`, which `prepare_trial_analysis`
 also uses) and `resolve_trial_stream` each call it and close the lane handle they
-opened (`aclose`). On a lane bucket only a
+opened (`aclose`). Finding a trial's files (`locate_trial_artifacts`) loads the job
+without its seven side tables (`raiseload("*")`, STA-1493), so a finder step that reads one
+raises instead of costing every file read a query; the masking after it loads the whole
+job again. On a lane bucket only a
 missing object is a miss; a corrupt object or an outage raises `LaneOutputUnavailable`.
 A running batch job's live preview is bucket-first too (ticket 445):
 `resolve_trial_stream` opens the named store the agent VM pushes to
