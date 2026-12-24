@@ -45,3 +45,10 @@
   status: pass
   method: "Read the rebuild paragraph of Stored page keys against _answer after it reads its asks again under the lock, and answer_unkeyed_runs. The rest of the note was not re-read."
   details: "Says neither the run pass nor a rebuild works out a run the other has stored."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1536-key-order"
+  at: "2026-12-24T05:06:31.335341Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild paragraph of Stored page keys against answer_unkeyed_runs in its final form (the asked runs' unkeyed trials, then their asks), _answer and _answer_batch. The rest of the note was not re-read."
+  details: "No text changed: one read when no covered trial lacks a key still holds."

@@ -1388,23 +1388,29 @@ async def answer_unkeyed_runs(
     hold no stored key: a page covering those trials is stored after their keys."""
     if not trial_ids:
         return
-    # From the asks, usually none, and matched here: 1.4 ms with 51 asks and 5,000
-    # covered trials, where sending those ids took 14 ms (2026-12-24, scratch database).
-    unkeyed = (
-        sa.select(RunListAsk.ask_id, RunListAsk.job_id, Trial.trial_id)
-        .join(Trial, Trial.job_id == RunListAsk.job_id)
-        .where(~sa.exists().where(TrialKey.trial_id == Trial.trial_id))
-        .order_by(RunListAsk.ask_id)
+    # From the asked runs, usually none, and matched here: sending 5,000 covered trials
+    # took 14 ms (2026-12-24, scratch database).
+    unkeyed = sa.select(Trial.job_id, Trial.trial_id).where(
+        Trial.job_id.in_(sa.select(RunListAsk.job_id)),
+        ~sa.exists().where(TrialKey.trial_id == Trial.trial_id),
     )
     covered = set(trial_ids)
-    asked: dict[UUID, set[tuple[int, UUID]]] = {}
+    asked: dict[UUID, list[tuple[int, UUID]]] = {}
     async with factory() as session:
-        for ask, job_id, trial_id in await session.execute(unkeyed):
-            if trial_id in covered:
-                asked.setdefault(job_id, set()).add((ask, job_id))
-    jobs = list(asked)
-    for at in range(0, len(jobs), RUN_BATCH):
-        batch = {job_id: sorted(asked[job_id]) for job_id in jobs[at : at + RUN_BATCH]}
+        found = await session.execute(unkeyed)
+        jobs = {job_id for job_id, trial_id in found if trial_id in covered}
+        if not jobs:
+            return
+        asks = sa.select(RunListAsk.ask_id, RunListAsk.job_id).where(
+            RunListAsk.job_id == _bound(jobs)
+        )
+        for ask, job_id in await session.execute(asks.order_by(RunListAsk.ask_id)):
+            asked.setdefault(job_id, []).append((ask, job_id))
+    waiting = list(asked)
+    # Review finding (each rebuild tries a failing run again) stands: one try a build
+    # is how its page gets a key back, and the run pass tries the same run itself.
+    for at in range(0, len(waiting), RUN_BATCH):
+        batch = {job_id: asked[job_id] for job_id in waiting[at : at + RUN_BATCH]}
         await _answer_batch(factory, batch)
 
 

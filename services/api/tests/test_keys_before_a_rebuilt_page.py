@@ -21,12 +21,14 @@ STAMP = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 class Rebuild:
-    """A rebuild's database: it answers the read of asks with *asks* and records, in
-    order, each answered batch, each transaction opened and the page's store."""
+    """A rebuild's database: open *asks*, the asked runs' *unkeyed* trials, and in order
+    each answered batch, each transaction opened and the page's store."""
 
-    def __init__(self, asks: list[tuple[int, UUID, UUID]]) -> None:
-        """Hold each open ask with its run and a trial of it that has no key."""
-        self.asks = asks
+    def __init__(
+        self, asks: list[tuple[int, UUID]], unkeyed: list[tuple[UUID, UUID]]
+    ) -> None:
+        """Hold each open ask with its run, and each run's trials that have no key."""
+        self.asks, self.unkeyed = asks, unkeyed
         self.steps: list[object] = []
         self.reads: list[sa.Select] = []
 
@@ -44,9 +46,13 @@ class Rebuild:
     async def execute(self, statement: sa.Select) -> MagicMock:
         """The open asks, or the one setup left to build; nothing is left after it."""
         rows: list[object] = []
-        if "run_list_asks" in str(statement):
+        if "trial_keys" in str(statement):
             self.reads.append(statement)
-            rows = self.asks
+            rows = self.unkeyed
+        elif "run_list_asks" in str(statement):
+            self.reads.append(statement)
+            (jobs,) = statement.compile().params.values()
+            rows = [ask for ask in self.asks if ask[1] in jobs]
         elif "stored" not in self.steps:
             rows = [(SETUP, STAMP)]
         result = MagicMock()
@@ -97,9 +103,9 @@ async def _setup(database: Rebuild) -> RebuildPass:
 def rebuild(monkeypatch):
     """Make a database whose boards carry no mark and whose runs are only recorded."""
 
-    def make(asks: list[tuple[int, UUID, UUID]]) -> Rebuild:
-        """Hand both drivers a database holding *asks*."""
-        database = Rebuild(asks)
+    def make(asks: list[tuple[int, UUID]], unkeyed: list[tuple[UUID, UUID]]) -> Rebuild:
+        """Hand both drivers a database holding *asks* and *unkeyed* trials."""
+        database = Rebuild(asks, unkeyed)
 
         async def build(_read: object, _settings: object):
             """Compute the setup's page."""
@@ -130,26 +136,33 @@ async def test_a_rebuild_answers_its_unkeyed_runs_before_it_stores_the_page(
 ) -> None:
     """The keys of a run with a covered trial commit first, counted or not, each ask
     answered once; a run whose unkeyed trial the page does not cover is left alone."""
-    asks = [(7, RUN, COUNTED), (7, RUN, UNCOUNTED), (8, OTHER_RUN, UUID(int=13))]
-    database = rebuild([*asks, (9, RUN, COUNTED), (10, THIRD_RUN, UNCOUNTED)])
+    asks = [(7, RUN), (8, OTHER_RUN), (9, RUN), (10, THIRD_RUN)]
+    unkeyed = [(RUN, COUNTED), (RUN, UNCOUNTED), (THIRD_RUN, UNCOUNTED)]
+    database = rebuild(asks, [*unkeyed, (OTHER_RUN, UUID(int=13))])
 
     assert await driver(database) == RebuildPass()
 
     answered = [(7, RUN), (9, RUN), (10, THIRD_RUN)]
     assert database.steps == [answered, "transaction", "stored"]
-    (read,) = database.reads
-    sql = str(read.compile(dialect=postgresql.dialect()))
-    assert "JOIN trials ON trials.job_id = run_list_asks.job_id" in sql
-    assert "NOT (EXISTS (SELECT" in sql
-    assert "trial_keys.trial_id = trials.trial_id" in sql
+    trials, open_asks = (
+        " ".join(str(read.compile(dialect=postgresql.dialect())).split())
+        for read in database.reads
+    )
+    assert trials == (
+        "SELECT trials.job_id, trials.trial_id FROM trials WHERE trials.job_id IN "
+        "(SELECT run_list_asks.job_id FROM run_list_asks) AND NOT (EXISTS (SELECT * "
+        "FROM trial_keys WHERE trial_keys.trial_id = trials.trial_id))"
+    )
+    assert "WHERE run_list_asks.job_id = ANY (" in open_asks
+    assert open_asks.endswith("ORDER BY run_list_asks.ask_id")
 
 
 @pytest.mark.parametrize("driver", [_group, _setup])
 async def test_a_rebuild_whose_trials_hold_their_keys_answers_no_run(
     rebuild, driver
 ) -> None:
-    """With no such ask the page is stored at once, and no run's lock is taken."""
-    database = rebuild([])
+    """The page is stored at once after one read, and no run's lock is taken."""
+    database = rebuild([(7, RUN)], [])
 
     assert await driver(database) == RebuildPass()
 
@@ -162,7 +175,7 @@ async def test_a_run_that_cannot_be_answered_leaves_the_page_stored(
     rebuild, driver, monkeypatch
 ) -> None:
     """A failing run is withheld, as the run pass does it, and the page is stored."""
-    database = rebuild([(7, RUN, COUNTED)])
+    database = rebuild([(7, RUN)], [(RUN, COUNTED)])
     withheld = AsyncMock()
     monkeypatch.setattr(
         run_list_rows, "_answer", AsyncMock(side_effect=RuntimeError("bad run"))

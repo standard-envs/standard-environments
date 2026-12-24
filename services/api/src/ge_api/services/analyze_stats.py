@@ -3256,6 +3256,9 @@ async def _rebuild_step(
                 COVERED.reset(covering)
                 HELD.reset(holding)
                 SCORED.reset(token)
+        # Review finding (a failed read here fails the step) stands: so does each read
+        # above, the page before it stays up until the retry, and a page stored without
+        # its keys would be withdrawn from every open board.
         await answer_unkeyed_runs(sessions, covered)
         async with sessions() as session, session.begin():
             await computed.lock(session)

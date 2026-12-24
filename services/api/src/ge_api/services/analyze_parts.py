@@ -87,8 +87,8 @@ SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | Non
 #: The boards the running rebuild step held: their score mark stays, so the page says
 #: a run is in progress until the run's end sets a data mark.
 HELD: ContextVar[set[UUID] | None] = ContextVar("analyze_held", default=None)
-#: The trials the running rebuild step's pages cover: their runs' keys are stored before
-#: a page is, as a page covering a trial with no key has no reader key.
+#: The trials the running step's pages cover, set by both drivers that store a page with
+#: keys: their runs' keys go first, as a page covering a trial with no key has none.
 COVERED: ContextVar[set[UUID] | None] = ContextVar("analyze_covered", default=None)
 
 
