@@ -932,11 +932,12 @@ async def lock_task_writes(
         task_ids=[*task_ids, *written],
         dataset_ids=dataset_ids,
     )
-    # Follow runs and fork returns until no family is added. Only the first lock
-    # can adopt new queue jobs, but settled asks always count. A score commit follows
-    # none: a run's other tasks keep their counts, so it would only hold them up.
     settled = set(session.info.get(SETTLED_KEY) or ())
+    # A score commit follows no run, since a run's other tasks keep their counts, and
+    # so closes the member plan with no job: a later lock in it adopts none either.
     late = unplanned_jobs(session, set())
+    # Follow runs and fork returns until no family is added. Only the first lock
+    # can adopt new queue jobs, but settled asks always count.
     while follow_runs:
         queued = await _queued_jobs(session, expanded)
         late = unplanned_jobs(session, queued)
