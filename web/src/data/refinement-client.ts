@@ -1231,7 +1231,6 @@ const evalFormSchema = z.object({
     folders: z.array(z.string()),
     cut: z.boolean(),
     rubric: z.object({ available: z.boolean(), default: z.boolean() }),
-    counts: z.object({ findings: z.number(), causes: z.number(), worked: z.number(), sessions: z.number() }),
     fields: z.array(
       z.object({
         name: z.string(),

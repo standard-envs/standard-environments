@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
-import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
+import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
@@ -378,10 +378,6 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
           {form.rubric.available ? null : (
             <p className="text-[11.5px] text-muted">Not available: the approved plan has no numbered list of changes.</p>
           )}
-          <p className="text-[11.5px] text-muted">
-            From this refinement: {counted(form.counts.sessions, "session")} · {counted(form.counts.findings, "finding")} ·{" "}
-            {counted(form.counts.causes, "cause")} · {form.counts.worked} that worked
-          </p>
         </div>
         <div className="divide-y divide-border">
           {unread ? <Failure text="Could not load your sign-ins and keys." onRetry={unread} /> : null}
