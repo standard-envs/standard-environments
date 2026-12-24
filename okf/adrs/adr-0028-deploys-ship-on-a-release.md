@@ -37,10 +37,12 @@ Accepted. Supersedes decision 6 of [ADR-0011](adr-0011-main-vm-hosting.md)
 Decision 8 (2026-12-11, STA-582) adds a four-hourly tick to the same scheme, and on 2026-12-14 the owner made it hourly.
 Since 2026-12-23 a tick ships the newest built commit instead of refusing a tip still building.
 Decision 9 (2026-12-22, REPO-SEPARATION PR 10) lets a private-repository merge wake Build.
+Decision 11 (2026-12-24, STA-1553) puts Migrate and Deploy in one queue.
 
 ## Date
 
-2026-12-10; decision 8 added 2026-12-11 and changed 2026-12-23; decision 9 added 2026-12-22.
+2026-12-10; decision 8 added 2026-12-11 and changed 2026-12-23; decision 9 added 2026-12-22;
+decision 11 added 2026-12-24.
 
 ## Context
 
@@ -179,10 +181,10 @@ failed that way while older commits sat built and unshipped.
    Dispatches that `pending` admits share one concurrency group, `build-images-dispatch`
    with `cancel-in-progress: false`, so a burst of private merges does not queue one Build
    each; every other run has a group of its own. This decision does not rely on queue
-   order, and what GitHub does with the group was not observed. Releases coalesce: GitHub
-   keeps one waiting run per queue and replaces it when a newer one arrives, and no change
-   is lost because each Migrate and Deploy run decides on everything since the last
-   applied run. A waiting rollback is replaceable, as before.
+   order, and what GitHub does with the group was not observed. Deploy's `billing`,
+   `gateway` and `terraform` jobs each keep one waiting run and replace it when another
+   arrives. No change is lost, because each run decides on everything since the last
+   applied run. Migrate and `apply` queue as decision 11 says.
 
 10. **Migrate fixes the release ID before deciding whether to migrate.**
     With the hosted reader enabled, its pending job passes Deploy one
@@ -198,6 +200,27 @@ failed that way while older commits sat built and unshipped.
     records them on the production Deployment for rollback. The database
     Deployment records the pair's effective heads when a migration runs.
     A rollback still requires a matching schema. See [ADR-0083](adr-0083-combined-hosted-release.md).
+
+11. **Migrate and Deploy share one queue that keeps every waiting run** (recommended
+    default taken 2026-12-24, STA-1553). Migrate's `migrate` job and Deploy's `apply` job both
+    use the `production-deploy` group with `queue: max` and `cancel-in-progress: false`, so a
+    migration waits for a running `apply`, and an `apply` waits for a running migration.
+    They had separate groups because a group kept one waiting run, so a Deploy that joined
+    Migrate's group cancelled the newer release's waiting Migrate (#532). GitHub added
+    `queue: max`, which holds up to 100 waiting runs, on 2026-05-07.
+
+    The separate groups let a migration land inside a running Deploy. On 2026-12-24 Deploy
+    51575696709 checked the schema at 11:43:40 UTC, Migrate 51577623327 upgraded the database
+    from 11:44:06, and Deploy then restarted the workers on the older code. They refused to
+    poll from 11:49:50 to 12:05:55 while the VM reported healthy. Four of the 60 Migrate runs
+    since 2026-12-22 09:03 UTC started while a Deploy was running.
+
+    The shared group was tried first with two throwaway workflows (runs 51611325768 and
+    51611325908): with `queue: max` both waiting jobs ran, one at a time, and without it the
+    second arrival cancelled the first. GitHub does not promise the order, so an automatic,
+    unpaused release that comes up after a newer release's migration skips itself, and that
+    migration's own Deploy ships it. A rollback no longer replaces the release waiting ahead
+    of it. An operator who cannot wait cancels the runs ahead of the rollback.
 
 ## Alternatives considered
 
@@ -218,9 +241,9 @@ failed that way while older commits sat built and unshipped.
   PR 10, dropped 2026-12-22). Rejected: the migrator's and deployer's trust policies require
   `workflow_ref` to be `migrate-database.yml` or `deploy.yml` on `main`
   (`github_migrations.tf`, `deployer.tf`), and what `workflow_ref` holds inside a reusable
-  workflow was not tested, so an outer run may need a trust-policy change. One shared lock
-  would also undo the owner's separate Migrate and Deploy queues (#532). Revisit only if a
-  real release shows the separate queues break a release pair.
+  workflow was not tested, so an outer run may need a trust-policy change. The separate
+  Migrate and Deploy queues it would also have replaced (#532) broke a release on 2026-12-24,
+  and decision 11 joins them without an outer run.
 
 ## Consequences
 

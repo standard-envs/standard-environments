@@ -32,9 +32,8 @@ describes the release path during the transition.
 
 ## Decision
 
-1. Releases run one at a time — a newer run replaces a waiting one and loses no
-   change because each run ships everything since the last applied one — and a
-   public-only change never waits on the private repo.
+1. Releases run one at a time in one queue. Each run ships everything since the
+   last applied one, and a public-only change never waits on the private repo.
 2. Private changes take priority in the next release, and the pipeline skips both
    rebuild and deployment for a repository unchanged since the last released pair.
 3. If a private update fails, production keeps shipping with the last good private
@@ -74,7 +73,8 @@ A release ID identifies the selected pair. Its record holds both full SHAs,
 their check runs and the image digests, replacing `core.lock` and the reverse
 `.core/` checkout. Build, migration and deployment use that exact pair.
 
-GitHub keeps one waiting run per concurrency group. A later arrival can name
+Migrate and Deploy wait in one queue that keeps every waiting run
+([ADR-0028](adr-0028-deploys-ship-on-a-release.md), decision 11). A later arrival can name
 an older commit, so an automatic release selects the current eligible revisions
 when it starts and uses that pair throughout.
 

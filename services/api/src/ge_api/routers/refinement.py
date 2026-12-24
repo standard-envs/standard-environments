@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from ge_api.deps import (
@@ -365,6 +365,7 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
         "refine",
         "refinements",
         "build/retry",
+        "pull-request/retry",
         "settings/group",
         "revise",
         "approve",
@@ -596,6 +597,56 @@ async def retry_refinement_build(
     """The round's records once the build is asked for. The claim names this workflow
     alone, so the service finds no round of another."""
     return await press("build/retry", of=f"/v1/rounds/{round_id}")
+
+
+@router.post(
+    "/workflows/{workflow_id}/rounds/{round_id}/pull-request/retry",
+    response_model=dict[str, Any],
+    summary="Open the pull request of a round's finished build again",
+    responses=_REFUSED,
+)
+async def retry_refinement_pull_request(
+    round_id: Annotated[str, Path(pattern=f"^{ROUND_ID}$")],
+    press: OwnerPress,
+) -> dict[str, Any]:
+    """The round's records once its pull request is asked for again; no build runs."""
+    return await press("pull-request/retry", of=f"/v1/rounds/{round_id}")
+
+
+@router.get(
+    "/workflows/{workflow_id}/rounds/{round_id}/patch",
+    response_class=Response,
+    summary="What a round's build changed, as a patch file",
+    responses={200: {"content": {"text/plain": {}}}},
+)
+async def get_refinement_patch(
+    workflow_id: UUID,
+    round_id: Annotated[str, Depends(_round_id)],
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> Response:
+    """For the owner, who alone could push it: a file no browser takes for a page."""
+    try:
+        await require_owned_folder(session, principal, workflow_id)
+    except TraceNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from None
+    # A slow service must not hold one of the app's few database connections.
+    await session.commit()
+    patch = await refinement.file(
+        principal.user_id,
+        OwnedWorkflows(principal.user_id, (workflow_id,)),
+        f"/v1/rounds/{round_id}/patch",
+        missing="Patch not found",
+    )
+    return Response(
+        patch,
+        media_type="text/plain",
+        headers={
+            "Content-Disposition": f'attachment; filename="{round_id}.patch"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 class PlanEdit(BaseModel):

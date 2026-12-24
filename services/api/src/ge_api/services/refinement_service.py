@@ -83,6 +83,25 @@ class RefinementService:
         except _NoAnswer as exc:
             raise _unavailable(workflows, exc) from None
 
+    async def file(
+        self,
+        viewer_id: str,
+        workflows: OwnedWorkflows,
+        path: str,
+        *,
+        missing: str,
+    ) -> bytes:
+        """The file at *path* byte for byte, 404 with *missing* for none, or 503."""
+        try:
+            headers = await self._headers(viewer_id, workflows)
+            reply = await self._call("GET", path, headers)
+            _refuse_missing(reply, missing)
+            if reply.status_code != httpx.codes.OK:
+                raise _NoAnswer(f"status {reply.status_code}")
+            return reply.content
+        except _NoAnswer as exc:
+            raise _unavailable(workflows, exc) from None
+
     async def write(
         self,
         viewer_id: str,

@@ -16,6 +16,7 @@ const ROUND_WORDS: Readonly<Record<string, string>> = {
   pr_opening: "Opening the PR",
   pr_opened: "PR opened",
   built: "Built",
+  not_published: "Not published",
   plan_failed: "Plan failed",
   build_failed: "Build failed",
   pr_failed: "PR failed",
@@ -28,7 +29,9 @@ const ROUND_WORDS: Readonly<Record<string, string>> = {
 export function RoundChip({ status }: { status: string }) {
   const words = ROUND_WORDS[status];
   if (words === undefined) return <Chip>{status}</Chip>;
-  const ended = status.endsWith("_failed") ? "err" : "ok";
+  // Not published is over and still the owner's to act on, so it is not green.
+  // Review finding shown invalid: the repository's rules (CLAUDE.md) don't forbid a chained conditional.
+  const ended = status.endsWith("_failed") ? "err" : status === "not_published" ? "warn" : "ok";
   return <Chip tone={isWorking(status) ? "accent" : isOver(status) ? ended : "warn"}>{words}</Chip>;
 }
 
@@ -47,6 +50,19 @@ export function reasonText(reason: Reason, linked: boolean): string {
   return reason.code === "repository" && !linked ? "No repository is linked." : reason.summary;
 }
 
+/** A round's three steps in words. */
+export function RoundSteps({ stages }: { stages: readonly RefinementStage[] }) {
+  return (
+    <ol aria-label="Steps" className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+      {stages.map((stage) => (
+        <li key={stage.label} className={STAGE_COLORS[stage.status] ?? "text-muted"}>
+          {stageWords(stage)}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** One round: its agent and age, its three steps, why it failed and *children*, its button. */
 export function WorkflowRound({ round, linked, withStatus = false, children }: {
   round: RefinementRound;
@@ -61,18 +77,11 @@ export function WorkflowRound({ round, linked, withStatus = false, children }: {
       <p className="flex flex-wrap items-center gap-2 text-[10.5px] text-faint">
         {withStatus ? <RoundChip status={round.status} /> : null}
         <span className="min-w-0 break-words font-mono">
-          Round · {cli} · {model} · {effort}
-          {round.createdAt ? ` · ${formatRelative(round.createdAt)}` : ""}
+          {["Round", cli, model, effort, round.createdAt && formatRelative(round.createdAt)].filter(Boolean).join(" · ")}
         </span>
         {round.retryOf ? <span className="font-mono">tried again after a failed round</span> : null}
       </p>
-      <ol aria-label="Steps" className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
-        {round.stages.map((stage) => (
-          <li key={stage.label} className={STAGE_COLORS[stage.status] ?? "text-muted"}>
-            {stageWords(stage)}
-          </li>
-        ))}
-      </ol>
+      <RoundSteps stages={round.stages} />
       {round.failure ? <p className="text-[11.5px] text-err">{reasonText(round.failure, linked)}</p> : null}
       {children}
     </div>

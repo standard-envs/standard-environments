@@ -905,8 +905,8 @@ it. Release now, for the principal and the orchestrators during an outage, is th
 dispatch below. A Migrate run that reaches its job starts it without an approval, since the
 `database-migration-dev` environment names no reviewer
 ([migrations runbook](approved-database-migrations.md#release-sequence)), and later Migrate
-runs queue behind it, since the `production-migrate` group has cancel-in-progress off
-(the `migrate` job's `concurrency` in `migrate-database.yml`).
+runs and Deploy's `apply` jobs queue behind it in the `production-deploy` group, which keeps
+every waiting run (the `migrate` job's `concurrency` in `migrate-database.yml`).
 
 A published release still ships one chosen `main` commit at once. Not every merge has a
 built image: Build skips older commits a newer merge superseded,
@@ -1060,8 +1060,8 @@ an unknown schema. The newest run must have succeeded because a failed run may
 have committed its upgrade first
 ([approved migrations](approved-database-migrations.md)). The check also stops a
 release when a later release's migration took the shared queue before it. An
-unpaused automatic Deploy skips its apply when the unfinished migration's
-commit is a strict descendant of its release commit on fetched `main`. A
+unpaused automatic Deploy skips its release, instead of failing, when that migration's
+commit is a strict descendant of its release commit; the migration's own Deploy ships it. A
 manual or paused Deploy still requires a known, compatible schema before applying.
 Clear `DEPLOY_PAUSED` once the fix is on `main`. A release published while paused is
 skipped at Migrate's `pending` and nothing retries it (the healer no longer dispatches
@@ -1071,16 +1071,18 @@ cut again too when a release's Migrate failed, since a re-run Migrate skips `pen
 
 When `main` moves, or releases overlap, mid-chain:
 
-- Migrate's `migrate` job (`production-migrate`) and Deploy's `apply` (`production-deploy`)
-  and `billing` (`billing-job-image`) jobs each queue alone. GitHub keeps one waiting run per queue and cancels
-  it when the next arrives, which is usually the newer release, whose run carries everything
-  since each Migrate decides on everything since the last applied run. Chains run at
-  different speeds, so the arrival can be the older release; cut a new release of the newer
-  commit then, since the healer no longer dispatches Migrate. Runs that decide
-  there is nothing to do skip the mutation jobs.
-- A migration can land after Deploy checks the schema (#532). A worker
-  starting against different heads logs `worker refused to poll: database
-  schema mismatch` and re-executes in the same process. The VM can still
+- Migrate's `migrate` job and Deploy's `apply` job share the `production-deploy` queue, which
+  runs one at a time and keeps every waiting run (`queue: max`, up to 100). A migration
+  waits for a running `apply` to finish, so it never changes the schema under one. A
+  waiting rollback also keeps its place; cancel the runs ahead of it if it cannot wait.
+  An `apply` waiting for `beast` while it is offline holds migrations too, until it is
+  cancelled or `beast` returns.
+  Deploy's `billing` job (`billing-job-image`) queues alone, where GitHub keeps one waiting
+  run and cancels it when the next arrives. Runs that decide there is nothing to do skip
+  the mutation jobs.
+- A migration applied outside that queue, such as one run by hand, can still land after
+  Deploy checks the schema. A worker starting against different heads logs
+  `worker refused to poll: database schema mismatch` and re-executes in the same process. The VM can still
   report `healthy` if the API and web checks pass and the running containers'
   names, restart counts and states stay unchanged. Check the worker logs
   and confirm that the release matching the migrated heads ships.
@@ -1144,10 +1146,11 @@ repository head and `0 pending` or by its pending job deciding nothing changed, 
 by the released commit or by its `pending` job deciding `deploy=false` (its `apply` job
 skipped). Never infer a no-op from the release's own paths: `pending` diffs everything since
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
-following a run that is still going. Check that the release's Deploy `apply`, `terraform` and
-`gateway` jobs ran: an older release published close behind it can replace any of them
+following a run that is still going. Check that the release's Deploy `terraform` and
+`gateway` jobs ran: an older release published close behind it can replace either of them
 while it waits (the job shows `cancelled` with no steps), leaving production without the
-newer commit. The healer repairs eligible CI and Build runs and may dispatch landing, but
+newer commit's change there. `apply` is never replaced; in an older release it skips its
+steps when a newer release or migration already covers it. The healer repairs eligible CI and Build runs and may dispatch landing, but
 does not repair cancelled release jobs; cut a new release of the newest built commit.
 
 A release of a commit that lacks a migration already on `main` is refused by

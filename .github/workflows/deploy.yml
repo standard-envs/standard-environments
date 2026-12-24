@@ -180,11 +180,12 @@ jobs:
     # After the terraform job, whatever its result: a release reads the main VM metadata,
     # such as ge-zero-instance, that the job writes.
     needs: [pending, build, terraform]
-    # One release at a time. A waiting release is replaced by the next arrival, which may be
-    # an older release; a new release of the newer commit ships it (okf/runbooks/main-vm.md).
+    # One release or migration at a time, shared with Migrate's `migrate` job. Every waiting run
+    # keeps its place; an older release that comes up late is skipped (okf/runbooks/main-vm.md).
     concurrency:
       group: production-deploy
       cancel-in-progress: false
+      queue: max
     if: >-
       always() && needs.pending.outputs.deploy == 'true'
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
@@ -269,8 +270,19 @@ jobs:
               head="$(env -u GH_TOKEN -u GITHUB_TOKEN uv run python -m ge_api.db.schema_revision "$RUNNER_TEMP/applied/services/api/migrations")"
             fi
             jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
+            refused=0
             uv run --no-project python scripts/deploy_decide.py check-head \
-              --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"
+              --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json" || refused=$?
+            if [ "$refused" -ne 0 ]; then
+              # 3 is a head mismatch: Migrate shares apply's queue, so a newer release's
+              # migration can finish before this older release starts.
+              migration="${applied%%:*}"
+              [ "$refused" -eq 3 ] && [ -n "$older_commit" ] && [ "$older_commit" != "$migration" ] &&
+                git merge-base --is-ancestor "$older_commit" "$migration" || exit 1
+              echo "Skipping $older_commit: the newer migration $migration has its own Deploy"
+              echo "SUPERSEDED=true" >> "$GITHUB_ENV"
+              exit 0
+            fi
             # The migration identity this release was checked against; the billing step rereads it.
             echo "MIGRATED_SHA=$applied" >> "$GITHUB_ENV"
           else
@@ -676,9 +688,9 @@ jobs:
   billing:
     needs: [pending, build]
     # Its own group, so a release in apply never holds it.
-    # Review note (STA-66), finding shown invalid: as in apply, an older release can replace a newer
-    # one's waiting run and write its image; a new release of the newer commit then repoints the
-    # job in its apply, and check-head holds both releases to one schema.
+    # Review note (STA-66), finding shown invalid: an older release can replace a newer one's
+    # waiting run here and write its image; the newer release then repoints the job in its
+    # apply, and check-head holds both releases to one schema.
     concurrency:
       group: billing-job-image
       cancel-in-progress: false

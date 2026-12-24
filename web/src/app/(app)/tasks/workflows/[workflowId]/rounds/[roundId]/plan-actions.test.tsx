@@ -41,12 +41,17 @@ interface Shape {
   drafts?: number;
 }
 
+/** A round's three steps as the service writes them, none begun past the plan. */
+const STAGES = ["plan", "build", "pull_request"].map((label, position) => (
+  { label, position, status: position === 0 ? "done" : "waiting", started_at: null, ended_at: null }
+));
+
 /** One round's document in the service's record format. */
 function roundDoc({ texts = [PLAN], actions = offered(), round = [], approved = null, failure = null, drafts = 0 }: Shape = {}) {
   const ids = Array.from({ length: drafts }, (_, at) => `C${at + 1}`);
   return {
     format: 1,
-    rounds: [{ lane: "web", run: "run-0412", status: failure ? "build_failed" : "plan_ready", failure, actions: round }],
+    rounds: [{ lane: "web", run: "run-0412", status: failure ? "build_failed" : "plan_ready", stages: STAGES, failure, actions: round }],
     plans: [{ versions: texts.map((_, at) => ({ version: at + 1, source: "draft", at: null, withheld: null })), approved, problem: null, actions }],
     plan_texts: texts.map((text, at) => ({ version: at + 1, text, points: [{ item: "R1", line: 2 }] })),
     comments: ids.map((id) => ({ id, state: "draft", withheld: null })),

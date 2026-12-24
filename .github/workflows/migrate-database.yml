@@ -233,11 +233,12 @@ jobs:
   migrate:
     needs: pending
     if: needs.pending.outputs.migrate == 'true'
-    # Separate queues keep Deploy from cancelling a waiting Migrate (#532).
-    # A migration after check-head can leave workers refusing to poll despite a healthy VM.
+    # Deploy's apply queue: workers a running Deploy restarts after a migration lands refuse to
+    # start (STA-1553). `max` keeps every waiting run, so Migrate and Deploy never cancel each other.
     concurrency:
-      group: production-migrate
+      group: production-deploy
       cancel-in-progress: false
+      queue: max
     environment: database-migration-dev
     runs-on: ubuntu-latest
     permissions:
