@@ -1,0 +1,28 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1401-build-card"
+  at: "2026-12-24T04:24:09.781344Z"
+  kind: reread
+  status: pass
+  method: "Read the sections this change edits as they stand now (trace-data: the press routes and the plan page paragraphs; ADR-0086: what is built in Status; rest-inventory: the STA-1401 line; docs-authoring: the plan page's subsection) against plan-build.tsx, workflow-run-actions.tsx, refinement-client.ts, routers/refinement.py and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1401: the Build card on a round's plan page, the pull request retry and patch routes."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1401-build-card"
+  at: "2026-12-24T04:24:09.781344Z"
+  kind: reread
+  status: pass
+  method: "Read the sections this change edits as they stand now (trace-data: the press routes and the plan page paragraphs; ADR-0086: what is built in Status; rest-inventory: the STA-1401 line; docs-authoring: the plan page's subsection) against plan-build.tsx, workflow-run-actions.tsx, refinement-client.ts, routers/refinement.py and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1401: the Build card on a round's plan page, the pull request retry and patch routes."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1401-build-card"
+  at: "2026-12-24T04:24:09.781344Z"
+  kind: reread
+  status: pass
+  method: "Read the sections this change edits as they stand now (trace-data: the press routes and the plan page paragraphs; ADR-0086: what is built in Status; rest-inventory: the STA-1401 line; docs-authoring: the plan page's subsection) against plan-build.tsx, workflow-run-actions.tsx, refinement-client.ts, routers/refinement.py and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1401: the Build card on a round's plan page, the pull request retry and patch routes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1401-build-card"
+  at: "2026-12-24T04:24:09.781344Z"
+  kind: reread
+  status: pass
+  method: "Read the sections this change edits as they stand now (trace-data: the press routes and the plan page paragraphs; ADR-0086: what is built in Status; rest-inventory: the STA-1401 line; docs-authoring: the plan page's subsection) against plan-build.tsx, workflow-run-actions.tsx, refinement-client.ts, routers/refinement.py and docs_seed/tasks.json. The rest of each note was not re-read."
+  details: "STA-1401: the Build card on a round's plan page, the pull request retry and patch routes."

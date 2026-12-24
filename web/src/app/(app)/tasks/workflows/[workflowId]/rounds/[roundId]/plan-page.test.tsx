@@ -53,13 +53,18 @@ interface Shape {
   comments?: readonly { id: string; state: "draft" | "sent" | "answered"; item: string | null; text: string; answer?: string | null; withheld?: string }[];
 }
 
+/** A round's three steps as the service writes them, none begun past the plan. */
+const STAGES = ["plan", "build", "pull_request"].map((label, position) => (
+  { label, position, status: position === 0 ? "done" : "waiting", started_at: null, ended_at: null }
+));
+
 /** One round's document in the service's record format. */
 function roundDoc({ status = "plan_ready", texts = [planText()], points, withheld = {}, approved = null, problem = null, failure = null, actions = [commentAction()], comments = [] }: Shape = {}) {
   /** A note as the service shapes one, or none. */
   const note = (summary: string | null | undefined) => (summary ? { code: "made_up", summary } : null);
   return {
     format: 1,
-    rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status, failure: note(failure), actions: [] }],
+    rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status, stages: STAGES, failure: note(failure), actions: [] }],
     plans: texts.length === 0 ? [] : [{
       round: ROUND,
       versions: texts.map((_, at) => ({ version: at + 1, source: at === 0 ? "draft" : "revised", at: AT, withheld: note(withheld[at + 1]) })),

@@ -47,6 +47,7 @@ REFINE = (f"{ONE}/refine", {**NIGHTLY, "seen": None})
 MARK = (f"{ONE}/mark", {**NIGHTLY, "refined": True})
 ROUND = "run-0123456789abcdef"
 RETRY = (f"{ONE}/rounds/{ROUND}/build/retry", None)
+PULL_RETRY = (f"{ONE}/rounds/{ROUND}/pull-request/retry", None)
 COMMENT = (f"{ONE}/rounds/{ROUND}/comments", {"item": "Skills", "text": "Why?"})
 REVISE = (f"{ONE}/rounds/{ROUND}/revise", None)
 EDIT = (f"{ONE}/rounds/{ROUND}/plan", {"plan": "# Plan", "version": 2})
@@ -58,6 +59,7 @@ PRESSES = {
     "refine": REFINE,
     "mark": MARK,
     "retry": RETRY,
+    "pull_retry": PULL_RETRY,
     "comment": COMMENT,
     "revise": REVISE,
     "edit": EDIT,
@@ -294,6 +296,7 @@ async def test_a_refusal_carries_the_services_sentence(
         "refine",
         "mark",
         "rounds/{round_id}/build/retry",
+        "rounds/{round_id}/pull-request/retry",
         "rounds/{round_id}/comments",
     ],
 )
@@ -459,16 +462,21 @@ async def test_a_mark_goes_to_its_own_address(world: Presses) -> None:
     assert json.loads(call.content) == {**NIGHTLY, "refined": False}
 
 
+@pytest.mark.parametrize(
+    ("press", "action"),
+    [(RETRY, "build/retry"), (PULL_RETRY, "pull-request/retry")],
+    ids=["build", "pull request"],
+)
 async def test_a_retry_names_the_round_and_claims_only_its_workflow(
-    world: Presses,
+    world: Presses, press: tuple[str, Any], action: str
 ) -> None:
     """Break: the retry sent under the workflow's address, or a claim for more than
     the workflow the caller was checked to own."""
-    await world.press(OWNER, *RETRY)
+    await world.press(OWNER, *press)
     (call,) = world.calls
     assert (call.method, str(call.url)) == (
         "POST",
-        f"{SERVICE_URL}/v1/rounds/{ROUND}/build/retry",
+        f"{SERVICE_URL}/v1/rounds/{ROUND}/{action}",
     )
     assert call.content == b""
     claim = _claim(call)
@@ -490,6 +498,7 @@ async def test_a_name_that_is_no_round_builds_no_address(
     [
         (REFINE, True),
         (RETRY, True),
+        (PULL_RETRY, True),
         ((f"{ONE}/switch", {"lane": "mac", "on": True}), True),
         ((f"{ONE}/settings/group", {"lane": "mac", "value": "on"}), True),
         (SWITCH, False),
@@ -503,6 +512,7 @@ async def test_a_name_that_is_no_round_builds_no_address(
     ids=[
         "refine",
         "retry",
+        "pull retry",
         "on",
         "group",
         "off",

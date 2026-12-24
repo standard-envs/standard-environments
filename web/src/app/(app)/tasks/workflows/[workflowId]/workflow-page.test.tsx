@@ -623,7 +623,7 @@ it("switches a button off with why where the record says no, and says one reason
   expect(within(saving).getByText("This run is still being saved")).toBeInTheDocument();
 });
 
-const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
+const NO_ANSWER = "No answer came back, so this may already be under way.";
 
 it.each([
   [409, "a round is starting from this run", "A round is starting from this run"],
@@ -642,7 +642,7 @@ it.each([
   const nightly = await refinedRow("nightly");
   const reads = made.calls.length;
   await userEvent.click(within(nightly).getByRole("button", { name: "Refine this run" }));
-  expect(await within(nightly).findByRole("alert")).toHaveTextContent(said);
+  expect((await within(nightly).findByRole("alert")).textContent).toBe(said);
   await waitFor(() => expect(made.calls).toHaveLength(reads + 1));
   expect(made.sent).toHaveLength(1);
   expect(within(nightly).getByRole("button", { name: "Refine this run" })).toBeEnabled();
@@ -702,6 +702,20 @@ it("offers a failed or unstarted build's button only when it can be pressed, wit
   expect(within(unstarted).queryByText(again)).not.toBeInTheDocument();
   await userEvent.click(within(failed).getByRole("button", { name: "Retry the build" }));
   expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/build/retry`, undefined]]);
+});
+
+// Break: the pull request's button drawn only on the plan page, or saying that a model runs.
+it("offers a failed pull request its own button on the run's row, with no model's cost", async () => {
+  app({ runs: [run("mac", "nightly")] });
+  const made = service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1" })],
+    rounds: [round("r1", { status: "pr_failed", actions: [action("retry_pull_request", "Retry the pull request")] })],
+  }));
+  renderPage();
+  const nightly = await refinedRow("nightly");
+  expect(within(nightly).getByText("Opening the pull request runs on a new machine. Its time is charged to your balance. No model runs.")).toBeInTheDocument();
+  await userEvent.click(within(nightly).getByRole("button", { name: "Retry the pull request" }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/pull-request/retry`, undefined]]);
 });
 
 it.each([

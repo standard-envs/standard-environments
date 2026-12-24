@@ -14,7 +14,7 @@ import { EvalPageView } from "./eval-page";
 
 const USER = identityStore.PRESETS.contributor.userId;
 const NOTICE = `refinement_evals:${USER}`;
-const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
+const NO_ANSWER = "No answer came back, so this may already be under way.";
 
 type Answer = { status?: number; body: unknown };
 
@@ -330,7 +330,7 @@ it.each<[string, Answer, string]>([
   };
   await user.click(screen.getByRole("button", { name: "Cancel eval" }));
   await user.click(screen.getByRole("button", { name: "Cancel eval" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(said);
+  expect((await screen.findByRole("alert")).textContent).toBe(said);
   expect(await screen.findByText("Cancelled")).toBeInTheDocument();
 });
 

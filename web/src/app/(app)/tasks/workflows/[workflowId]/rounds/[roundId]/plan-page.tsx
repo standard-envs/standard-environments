@@ -15,6 +15,7 @@ import { formatRelative } from "@/lib/utils";
 import { workflowHref } from "../../../workflow-addresses";
 import { WorkflowFolder } from "../../workflow-page";
 import { PlanActions, ReasonLine } from "./plan-actions";
+import { PlanBuild } from "./plan-build";
 import type { CommentMode, CommentPlace } from "./plan-comment";
 import { PlanPoints } from "./plan-points";
 
@@ -174,8 +175,7 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
       {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
       {data.problem !== null ? <ReasonLine reason={data.problem} workflowId={place.workflowId} /> : null}
       {data.approved !== null ? <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p> : null}
-      {/* An approved plan whose build did not start, or failed, says why: it is not being built. */}
-      {data.approved !== null && data.failure !== null ? <ReasonLine reason={data.failure} workflowId={place.workflowId} /> : null}
+      {data.approved !== null ? <PlanBuild place={place} data={data} owned={owned} /> : null}
       {mode === "write" && unsent.length > 0 ? (
         <p className="text-[12.5px]">
           {/* Review note: the first draft is enough. The service holds a point's name back from no ordinary
