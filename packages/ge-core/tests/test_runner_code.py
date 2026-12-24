@@ -293,6 +293,50 @@ def test_a_deployed_worker_ships_the_wheels_its_image_carries(
     }
 
 
+def test_wheels_added_to_an_image_are_listed_and_turn_team_runs_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A paired control-plane adds the team package to its runtime's wheels."""
+    from ge_core import runner_code
+
+    wheels = _prebuilt(tmp_path, monkeypatch, **{WHEEL: b"core"})
+    team = tmp_path / "team"
+    team.mkdir()
+    (team / "team_harness-1.0.0-py3-none-any.whl").write_bytes(b"team")
+    try:
+        assert not runner_code.release_runs_teams()
+        runner_code.add_wheels(team, wheels)
+        runner_code.process_wheels.cache_clear()
+        listed = {w.filename: w.digest for w in runner_code.process_wheels()}
+        assert runner_code.release_runs_teams()
+    finally:
+        runner_code.process_wheels.cache_clear()
+
+    assert listed == {
+        WHEEL: "sha256:" + hashlib.sha256(b"core").hexdigest(),
+        "team_harness-1.0.0-py3-none-any.whl": "sha256:"
+        + hashlib.sha256(b"team").hexdigest(),
+    }
+
+
+def test_adding_no_wheels_leaves_the_manifest_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unpaired build's team folder is empty, so its image keeps the same list."""
+    from ge_core import runner_code
+
+    wheels = _prebuilt(tmp_path, monkeypatch, **{WHEEL: b"core"})
+    before = (wheels / runner_code.MANIFEST_NAME).read_bytes()
+    empty = tmp_path / "team"
+    empty.mkdir()
+
+    runner_code.add_wheels(empty, wheels)
+    runner_code.process_wheels.cache_clear()
+
+    assert (wheels / runner_code.MANIFEST_NAME).read_bytes() == before
+    assert sorted(p.name for p in wheels.iterdir()) == sorted([WHEEL, "manifest.json"])
+
+
 def test_a_prebuilt_wheel_whose_bytes_changed_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

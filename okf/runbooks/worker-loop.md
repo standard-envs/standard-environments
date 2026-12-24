@@ -1274,7 +1274,9 @@ whose bytes do not hash to its digest, installs it with `pip --no-deps --no-inde
 and execs the phase module. A deployed image carries the wheels it was built
 with under `/opt/ge/runner-code` with a digest `manifest.json`
 (`GE_RUNNER__CODE_WHEELS_DIR`), and `process_wheels` reads them from there
-before any checkout; a wheel that does not match its manifest digest is refused.
+before any checkout; a wheel that does not match its manifest digest is refused. A paired
+control-plane build adds the private team-harness wheel to both
+([main VM](main-vm.md#4-release)).
 A worker with neither fails the phase `runner_code_unavailable`, non-retryable,
 before any Batch job exists.
 

@@ -357,6 +357,26 @@ def _init_hosted_repo(
         "print(json.dumps({'profile': args.profile}))\n",
         encoding="utf-8",
     )
+    # Stub stage_team_harness.py: one wheel holding the commits it was asked for.
+    (hosted_dir / "scripts" / "stage_team_harness.py").write_text(
+        "import argparse\n"
+        "from pathlib import Path\n"
+        "from scripts import core_checkout\n"
+        "assert core_checkout.OK\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('folder', type=Path)\n"
+        "p.add_argument('--core-dir', type=Path, required=True)\n"
+        "p.add_argument('--core-sha', required=True)\n"
+        "source = p.add_mutually_exclusive_group(required=True)\n"
+        "source.add_argument('--private-commit')\n"
+        "source.add_argument('--live', action='store_true')\n"
+        "args = p.parse_args()\n"
+        "assert (args.core_dir / 'packages' / 'ge-core').is_dir()\n"
+        "(args.folder / 'team_harness-1.0.0-py3-none-any.whl').write_text(\n"
+        "    f'{args.core_sha} {args.private_commit} {args.live}'\n"
+        ")\n",
+        encoding="utf-8",
+    )
     _git(hosted_dir, "add", ".")
     _git(hosted_dir, "commit", "-m", f"hosted {hosted_marker} {web_marker}")
     return _git(hosted_dir, "rev-parse", "HEAD").strip()
@@ -514,6 +534,48 @@ def test_paired_control_plane_emits_alembic_head_and_changes_tag_on_hosted_edit(
     row2 = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert row2["alembic_head"] == "bbbb2222bbbb"
     assert row2["tag"] != row1["tag"]
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirty"])
+def test_a_paired_control_plane_stages_the_team_harness_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool
+) -> None:
+    """The private checkout is asked for the exact pair, or for its working tree when
+    the build is a dirty one."""
+    mod = _load()
+    _stub_control_plane_build(monkeypatch, mod, built_commands=[])
+    sha = _init_hosted_repo(tmp_path / ".hosted")
+    pair = mod.HostedPair(tmp_path / ".hosted", sha, "production", allow_dirty=dirty)
+    core_sha = _git(mod.REPO_ROOT, "rev-parse", "HEAD").strip()
+    context = tmp_path / "context"
+    context.mkdir()
+
+    mod._stage_control_plane(context, source_commit=core_sha, hosted=pair)
+
+    (wheel,) = (context / "team").iterdir()
+    assert wheel.name == "team_harness-1.0.0-py3-none-any.whl"
+    asked = "None True" if dirty else f"{sha} False"
+    assert wheel.read_text() == f"{core_sha} {asked}"
+
+
+def test_a_failed_team_harness_build_stops_the_paired_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A release never goes out without the wheel because its script failed."""
+    mod = _load()
+    _stub_control_plane_build(monkeypatch, mod, built_commands=[])
+    hosted_dir = tmp_path / ".hosted"
+    sha = _init_hosted_repo(hosted_dir)
+    (hosted_dir / "scripts" / "stage_team_harness.py").write_text("raise SystemExit(3)")
+    context = tmp_path / "context"
+    context.mkdir()
+
+    with pytest.raises(subprocess.CalledProcessError, match="stage_team_harness"):
+        mod._stage_control_plane(
+            context,
+            source_commit=_git(mod.REPO_ROOT, "rev-parse", "HEAD").strip(),
+            hosted=mod.HostedPair(hosted_dir, sha, "production"),
+        )
 
 
 def test_paired_build_skips_commit_tag_shortcut_and_reuses_verified_record(
