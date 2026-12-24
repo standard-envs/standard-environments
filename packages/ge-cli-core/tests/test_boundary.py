@@ -72,6 +72,7 @@ _MODULES = (
     "ge_cli_core.team",
     "ge_cli_core.trace_layout",
     "ge_cli_core.universal_projection",
+    "ge_cli_core.workflow_names",
 )
 #: The credential policies the package ships, with the keys its modules read from each.
 _POLICIES = {

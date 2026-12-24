@@ -32,6 +32,7 @@ checked on a laptop and on the server is checked by one definition.
   into ATIF steps, with no Harbor or ge-core installed. `harness_shapes` holds the shape rows and
   `live_models` the live step models. `claude_code_projection.project_claude_session` reads a
   Claude Code session file in pieces.
+- `ge_cli_core.workflow_names`: the rule for a workflow lane's name, shared by `se` and the API.
 
 `ge-core` and `standardenvs` depend on this package, and the platform imports these modules from
 here. Its runtime dependencies are `packaging`, `pathspec`, `pydantic` and `regex`.
