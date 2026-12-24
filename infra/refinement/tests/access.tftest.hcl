@@ -368,6 +368,28 @@ run "the_service_signs_in_to_its_database_as_itself" {
   }
 }
 
+run "the_database_server_is_guarded_and_takes_no_direct_connection" {
+  command = plan
+
+  assert {
+    condition = (
+      google_sql_database_instance.this.deletion_protection
+      && google_sql_database_instance.this.settings[0].deletion_protection_enabled
+    )
+    error_message = "Neither Terraform nor the Cloud SQL API may delete people's refinement data."
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.this.settings[0].connector_enforcement == "REQUIRED"
+      && google_sql_database_instance.this.settings[0].ip_configuration[0].ssl_mode == "ENCRYPTED_ONLY"
+      && length(google_sql_database_instance.this.settings[0].ip_configuration[0].authorized_networks) == 0
+      && contains([for flag in google_sql_database_instance.this.settings[0].database_flags : "${flag.name}=${flag.value}"], "cloudsql.iam_authentication=on")
+    )
+    error_message = "The server's public address takes only encrypted connections through the proxy, and the service signs in with IAM."
+  }
+}
+
 run "an_unset_secret_stops_the_plan" {
   command = plan
 
