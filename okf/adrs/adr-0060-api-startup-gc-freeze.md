@@ -75,11 +75,11 @@ recorded `357` `gc_full_pass` events across API containers:
   stays immune to cyclic GC until process exit. Container RSS should be checked alongside
   `gc_full_pass` after release.
 - **First requests (2026-12-24, scratch database, invented data).** First `/agents` of a process
-  2.1-6.1 s before and 0.16-0.33 s after (four starts each); first `/github/review-runners`
-  0.40 and 0.41 s before, 7 and 12 ms after. The two builds took 2.6 to 4.6 s there, and the
-  process was ready 2.5 s later (median of ten starts each). Production's figure is not measured
-  yet: the `early build` lines show it after the release, and the runbook says when the agent
-  build comes out again.
+  2.0-6.1 s before and 0.16-0.33 s after (eight starts each); first `/github/review-runners`
+  0.40-0.57 s before and 6-12 ms after (four each). The routes took 0.6-1.5 s there and the agent
+  classes 1.9-4.5 s, and the process was ready 2.5 and 3.3 s later (two runs, medians of ten
+  starts each). Production's figure is not measured yet: the `early build` lines show it after
+  the release, and the runbook says when the agent build comes out again.
 - **A start with no old copy beside it is away longer by the builds.** `ge-release.sh` keeps the
   old copy serving until the new one listens, which held for all 389 API starts from 2026-12-11
   to 2026-12-24; a crash restart or a VM boot has no old copy.

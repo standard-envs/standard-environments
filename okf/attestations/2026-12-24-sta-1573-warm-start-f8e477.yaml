@@ -38,3 +38,10 @@
   status: pass
   method: "Read the paragraph on the early builds again after its last edit against serve._build_early, _build_routes and _build_agents and harbor_roster._load_native_agent_definitions. The rest of the note was not read."
   details: "A class that cannot be imported counts in built and gives no failed line."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:37:26.668727Z"
+  kind: reread
+  status: pass
+  method: "Read the consequence on first requests again after its last edit against two bench runs of the start command (scratch, commits 4a15fa5f81 and c26291fd35). The rest of the ADR was not read again."
+  details: "Figures from both runs."
