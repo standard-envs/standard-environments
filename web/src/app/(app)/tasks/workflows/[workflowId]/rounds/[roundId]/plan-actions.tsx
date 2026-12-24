@@ -103,8 +103,8 @@ export function PlanActions({
   });
   const id = useId();
 
-  // Review note: the service turns Comment off only once a plan is approved or its build exists, never for
-  // work in progress; a build can exist with no approved version, so `approved` alone would miss that plan.
+  // Review note: the service turns Comment off for one reason, that it counts the plan approved (it has an
+  // approval or a build), never for work in progress. `approved` names the approval alone, so both are read.
   const closed = data.approved !== null || data.commentAction?.enabled === false;
   // A text that reads as the newest version is saved, whoever saved it.
   const edit = kept.edit !== null && kept.edit.text !== newest.text ? kept.edit : null;
