@@ -376,8 +376,41 @@ checks their hashes, retries one changed save, and reports when a run has not en
 not saved or is being saved again. New directories and files are private to your user.
 Existing directories keep their permissions.
 
+To send a finished run recorded elsewhere, run `se workflow push <folder> --run <name>`.
+It goes to the workflow, address and key that `se workflow done` would use, from a
+connected project, a CLI default or `SE_WORKFLOW_ID`, `SE_WORKFLOW_URL` and
+`SE_WORKFLOW_KEY`. It takes folders or log files laid out as each CLI writes them
+(`--cli` names the agent of a file whose path doesn't say and, as for `done`, picks
+whose connection to use), keeps the date of the first step (a traced session doesn't
+count where tracing was ever switched off or a `standardenvs.json` applies), sends files
+whole, also what was said while tracing was off, and ends the run. It sends the
+run-ended event only with `--run-ended`; running it again stores nothing twice.
+A Claude Code sub-agent's log goes with its lead's: give the lead's log or the folder
+that holds it, or the push stops and names the sub-agent's. Without `--seat`, a session
+traced here keeps the seat tracing saved.
+
+A session this computer traced into the same run, itself or a session above it, goes as
+tracing would send it instead, so what was said while tracing was off stays off, as does
+what a change to that CLI's `standardenvs.json` discarded, and nothing more of it goes
+while that file says `"enabled": false`. A session never traced here goes whole whatever
+that file says. A fork's copy of its parent's turns stays out only for a fork traced into
+that run, as tracing left it. Where the
+session that started one is not among the files and was not traced here, that one is sent
+whole and the command names it. Where tracing has been off, a sub-agent of a session
+traced here needs the log of the session that started it: without it nothing of the
+sub-agent is sent, and the command names it. This computer does not know what another
+one traced: if tracing was off there, push its session under another run name, or
+steps can be lost and others sent twice.
+A session that `se workflow done` split over more than one run is not pushed into any of
+those runs, since that could store part of it twice; the command names it.
+
+A log with no step to send makes no session, so a wrong `.jsonl` does not make a run.
+The command names it.
+
 `se workflow off` stops tracing for this project for your user, even
-if a CLI settings file is broken. Work done while it is off is never sent.
+if a CLI settings file is broken. Tracing never sends work done while it is off;
+`se workflow push` sends the files you name whole, unless
+this computer traced that session, or one above it, into the same run.
 Connect again without `--all-projects` to resume. Once tracing is off at any point of a Claude Code or
 Codex turn, nothing more of that turn is sent, sub-agents included, and sending
 resumes with your next prompt. If a Claude Code session that only hooks wake is

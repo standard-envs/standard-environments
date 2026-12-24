@@ -162,6 +162,7 @@ when a batch is malformed or a step is too large.
 It says what a tracing switch in the middle of a Claude Code or Codex turn keeps back, that a Claude Code prompt queued while tracing is off is not sent, and that a later reply can still mention private work.
 It says which reply the run page labels cancelled in Claude Code, Codex, Antigravity, Pi and Grok, and that no reply up to it shows as Final answer (STA-1462); Read a trial's Transcript row says the same of a finished Pi trial's cut-off reply.
 It says that in Claude Code, Codex, Antigravity, Pi and Grok, live and saved, a tool call whose result never arrived reads no result (STA-1462).
+Its push section (STA-1382) says how to send a run recorded elsewhere, that the run-ended event goes only with `--run-ended` and that files named by hand are sent whole.
 Its Antigravity paragraph covers hook setup, parent display, manual completion, terminal override handling, switch-second exclusion and the idle boundary after a tracing switch.
 Its Pi paragraph covers extension setup, detached hook execution, fork history exclusion, named-run variables, session file confinement and stated Pi limits.
 Its Grok paragraph covers hook installation, folder trust, masked tool results, resumed sessions, early cancellation and rewind, what a tracing switch can hide (including `!` shell commands) and why Grok shows no estimated cost.

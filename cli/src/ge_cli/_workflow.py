@@ -15,6 +15,7 @@ import typer
 from ge_cli import COMMAND, _push
 from ge_cli import _workflow_state as state
 from ge_cli._workflow_cli import WORKFLOW_CLIS, run_end_instruction
+from ge_cli._workflow_push import push
 from ge_cli_core.harbor.safe_read import _open_dir_nofollow
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import linked_path
@@ -574,6 +575,9 @@ def done(cli: str | None = None) -> None:
         if cli is not None:
             pull_cmd = f"{pull_cmd} --cli {cli}"
         typer.echo(f"Once the site has saved it, download it with: {pull_cmd}")
+
+
+app.command()(push)
 
 
 @app.command()

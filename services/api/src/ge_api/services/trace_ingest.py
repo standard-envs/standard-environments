@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -18,7 +18,14 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from google.api_core.exceptions import GoogleAPIError
 from google.auth.exceptions import GoogleAuthError
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -146,6 +153,8 @@ class SessionBatch(BaseModel):
     agent_version: Name | None = None
     total_tokens: int | None = Field(default=None, ge=0, le=_BIGINT_MAX)
     estimated_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    #: When a run recorded elsewhere started; only the batch that makes the run uses it.
+    started_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def _steps_run_on(self) -> SessionBatch:
@@ -193,6 +202,8 @@ class BatchReceipt(BaseModel):
     stored: bool
     last_batch: int
     last_step_id: int
+    #: True for the batch that made the run.
+    new_run: bool = False
 
 
 class EndReceipt(BaseModel):
@@ -207,6 +218,10 @@ class EndReceipt(BaseModel):
     )
 
 
+#: No agent's log is older than this.
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 @dataclass(frozen=True, slots=True)
 class _Place:
     """Where a batch belongs: ids are None until its first batch makes the rows."""
@@ -217,6 +232,8 @@ class _Place:
     session_id: UUID | None = None
     last_batch: int | None = None
     step_count: int | None = None
+    #: Whether this request made the run.
+    new_run: bool = False
 
 
 def is_run(workflow_id: UUID, lane: str, name: str) -> sa.ColumnElement[bool]:
@@ -490,8 +507,10 @@ async def _ensure_run(
     name: str,
     now: datetime,
     lead_session: str,
-) -> None:
-    """Insert the run unless it exists, and tell the workflow's readers of a new one."""
+    started: datetime,
+) -> bool:
+    """Insert the run unless it exists, tell the workflow's readers of a new one and
+    answer whether this call made it."""
     run_id = uuid4()
     made: UUID | None = None
     try:
@@ -506,8 +525,8 @@ async def _ensure_run(
                         workflow_id=workflow_id,
                         lane=lane,
                         name=name,
-                        folder=run_folder(now, run_id, lead),
-                        started_at=now,
+                        folder=run_folder(started, run_id, lead),
+                        started_at=started,
                         last_event_at=now,
                     )
                     .on_conflict_do_nothing()
@@ -522,6 +541,7 @@ async def _ensure_run(
         raise WorkflowGone from exc
     if made is not None:
         await notify_trace_run(db, made, workflow_id=workflow_id)
+    return made is not None
 
 
 async def _make_place(
@@ -533,9 +553,14 @@ async def _make_place(
     """Make the run and session a first batch names, since its object's path needs
     their ids; rows another request made first are read, not replaced."""
     now = datetime.now(UTC)
+    # A sent start a run can't have had (before 1970, or after now) is this clock.
+    sent = batch.started_at
+    started = sent if sent and _EPOCH <= sent <= now else now
     async with sessions() as db, db.begin():
         lead = batch.parent_session or batch.session
-        await _ensure_run(db, workflow_id, batch.lane, batch.run, now, lead)
+        made_run = await _ensure_run(
+            db, workflow_id, batch.lane, batch.run, now, lead, started
+        )
         run_id = await db.scalar(
             sa.select(TraceRun.run_id)
             .where(is_run(workflow_id, batch.lane, batch.run))
@@ -567,7 +592,8 @@ async def _make_place(
         )
         if made is not None:
             await notify_trace_run(db, run_id)
-        return await _place(db, workflow_id, batch)
+        place = await _place(db, workflow_id, batch)
+        return replace(place, new_run=made_run)
 
 
 def _step_cost(step: dict[str, Any]) -> float | None:
@@ -726,6 +752,7 @@ async def _record(
             stored=wrote and advanced,
             last_batch=row.last_batch,
             last_step_id=row.step_count,
+            new_run=place.new_run,
         )
 
 

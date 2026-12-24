@@ -813,6 +813,82 @@ async def test_a_run_whose_folder_is_taken_is_named_by_its_own_id(
     assert database.run.folder == f"2026-12-22-010203-{str(receipt.run_id)[:8]}"
 
 
+async def test_a_sent_start_dates_the_run_it_makes_and_no_other_batch_moves_it(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A run recorded elsewhere keeps its own date, in its row and its folder."""
+    then = datetime(2026, 12, 19, 23, 0, tzinfo=UTC)
+
+    first = await _add(database, store, _batch(1, 1, started_at=then))
+    again = await _add(database, store, _batch(1, 1, started_at=then))
+    later = await _add(
+        database, store, _batch(2, 2, started_at=datetime(2026, 1, 1, tzinfo=UTC))
+    )
+
+    assert database.run is not None
+    assert database.run.started_at == then
+    assert database.run.folder == "2026-12-19-230000-s"
+    assert database.run.last_event_at > then
+    assert (first.new_run, again.new_run, later.new_run) == (True, False, False)
+
+
+async def test_two_runs_sent_the_same_start_do_not_share_a_folder(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The same files pushed under two names start alike and lead with one session."""
+    then = datetime(2026, 12, 19, 23, 0, tzinfo=UTC)
+    steps = [{"step_id": 1, "source": "agent", "message": "hi"}]
+    one, two = (
+        SessionBatch(
+            run=name,
+            cli="claude-code",
+            session="s",
+            batch=1,
+            steps=steps,
+            started_at=then,
+        )
+        for name in ("a", "b")
+    )
+
+    await _add(database, store, one)
+    second = await _add(database, store, two)
+
+    folders = [run.folder for run in database.rows["trace_runs"]]
+    assert folders == [
+        "2026-12-19-230000-s",
+        f"2026-12-19-230000-{str(second.run_id)[:8]}",
+    ]
+
+
+@pytest.mark.parametrize(
+    "sent",
+    ["2999-01-01T00:00:00Z", "0001-01-01T00:00:00+14:00", "1969-12-31T23:59:59Z"],
+)
+async def test_a_start_no_run_can_have_had_is_the_servers_clock(
+    database: Database,
+    store: LocalNamedObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+    sent: str,
+) -> None:
+    """A skewed or broken clock neither tops the run list nor stops the upload."""
+    now = datetime(2026, 12, 22, 1, 2, 3, tzinfo=UTC)
+    monkeypatch.setattr(
+        trace_ingest, "datetime", SimpleNamespace(now=lambda _zone: now)
+    )
+
+    await _add(database, store, _batch(1, 1, started_at=sent))
+
+    assert database.run is not None
+    assert database.run.started_at == now
+    assert database.run.folder == "2026-12-22-010203-s"
+
+
+def test_a_start_without_a_time_zone_is_refused() -> None:
+    """A time that names no zone can't be placed among other runs."""
+    with pytest.raises(ValidationError, match="started_at"):
+        _batch(1, 1, started_at="2026-12-19T23:00:00")
+
+
 async def test_one_run_name_in_two_lanes_is_two_runs(
     database: Database, store: LocalNamedObjectStore
 ) -> None:
