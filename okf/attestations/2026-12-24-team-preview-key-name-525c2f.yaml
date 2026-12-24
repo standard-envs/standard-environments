@@ -82,3 +82,10 @@
   status: pass
   method: "Reread after the savepoint change: read the Team workflow preview section's seat_keys paragraph and the lines above it, the paragraph checked against routers/team_plans.py _seat_key, name_seat_keys and plan_tasks and services/team_submission.py plan_lineups, TeamLaunch._own_key, _listed_key, admit and _seat_binding. The lines above the paragraph were not checked against code and the rest of the note was not read."
   details: "Each seat's choice runs in a savepoint; a harness pick runs only the launch's choice of a key."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-preview-key-name"
+  at: "2026-12-24T00:46:13.335161Z"
+  kind: reread
+  status: pass
+  method: "Reread after cutting a clause: read the closing team preview paragraph and checked its added sentence against routers/team_plans.py name_seat_keys and _seat_key. The rest of the note was not re-read."
+  details: "Dropped the claim that the preview has no rule of its own."
