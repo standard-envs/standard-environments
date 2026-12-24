@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/empty-drains"
+  at: "2026-12-24T18:13:30.697949Z"
+  kind: reread
+  status: pass
+  method: "After the last edit, read the score drain paragraph and the Empty drains passage after it against _project_families and _next_family in score_projection.py and serve_scores in ge_worker/main.py, and against the scratch runs the figures come from. The live figures come from saved drain lines, not from a new read of the logs. The rest of the note was not read."
+  details: "Why two passes meet at one family, what an empty drain costs, and the three changes that were measured and left out."
