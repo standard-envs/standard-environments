@@ -35,8 +35,9 @@ _PULL = re.compile(
 def _opened(document: dict[str, Any], round_id: str) -> tuple[str, int] | None:
     """The repository and number of the pull request the round's record says it
     opened."""
-    # Review, invalid: "a record may lack a key". The service sets `round`, `state`
-    # and `url` on every record of this list.
+    # Review, invalid: "a record may lack a key", "an old opened one may come first".
+    # The service writes at most one record a round, with `round`, `state` and `url`
+    # always set.
     for record in document.get("pull_requests", []):
         if record["round"] == round_id and record["state"] == "opened":
             link = _PULL.fullmatch(record["url"] or "")
@@ -103,4 +104,6 @@ async def pull_request_state(
         # Also when the server cancels the call, which would cancel this too.
         with anyio.CancelScope(shield=True):
             await app.end()
+    # Review, invalid: "another state would be a 500". GitHub's published schema gives
+    # a pull request's `state` as the enum `open`, `closed`.
     return "merged" if pull.merged else cast(PullState, pull.state)
