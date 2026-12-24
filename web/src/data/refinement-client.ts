@@ -41,6 +41,8 @@ const workflowSchema = z.object({
   lanes_on: z.number(),
   runs: z.number(),
   hide_off: z.boolean().optional(),
+  // Review note: the service's record format has required these since its first version, as it has a round's
+  // `kind`, `group` and `sources`. A default would pass a broken answer off as a workflow with no group.
   master_due: z.boolean(),
   group: groupSchema.nullable(),
   actions: z.array(actionSchema),

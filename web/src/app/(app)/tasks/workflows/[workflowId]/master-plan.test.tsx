@@ -256,6 +256,38 @@ it("keeps ticks on plans still listed after a notice and drops the others", asyn
   await waitFor(() => expect(made.presses).toEqual([{ to: "/replan", body: { n: 3, rounds: ["d1"] } }]));
 });
 
+it("drops the refusal of a pick list once the list is closed, by either button", async () => {
+  const made = show(PLANS);
+  made.onPress = () => new Response(JSON.stringify({ detail: "a master is starting already" }), { status: 409 });
+  const toggle = within(await card()).getByRole("button", { name: "Plan the master again…" });
+  for (const close of ["Cancel", "Plan the master again…"]) {
+    await userEvent.click(toggle);
+    const box = within(await card()).getAllByRole("checkbox")[0] as HTMLInputElement;
+    if (!box.checked) await userEvent.click(box);
+    await userEvent.click(within(await card()).getByRole("button", { name: "Plan the master again from the ticked plans" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A master is starting already");
+    await userEvent.click(within(await card()).getByRole("button", { name: close }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+});
+
+it("leaves a plan unticked when it comes back to the list", async () => {
+  const made = show(PLANS);
+  await userEvent.click(within(await card()).getByRole("button", { name: "Plan the master again…" }));
+  await userEvent.click(within(await card()).getAllByRole("checkbox")[1]);
+  // docs' plan is being written again, so for a while there is nothing of that lane to pick.
+  const writing = { status: "planning", grouped: false, stages: [stage("plan", 1, "running"), stage("build", 2, "waiting"), stage("pull_request", 3, "waiting")] };
+  made.body = doc({ ...PLANS, rounds: (PLANS.rounds as ReturnType<typeof round>[]).map((each) => (each.id === "d1" ? { ...each, ...writing } : each)) });
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(async () => expect(within(await card()).getAllByRole("checkbox")).toHaveLength(2));
+  made.body = doc(PLANS);
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(async () => expect(within(await card()).getAllByRole("checkbox")).toHaveLength(3));
+  expect(within(await card()).getAllByRole("checkbox")[1]).not.toBeChecked();
+  expect(within(await card()).getByRole("button", { name: "Plan the master again from the ticked plans" })).toBeDisabled();
+});
+
 it("shows someone who may not act the group and no button or box", async () => {
   show({ actions: [], group: group({ done: [member("billing", "r1")] }) });
   const shown = await card();

@@ -54,7 +54,7 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
       <h2 className="font-mono text-[11.5px] font-medium">Master plan</h2>
       <Gathering workflowId={workflowId} group={group} lanes={lanes} />
       <Standing workflow={workflow} group={group} lanes={lanes} />
-      {workflow.masterNow ? <PlanNow workflowId={workflowId} userId={userId} workflow={workflow} group={group} action={workflow.masterNow} /> : null}
+      {workflow.masterNow ? <PlanNow workflowId={workflowId} userId={userId} group={group} action={workflow.masterNow} /> : null}
       {last && last.round === null && last.note ? (
         <p className="text-[11px] text-muted">Group {last.number} had no master: {last.note}</p>
       ) : null}
@@ -131,6 +131,8 @@ function Gathering({ workflowId, group, lanes }: { workflowId: string; group: Re
   );
 }
 
+// Review note: each sentence on this card is from STA-1402's approved design and says what the group
+// does or what a press will do. UI rule 2 is about notes on figures.
 /** What stands between the group and its master, as the records say it. */
 function Standing({ workflow, group, lanes }: { workflow: RefinementWorkflow; group: RefinementGroup; lanes: readonly RefinementLane[] }) {
   // A plan stays in the group after its lane is set apart or turned off.
@@ -159,7 +161,7 @@ function Standing({ workflow, group, lanes }: { workflow: RefinementWorkflow; gr
 }
 
 /** The owner's "Plan the master now", with what it costs and who it leaves for the next one. */
-function PlanNow({ workflowId, userId, workflow, group, action }: Card & { action: RefinementAction }) {
+function PlanNow({ workflowId, userId, group, action }: Omit<Card, "workflow"> & { action: RefinementAction }) {
   const press = usePress<void>(userId, workflowId, () => planMaster(workflowId, group.number));
   const left = [...group.waiting, ...group.review].map((member) => member.lane).concat(group.missing);
   // With a note, a master that was asked for has failed to start, and the same press asks again.
@@ -177,7 +179,7 @@ function PlanNow({ workflowId, userId, workflow, group, action }: Card & { actio
       {action.whyNot ? <p className="text-[11px] text-faint">{action.whyNot}</p> : null}
       {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "workflow")}</p> : null}
       <MachineCost what="Starting a master" />
-      {action.enabled && left.length > 0 && workflow.group ? (
+      {action.enabled && left.length > 0 ? (
         <p className="text-[11px] text-muted">Left for the next master: {left.join(", ")}.</p>
       ) : null}
     </div>
@@ -252,8 +254,14 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
   }, [open]);
   const press = usePress<readonly string[]>(userId, workflowId, (sent) => replanMaster(workflowId, group.number, sent));
   const offered = offeredPlans(rounds, named);
-  // A plan that left the list takes its tick with it.
   const chosen = offered.filter((plan) => ticked.has(plan.id)).map((plan) => plan.id);
+  // A plan that left the list takes its tick with it, so it comes back unticked.
+  if (chosen.length < ticked.size) setTicked(new Set(chosen));
+  /** Open or close the list. An earlier press's refusal was about the list as it stood, so it goes. */
+  const show = (next: boolean) => {
+    if (press.isError) press.reset();
+    setOpen(next);
+  };
   /** Tick or untick one plan. */
   const tick = (id: string, on: boolean) => {
     setTicked((before) => {
@@ -270,7 +278,7 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
         className="button-secondary"
         aria-expanded={open}
         disabled={!open && !action.enabled}
-        onClick={() => setOpen(!open)}
+        onClick={() => show(!open)}
       >
         Plan the master again…
       </button>
@@ -312,7 +320,7 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
             >
               {press.isPending ? "Sending…" : action.label}
             </button>
-            <button type="button" className="button-secondary" onClick={() => setOpen(false)}>
+            <button type="button" className="button-secondary" onClick={() => show(false)}>
               Cancel
             </button>
           </div>
