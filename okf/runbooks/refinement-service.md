@@ -87,7 +87,7 @@ Evaluations stays blank and an eval's page reads "Eval not found."
    fi
    ```
 
-5. Add the two accounts and the audience the same way as step 4. Before each one, set `name`
+5. Only once the risk TM-40 is accepted ([the threat model](../architectures/security-threat-model.md)): the principal decides that. Add the two accounts and the audience the same way as step 4. Before each one, set `name`
    and `key` again: step 4 unsets `key`, and an empty `key` stores an empty value. A one-line
    value goes in as it is. Add the address last, the same way, then
    [rerun the boot script](main-vm.md#3-rerun-the-boot-script).
