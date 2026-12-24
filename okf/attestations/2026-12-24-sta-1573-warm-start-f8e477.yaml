@@ -1,0 +1,33 @@
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:23.833431Z"
+  kind: reread
+  status: pass
+  method: "Read decision 3 and the two new consequences after their last edit against serve._build_early and _build_routes, FastAPI 0.163.2's _IncludedRouter.effective_candidates, harbor_roster.native_agent_definitions, site_counts' thread, and the bench on commit 4a15fa5f81. The rest of the ADR was read before the edit, its production figures not checked."
+  details: "The builds before the port, their cost, and a start with no old copy."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:26.156638Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the startup freeze after the edit against serve.main and serve._build_early. The rest of the note was not read."
+  details: "Routes and agent classes are built before the port is taken."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:28.520418Z"
+  kind: reread
+  status: pass
+  method: "Read the release passage on SO_REUSEPORT and the new paragraph on the early builds after their last edit against serve._build_early and ge-release.sh swap and healthy_within; the start times come from one 14-day log read. The rest of the note was not read."
+  details: "The two log lines, the margin against 120 s, and when the agent build comes out again."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:30.783455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed. Searched both for serve.py, ge_api.serve, early build, startup, gc.freeze, agent class and first request: no match; each only lists gcp-control-plane.md as a source. Neither note was read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:30.783455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed. Searched both for serve.py, ge_api.serve, early build, startup, gc.freeze, agent class and first request: no match; each only lists gcp-control-plane.md as a source. Neither note was read."
