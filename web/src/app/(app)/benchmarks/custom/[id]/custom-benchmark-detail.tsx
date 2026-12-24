@@ -7,7 +7,7 @@ import { TeamSetup } from "@/components/team-planner";
 
 import { BenchmarkDetails } from "@/components/benchmark-details";
 import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
-import { TaskQa } from "@/components/task-qa";
+import { BenchmarkAnalyze, TaskQa, useTabCode } from "@/components/lazy-tabs";
 import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -77,7 +77,6 @@ import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-
 import { ZeroLeaderboardPageProvider, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
-import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
 import { DEFAULT_MEMBER_PAGE_SIZE } from "@/lib/zero-custom-members";
@@ -138,6 +137,7 @@ function CustomBenchmarkDetailView({
   // Task QA's launch switch decides who gets its tab; a link to it waits for that answer.
   const qaAccess = useChatAccess(TASK_QA_PLUGIN, benchmarkId);
   const view = requestedView === "qa" && qaAccess.known && !qaAccess.shown ? "tasks" : requestedView;
+  useTabCode(view, CUSTOM_BENCHMARK_VIEWS);
   const comparisonEnabled = view === "analyze" || view === "leaderboard";
   const comparisonNavigation = useLeaderboardGroupSelection(identity.userId, benchmarkId, comparisonEnabled);
   const { sort: leaderboardSort } = useLeaderboardSort();

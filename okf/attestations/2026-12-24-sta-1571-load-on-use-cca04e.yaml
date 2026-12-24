@@ -1,0 +1,54 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:27:14.419686Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA section and the new paragraph against lazy-tabs.tsx, page-reads.ts afterContent and both benchmark pages' useTabCode call. The rest of the note was not re-read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:27:16.425839Z"
+  kind: reread
+  status: pass
+  method: "Read the page_load bullet against page-reads.ts markContent and afterContent. The rest of the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:27:18.708352Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for custom-benchmarks.md, whose change is one paragraph on when tab code loads. Searched each for benchmark-detail.tsx, page-reads, next/dynamic and Analyze tab loading; the notes were not re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:27:18.708352Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for custom-benchmarks.md, whose change is one paragraph on when tab code loads. Searched each for benchmark-detail.tsx, page-reads, next/dynamic and Analyze tab loading; the notes were not re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:27:18.708352Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for custom-benchmarks.md, whose change is one paragraph on when tab code loads. Searched each for benchmark-detail.tsx, page-reads, next/dynamic and Analyze tab loading; the notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:27:21.953351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for benchmark-detail.tsx, which changes its Analyze import and adds useTabCode. Searched the note for benchmark-detail.tsx and tab loading; the note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:27:24.952006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for page-reads.ts, which adds afterContent and runs its listeners after the page_load beacon; no beacon, reason or reader changes. Searched the note for page-reads, page_load and markContent; the note was not re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:28:11.753888Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for gcp-control-plane.md, whose change is one sentence on afterContent in the page_load bullet. Searched each for page-reads, page_load, markContent and afterContent; the notes were not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1571-load-on-use"
+  at: "2026-12-24T18:28:11.753888Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for gcp-control-plane.md, whose change is one sentence on afterContent in the page_load bullet. Searched each for page-reads, page_load, markContent and afterContent; the notes were not re-read."
