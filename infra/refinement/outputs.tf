@@ -7,6 +7,7 @@ output "deploy" {
     deployer        = google_service_account.this["deployer"].email
     identity_source = google_iam_workload_identity_pool_provider.deploy.name
     job_account     = google_service_account.this["job"].email
+    worker_account  = trimprefix(local.worker_member, "serviceAccount:")
     job_topic       = google_pubsub_topic.job_events.id
     bucket          = google_storage_bucket.files.name
     database        = google_sql_database.refinement.name

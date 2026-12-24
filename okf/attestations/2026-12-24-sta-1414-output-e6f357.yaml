@@ -1,0 +1,7 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1414-output"
+  at: "2026-12-24T03:33:25.467241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/refinement/outputs.tf changed (the note's source glob infra/refinement/**, lines 24 and 31). Searched the note for infra/refinement, deploy output, output.deploy and worker_account: outside its source list, the note names the root only at lines 313 and 318, and no line names the deploy output. Searched okf/ for worker_account: no hit. Read the Refinement service section, lines 311-328: the worker's account is one of the service's callers, and all jobs run as one account; the new output changes neither. Not otherwise re-read."
+  details: "The deploy output gains worker_account, the worker's account address. No grants or resources change."
