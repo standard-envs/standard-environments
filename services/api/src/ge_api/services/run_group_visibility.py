@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -54,6 +54,22 @@ class BoundViewer:
         # `test_reused_sharing_statement_is_each_roles_own` and the verdict reuse test:
         # both compare the reused SQL with SQL built for each role.
         return Role.ADMIN if self.is_admin else Role.CONTRIBUTOR
+
+
+def bound_ids(name: str) -> sa.BindParameter[Any]:
+    """The id array *name* a reused statement takes on each call."""
+    return sa.bindparam(name, type_=sa.ARRAY(sa.Uuid))
+
+
+@functools.cache
+def viewer_statement(
+    build: Callable[..., sa.Select[Any]], viewer: BoundViewer | None, *shape: bool
+) -> sa.Select[Any]:
+    """*build*'s statement for one kind of viewer and *shape*, built once: rebuilding it
+    on every read left garbage whose collection stops every request (STA-868)."""
+    # Query text with parameters, so Code rule 13 does not bar it: *shape* takes flags
+    # alone, and no reader, id or row is held.
+    return build(viewer, *shape)
 
 
 #: Group ids given as values, or as the array parameter a reused statement binds.
@@ -579,16 +595,11 @@ def _shared_grants_statement(
     about 31,000 objects for the garbage collector, whose passes stop every request."""
     # Query text with parameters, as a module-level SQL constant is: no viewer, id or
     # row is held, so Code rule 13 does not bar it. Any new shape input joins the key.
-
-    def ids(name: str) -> sa.BindParameter[Any]:
-        """The array parameter *name*, bound on each call."""
-        return sa.bindparam(name, type_=sa.ARRAY(sa.Uuid))
-
     return shared_analysis_grants_query(
         BoundViewer(is_admin=admin),
-        analysis_ids=ids("analysis_ids"),
-        group_ids=ids("group_ids") if groups else None,
-        job_ids=ids("job_ids") if jobs else None,
+        analysis_ids=bound_ids("analysis_ids"),
+        group_ids=bound_ids("group_ids") if groups else None,
+        job_ids=bound_ids("job_ids") if jobs else None,
     )
 
 

@@ -133,7 +133,8 @@ discovering outcomes. Organization access may itself consult jobs and trials.
   preserves PostgreSQL's unknown result for an absent ID under `!= ALL`.
 
 When a live published benchmark has candidates, the rounds GET uses
-`shared_group_scope` and checks graded and ungraded candidates in one query.
+the published scope (`_group_round_scope` with no viewer) and checks graded and
+ungraded candidates in one query.
 The snapshot fixes the same publication, archive and deletion state that the
 per-viewer scope would check at each join. Other exact checks still ask for a
 graded match first, then an ungraded one. Both paths retain the same visibility,
@@ -141,6 +142,15 @@ purge, slot, version, lineage, group and settlement rules with
 `paused=False`. Private slots have a constant version rank, so every ordinal in
 a configuration, pool and slot has just one representative. Existence uses
 `_scoped_stored_trials` without the two ranking windows. Page ranking is unchanged.
+
+Since 2026-12-23 (STA-868) the exact check and the trial access check before it are built
+once per process and shape by `viewer_statement`, and each read binds its own values. The
+key holds flags alone: the published rules or a viewer who is or is not an operator, one run
+or the whole benchmark, graded or ungraded, candidates known or not. At most 24 statements
+are kept, 18 for the exact check and 6 for the access check. The access check still asks the
+shared-run rule only about trials the plain rule leaves: asking it about the whole set in one
+step was 21% slower than before for a contributor with one such trial among 8,983 under a
+custom plan (fixture, 2026-12-23).
 
 ## Real-schema verification (Slice A)
 

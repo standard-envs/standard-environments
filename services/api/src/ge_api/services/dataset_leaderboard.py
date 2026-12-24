@@ -808,7 +808,7 @@ def _scoped_stored_trials(
     ungraded: bool | None = False,
     cte_name: str = "scoped_trials",
     root_alias_name: str = "root_agent_job",
-    candidate_ids: Collection[UUID] | None = None,
+    candidate_ids: Collection[UUID] | sa.BindParameter[list[UUID]] | None = None,
 ) -> sa.Select[Any]:
     """Select unpurged trials whose lineage stays in scope. Use ungraded=None with
     candidate_ids to check graded and ungraded outcomes in one statement."""
@@ -821,7 +821,11 @@ def _scoped_stored_trials(
         .where(JobSubmission.kind == HARBOR_RUN_KIND)
     )
     if candidate_ids is not None:
-        ids = uuid_array(candidate_ids)
+        ids = (
+            candidate_ids
+            if isinstance(candidate_ids, sa.BindParameter)
+            else uuid_array(candidate_ids)
+        )
         roots = sa.select(TrialOutcome.root_trial_id).where(
             TrialOutcome.trial_id == sa.any_(ids)
         )

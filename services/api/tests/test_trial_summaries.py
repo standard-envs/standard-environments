@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import runs
@@ -317,14 +316,14 @@ async def test_readers_of_one_kind_send_one_statement_with_their_own_ids(
 async def test_reused_summary_statements_are_each_roles_own(role: Role) -> None:
     """A reused statement is the one built for this reader alone, whatever the role."""
     viewer, trial_id = Principal(user_id=f"{role}-viewer", role=role), uuid4()
-    ids = sa.literal([trial_id], sa.ARRAY(sa.Uuid))
+    values = {"trial_ids": [trial_id]}
     queries: list[Any] = (
         [runs._visible_summaries_query]
         if viewer.is_admin
         else [runs._direct_summaries_query, runs._scoped_summaries_query]
     )
     sent = await _both_reads(viewer, trial_id)
-    alone = [SimpleNamespace(args=(query(viewer, ids), {})) for query in queries]
+    alone = [SimpleNamespace(args=(query(viewer), values)) for query in queries]
     assert [_sql(call) for call in sent] == [_sql(call) for call in alone]
 
 

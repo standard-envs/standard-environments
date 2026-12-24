@@ -140,11 +140,11 @@ class Session:
         """The next queued answer; a write with none queued returns no rows."""
         return self.executes.pop(0) if self.executes else Result()
 
-    async def scalar(self, _statement: object) -> Any:
+    async def scalar(self, _statement: object, _values: object = None) -> Any:
         """The next queued value, None once none is left."""
         return self.scalar_values.pop(0) if self.scalar_values else None
 
-    async def scalars(self, _statement: object) -> Scalars:
+    async def scalars(self, _statement: object, _values: object = None) -> Scalars:
         """The next queued batch; a read the test did not expect raises IndexError."""
         return Scalars(self.scalar_batches.pop(0))
 

@@ -46,10 +46,10 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import (
+    _group_round_scope,
     is_public_benchmark,
     private_group_scope,
     saved_groups,
-    shared_group_scope,
     visible_benchmark_runs,
 )
 from ge_api.services.retained_metrics import retained_metrics_from_row
@@ -58,8 +58,13 @@ from ge_api.services.run_group_freshness import (
     rounds_candidates,
 )
 from ge_api.services.run_group_settlement import _unsettled
+from ge_api.services.run_group_visibility import (
+    BoundViewer,
+    bound_ids,
+    viewer_statement,
+)
 from ge_api.services.score_state import scores_state
-from ge_api.services.task_access import is_live_public, public_task
+from ge_api.services.task_access import QueryViewer, is_live_public, public_task
 from ge_core.ports.identity import Principal
 
 
@@ -729,6 +734,34 @@ async def _stored_flag_scope(
     )
 
 
+def _missing_trial(
+    viewer: QueryViewer | None, filtered: bool, ungraded: bool, bounded: bool
+) -> sa.Select[Any]:
+    """Whether the bound benchmark counts a settled trial the held ids lack, among the
+    candidates when *bounded*; no *viewer* is the published scope, graded or not."""
+    # Private slots have one version rank per ordinal. Existence needs no ranking.
+    # `private_group_scope` adds to this builder only an owner id it never reads, and
+    # a kept statement has none to give.
+    scope = _group_round_scope(sa.bindparam("benchmark_id", type_=sa.Uuid), viewer)
+    eligible = _scoped_stored_trials(
+        scope,
+        Trial.trial_id,
+        scope.round_pool.label("round_pool"),
+        ungraded=None if viewer is None else ungraded,
+        candidate_ids=bound_ids("candidate_ids") if bounded else None,
+    ).subquery()
+    settled = ~_unsettled(
+        RunGroupAttemptSlot.group_id == sa.cast(eligible.c.round_pool, sa.Uuid),
+        paused=False,
+    ).exists()
+    filters = [eligible.c.trial_id != sa.all_(bound_ids("held_ids")), settled]
+    if filtered:
+        filters.append(
+            eligible.c.round_pool == sa.bindparam("round_pool", type_=sa.Text)
+        )
+    return sa.select(sa.literal(True)).select_from(eligible).where(*filters).limit(1)
+
+
 async def _finished_trial_missing(
     session: AsyncSession,
     header: HeldRounds,
@@ -755,35 +788,27 @@ async def _finished_trial_missing(
         return False
     # list_benchmark_rounds loads the benchmark inside the GET's repeatable snapshot.
     shared = repeatable and candidates is not None and is_live_public(benchmark)
-    scope = (
-        shared_group_scope(header.benchmark_id)
-        if shared
-        else private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
-    )
-    stored_ids = uuid_array(held_ids)
+    viewer = None if shared else BoundViewer(is_admin=principal.is_admin)
+    values: dict[str, Any] = {
+        "benchmark_id": header.benchmark_id,
+        "held_ids": list(held_ids),
+    }
+    if not shared:
+        values["viewer_id"] = principal.user_id
+    if candidates is not None:
+        values["candidate_ids"] = candidates
+    if group_id is not None:
+        values["round_pool"] = str(group_id)
     # Each fallback query defines scoped_trials, so run them separately.
-    for ungraded in (None,) if shared else (False, True):
-        # Private slots have one version rank per ordinal. Existence needs no ranking.
-        eligible = _scoped_stored_trials(
-            scope,
-            Trial.trial_id,
-            scope.round_pool.label("round_pool"),
-            ungraded=ungraded,
-            candidate_ids=candidates,
-        ).subquery()
-        settled = ~_unsettled(
-            RunGroupAttemptSlot.group_id == sa.cast(eligible.c.round_pool, sa.Uuid),
-            paused=False,
-        ).exists()
-        filters = [
-            eligible.c.trial_id != sa.all_(stored_ids),
-            settled,
-        ]
-        if group_id is not None:
-            filters.append(eligible.c.round_pool == str(group_id))
-        if await session.scalar(
-            sa.select(sa.literal(True)).select_from(eligible).where(*filters).limit(1)
-        ):
+    for ungraded in (False,) if shared else (False, True):
+        check = viewer_statement(
+            _missing_trial,
+            viewer,
+            group_id is not None,
+            ungraded,
+            candidates is not None,
+        )
+        if await session.scalar(check, values):
             return True
     return False
 

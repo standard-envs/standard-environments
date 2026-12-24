@@ -266,10 +266,10 @@ def test_snapshot_entry_limit_counts_repeated_trial_ids(
     assert refused.value.detail == "Comparison exceeds the snapshot size limit"
 
 
-def _literal_sql(statement: Any) -> str:
+def _literal_sql(statement: Any, values: Any = None) -> str:
     """Compile a captured query with its caller and trial IDs visible."""
     return str(
-        statement.compile(
+        statement.params(values or {}).compile(
             dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
         )
     )
@@ -284,7 +284,7 @@ async def test_plainly_visible_members_skip_the_lineage_read() -> None:
 
     assert await observability.trial_set_readable(session, OWNER, frozenset({trial_id}))
 
-    plain = _literal_sql(session.scalars.await_args.args[0])
+    plain = _literal_sql(*session.scalars.await_args.args)
     assert f"'{trial_id}'" in plain
     assert re.search(
         r"AS (anon_\d+) WHERE NOT \(EXISTS \(SELECT \* FROM trials "
@@ -312,7 +312,7 @@ async def test_trial_set_refuses_a_member_invisible_after_lineage_check() -> Non
         404,
         "Trials unavailable",
     )
-    remaining = _literal_sql(session.scalar.await_args.args[0])
+    remaining = _literal_sql(*session.scalar.await_args.args)
     assert f"'{pending_id}'" in remaining
     assert f"'{plain_id}'" not in remaining
     assert re.search(
@@ -334,8 +334,8 @@ async def test_trial_set_lineage_check_scopes_candidates_with_positive_exists() 
         session, OWNER, frozenset({pending_id})
     )
 
-    stmt = session.scalar.await_args.args[0]
-    compiled = stmt.compile(dialect=postgresql.dialect())
+    stmt, values = session.scalar.await_args.args
+    compiled = stmt.params(values).compile(dialect=postgresql.dialect())
     flat = " ".join(str(compiled).split())
     assert [pending_id] in compiled.params.values()
     assert re.search(

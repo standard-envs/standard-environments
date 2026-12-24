@@ -10,7 +10,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import HTTPException
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -57,9 +56,15 @@ from ge_api.services.reward_rules import (
 )
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_group_retries import list_run_group_attempt_execution_history
+from ge_api.services.run_group_visibility import (
+    BoundViewer,
+    bound_ids,
+    viewer_statement,
+)
 from ge_api.services.run_groups import RunGroupNotFound, read_run_group
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import viewer_owns
+from ge_api.services.task_access import QueryViewer
 from ge_api.services.trace_metrics import (
     MAX_TRACE_PROJECTION_BYTES,
     current_projection,
@@ -204,12 +209,17 @@ async def _run_group_snapshot_sources(
 
 
 async def _member_snapshot_sources(
-    session: AsyncSession, principal: Principal, members: sa.Subquery, missing: str
+    session: AsyncSession,
+    principal: Principal,
+    members: frozenset[UUID] | sa.Subquery,
+    missing: str,
 ) -> SnapshotSources:
     """Authorize every listed trial without materializing their stored payloads; the
     sources take the members' added gradings too, for a round and a trial set alike."""
     if await _any_inaccessible(session, principal, members):
         raise HTTPException(404, missing)
+    if isinstance(members, frozenset):
+        members = _trial_set_members(members)
     job_ids, trial_condition = _with_member_gradings(
         Trial.trial_id.in_(sa.select(members.c.trial_id))
     )
@@ -238,80 +248,96 @@ async def _round_snapshot_sources(
     return sources, job_ids, task_ids, trial_condition
 
 
-async def _left_to_lineage(
-    session: AsyncSession, principal: Principal, members: sa.Subquery
-) -> tuple[sa.Subquery, sa.ColumnElement[bool]] | None:
-    """The listed trials the plain rule does not admit, with the condition that one is
-    invisible to the principal; None when it admits them all."""
-    # Two statements, since one plans the shared-run lineage even when no member needs
-    # it (APEX, 1,802 public trials: 0.7 s a check for a contributor, 2026-10-28).
-    unplain = list(
-        await session.scalars(
-            sa.select(members.c.trial_id).where(
-                ~sa.exists().where(
-                    Trial.trial_id == members.c.trial_id,
-                    trial_plainly_visible_to(principal),
-                )
-            )
+def _unplain_members(viewer: QueryViewer, members: sa.Subquery) -> sa.Select[Any]:
+    """The listed trials the plain rule does not admit."""
+    return sa.select(members.c.trial_id).where(
+        ~sa.exists().where(
+            Trial.trial_id == members.c.trial_id, trial_plainly_visible_to(viewer)
         )
     )
-    if not unplain:
-        return None
-    pending = frozenset(unplain)
-    rest = _trial_set_members(pending)
+
+
+def _unplain_trials(viewer: QueryViewer) -> sa.Select[Any]:
+    """`_unplain_members` of the trial ids each call binds."""
+    return _unplain_members(viewer, _listed(bound_ids("trial_ids")))
+
+
+def _hidden_trials(viewer: QueryViewer, any_one: bool) -> sa.Select[Any]:
+    """The bound trials invisible to the viewer, or whether there is *any_one*; the
+    shared-run lineage starts from those trials' jobs."""
+    ids = bound_ids("trial_ids")
+    rest = _listed(ids)
     cand_trial = aliased(Trial, name="candidate_trial")
     candidates = (
         sa.select(cand_trial.job_id)
-        .where(
-            cand_trial.trial_id == sa.any_(uuid_array(sorted(pending))),
-            cand_trial.job_id.is_not(None),
-        )
+        .where(cand_trial.trial_id == sa.any_(ids), cand_trial.job_id.is_not(None))
         .distinct()
     )
-    return rest, ~sa.exists().where(
+    invisible = ~sa.exists().where(
         Trial.trial_id == rest.c.trial_id,
-        trial_visible_to_candidates(principal, candidates),
+        trial_visible_to_candidates(viewer, candidates),
     )
+    if any_one:
+        return sa.select(sa.exists().where(invisible).select_from(rest))
+    return sa.select(rest.c.trial_id).where(invisible)
+
+
+async def _left_to_lineage(
+    session: AsyncSession, principal: Principal, members: frozenset[UUID] | sa.Subquery
+) -> dict[str, Any] | None:
+    """What `_hidden_trials` binds to judge the listed trials the plain rule does not
+    admit; None when it admits them all."""
+    # Two statements, since one plans the shared-run lineage even when no member needs
+    # it (APEX, 1,802 public trials: 0.7 s a check for a contributor, 2026-10-28).
+    if isinstance(members, frozenset):
+        unplain = await session.scalars(
+            viewer_statement(_unplain_trials, BoundViewer(is_admin=principal.is_admin)),
+            {"viewer_id": principal.user_id, "trial_ids": sorted(members)},
+        )
+    else:
+        # A round's own row lists its members, so there are no ids to bind.
+        unplain = await session.scalars(_unplain_members(principal, members))
+    pending = sorted(set(unplain))
+    if not pending:
+        return None
+    return {"viewer_id": principal.user_id, "trial_ids": pending}
 
 
 async def _any_inaccessible(
-    session: AsyncSession, principal: Principal, members: sa.Subquery
+    session: AsyncSession, principal: Principal, members: frozenset[UUID] | sa.Subquery
 ) -> bool:
     """Whether one listed trial is invisible to the principal."""
     left = await _left_to_lineage(session, principal, members)
     if left is None:
         return False
-    rest, invisible = left
+    viewer = BoundViewer(is_admin=principal.is_admin)
     return bool(
-        await session.scalar(sa.select(sa.exists().where(invisible).select_from(rest)))
+        await session.scalar(viewer_statement(_hidden_trials, viewer, True), left)
     )
+
+
+def _listed(ids: sa.BindParameter[list[UUID]]) -> sa.Subquery:
+    """One id array as rows named `trial_id`."""
+    return sa.select(sa.func.unnest(ids).label("trial_id")).subquery()
 
 
 def _trial_set_members(trial_ids: frozenset[UUID]) -> sa.Subquery:
     """List requested trial ids as rows so the round authorization applies to them."""
-    return sa.select(
-        sa.func.unnest(
-            sa.literal(sorted(trial_ids), type_=postgresql.ARRAY(sa.Uuid))
-        ).label("trial_id")
-    ).subquery()
+    return _listed(uuid_array(sorted(trial_ids)))
 
 
 async def authorize_trial_set(
     session: AsyncSession, principal: Principal, trial_ids: frozenset[UUID]
 ) -> None:
     """Refuse the whole set when any one trial is invisible to the principal."""
-    await _member_snapshot_sources(
-        session, principal, _trial_set_members(trial_ids), "Trials unavailable"
-    )
+    await _member_snapshot_sources(session, principal, trial_ids, "Trials unavailable")
 
 
 async def trial_set_readable(
     session: AsyncSession, principal: Principal, trial_ids: frozenset[UUID]
 ) -> bool:
     """Whether the principal reads every trial: `authorize_trial_set`'s rule."""
-    return not await _any_inaccessible(
-        session, principal, _trial_set_members(trial_ids)
-    )
+    return not await _any_inaccessible(session, principal, trial_ids)
 
 
 async def readable_trial_sets(
@@ -321,12 +347,14 @@ async def readable_trial_sets(
 ) -> set[UUID]:
     """The keys of *sets* `trial_set_readable` admits, all asked in its two statements;
     the ids of unreadable trials stay here."""
-    listed = _trial_set_members(frozenset().union(*sets.values()))
+    listed: frozenset[UUID] = frozenset().union(*sets.values())
     left = await _left_to_lineage(session, principal, listed)
     if left is None:
         return set(sets)
-    rest, invisible = left
-    hidden = set(await session.scalars(sa.select(rest.c.trial_id).where(invisible)))
+    viewer = BoundViewer(is_admin=principal.is_admin)
+    hidden = set(
+        await session.scalars(viewer_statement(_hidden_trials, viewer, False), left)
+    )
     return {key for key, trial_ids in sets.items() if hidden.isdisjoint(trial_ids)}
 
 
@@ -338,7 +366,7 @@ async def _admit_snapshot(
         if len(target) > MAX_SNAPSHOT_ENTRIES:
             _reject_oversized_snapshot()
         sources, job_ids, task_ids, trial_condition = await _member_snapshot_sources(
-            session, principal, _trial_set_members(target), "Trials unavailable"
+            session, principal, target, "Trials unavailable"
         )
     else:
         resolve = (
