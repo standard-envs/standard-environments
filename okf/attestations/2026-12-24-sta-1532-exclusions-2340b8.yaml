@@ -55,3 +55,10 @@
   status: pass
   method: "Read again after the last edit: the paragraph on Evidence exclusions, the named_run_group_ids sentence and the new passage 'Which runs a page names', against _named_runs, _benchmark_outside, _store_outside, visible_run_scope, shared_group, counted_private_group and viewer_may_read_stored_page. That the groups summary is read live too comes from reading _union_coverage, not from a run. The rest of the note was not re-read."
   details: "A group over selected runs now names every run its owner sees, as an all-runs group did; the note says which readers therefore read live."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T16:49:03.791039Z"
+  kind: reread
+  status: pass
+  method: "Read the four passages this branch changes again after the last edit and after merging main (Evidence exclusions, named_run_group_ids, 'Which runs a page names', the timing line's fields), against _named_runs, _recount_groups and viewer_may_read_stored_page. That an operator is refused comes from a scratch run of that check. The rest of the note was not re-read."
+  details: "The passage on named runs now says an operator reads live too."
