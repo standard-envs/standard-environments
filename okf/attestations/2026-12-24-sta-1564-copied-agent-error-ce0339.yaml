@@ -2,9 +2,9 @@
   by: "claude/sta-1564-copied-agent-error"
   at: "2026-12-24T17:39:08.748090Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "After the last edit, read the section 'An agent phase with no agent output ends the job' to its end against _grader_raised, _finished_grade, _trial_reason and the Retry grading branch of inspect_batch_runs in batch_evidence.py, _source_agent_exception in Harbor's pinned regrade.py, and the evidence_invalid rule in routers/trials.py. The rest of the note was not re-read."
-  details: "An error Harbor's one-step regrade copied from the agent record, matched by type and recorded time, no longer marks a two-VM trial batch_grader_incomplete."
+  details: "An error Harbor's one-step regrade copied from the agent record, matched by type and recorded time, no longer marks a two-VM trial batch_grader_incomplete.\nRetraction: Withdrawn: this stamp named Harbor's pinned regrade.py, but the copy read was an older one.\nThe next stamp was made from the pinned file."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sta-1564-copied-agent-error"
   at: "2026-12-24T17:39:11.756802Z"
@@ -19,3 +19,10 @@
   status: pass
   method: "After the last change to batch_evidence.py, read the paragraph 'Since Harbor 0.28' again against _source_trial_dir, _trial_reason and the Retry grading branch of inspect_batch_runs. The rest of the note was not re-read."
   details: "The agent record now comes from the job's one listing of its agent folder; the paragraph's rule is unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1564-copied-agent-error"
+  at: "2026-12-24T17:52:14.721720Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph 'Since Harbor 0.28' against RegradeTrial._run from the verifier call and _source_agent_exception in the installed Harbor at the pinned commit 224266b20, where the copy is made after the verifier returns. The section around it was read earlier today. The rest of the note was not re-read."
+  details: "Same rule as before; only the Harbor file it was checked against is corrected."
