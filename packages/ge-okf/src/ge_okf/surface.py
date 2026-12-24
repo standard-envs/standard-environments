@@ -36,7 +36,12 @@ def load_surface_map(root: Path) -> ModuleType | None:
         return None
     module = importlib.util.module_from_spec(spec)
     sys.modules[_MODULE_NAME] = module
-    spec.loader.exec_module(module)
+    # The map imports its sibling `repo_scans` by bare name, as a script does.
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(path.parent))
     return module
 
 

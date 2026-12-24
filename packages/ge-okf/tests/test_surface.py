@@ -2,7 +2,10 @@
 
 import shutil
 import subprocess
+import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from typer.testing import CliRunner
@@ -72,6 +75,26 @@ def test_the_map_runs_from_this_tool_never_from_the_checkout(repo: Path) -> None
     module = load_surface_map(repo)
     assert module is not None and hasattr(module, "read_facts")
     assert not (repo / "scripts/ran").exists()
+
+
+def test_the_map_loads_without_the_repository_root_on_the_path(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The installed command runs with the checkout off the path, so the map finds its
+    sibling, and a map that fails to load leaves the path as it was."""
+    entries = [entry for entry in sys.path if Path(entry or ".").resolve() != ROOT]
+    monkeypatch.setattr(sys, "path", entries)
+    for name in ("repo_scans", "scripts"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    before = list(entries)
+    module = load_surface_map(repo)
+    assert module is not None and hasattr(module, "read_facts")
+    assert sys.path is entries and sys.path == before
+    failing = mock.Mock(side_effect=RuntimeError("map broke"))
+    monkeypatch.setattr(SourceFileLoader, "exec_module", failing)
+    with pytest.raises(RuntimeError, match="map broke"):
+        load_surface_map(repo)
+    assert sys.path is entries and sys.path == before
 
 
 def test_the_graph_links_each_test_to_the_code_it_is_aimed_at(repo: Path) -> None:
