@@ -351,7 +351,7 @@ def _invoked(field: str, *, distinct: bool = False):
             tools = _mapping(_mapping(source.trace).get("tools"))
             known = reports_mcp_servers(harness, tools)
         else:
-            known = reports_skills(harness)
+            known = reports_skills(harness, _mapping(source.trace))
         if counts is None or not known:
             return None
         calls = [n for n in counts.values() if isinstance(n, int)]
@@ -746,8 +746,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "neutral",
         _BEHAVIOUR,
-        "Skills invoked: Claude Code's Skill tool, or a skill's SKILL.md read through "
-        "the shell.",
+        "Skills invoked: the harness's own skill tool, or a skill's SKILL.md opened "
+        "through the shell or the harness's file-read tool.",
         _invoked("skills"),
     ),
     _row(

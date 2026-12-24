@@ -6250,8 +6250,10 @@ class TraceProjectionRead(BaseModel):
     shell_classes: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     step_metrics: dict[str, TraceStepMetricsRead] = Field(default_factory=dict)
     #: Calls by the skill or MCP server they invoked, named by dispatcher argument,
-    #: MCP tool name or a shell read of a skill's SKILL.md.
+    #: MCP tool name or a skill's SKILL.md opened by the shell or a file-read tool.
     skills: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+    #: File-read tools and every folder were checked for skills (STA-1515).
+    skill_reads: bool = False
     mcp_servers: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     #: Agent turns by recorded stop reason and by the model that ran them.
     stop_reasons: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)

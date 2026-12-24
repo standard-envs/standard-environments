@@ -1567,6 +1567,88 @@ def test_skill_metrics_are_unknown_for_a_harness_that_cannot_record_skills():
     assert _values(agent_name="codex", trace=codex)["skill_calls"] == (0.0, True)
 
 
+def test_a_harness_given_skill_files_reports_the_ones_it_reads_through_the_shell():
+    """Grok's skills folder is on its CLI row, so its loads and its zeros show."""
+    skill = {"command": "cat /root/.grok/skills/pdf/SKILL.md"}
+    loaded = _steps_trace("grok-build", _call("run_terminal_command", skill))
+    values = _values(agent_name="grok-build", trace=loaded)
+    assert (values["skill_calls"], values["skills_used"]) == ((1.0, True), (1.0, True))
+    none = _steps_trace("grok-build", _call("run_terminal_command", {"command": "ls"}))
+    assert _values(agent_name="grok-build", trace=none)["skill_calls"] == (0.0, True)
+
+
+def test_any_harness_whose_trace_holds_a_skill_reports_it():
+    """A load the trace shows is counted, whatever the harness is said to do."""
+    trace = _steps_trace("goose", _call("shell", {"command": "cat skills/a/SKILL.md"}))
+    assert _values(agent_name="goose", trace=trace)["skill_calls"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    ("agent", "tool", "path_argument"),
+    [
+        ("grok-build", "read_file", "target_file"),
+        ("antigravity-cli", "view_file", "AbsolutePath"),
+        ("antigravity-cli", "read_file", "Path"),
+    ],
+)
+def test_a_skill_file_opened_with_the_harness_read_tool_is_a_load(
+    agent, tool, path_argument
+):
+    """Production calls name the file in these arguments (read-only, 2026-12-24)."""
+    skill = "/root/skills/pdf/SKILL.md"
+    trace = _steps_trace(
+        agent,
+        # Antigravity repeats the path in its label; one call is one load.
+        _call(tool, {path_argument: skill, "toolSummary": f"Read {skill}"}),
+        _call(tool, {path_argument: "/app/a.py", "toolSummary": f"After {skill}s"}),
+    )
+    assert trace["skills"] == {"pdf": 1}
+    assert _values(agent_name=agent, trace=trace)["skill_calls"] == (1.0, True)
+
+
+def test_a_projection_from_before_read_tools_were_checked_stores_no_zero():
+    """Its empty map may hide a load by read tool; a skill it does hold still counts."""
+    trace = _steps_trace("grok-build", _call("read_file", {"target_file": "/a.py"}))
+    assert _values(agent_name="grok-build", trace=trace)["skill_calls"] == (0.0, True)
+    del trace["skill_reads"]
+    assert "skill_calls" not in _values(agent_name="grok-build", trace=trace)
+    trace["skills"] = {"pdf": 2}
+    assert _values(agent_name="grok-build", trace=trace)["skill_calls"] == (2.0, True)
+
+
+def test_a_harness_with_a_skill_tool_also_loads_the_skill_files_it_reads():
+    """Claude Code opens a skill it was not given as one with Read or Bash."""
+    trace = _steps_trace(
+        "claude-code",
+        _call("Skill", {"skill": "pdf"}),
+        _call("Read", {"file_path": "/opt/review-skills/review-tests/SKILL.md"}),
+        _call("Bash", {"command": "cat /opt/review-skills/review-security/SKILL.md"}),
+    )
+    assert trace["skills"] == {"pdf": 1, "review-tests": 1, "review-security": 1}
+
+
+@pytest.mark.parametrize(
+    "path", ["./SKILL.md", "../SKILL.md", "$DIR/SKILL.md", "/SKILL.md", "SKILL.md"]
+)
+def test_a_skill_file_with_no_folder_to_name_it_counts_no_skill(path):
+    """The folder is the skill's name, and here the line does not give one."""
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": f"cat {path}"}))
+    assert trace["skills"] == {}
+
+
+def test_opencode_names_a_skill_in_its_skill_tool():
+    """OpenCode 1.19.6 loads one with `skill` and its `name`."""
+    trace = _steps_trace("opencode", _call("skill", {"name": "git-release"}))
+    assert trace["skills"] == {"git-release": 1}
+
+
+@pytest.mark.parametrize("agent", ["pi", "langgraph", "cursor-cli", "goose"])
+def test_a_harness_whose_loads_would_not_show_stores_no_zero(agent):
+    """No classed tools (Pi, LangGraph, Cursor) or no skills folder (Goose)."""
+    trace = _steps_trace(agent, _call("read", {"path": "/app/a.py"}))
+    assert "skill_calls" not in _values(agent_name=agent, trace=trace)
+
+
 def test_truncated_turns_is_incomplete_when_some_turns_record_no_stop_reason():
     """One turn of two recorded its stop reason."""
     trace = _steps_trace(
@@ -2043,12 +2125,11 @@ def test_a_string_observation_over_the_structure_budget_is_refused_undecoded():
         )
 
 
-def test_a_skill_file_under_a_lookalike_directory_loads_no_skill():
-    """`not-skills/pdf/SKILL.md` is an ordinary file, not a skill directory."""
-    trace = _steps_trace(
-        "codex", _call("exec_command", {"cmd": "cat /repo/not-skills/pdf/SKILL.md"})
-    )
-    assert trace["skills"] == {}
+def test_a_skill_file_loads_its_skill_in_whatever_folder_it_sits():
+    """The Code Review evals keep theirs in `/opt/review-skills` (2026-12-24)."""
+    cmd = "cat /opt/review-skills/review-tests/SKILL.md"
+    trace = _steps_trace("codex", _call("exec_command", {"cmd": cmd}))
+    assert trace["skills"] == {"review-tests": 1}
 
 
 def test_an_unused_oversized_observation_does_not_refuse_a_codex_projection():

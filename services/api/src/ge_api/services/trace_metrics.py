@@ -328,6 +328,7 @@ def compact_trajectory(
         "commands": commands,
         "shell_classes": shell_classes(calls, harness),
         **invocations(calls, harness),
+        "skill_reads": True,
         "stop_reasons": label_counts(
             [mapping(s.get("extra")).get("stop_reason") for s in agents]
         ),
@@ -693,6 +694,7 @@ async def save_trial_metrics(
                 lane_output_storage=lane_output_storage,
             ),
             unsaved,
+            saving=True,
         )
 
 
@@ -866,16 +868,25 @@ async def stale_trial_ids(
     return missing
 
 
+def _skill_files_checked() -> sa.ColumnElement[bool]:
+    """A stored trace has `skill_reads`; a marker or a refusal holds no trace."""
+    document = TrialMetricProjection.document
+    return sa.or_(
+        document.has_key("skill_reads"), sa.not_(document.has_key("trace_status"))
+    )
+
+
 async def trials_missing_metrics(
     session: AsyncSession, *, limit: int | None = None, stored_only: bool = False
 ) -> list[UUID]:
     """Finished harbor-run trials whose saved metrics are absent, stale or from an older
-    extractor; with `stored_only`, only trials that have a saved projection."""
+    extractor, or whose trace was not checked for skill files; with `stored_only`,
+    only trials that have a saved projection."""
     return await stale_trial_ids(
         session,
         TrialMetricProjection,
         {"extractor_version": EXTRACTOR_VERSION},
-        current=_marker_still_current(),
+        current=sa.and_(_marker_still_current(), _skill_files_checked()),
         limit=limit,
         stored_only=stored_only,
     )
@@ -888,9 +899,11 @@ async def _project_metrics(
     resolve: Callable[[], Awaitable[ResolvedTrialArtifacts | None]],
     locate_agent: Callable[[Trial], Awaitable[ResolvedTrialArtifacts | None]],
     unsaved: Unsaved | None = None,
+    saving: bool = False,
 ) -> dict[str, Any] | None:
     """Cache terminal extraction outcomes while source identity and access agree;
-    *unsaved* is told of a read that stored nothing."""
+    *unsaved* is told of a read that stored nothing. *saving* re-reads a saved trace not
+    yet checked for skill files, which a page is served as it is."""
     authorized = await load(False)
     if authorized is None:
         return None
@@ -928,7 +941,7 @@ async def _project_metrics(
     ):
         return {**_PROJECTION_LIMIT_REFUSAL, "revision": revision}
     projection = current_projection(cached, revision)
-    if projection is not None:
+    if projection is not None and ("skill_reads" in projection or not saving):
         return {"state": "available", "revision": revision, "projection": projection}
     # Release DB connections during artifact I/O; reauthorize after extraction.
     await session.close()

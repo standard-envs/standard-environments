@@ -1,6 +1,7 @@
 """`with_agent_tree`: a trial tree with no agent trajectory reads the agent phase's."""
 
 import json
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -194,3 +195,72 @@ async def test_metrics_release_the_connection_before_extracting(tmp_path, monkey
         )
 
     assert events[events.index("locate") :] == ["locate", "close", "extract"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("caller", "checked", "reads"),
+    [("save", False, True), ("save", True, False), ("page", False, False)],
+)
+async def test_only_a_save_rereads_a_trace_not_checked_for_skill_files(
+    tmp_path, monkeypatch, caller, checked, reads
+):
+    """The start pass fills the check in; a page keeps the values already stored."""
+    from ge_api.db.tables import TrialMetricProjection
+    from ge_api.services import trace_metrics
+
+    document = {"trace_status": "available", "skills": {}}
+    if checked:
+        document["skill_reads"] = True
+    cached = TrialMetricProjection(
+        source_revision="r",
+        extractor_version=trace_metrics.EXTRACTOR_VERSION,
+        document=document,
+    )
+    trial = SimpleNamespace(harbor_payload={}, finished_at=None)
+    loaded = AsyncMock(return_value=(trial, SimpleNamespace(job_id=uuid4())))
+    located = AsyncMock(return_value=_tree(tmp_path, transcript=True))
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+    monkeypatch.setattr(
+        trace_metrics, "extract_async", AsyncMock(side_effect=_Extracted)
+    )
+    for name in ("finished_trial", "authorized_trial"):
+        monkeypatch.setattr(trace_metrics, name, loaded)
+    for name in ("locate_trial_artifacts", "resolve_trial_artifacts"):
+        monkeypatch.setattr(trace_metrics, name, located)
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=cached), close=AsyncMock(), info={}
+    )
+    if caller == "save":
+        read = trace_metrics.save_trial_metrics(session, uuid4())
+    else:
+        read = trace_metrics.read_metrics(session, None, uuid4(), None, None, None)
+
+    if reads:
+        with pytest.raises(_Extracted):
+            await read
+    else:
+        assert (await read)["projection"] == document
+
+
+@pytest.mark.asyncio
+async def test_the_start_pass_joins_only_traces_checked_for_skill_files():
+    """A stored trace without `skill_reads` joins as no row, which reads as stale; a
+    marker or refusal, which holds no trace, still joins."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services import trace_metrics
+
+    async def no_rows():
+        """An empty result stream."""
+        return
+        yield
+
+    session = SimpleNamespace(stream=AsyncMock(return_value=no_rows()))
+    await trace_metrics.trials_missing_metrics(session, stored_only=True)
+    query = session.stream.await_args.args[0].compile(dialect=postgresql.dialect())
+    joined = str(query).split("LEFT OUTER JOIN trial_metric_projections ON")[1]
+    keys = [
+        query.params[name] for name in re.findall(r"document \? %\((\w+)\)s", joined)
+    ]
+    assert keys == ["skill_reads", "trace_status"]

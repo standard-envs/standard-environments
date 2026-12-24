@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
+from ge_core.pinned_clis import pinned_cli
 
 MAX_TOOL_KEY_BYTES = 256
 MAX_TOOL_MAP_ENTRIES = 1024
@@ -487,6 +488,7 @@ def shell_class(line: str) -> str | None:
 # both pass `authorized_trial`, and the display already shows every argument in full.
 IDENTITY_ARGUMENTS: dict[tuple[str, str], tuple[str, str]] = {
     ("claude-code", "Skill"): ("skills", "skill"),
+    ("opencode", "skill"): ("skills", "name"),
     ("antigravity-cli", "call_mcp_tool"): ("mcp_servers", "ServerName"),
     ("grok-build", "use_tool"): ("mcp_servers", "tool_name"),
     ("hermes", "tool_call"): ("mcp_servers", "name"),
@@ -504,16 +506,15 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
 #: Per harness, the code-mode tool whose scripts alone name its MCP servers: an MCP
 #: tool called outside one has a bare name, and a script's counts are call sites.
 CODE_MODE_MCP = {"codex": "exec"}
-#: A skill loaded by reading its file through the shell, as Codex does.
-SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
+#: A skill's file and the folder that names it, wherever it sits: the Code Review evals
+#: keep theirs in `/opt/review-skills`. `./`, `../` and `$DIR/` name no skill.
+SKILL_FILE = re.compile(r"(?<![\w.:@$-])(?=[.:@-]*\w)([\w.:@-]++)/SKILL\.md")
 #: A variable that begins a path, as in `cat "$HOME/skills/pdf/SKILL.md"`.
 _PATH_VARIABLE = re.compile(r"(?<![^\s\"<])\$(?:\w++|\{\w++\})/")
 #: Line numbers a code-mode script fills in: `${a}` is JavaScript in these quotes.
 _FILLED_RANGE = re.compile(r"(?<=sed -n ')\$\{\w++\},\$\{\w++\}p(?=')")
 #: Standard output sent to /dev/null (`>`, `1>`, `&>`), so nothing reaches the agent.
 _DISCARDED_STDOUT = re.compile(r"(?:^|[\s;&|])(?:1?>|&>)\s*/dev/null")
-#: Harnesses that load a skill by reading its SKILL.md through the shell.
-SHELL_SKILL_HARNESSES = frozenset({"codex"})
 #: Per harness, the observation-result field marking a failed tool call, the values
 #: that mean failure, and whether a result without the field succeeded (Claude Code
 #: leaves it off successful Read, Write and Skill results) or is unrecorded.
@@ -535,12 +536,22 @@ def label_key(value: str) -> str:
     return encoded[: MAX_TOOL_KEY_BYTES - 3].decode("utf-8", "ignore") + "…"
 
 
-def reports_skills(harness: str | None) -> bool:
-    """Whether this harness's skill loads show in its trace."""
-    return (harness or "") in SHELL_SKILL_HARNESSES or any(
+def reports_skills(harness: str | None, trace: Mapping[str, Any]) -> bool:
+    """Whether *trace* tells this harness's skill loads: it holds one, or it was checked
+    for them (`skill_reads`) and a load would show, so none is 0."""
+    if trace.get("skills"):
+        return True
+    if not trace.get("skill_reads"):
+        return False
+    if any(
         h == harness and kind == "skills"
         for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()
-    )
+    ):
+        return True
+    # A CLI given skills as files opens them with its own tools, which need their rows.
+    cli = pinned_cli(harness or "")
+    given = cli is not None and cli.run is not None and cli.run.skills_dir != "."
+    return given and has_tool_classes(harness)
 
 
 def reads_skill_file(line: str) -> bool:
@@ -566,6 +577,16 @@ def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:
     )
 
 
+def _count_skill_files(counts: Counter[str], text: str) -> None:
+    """Count each skill whose file one call names, once however often it is named."""
+    seen: set[str] = set()
+    # Lazily, so a hostile line hits the map cap before every match is built.
+    for match in SKILL_FILE.finditer(text):
+        if (skill := label_key(match[1])) not in seen:
+            seen.add(skill)
+            count_key(counts, skill)
+
+
 def invocations(
     calls: list[dict[str, Any]], harness: str | None
 ) -> dict[str, dict[str, int]]:
@@ -576,6 +597,11 @@ def invocations(
         name = str(call.get("function_name", ""))
         raw_args = call.get("arguments")
         args = raw_args if isinstance(raw_args, dict) else {}
+        if tool_class(harness, name) == "read":
+            # Any argument that ends there: each harness names its path its own way.
+            paths = (v for v in args.values() if isinstance(v, str))
+            opened = "\n".join(v for v in paths if v.endswith("/SKILL.md"))
+            _count_skill_files(found["skills"], opened)
         row = IDENTITY_ARGUMENTS.get((harness or "", name))
         if row is None:
             continue
@@ -602,12 +628,7 @@ def invocations(
             count_key(found["mcp_servers"], label_key(match[1]))
         if line is None or "/SKILL.md" not in line or not reads_skill_file(line):
             continue
-        seen: set[str] = set()
-        # Lazily, so a hostile line hits the map cap before every match is built.
-        for match in SKILL_FILE.finditer(line):
-            if (skill := label_key(match[1])) not in seen:
-                seen.add(skill)
-                count_key(found["skills"], skill)
+        _count_skill_files(found["skills"], line)
     return {kind: dict(counts) for kind, counts in found.items()}
 
 
