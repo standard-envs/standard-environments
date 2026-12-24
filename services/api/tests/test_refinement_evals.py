@@ -45,6 +45,7 @@ def _owners_service(request: httpx.Request) -> httpx.Response:
     if claimed and request.url.path in (
         f"/v1/evals/{EVAL}",
         f"/v1/evals/{EVAL}/cancel",
+        f"/v1/evals/{EVAL}/map",
     ):
         return httpx.Response(200, json=DOCUMENT)
     return httpx.Response(404, json={"error": "not_found"})
@@ -87,8 +88,14 @@ async def test_the_next_page_is_asked_for_by_the_last_eval(world: Presses) -> No
         (SHAREE, ONE, {}),
         (STRANGER, ONE, {"Authorization": "Bearer se_theirs.key"}),
         (OWNER, MISSING, {}),
+        (SHAREE, f"{ONE}/map", {}),
     ],
-    ids=["a viewer of the workflow", "another account's key", "no such eval"],
+    ids=[
+        "a viewer of the workflow",
+        "another account's key",
+        "no such eval",
+        "a viewer's read of the map",
+    ],
 )
 async def test_anyone_but_the_owner_reads_the_answer_for_no_eval(
     world: Presses, who: Principal, path: str, sent: dict[str, str]

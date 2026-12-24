@@ -1071,6 +1071,60 @@ export async function fetchEvalReasons(evalId: string, signal?: AbortSignal): Pr
   return evalReasonsSchema.parse(await datasetJson(path, signal));
 }
 
+// The agent's words and file names in a map are plain strings: the service has already
+// cut the home folders it can recognize. A section, basis or support may be one a page doesn't know.
+const evalMapSchema = z.object({
+  map: z
+    .object({
+      events: z.number(),
+      files: z.object({
+        total: z.number(),
+        cited: z.number(),
+        left_out: z.array(z.object({ path: z.string(), reason: z.string() })),
+        uncovered: z.array(z.string()),
+      }),
+      members: z.array(z.object({ name: z.string(), cli: z.string(), model: z.string() })),
+      start: z.object({
+        repository: z.string().nullable(),
+        start_commit: z.string().nullable(),
+        final_commit: z.string().nullable(),
+        compared_commit: z.string().nullable(),
+        opening: z.object({ members: z.array(z.string()), message: z.string(), source: z.string().nullable() }).nullable(),
+      }),
+      gym: z
+        .object({
+          id: z.string().nullable(),
+          why: z.string(),
+          runner_up: z.string().nullable(),
+          borrow: z.array(z.string()),
+          answers: z.array(z.object({ name: z.string(), answer: z.string() })),
+        })
+        .nullable(),
+      facts: z.array(
+        z.object({
+          section: z.string(),
+          subject: z.string(),
+          detail: z.string(),
+          basis: z.string(),
+          support: z.string(),
+          found_in: z.array(z.string()),
+        }),
+      ),
+      open_questions: z.array(z.string()),
+      needs_git_history: z.boolean(),
+    })
+    .nullable(),
+});
+
+/** What a map-only eval found of how the team's workflow runs. */
+export type EvalMap = NonNullable<z.infer<typeof evalMapSchema>["map"]>;
+
+/** The owner's read of an eval's map, or null when it saved none. */
+export async function fetchEvalMap(evalId: string, signal?: AbortSignal): Promise<EvalMap | null> {
+  const path = `/refinement/evals/${encodeURIComponent(evalId)}/map`;
+  return evalMapSchema.parse(await datasetJson(path, signal)).map;
+}
+
 const taskFilesSchema = z.object({
   files: z.array(z.object({ path: z.string(), size: z.number() })),
   /** Why there is none: "still_running" or "files_lost". */

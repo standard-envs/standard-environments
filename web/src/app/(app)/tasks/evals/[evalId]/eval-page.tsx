@@ -28,6 +28,7 @@ import { tasksSectionHref } from "../../tasks-sections";
 import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
 import { DANGER, TaskDecision } from "./eval-decision";
 import { TaskFiles } from "./eval-files";
+import { WorkflowMap } from "./eval-map";
 import { RoundLine } from "./eval-round";
 
 const STAGE_WORDS: Readonly<Record<string, string>> = {
@@ -228,6 +229,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
       ) : null}
       {record.status === "done" && record.mapOnly ? <p className="text-[12.5px] text-muted">Workflow mapped. No tasks.</p> : null}
       {record.stages.length > 0 ? <Stages stages={record.stages} /> : null}
+      {record.mapOnly && !isGoing(record) ? <WorkflowMap userId={userId} evalId={record.id} /> : null}
       {why.isError ? <Failure text="Could not read the reasons." onRetry={() => void why.refetch()} /> : null}
       {blocks.map((block) => (
         <Task
@@ -240,7 +242,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
         />
       ))}
       {record.attempts.length > 0 ? <NotKept attempts={record.attempts} /> : null}
-      {isGoing(record) && blocks.length === 0 ? <p className="text-[12.5px] text-muted">No task written yet.</p> : null}
+      {isGoing(record) && blocks.length === 0 && !record.mapOnly ? <p className="text-[12.5px] text-muted">No task written yet.</p> : null}
     </>
   );
 }

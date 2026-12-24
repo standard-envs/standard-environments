@@ -1,0 +1,28 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1442-page"
+  at: "2026-12-24T08:02:48.777777Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, the eval page and its map, refinement-client.ts and the service's map route and record schema at trace-to-skill 3bb6b00c. ADR-0086 was read whole; of the other three only the passages around each change."
+  details: "STA-1442: a map-only eval that has ended shows its map on its page, read through one new route."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1442-page"
+  at: "2026-12-24T08:02:48.777777Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, the eval page and its map, refinement-client.ts and the service's map route and record schema at trace-to-skill 3bb6b00c. ADR-0086 was read whole; of the other three only the passages around each change."
+  details: "STA-1442: a map-only eval that has ended shows its map on its page, read through one new route."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1442-page"
+  at: "2026-12-24T08:02:48.777777Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, the eval page and its map, refinement-client.ts and the service's map route and record schema at trace-to-skill 3bb6b00c. ADR-0086 was read whole; of the other three only the passages around each change."
+  details: "STA-1442: a map-only eval that has ended shows its map on its page, read through one new route."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1442-page"
+  at: "2026-12-24T08:02:48.777777Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed here against routers/refinement.py, the eval page and its map, refinement-client.ts and the service's map route and record schema at trace-to-skill 3bb6b00c. ADR-0086 was read whole; of the other three only the passages around each change."
+  details: "STA-1442: a map-only eval that has ended shows its map on its page, read through one new route."

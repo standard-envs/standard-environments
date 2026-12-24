@@ -53822,6 +53822,57 @@
         ]
       }
     },
+    "/refinement/evals/{eval_id}/map": {
+      "get": {
+        "description": "Its files, members, start, gym, facts and open questions, or a null map.",
+        "operationId": "getRefinementEvalMap",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementevalmap",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The map one of the caller's evals made of its team's workflow",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/evals/{eval_id}/reasons": {
       "get": {
         "description": "Each draft's setup lines, and each round's problems and failed criteria.",
