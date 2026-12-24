@@ -712,9 +712,7 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
         "SubagentStart",
         "SubagentStop",
     }
-    from ge_cli._workflow_cli import hook_command
-
-    command = hook_command("codex")
+    command = f"PYTHONUSERBASE={site.USER_BASE} {sys.executable} {HOOK}"
     assert {ev: hook["command"] for ev, hook in ours.items()} == {
         ev: f"{command} --session-start" if ev == "SessionStart" else command
         for ev in ours

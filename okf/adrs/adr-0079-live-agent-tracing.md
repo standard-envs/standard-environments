@@ -177,11 +177,11 @@ and trace-to-skill without slowing the single-process API.
      one is open).
    - When sending is on for a lead session outside a named run, Claude Code (with a
      `live-traces` plugin newer than 0.1.2, which discards the output), Codex,
-     Antigravity, and Pi quietly pass `run_end_instruction(cli)`
-     at session start through `se workflow hook <cli> --session-start` (Pi via
-     `before_agent_start`, with `session_start_uploads=False`, one more try after a
-     failed call and reset on `session_compact`); Grok ignores passive session-start output, so `se workflow
-     connect --cli grok` prints the same words for `AGENTS.md`.
+     Antigravity, and Pi quietly pass `run_end_instruction(cli)` at session start
+     through `se workflow hook <cli> --session-start` (Pi via `before_agent_start`,
+     with `session_start_uploads=False`, one more try after a failed call and reset on
+     `session_compact`); Grok ignores passive session-start output, so
+     `se workflow connect --cli grok` prints the same words for `AGENTS.md`.
    - A crashed run stays open showing `last_event_at` and is closed manually via the
      **End run** button (`POST /workflows/{workflow_id}/end`); no timer guesses run end.
    - Resuming after a plain close sends `reopen: true` (clearing `ended_at` and
