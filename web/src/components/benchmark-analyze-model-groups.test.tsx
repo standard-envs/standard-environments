@@ -1749,6 +1749,67 @@ it.each(["custom", "dataset"] as const)("never draws the old figures again for a
   expect(screen.queryByText(calculated(BUILT)), "OLD_ANSWER_ON_REOPEN").toBeNull();
 });
 
+const STANDARD_BUILT = "2026-12-23T18:00:00+00:00", REFUSED_NOTE = "Model group statistics are unavailable here (Trials unavailable); showing Standard groups.";
+/** The status reads of the setup's board alone. */
+const setupAsks = () => statusSources().filter((source) => "settingsId" in source).length;
+/** Leave *kind*'s setup open, then refuse it as a removed trial does: `setup.answer` steers its next status reads. */
+async function loseSetup(kind: "custom" | "dataset") {
+  const server = await leaveOpen(kind, "models");
+  const refused = async () => { throw new CustomBenchmarkRequestError("Trials unavailable", 404); };
+  const setup: { answer: () => Promise<unknown> } = { answer: refused };
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async (source) => ("settingsId" in source ? setup.answer() : { ...BOARD_STATUS, computed_at: STANDARD_BUILT }) as never);
+  vi.mocked(fetchAnalyzeBoard).mockImplementation(async (source) => ({ ...BOARD_READ, computed_at: "settingsId" in source ? server.status.computed_at : STANDARD_BUILT }) as never);
+  const [first, ...others] = modelPage().items;
+  server.rows = { computed_at: null, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
+  await rowsNotice();
+  expect(await screen.findByText(REFUSED_NOTE)).toBeInTheDocument();
+  expect(screen.queryByText(calculated(BUILT)), "OLD_FIGURES_AFTER_REFUSAL").toBeNull();
+  // Standard's own reads wait for the stream to cover their subjects.
+  await drawn(async () => markReady());
+  return Object.assign(server, { setup });
+}
+
+it.each(["custom", "dataset"] as const)("brings a %s reader back to the Model groups they chose once the board that refused them is rebuilt", async (kind) => {
+  const server = await loseSetup(kind);
+  const asked = setupAsks();
+  let answer!: (status: object) => void;
+  server.setup.answer = () => new Promise((resolve) => { answer = resolve; });
+  await rowsNotice();
+  await waitFor(() => expect(setupAsks(), "ASKED_AT_THE_STORED_BOARD").toBe(asked + 1));
+  expect(screen.getByText(REFUSED_NOTE)).toBeInTheDocument();
+  expect(screen.queryByText(calculated(BUILT)), "OLD_FIGURES_WHILE_ASKING").toBeNull();
+  server.status = { computed_at: REBUILT };
+  server.setup.answer = async () => ({ ...BOARD_STATUS, computed_at: REBUILT });
+  await act(async () => answer({ ...BOARD_STATUS, computed_at: REBUILT }));
+  await waitFor(async () => { await act(async () => markReady()); expect(screen.getByText(calculated(REBUILT))).toBeInTheDocument(); });
+  expect(screen.queryByText(REFUSED_NOTE)).toBeNull();
+  expect(screen.queryByText(calculated(BUILT)), "OLD_FIGURES_ON_RETURN").toBeNull();
+});
+
+it.each(["custom", "dataset"] as const)("keeps a %s reader whose setup stays refused on Standard, asking once per stored board", async (kind) => {
+  await loseSetup(kind);
+  for (let stored = 0; stored < 3; stored += 1) {
+    const asked = setupAsks();
+    await drawn(rowsNotice);
+    expect(setupAsks(), "ONE_ASK_PER_STORED_BOARD").toBe(asked + 1);
+    await drawn(async () => undefined);
+    expect(setupAsks(), "NO_ASK_WITHOUT_ONE").toBe(asked + 1);
+    expect(screen.getByText(REFUSED_NOTE)).toBeInTheDocument();
+  }
+});
+
+it.each(["custom", "dataset"] as const)("leaves a %s reader who has picked Standard since on Standard, asking nothing for the setup", async (kind) => {
+  const server = await loseSetup(kind);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Standard" }));
+  await waitFor(() => expect(screen.queryByText(REFUSED_NOTE)).toBeNull());
+  const asked = setupAsks();
+  server.setup.answer = async () => ({ ...BOARD_STATUS, computed_at: REBUILT });
+  server.status = { computed_at: REBUILT };
+  await drawn(rowsNotice);
+  expect(setupAsks()).toBe(asked);
+  expect(screen.queryByText(calculated(REBUILT))).toBeNull();
+});
+
 it.each((["custom", "dataset"] as const).flatMap((kind) => [[kind, "nothing", 0], [kind, "a rebuild", 1], [kind, "a lost attempt", 1]] as const))(
   "asks a %s setup's board for its status as often as its first REST rows need after %s", async (kind, change, asks) => {
   window.history.replaceState(null, "", `/?view=analyze${kind === "dataset" ? "&leaderboard_models_audience=public" : ""}`);
