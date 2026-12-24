@@ -4,10 +4,11 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 
 import { RoundSteps } from "@/components/workflow-round";
-import { fetchPullRequestState, fetchRoundPatch, refinementKeys, type RoundPlan } from "@/data/refinement-client";
+import { fetchEvalForm, fetchPullRequestState, fetchRoundPatch, refinementKeys, type RoundPlan } from "@/data/refinement-client";
 import { saveBlob } from "@/lib/download";
 
 import { RetryBuild } from "../../workflow-run-actions";
+import { MakeEvalLink } from "./eval/make-eval-link";
 import { ReasonLine } from "./plan-actions";
 import type { CommentPlace } from "./plan-comment";
 
@@ -34,6 +35,7 @@ export function PlanBuild({ place, data, owned }: { place: CommentPlace; data: R
       {data.status === "not_published" ? <NotPublished files={data.pullRequest?.files ?? []} /> : null}
       {kept ? <p className="text-[12.5px] text-muted">{kept}</p> : null}
       {owned && data.kept?.patch ? <Patch place={place} /> : null}
+      {owned ? <MakeEval place={place} /> : null}
       {owned ? (
         <RetryBuild
           userId={userId}
@@ -43,6 +45,18 @@ export function PlanBuild({ place, data, owned }: { place: CommentPlace; data: R
       ) : null}
     </section>
   );
+}
+
+/** The way to the eval form, while the service offers an eval of this round: asked when shown and on its notices. */
+function MakeEval({ place }: { place: CommentPlace }) {
+  const { userId, workflowId, roundId } = place;
+  const form = useQuery({
+    // Under the round's key, so what reads the round again asks this again too.
+    queryKey: [...refinementKeys.round(userId, workflowId, roundId), "eval-offer"],
+    queryFn: ({ signal }) => fetchEvalForm(workflowId, roundId, signal),
+  });
+  const offered = !form.isError && form.data?.actions.some((action) => action.id === "start");
+  return offered ? <MakeEvalLink workflowId={workflowId} roundId={roundId} /> : null;
 }
 
 /** What a failed pull request still has of its build, in words. */
