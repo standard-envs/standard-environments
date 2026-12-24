@@ -14,7 +14,11 @@ from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
 
 from ge_api.routers import jobs as jobs_router
 from ge_api.schemas import JobSubmitRequest, SandboxSelection
-from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    sandbox_columns,
+    submit_task_job,
+)
 from ge_api.services.runs import runs_team
 from ge_api.services.sandbox import resolve_sandbox
 from ge_core.adapters.noop_meter import NoopCostMeter
@@ -53,6 +57,29 @@ async def test_the_launchers_own_images_are_not_checked_and_one_machine_grades(
     assert environment == "gcpbatch"
     assert kwargs[GRADED_IN_PLACE] is True
     assert "images" not in kwargs
+
+
+@pytest.mark.parametrize(
+    ("start_sh", "asked", "stored"),
+    [(True, None, "STANDARD"), (True, "SPOT", "SPOT"), (False, None, None)],
+)
+async def test_a_launcher_gets_a_machine_that_is_never_rerun_unless_spot_is_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, start_sh, asked, stored
+) -> None:
+    """Batch reruns a preempted SPOT task, which would pay for the whole team twice; an
+    ordinary launch still stores nothing and takes the deployment's own default."""
+    _serve(monkeypatch, tmp_path, TASK_TOML, START_SH)
+    settings = _settings()
+    settings.gcpbatch.provisioning_model = "SPOT"
+    _, kwargs = await resolve_sandbox(
+        SELECTION.model_copy(update={"provisioning_model": asked}),
+        settings=settings,
+        storage=object(),
+        task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
+        session=AsyncMock(),
+        start_sh=start_sh,
+    )
+    assert sandbox_columns(kwargs)["sandbox_provisioning_model"] == stored
 
 
 async def test_a_version_without_a_start_sh_is_refused(

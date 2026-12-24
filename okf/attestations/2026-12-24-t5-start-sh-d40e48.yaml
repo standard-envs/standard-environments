@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for runs_team, start_sh, start.sh and lineup row: none. The new test in test_team_gateway_routes.py covers a job with no seat credential. Not re-read."
   details: "Named because its test file gained a launch from a package's start.sh, which binds no team credential."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-24T23:39:06.963775Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start.sh subsection after its STANDARD and regrade sentences changed, against sandbox._resolve_sandbox, gcp_batch/client.py's retry count and jobs.retry_grading_job; test_start_sh_launch.py passes. The rest of the note was not re-read."
+  details: "A start.sh launch stores STANDARD unless SPOT is named, and a regrade drops the agent name with the key (STA-1585)."

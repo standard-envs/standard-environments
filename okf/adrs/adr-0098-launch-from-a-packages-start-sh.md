@@ -70,6 +70,8 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
   its own. Our Compose policy is not applied either.
 - The machine is sized from `task.toml`. A launcher that starts more than it
   declares there needs a machine type and a disk named in the launch.
+- It gets a STANDARD machine unless the launch names SPOT, whatever the deployment's
+  default: Batch reruns a preempted SPOT task, which would pay for the whole team twice.
 - `done.json` records no Harbor commit, because the launcher brings its own Harbor.
 - A regrade runs our Harbor on the recorded trial and never the launcher.
 - Containers the launcher keeps after it ends go with the machine.

@@ -627,6 +627,9 @@ async def _resolve_sandbox(
     ):
         if not kwargs.get(key) and value:
             kwargs[key] = value
+    if start_sh:
+        # Batch reruns a preempted SPOT task, which would pay for the whole team twice.
+        kwargs.setdefault("provisioning_model", "STANDARD")
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
         if settings.storage.backend is StorageBackend.GCS
