@@ -496,6 +496,22 @@ async def test_a_start_keeps_its_pick_whatever_the_service_answers(
     assert (answer.status_code, len(_kept(form))) == (answered, 1), answer.text
 
 
+async def test_a_start_is_waited_for_while_its_machine_is_asked_for(
+    form: Presses, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Break: a start that worked called failed at the app's usual limit."""
+    monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
+
+    async def slow(_request: httpx.Request) -> httpx.Response:
+        """A service that answers only after that limit."""
+        await asyncio.sleep(0.2)
+        return httpx.Response(200, json=DOCUMENT)
+
+    form.answer = slow
+    answer = await form.press(OWNER, START, _sent(builder=_role("codex")))
+    assert answer.status_code == 200, answer.text
+
+
 async def test_a_refused_start_takes_back_no_pick_of_a_later_one(
     form: Presses,
 ) -> None:
