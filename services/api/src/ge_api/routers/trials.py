@@ -958,18 +958,19 @@ async def list_trials(
         session, [row.task_id for row in rows if row.task_id]
     )
     source_job_ids = {row.job_id for row in rows if row.job_id is not None}
-    # The page's jobs in one read; status is selected by `GET /jobs/{id}`'s own rule.
-    jobs = {
-        job_id: (retained, job_status)
-        for job_id, retained, job_status in await viewer_rows(
-            session, principal, _page_jobs, job_ids=sorted(source_job_ids)
-        )
-    }
-    # The history read's own function, once for the page; no jobs name no target.
-    # Review (STA-1495), shown needed: redacted and unfinished rows mount GE analyze
-    # too, and theirs is the refused read this spares, so every row's job is asked.
+    jobs: dict[UUID | None, tuple[bool, RunStatus | None]] = {}
     history_job_ids: set[UUID] = set()
     if source_job_ids:
+        # The page's jobs in one read; status is selected by `GET /jobs/{id}`'s rule.
+        jobs = {
+            job_id: (retained, job_status)
+            for job_id, retained, job_status in await viewer_rows(
+                session, principal, _page_jobs, job_ids=sorted(source_job_ids)
+            )
+        }
+        # The history read's own function, once for the page; no jobs name no target.
+        # Review (STA-1495), shown needed: redacted and unfinished rows mount GE analyze
+        # too, and theirs is the refused read this spares, so every row's job is asked.
         target = target_spec(
             round_id=None, group_id=None, job_ids=list(source_job_ids), max_jobs=None
         )

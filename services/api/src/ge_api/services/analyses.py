@@ -70,6 +70,7 @@ from ge_api.services.task_tree import (
     requested_manifest_path,
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_api.services.visibility import job_owned
 from ge_core.layer_manifest import REGULAR_MODE, LayerEntry
 from ge_core.plugin_exec import (
     report_file_limit,
@@ -227,8 +228,6 @@ def target_owner_only(
 
 def _history_jobs(viewer: QueryViewer) -> sa.Select[Any]:
     """The bound runs whose analysis history the viewer reads: their own and shared."""
-    from ge_api.services.visibility import job_owned
-
     shared = shared_job(
         viewer, JobSubmission.job_id, candidate_job_ids=bound_rows("job_ids")
     )

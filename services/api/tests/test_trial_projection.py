@@ -1095,14 +1095,16 @@ async def test_a_listed_run_whose_output_is_gone_offers_no_analysis(
 async def test_a_listed_row_with_no_job_says_nothing_and_asks_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No job: no status, analysis or history answer, and the history rule rests."""
-    asked = AsyncMock()
+    """No job: no status, analysis or history answer, and neither job read is sent."""
+    asked, jobs = AsyncMock(), AsyncMock(return_value=[])
     monkeypatch.setattr(trial_routes, "readable_history_jobs", asked)
+    monkeypatch.setattr(trial_routes, "viewer_rows", jobs)
     items, _ = await _listed(monkeypatch, OWNER, [_trial(job_id=None)], [])
     read = items[0]
     assert (read.job_status, read.analysis_running) == (None, None)
     assert read.analysis_history_readable is None
     asked.assert_not_awaited()
+    jobs.assert_not_awaited()
 
 
 async def test_a_listed_run_still_running_offers_no_analysis(
