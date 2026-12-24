@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-6-template"
+  at: "2026-12-24T16:40:23.847180Z"
+  kind: reread
+  status: pass
+  method: "read the note's se sandbox paragraphs against cli/src/ge_cli/_sandbox_template.py, the _delete helper in _sandbox.py and the hosted setup routes, then ran the commands against a local stand-in; the note's repository import and Repositories page text was not read, as this PR touches none of their code"
+  details: "added what se sandbox template ls shows, what inspect reads, and what rm deletes, asks and reports; covers the two new files"
