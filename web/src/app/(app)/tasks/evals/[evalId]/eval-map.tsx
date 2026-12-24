@@ -116,6 +116,7 @@ function Start({ start }: { start: EvalMap["start"] }) {
 function Gym({ gym }: { gym: NonNullable<EvalMap["gym"]> }) {
   return (
     <div className="space-y-0.5">
+      {/* Review finding shown invalid: an empty `why` leaves one space a browser doesn't draw. */}
       <p className="break-words">{`${gym.id === null ? "Gym: none fits yet" : `Gym: ${gym.id}`}. ${gym.why}`}</p>
       {gym.runner_up !== null ? <p className="text-muted">{`Next best: ${gym.runner_up}`}</p> : null}
       {gym.borrow.length > 0 ? <p className="break-words text-muted">{`Could borrow from: ${gym.borrow.join(", ")}`}</p> : null}
