@@ -237,7 +237,7 @@ function offeredPlans(rounds: readonly RefinementRound[], named: Named): Offered
       : `${round.lane} ${named(round.lane, round.run ?? round.id)}`;
     const done = plan.endedAt ? `plan done ${formatRelative(plan.endedAt)}` : "plan done";
     const published = round.stages.some((stage) => stage.label === "pull_request" && stage.status === "done");
-    const pull = round.kind === "master" && published ? " · It already has a pull request" : "";
+    const pull = published ? " · It already has a pull request" : "";
     return { id: round.id, words: `${name} · ${done}${pull}` };
   });
 }

@@ -245,6 +245,20 @@ it("offers each lane's newest finished plan and every master, and sends what is 
   await waitFor(() => expect(made.presses).toEqual([{ to: "/replan", body: { n: 3, rounds: ["d1", "m1"] } }]));
 });
 
+it("says a lane's plan already has a pull request when it has one of its own", async () => {
+  const built = [stage("plan", 1, "done", ago(75)), stage("build", 2, "done", ago(70)), stage("pull_request", 3, "done", ago(65))];
+  show({
+    lanes: [lane("billing"), lane("docs")],
+    rounds: [round("b1", "billing", 50), round("d1", "docs", 80, { status: "pr_opened", grouped: false, stages: built })],
+  });
+  const shown = await card();
+  await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again…" }));
+  expect(within(shown).getAllByRole("checkbox").map((box) => box.closest("label")?.textContent)).toEqual([
+    "billing f-b1 · plan done 45m ago",
+    "docs f-d1 · plan done 1h ago · It already has a pull request",
+  ]);
+});
+
 it("keeps ticks on plans still listed after a notice and drops the others", async () => {
   const made = show(PLANS);
   await userEvent.click(within(await card()).getByRole("button", { name: "Plan the master again…" }));
