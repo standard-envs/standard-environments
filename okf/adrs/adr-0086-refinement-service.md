@@ -42,6 +42,9 @@ the person's `refinement_evals` notice arrives. STA-1397 draws each gate round's
 and team run on that page, from the same read. Since STA-1401 the app also asks GitHub how a
 round's pull request stands, each time a page asks, with a token that reads pull requests and
 nothing else; no record or table holds the answer.
+Since STA-1403 a person also starts a refinement from one run, at
+`/tasks/workflows/<id>/refine`, and the workflow's page lists those: the app sends the run's
+id and times and the linked repository's id and folder from its own rows.
 
 ## Context
 

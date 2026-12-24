@@ -7276,6 +7276,52 @@
         "title": "CustomBenchmarkWrite",
         "type": "object"
       },
+      "CustomRefinement": {
+        "additionalProperties": false,
+        "description": "A run and what the person typed; `id` is one for each opening of the form.",
+        "properties": {
+          "goal": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Goal",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lane": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Lane",
+            "type": "string"
+          },
+          "notes": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Notes",
+            "type": "string"
+          },
+          "run": {
+            "pattern": "^[^\\x00]+$",
+            "title": "Run",
+            "type": "string"
+          },
+          "wrong": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Wrong",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "run",
+          "id",
+          "goal",
+          "wrong",
+          "notes"
+        ],
+        "title": "CustomRefinement",
+        "type": "object"
+      },
       "DatasetCatalogSyncRead": {
         "properties": {
           "active": {
@@ -54374,6 +54420,131 @@
           }
         },
         "summary": "Start a refinement round from a run",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/refinements": {
+      "get": {
+        "description": "Those on show, or the ones older than *before*, each with its run's name.",
+        "operationId": "listCustomRefinements",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Listcustomrefinements",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "The refinements a person asked for in a workflow",
+        "tags": [
+          "refinement"
+        ]
+      },
+      "post": {
+        "description": "The records once it is asked for. The run and repository are the app's.",
+        "operationId": "startCustomRefinement",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomRefinement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Startcustomrefinement",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "The service refuses this as things stand"
+          },
+          "422": {
+            "description": "The request is not one this route takes (`detail` lists what is wrong), or the service refuses the value (`detail` is its sentence)"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Start a refinement from a run, by what a person typed",
         "tags": [
           "refinement"
         ]

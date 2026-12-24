@@ -372,7 +372,7 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
     except SpendRefused as exc:
         raise RefinementRefused(BALANCE_EXHAUSTED, str(exc)) from exc
     source, folder = await (
-        _linked(session, asked.workflow_id)
+        linked_repository(session, asked.workflow_id)
         if started is None
         else _kept(session, started)
     )
@@ -413,6 +413,18 @@ async def named_run(
         )
     )
     return found
+
+
+async def run_names(
+    session: AsyncSession, workflow_id: UUID, folders: list[str]
+) -> dict[tuple[str, str], str]:
+    """The app's name of each run kept in *folders*, by lane and folder, in one read."""
+    found = await session.execute(
+        sa.select(TraceRun.lane, TraceRun.folder, TraceRun.name).where(
+            TraceRun.workflow_id == workflow_id, TraceRun.folder.in_(folders)
+        )
+    )
+    return {(lane, folder): name for lane, folder, name in found.all()}
 
 
 async def _check_owned(session: AsyncSession, workflow_id: UUID, user_id: str) -> None:
@@ -769,7 +781,7 @@ async def workflow_read_token(
 
     async def look() -> _MadeFor:
         """The linked repository, while the workflow's owner is active."""
-        source, _ = await _linked(session, workflow_id)
+        source, _ = await linked_repository(session, workflow_id)
         owner_id = await session.scalar(
             sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
         )
@@ -900,7 +912,9 @@ async def tell_of_job_changes(
     )
 
 
-async def _linked(session: AsyncSession, workflow_id: UUID) -> tuple[RepoSource, str]:
+async def linked_repository(
+    session: AsyncSession, workflow_id: UUID
+) -> tuple[RepoSource, str]:
     """The repository and folder *workflow_id* is linked to."""
     row = (
         await session.execute(

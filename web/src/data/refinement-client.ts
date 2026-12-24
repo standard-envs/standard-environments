@@ -549,6 +549,8 @@ export const refinementKeys = {
   credentials: (userId: string, workflowId: string) => ["refinement-credentials", userId, workflowId] as const,
   /** One round's plan and comments. */
   round: (userId: string, workflowId: string, roundId: string) => ["refinement-round", userId, workflowId, roundId] as const,
+  /** The refinements a person asked for in one workflow, and its earlier ones under it. */
+  custom: (userId: string, workflowId: string) => ["refinement-custom", userId, workflowId] as const,
   evals: (userId: string) => ["refinement-evals", userId] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
 };
@@ -717,6 +719,92 @@ export async function markRun(workflowId: string, run: PressedRun, refined: bool
 export async function retryBuild(workflowId: string, roundId: string): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/build/retry`;
   await datasetJson(path, undefined, false, "POST");
+}
+
+// What a person asked for in the app, what they typed, and the round each one got.
+// The service sends all that is not optional here, null where there is none.
+const customDocumentSchema = z.object({
+  refinements: z.array(
+    z.object({
+      id: z.string(),
+      lane: z.string(),
+      run: z.string(),
+      run_name: z.string().optional(),
+      requested_at: z.string(),
+      status: z.string(),
+      waiting: noteSchema,
+      round: z.string().nullable(),
+      actions: z.array(actionSchema),
+    }),
+  ),
+  refinement_texts: z.array(z.object({ id: z.string(), goal: z.string(), wrong: z.string(), notes: z.string() })),
+  rounds: z.array(z.object({ id: z.string(), status: z.string() })),
+  pull_requests: z.array(z.object({ round: z.string(), url: z.string().nullable() })),
+  earlier: z.number(),
+});
+
+/** What starts a refinement: a run as the service knows it, and the typed texts. */
+export interface CustomRefinementRequest extends PressedRun {
+  /** One for each time the form is opened; the service takes the same one once. */
+  readonly id: string;
+  readonly goal: string;
+  readonly wrong: string;
+  readonly notes: string;
+}
+
+/** A refinement a person asked for. `run` is the run's folder, `runName` what the app calls it. */
+export interface CustomRefinement extends CustomRefinementRequest {
+  readonly runName: string;
+  readonly requestedAt: string;
+  /** "not_started", "starting" or "started"; once started the round's status says the rest. */
+  readonly status: string;
+  readonly waiting: Reason | null;
+  readonly round: string | null;
+  readonly roundStatus: string | null;
+  /** Null where the service offers none. */
+  readonly tryAgain: RefinementAction | null;
+  readonly pullRequest: string | null;
+}
+
+/** The refinements of one read, newest first, and how many older ones it left out. */
+export interface CustomRefinements {
+  readonly rows: readonly CustomRefinement[];
+  readonly earlier: number;
+}
+
+/** Those going, waiting or newest; or with *before*, the next page of the older ones. */
+export async function fetchCustomRefinements(workflowId: string, before?: string, signal?: AbortSignal): Promise<CustomRefinements> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/refinements`;
+  const asked = before ? `${path}?before=${encodeURIComponent(before)}` : path;
+  const document = customDocumentSchema.parse(await datasetJson(asked, signal));
+  return {
+    earlier: document.earlier,
+    rows: document.refinements.map((row) => {
+      const typed = document.refinement_texts.find((each) => each.id === row.id);
+      return {
+        id: row.id,
+        lane: row.lane,
+        run: row.run,
+        runName: row.run_name ?? row.run,
+        goal: typed?.goal ?? "",
+        wrong: typed?.wrong ?? "",
+        notes: typed?.notes ?? "",
+        requestedAt: row.requested_at,
+        status: row.status,
+        waiting: reasonOf(row.waiting),
+        round: row.round,
+        roundStatus: document.rounds.find((each) => each.id === row.round)?.status ?? null,
+        tryAgain: actionOf(row.actions, "try_again"),
+        pullRequest: document.pull_requests.find((each) => each.round === row.round)?.url ?? null,
+      };
+    }),
+  };
+}
+
+/** Start a refinement, or ask again for one with the same `id`. */
+export async function startCustomRefinement(workflowId: string, { id, lane, run, goal, wrong, notes }: CustomRefinementRequest): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/refinements`;
+  await datasetJson(path, undefined, false, "POST", { id, lane, run, goal, wrong, notes });
 }
 
 const evalStageSchema = z.object({

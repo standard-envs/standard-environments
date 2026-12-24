@@ -228,6 +228,9 @@ Its Evals section (`tasks-evals`, STA-1394) shows only where the refinement serv
 on. It covers what a row and each status say, what an eval's page shows while it runs, what a
 gate round shows and what each score is (STA-1397), and who may cancel an eval and what Cancel
 does.
+Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403) says who can start
+a refinement from a run, what to fill in and what keeps Start off, what starting one is charged
+to, that it stops at its plan, what a row shows and offers, and who can read the typed text.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
 It says how to create a workflow and follow its Setup panel, and `tasks-agent-traces-connected-p`

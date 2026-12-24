@@ -10,7 +10,7 @@ from typing import Annotated, Any, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from ge_api.deps import (
     CoreServices,
@@ -31,7 +31,12 @@ from ge_api.services.refinement_credentials import (
     read_choices,
     save_choice,
 )
-from ge_api.services.refinement_jobs import NamedRun, named_run
+from ge_api.services.refinement_jobs import (
+    NamedRun,
+    linked_repository,
+    named_run,
+    run_names,
+)
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, Text
 from ge_api.services.traces import (
@@ -355,6 +360,7 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
         return bool(body and body["on"])
     return action in (
         "refine",
+        "refinements",
         "build/retry",
         "settings/group",
         "revise",
@@ -453,6 +459,23 @@ async def save_refinement_setting(
     return await press(f"settings/{name}", sent.model_dump(exclude_unset=True))
 
 
+async def _run_facts(
+    session: DbSession, workflow_id: UUID, sent: RunPressed
+) -> dict[str, Any]:
+    """What the app's own row says of the run that *sent* names."""
+    named = NamedRun(lane=sent.lane, folder=sent.run)
+    run = await named_run(session, workflow_id, named)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+    # Review note: `ended_at` is null for a run still going. The service takes only
+    # a time there, so it answers 422 and starts nothing; no check is added here.
+    return {
+        "run_id": str(run.run_id),
+        "started_at": run.started_at.isoformat(),
+        "ended_at": run.ended_at and run.ended_at.isoformat(),
+    }
+
+
 @router.post(
     "/workflows/{workflow_id}/refine",
     response_model=dict[str, Any],
@@ -464,22 +487,84 @@ async def refine_run(
 ) -> dict[str, Any]:
     """The workflow's records once the round is asked for. The run's id and times are
     the app's own, so a run whose end the service has not heard of can be refined."""
+    return await press(
+        "refine",
+        sent.model_dump(),
+        read=lambda: _run_facts(session, workflow_id, sent),
+    )
+
+
+#: A typed text, which may be empty; the service says which of them it needs.
+Typed = Annotated[str, Field(pattern=r"^[^\x00]*$")]
+
+
+class CustomRefinement(RunPressed):
+    """A run and what the person typed; `id` is one for each opening of the form."""
+
+    id: UUID
+    goal: Typed
+    wrong: Typed
+    notes: Typed
+
+
+# Review note: whoever may read the workflow may read what was typed, as the guide says.
+@router.get(
+    "/workflows/{workflow_id}/refinements",
+    response_model=dict[str, Any],
+    summary="The refinements a person asked for in a workflow",
+)
+async def list_custom_refinements(
+    workflow_id: UUID,
+    workflow: OneWorkflow,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+    before: UUID | None = None,
+) -> dict[str, Any]:
+    """Those on show, or the ones older than *before*, each with its run's name."""
+    document = await refinement.read(
+        principal.user_id,
+        workflow,
+        f"/v1/workflows/{workflow_id}/refinements",
+        {"before": str(before)} if before else None,
+    )
+    rows = document.get("refinements") or []
+    names = await run_names(session, workflow_id, [row["run"] for row in rows])
+    for row in rows:
+        if name := names.get((row["lane"], row["run"])):
+            row["run_name"] = name
+    return document
+
+
+@router.post(
+    "/workflows/{workflow_id}/refinements",
+    response_model=dict[str, Any],
+    summary="Start a refinement from a run, by what a person typed",
+    responses=_REFUSED,
+)
+async def start_custom_refinement(
+    workflow_id: UUID, sent: CustomRefinement, press: OwnerPress, session: DbSession
+) -> dict[str, Any]:
+    """The records once it is asked for. The run and repository are the app's."""
 
     async def facts() -> dict[str, Any]:
-        """What the app's row says of the run."""
-        named = NamedRun(lane=sent.lane, folder=sent.run)
-        run = await named_run(session, workflow_id, named)
-        if run is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
-        # Review note: `ended_at` is null for a run still going. The service takes only
-        # a time there, so it answers 422 and starts nothing; no check is added here.
+        """The run's row, and the linked repository and folder to work in."""
+        # Review note: the repository is looked up first on purpose. With neither it
+        # nor the run there, either refusal is true, and Start is off without one.
+        try:
+            source, folder = await linked_repository(session, workflow_id)
+        except RefinementRefused:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Link a repository to this workflow first.",
+            ) from None
         return {
-            "run_id": str(run.run_id),
-            "started_at": run.started_at.isoformat(),
-            "ended_at": run.ended_at and run.ended_at.isoformat(),
+            **await _run_facts(session, workflow_id, sent),
+            "repository_id": source.github_repo_id,
+            "folder": folder,
         }
 
-    return await press("refine", sent.model_dump(), read=facts)
+    return await press("refinements", sent.model_dump(mode="json"), read=facts)
 
 
 @router.post(
