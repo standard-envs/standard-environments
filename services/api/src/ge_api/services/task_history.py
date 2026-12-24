@@ -34,11 +34,13 @@ from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES
 from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
+from ge_cli_core.team import is_seat_trace
 from ge_core.bundle import task_reference
 from ge_core.harbor.team_evidence import (
     TeamEvidence,
     TeamMemberEvidence,
     parse_team_evidence,
+    step_records,
 )
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
 from ge_core.layer_manifest import (
@@ -188,9 +190,11 @@ async def read_attempt(
             raise ValueError("invalid task lock digest")
     agent = _object(result.get("agent_info"))
     agent_result = _object(result.get("agent_result"))
-    seats = _object(
-        _object(_object(agent_result.get("metadata")).get("team")).get("seats")
-    )
+    seats: dict[str, Any] = {}
+    # A trial of several steps records each step's seats in that step's own result.
+    for record in (result, *step_records(result).values()):
+        ran = _object(_object(record.get("agent_result")).get("metadata"))
+        seats |= _object(_object(ran.get("team")).get("seats"))
     roster = {
         seat: {
             key: scrub(str(value))
@@ -317,14 +321,7 @@ async def read_attempt(
         }
     if not agent:
         payload["agent_info"] = {
-            "name": "team-harness"
-            if any(
-                p.startswith("agent/")
-                and p.endswith("/trajectory.json")
-                and p.count("/") == 2
-                for p in by_path
-            )
-            else "unknown"
+            "name": "team-harness" if any(map(is_seat_trace, by_path)) else "unknown"
         }
     # A history upload carries rubric data but cannot confer grader authority.
     evidence = replace(

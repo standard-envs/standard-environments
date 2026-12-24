@@ -3056,6 +3056,18 @@ falling back per token metric to ATIF trajectories. `retained_agent_metadata._te
 partial coverage as complete, and `retained_job_metrics.harbor_inventory_matches` counts declared
 traced seats (or `1` on trace-less runs).
 
+In a task with steps, Harbor moves `agent/` into `steps/<step>/agent/` when each step ends and
+leaves the trial's own `agent_result` null. `parse_team_evidence` reads each step's folder with
+that step's `step_results` record, on hosted and imported runs alike, and `_merge_steps` keeps one
+row per seat. The steps go in `step_results` order, then by first `launch_utc` for folders no
+record names. A step with no team files and no seat records is left out. The row's state is the
+first of `_WORST_FIRST` that any step gave. Each figure adds up the steps and is `null` when a step
+the seat worked in lacks it (`_total`). The hub keeps its board between steps, so a step's
+`messages.json` repeats the earlier ones, and only messages numbered above them count. CLI, model,
+version, trace path and digest come from the last step that left a trace, else the last that names
+them. `retained_agent_metadata._agent_directories` counts every step's seat traces for the trial's
+totals, only when `result.json` names `team-harness`.
+
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
 `complete_grade` shares one bound parameter per status across its trial aliases.

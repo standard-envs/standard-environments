@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 
 from ge_cli_core.task_layout import is_step_name
-from ge_cli_core.team import SEAT_PATH
+from ge_cli_core.team import is_seat_trace
 
 DEFAULT_ARTIFACT = "agent/trajectory.json"
 
@@ -27,7 +27,7 @@ def valid_artifact_path(path: str) -> bool:
     return (
         path in {DEFAULT_ARTIFACT, "agent/root-trajectory.json"}
         or artifact_step_name(path) is not None
-        or SEAT_PATH.fullmatch(path) is not None
+        or is_seat_trace(path)
     )
 
 

@@ -85,7 +85,8 @@ Completed trajectory playback stores scrubbed metadata separately from ordered A
 steps. A normal step fits one chunk; larger steps use ordered fragments, each no more
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
 steps as they arrive. The root trajectory, retained step trajectories and each
-`team-harness` member's `agent/<member>/trajectory.json` use the same contract.
+`team-harness` member's `agent/<member>/trajectory.json`, of the trial or of one of its
+steps, use the same contract.
 The CLI, Git importer and playback reader share the path matcher. A retained
 root, step or member trajectory can identify an incomplete trial by itself.
 The artifact API pages local and stored catalogs by step or member. Each request
@@ -97,11 +98,13 @@ even after an empty page. A missing header ends the listing. The browser joins
 those pages for the trial and workbench. Preparation streams member candidates. Stored member and step discovery
 share a single pass. Local and stored trajectory listings include every
 discovered step regardless of step count. A combined trajectory read keeps
-its existing 1,000-step limit. Neither reader builds a second sorted member list.
+its existing 1,000-step limit. Only the page of groups already selected is sorted by member path.
 A named step, report or seat uses its own path with the same masking and
 file checks. A root alias needs only the first step. Report listings stream
 local directories or match registered filenames in the stored manifest. A team-only source revision
-lets backfill discover members of older trials. A preserved root stays readable
+lets backfill discover members of older trials: `team-members-v1`, or `v2` when the stored result
+has step records, so of the trials already prepared only a team trial with steps is prepared
+again, when someone opens it or an operator backfills it (2026-12-24). A preserved root stays readable
 while a request for a missing member queues preparation. Once the root is current,
 a missing member returns `artifact_absent` when no preparation is active.
 Live runs keep their streaming path.

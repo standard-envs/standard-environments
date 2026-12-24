@@ -584,6 +584,56 @@ async def test_team_export_without_a_result_reads_its_traces():
     ]
 
 
+def _stepped_team_result() -> dict:
+    """A team `result.json` of two steps, where Harbor records seats by step."""
+    result = _team_result()
+    seats = result.pop("agent_result")["metadata"]["team"]["seats"]
+    return result | {
+        "agent_result": None,
+        "step_results": [
+            {
+                "step_name": step,
+                "agent_result": {"metadata": {"team": {"seats": {seat: seats[seat]}}}},
+            }
+            for step, seat in (("one", "orchestrator"), ("two", "agent1"))
+        ],
+    }
+
+
+async def test_an_imported_team_of_steps_keeps_every_seat():
+    """The roster and the seats' figures come from each step's record and files."""
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored(
+        {
+            "result.json": _stepped_team_result(),
+            "steps/one/agent/orchestrator/trajectory.json": _trace(11),
+            "steps/two/agent/orchestrator/trajectory.json": _trace(2),
+            "steps/two/agent/agent1/trajectory.json": _trace(4),
+        }
+    )
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    assert set(attempt.provenance["roster"]) == {"orchestrator", "agent1"}
+    assert attempt.provenance["roster"]["agent1"]["cli"] == "claude"
+    assert attempt.evidence.team_evidence_authoritative
+    assert {m.seat_name: m.n_steps for m in attempt.evidence.team_members} == {
+        "orchestrator": 13,
+        "agent1": 4,
+    }
+
+
+async def test_a_team_export_of_steps_without_a_result_reads_its_traces():
+    """A folder of step traces alone is still a team's."""
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored({"steps/one/agent/lead/trajectory.json": _trace(3)})
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    assert attempt.payload["agent_info"]["name"] == "team-harness"
+    assert [(m.seat_name, m.n_steps) for m in attempt.evidence.team_members] == [
+        ("lead", 3)
+    ]
+
+
 async def test_team_import_without_team_files_keeps_the_result_fallback():
     """With no hub file or trace, ingest still reads the seats from `result.json`."""
     from ge_api.services.task_history import read_attempt

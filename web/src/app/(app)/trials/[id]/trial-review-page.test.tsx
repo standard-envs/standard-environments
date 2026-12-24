@@ -440,6 +440,20 @@ it("names a recorded seat whose trajectory file is absent, and lists traces when
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
 });
 
+it("counts a seat's trace in any step, and still names a seat with none", async () => {
+  const { lead } = imported().seats;
+  renderPage(
+    TRIAL,
+    undefined,
+    { imported: imported({ seats: { lead, reviewer: { ...lead, role: "reviewer" } } }) },
+    null,
+    ["steps/two/agent/lead/trajectory.json"],
+  );
+  expect(await screen.findByText("steps/two/agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(screen.getAllByText("trace missing")).toHaveLength(1);
+  expect(screen.getByText("agent/reviewer/trajectory.json")).toBeInTheDocument();
+});
+
 it("names no missing trace when the traces read fails", async () => {
   const page = renderPage(TRIAL, undefined, { imported: imported() }, null, "fail");
   expect(await screen.findByText("3 / 5")).toBeInTheDocument();

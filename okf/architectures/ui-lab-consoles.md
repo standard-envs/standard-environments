@@ -140,7 +140,7 @@ The header shows points when `earned` and `available` are both recorded, and a l
 regrade reads `partial` and an ungraded regrade reads `regrade`. When `source_trial_id` is set,
 the header links to `/trials/<source_trial_id>` whether or not a verdict was recorded.
 Once the traces read succeeds, each roster seat with no `agent/<seat>/trajectory.json` in the
-list reads "trace missing". The API lists seat files for `team-harness` trials. A 404 on that
+list, for the trial or under any `steps/<step>/`, reads "trace missing". The API lists seat files for `team-harness` trials. A 404 on that
 read counts as an empty list, so every roster seat reads "trace missing"; any other failed read
 marks none, and an import with no roster adds no such rows. `imported` is null for a hosted
 trial and for a viewer who fails `viewer_owns`, another admin included, because the importer
@@ -153,7 +153,10 @@ The API sends `startup_error` only to a viewer who passes `viewer_owns`. `assign
 headed "Messages received", because team-harness reports no count of assignments and ingest counts
 the direct messages addressed to the seat. `seatCostLabel` marks a cost with unpriced calls
 `recorded · partial`, and shows a dash when the priced part is zero or unknown. Any other null
-value also shows a dash. An original import's seats come from `result.json` and from the trial's
+value also shows a dash. A trial with steps keeps one row per seat, merged as
+[run outcomes](run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
+says, and Traces lists `steps/<step>/agent/<seat>/trajectory.json` once per step and seat.
+An original import's seats come from `result.json` and from the trial's
 `agent/hub/{lifecycle,usage,messages}.json` and seat trajectories, read by hosted ingest's parser
 (`task_history._team_evidence`). A file over `MAX_INGEST_JSON_BYTES` is skipped, and `result.json`
 alone names the seats when those files hold no team evidence. Importing the same files again fills

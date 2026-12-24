@@ -401,7 +401,9 @@ Since STA-1077 the trial guide's section table has a Team row. Two paragraphs ex
 `read-a-trial-team-seat-figures` says how each column is filled, which files an imported trial's
 seats are read from, how an older import gains them and why its seats can then add up to more
 tokens than the header. `test_docs_seed_content.py` holds the states to those of
-`TrialTeamMemberRead`.
+`TrialTeamMemberRead`. Since STA-1073 (2026-12-24) both also say how a task with several steps fills a
+seat's one row, `read-a-trial-team-traces` names a step's trace path, and `read-a-trial-imported` says a
+seat's trace may be in any step.
 Since 2026-12-18 the Runs guide's `runs-not-on-leaderboard` section is titled What reaches the leaderboard: it lists
 the check behind each reason a trial can be left off, says pages show no notice and models show by their own name,
 and the trial guide's `read-a-trial-not-on-leaderboard-p` paragraph about the removed notice is gone.

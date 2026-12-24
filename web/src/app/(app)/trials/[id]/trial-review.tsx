@@ -81,6 +81,11 @@ function seatTrace(seat: string): string {
   return `agent/${seat}/trajectory.json`;
 }
 
+/** Whether `name` is the seat's trace, of the whole trial or of one of its steps. */
+function isSeatTrace(name: string, seat: string): boolean {
+  return name.replace(/^steps\/[^/]+\//, "") === seatTrace(seat);
+}
+
 /** Points an import recorded, shown only when both numbers exist. */
 function importedPoints(earned: number | null, available: number | null): string | null {
   return earned !== null && available !== null ? `${earned} / ${available}` : null;
@@ -341,7 +346,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 )}
                 missingSeats={traces.isSuccess
                   ? Object.keys(detail.data?.imported?.seats ?? {}).filter(
-                      (seat) => !traces.data.some((row) => row.name === seatTrace(seat)),
+                      (seat) => !traces.data.some((row) => isSeatTrace(row.name, seat)),
                     )
                   : []}
                 isPending={traces.isPending}

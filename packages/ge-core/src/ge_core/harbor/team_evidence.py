@@ -15,6 +15,7 @@ from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
     open_confined_bytes,
 )
+from ge_cli_core.task_layout import STEPS_DIR, is_step_name
 from ge_cli_core.team import SEAT_PATH
 from ge_core.harbor.harness_releases import bare_version
 from ge_core.harbor.trajectory_metrics import metric_number, trajectory_metrics
@@ -26,6 +27,17 @@ LifecycleStatus = Literal[
 _CLEAN_ENDINGS = frozenset({"all finished", "orchestrator finished"})
 _TIMEOUT_ENDINGS = frozenset({"timeout", "timed_out"})
 _MAX_INT32 = (1 << 31) - 1
+#: A seat's states over several steps, the one that decides its trial's first.
+_WORST_FIRST: tuple[LifecycleStatus, ...] = (
+    "startup_failed",
+    "errored",
+    "timed_out",
+    "unknown",
+    "completed",
+    "unassigned",
+)
+#: States of a seat that made no model call.
+_NEVER_WORKED = frozenset({"unassigned", "startup_failed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,29 +146,32 @@ def _read_json(path: TaskPath, root: TaskPath) -> tuple[Any, bytes] | None:
         return None
 
 
-def _discover_trajectories(trial_dir: TaskPath) -> dict[str, TaskPath]:
-    """Find confined `agent/<seat>/trajectory.json` files without following symlinks."""
-    root = trial_dir / "agent"
-    if _is_linked(root, trial_dir):
-        return {}
-    dirs: list[TaskPath] = []
-    if isinstance(root, ManifestPath):
-        dirs = (
-            [e for e in root.iterdir_unordered() if e.is_dir()] if root.is_dir() else []
+def _folders(parent: TaskPath, root: TaskPath) -> list[TaskPath]:
+    """List the folders in *parent* by name, without following symlinks."""
+    if _is_linked(parent, root):
+        return []
+    if isinstance(parent, ManifestPath):
+        return (
+            sorted(e for e in parent.iterdir_unordered() if e.is_dir())
+            if parent.is_dir()
+            else []
         )
-    else:
-        assert isinstance(root, Path)
-        try:
-            with os.scandir(root) as it:
-                dirs = [
-                    root / d.name
-                    for d in it
-                    if not d.is_symlink() and d.is_dir(follow_symlinks=False)
-                ]
-        except OSError:
-            return {}
+    assert isinstance(parent, Path)
+    try:
+        with os.scandir(parent) as it:
+            return sorted(
+                parent / d.name
+                for d in it
+                if not d.is_symlink() and d.is_dir(follow_symlinks=False)
+            )
+    except OSError:
+        return []
+
+
+def _discover_trajectories(agent: TaskPath, root: TaskPath) -> dict[str, TaskPath]:
+    """Find confined `<seat>/trajectory.json` files in one `agent/` folder."""
     out: dict[str, TaskPath] = {}
-    for child in sorted(dirs):
+    for child in _folders(agent, root):
         p = child / "trajectory.json"
         if (
             SEAT_PATH.fullmatch(f"agent/{child.name}/trajectory.json")
@@ -189,23 +204,31 @@ def _parse_usage(entry: object) -> TeamUsageSummary | None:
     return None if all(v is None for v in vals) else TeamUsageSummary(*vals)
 
 
-def _parse_messages(raw: object) -> tuple[dict[str, int], set[str], bool]:
-    """Return `(direct_inbound_counts, senders, present)` from `messages.json`."""
+def _parse_messages(
+    raw: object, seen: int | None
+) -> tuple[dict[str, int], set[str], bool, int | None]:
+    """Return `(direct_inbound_counts, senders, present, last)` from `messages.json`,
+    past the message number *seen*: each step's file repeats the steps before it."""
     items = raw.get("messages") if isinstance(raw, Mapping) else raw
     if not isinstance(items, list):
-        return {}, set(), False
+        return {}, set(), False, seen
     inbound: dict[str, int] = {}
     senders: set[str] = set()
+    last = seen
     for msg in items:
         if not isinstance(msg, Mapping):
             continue
+        if (n := _count(msg.get("n"))) is not None:
+            if seen is not None and n <= seen:
+                continue
+            last = n if last is None else max(last, n)
         if sender := _text(msg.get("from")):
             senders.add(sender)
         if isinstance(to := msg.get("to"), list):
             for rec in to:
                 if (seat := _text(rec)) and seat != sender:
                     inbound[seat] = inbound.get(seat, 0) + 1
-    return inbound, senders, True
+    return inbound, senders, True, last
 
 
 def _classify(
@@ -251,7 +274,7 @@ def _worked(
     never started or assigned, and a failed start did not."""
     return (
         _text(life.get("cli"), res.get("cli")) != "script"
-        and status not in ("unassigned", "startup_failed")
+        and status not in _NEVER_WORKED
         and life.get("exit", res.get("exit")) not in ("not_started", "not_installed")
         and life.get("assigned", res.get("assigned")) is not False
     )
@@ -309,13 +332,150 @@ def result_team_seats(
     return _seat_map(raw)
 
 
+def step_records(payload: object) -> dict[str, Mapping[str, Any]]:
+    """Each step's own result by name, in the order Harbor ran them."""
+    steps = payload.get("step_results") if isinstance(payload, Mapping) else None
+    return {
+        name: step
+        for step in (steps if isinstance(steps, list) else ())
+        if isinstance(step, Mapping)
+        and isinstance(name := step.get("step_name"), str)
+        and is_step_name(name)
+    }
+
+
+def _first_launch(step: TaskPath, root: TaskPath) -> str:
+    """When a step's first seat started, which orders steps no result names."""
+    read = _read_json(step / "agent" / "hub" / "lifecycle.json", root)
+    document = read[0] if read and isinstance(read[0], Mapping) else {}
+    seats = _seat_map(document.get("seats")).values()
+    return min(
+        (at for seat in seats if (at := _text(seat.get("launch_utc")))), default=""
+    )
+
+
+def _total(rows: Sequence[Any], field: str) -> Any:
+    """Add up *field*, or None when a step that worked lacks it."""
+    values = [
+        value
+        for row in rows
+        if (value := getattr(row, field)) is not None
+        or getattr(row, "lifecycle_status", None) not in _NEVER_WORKED
+    ]
+    return None if not values or None in values else sum(values)
+
+
+def _merge_member(rows: Sequence[TeamMemberEvidence]) -> TeamMemberEvidence:
+    """One seat's row for the whole trial, from its rows in step order."""
+
+    def last(field: str) -> Any:
+        """The latest known value, one from a step with a trace before any other."""
+        values = [
+            getattr(row, field)
+            for row in sorted(rows, key=lambda row: row.trajectory_path is not None)
+        ]
+        return next((value for value in reversed(values) if value is not None), None)
+
+    assigned = {row.assigned for row in rows}
+    return TeamMemberEvidence(
+        rows[0].seat_name,
+        last("role"),
+        rows[0].planned_cli,
+        rows[0].planned_model,
+        rows[0].planned_reasoning,
+        last("observed_cli"),
+        last("observed_model"),
+        last("observed_version"),
+        min((row.lifecycle_status for row in rows), key=_WORST_FIRST.index),
+        True if True in assigned else None if None in assigned else False,
+        _int32(_total(rows, "assignment_count")),
+        next((row.startup_error for row in rows if row.startup_error), None),
+        last("trajectory_path"),
+        _int32(_total(rows, "n_steps")),
+        _count(_total(rows, "n_input_tokens")),
+        _count(_total(rows, "n_cache_tokens")),
+        _count(_total(rows, "n_output_tokens")),
+        _total(rows, "cost_usd"),
+        _int32(_total(rows, "unpriced_requests")),
+        last("trace_digest"),
+    )
+
+
+def _merge_steps(steps: Sequence[TeamEvidence]) -> TeamEvidence:
+    """One team's evidence for the whole trial, from its steps in order."""
+    seats: dict[str, list[TeamMemberEvidence]] = {}
+    for step in steps:
+        for member in step.members:
+            seats.setdefault(member.seat_name, []).append(member)
+    usage = [step.usage or TeamUsageSummary() for step in steps]
+    return TeamEvidence(
+        members=tuple(_merge_member(seats[seat]) for seat in sorted(seats)),
+        usage=TeamUsageSummary(
+            _count(_total(usage, "n_input_tokens")),
+            _count(_total(usage, "n_cache_tokens")),
+            _count(_total(usage, "n_output_tokens")),
+            _total(usage, "cost_usd"),
+            _int32(_total(usage, "unpriced_requests")),
+            _int32(_total(usage, "requests")),
+            covers_trial=all(part.covers_trial for part in usage),
+            counts_tokens=all(part.counts_tokens for part in usage),
+            untraced_seats=sum(part.untraced_seats for part in usage),
+        )
+        if any(step.usage for step in steps)
+        else None,
+        has_artifact_evidence=any(step.has_artifact_evidence for step in steps),
+    )
+
+
 def parse_team_evidence(
     trial_dir: TaskPath | None,
     result_payload: Mapping[str, Any] | None = None,
     *,
     planned_seats: Mapping[str, PlannedSeatSpec] | None = None,
 ) -> TeamEvidence:
-    """Parse hub lifecycle/usage/messages, seat traces, and result metadata."""
+    """Parse a trial's team files and result metadata, over every step it has. A step
+    that left neither team files nor seat records ran no team."""
+    records = step_records(result_payload)
+    # Harbor moves `agent/` into the step's folder when each step ends.
+    folders: dict[str, TaskPath] = {}
+    launched: dict[str, str] = {}
+    if trial_dir is not None:
+        folders = {f.name: f for f in _folders(trial_dir / STEPS_DIR, trial_dir)}
+        launched = {
+            name: _first_launch(folder, trial_dir)
+            for name, folder in folders.items()
+            if name not in records
+        }
+    steps: list[TeamEvidence] = []
+    seen: int | None = None
+    for name in (*records, *sorted(launched, key=launched.__getitem__)):
+        record = records.get(name)
+        step, seen = _parse_agent_folder(
+            trial_dir if name in folders else None,
+            f"{STEPS_DIR}/{name}/agent",
+            record,
+            planned_seats,
+            seen,
+        )
+        if step.has_artifact_evidence or step.usage or result_team_seats(record):
+            steps.append(step)
+    if steps:
+        return _merge_steps(steps)
+    whole, _ = _parse_agent_folder(
+        trial_dir, "agent", result_payload, planned_seats, None
+    )
+    return whole
+
+
+def _parse_agent_folder(
+    trial_dir: TaskPath | None,
+    folder: str,
+    result_payload: Mapping[str, Any] | None,
+    planned_seats: Mapping[str, PlannedSeatSpec] | None,
+    seen: int | None,
+) -> tuple[TeamEvidence, int | None]:
+    """Parse one `agent/` folder's hub lifecycle/usage/messages and seat traces with
+    its own result metadata, and return the last message number read."""
     life_doc: Mapping[str, Any] = {}
     usage_doc: Mapping[str, Any] = {}
     inbound: dict[str, int] = {}
@@ -323,14 +483,15 @@ def parse_team_evidence(
     msg_present = False
     trajs: dict[str, TaskPath] = {}
     if trial_dir is not None and not _is_linked(trial_dir, trial_dir):
-        hub = trial_dir / "agent" / "hub"
+        agent = trial_dir / folder
+        hub = agent / "hub"
         ld = _read_json(hub / "lifecycle.json", trial_dir)
         ud = _read_json(hub / "usage.json", trial_dir)
         life_doc = ld[0] if ld and isinstance(ld[0], Mapping) else {}
         usage_doc = ud[0] if ud and isinstance(ud[0], Mapping) else {}
         if md := _read_json(hub / "messages.json", trial_dir):
-            inbound, senders, msg_present = _parse_messages(md[0])
-        trajs = _discover_trajectories(trial_dir)
+            inbound, senders, msg_present, seen = _parse_messages(md[0], seen)
+        trajs = _discover_trajectories(agent, trial_dir)
     ended, life_seats = _text(life_doc.get("ended")), _seat_map(life_doc.get("seats"))
     traj_facts = {
         seat: facts
@@ -387,7 +548,7 @@ def parse_team_evidence(
                 assigned,
                 cnt,
                 startup_err,
-                f"agent/{seat}/trajectory.json" if t else None,
+                f"{folder}/{seat}/trajectory.json" if t else None,
                 n_steps,
                 tf.get("in") if us.n_input_tokens is None else us.n_input_tokens,
                 tf.get("cache") if us.n_cache_tokens is None else us.n_cache_tokens,
@@ -429,7 +590,7 @@ def parse_team_evidence(
         members=tuple(members),
         usage=total_usage,
         has_artifact_evidence=has_artifact_evidence,
-    )
+    ), seen
 
 
 def merge_team_member_evidence(
