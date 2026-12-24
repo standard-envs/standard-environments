@@ -220,19 +220,31 @@ function identifyLeaves(leaves: readonly unknown[], keepRepeatedNames: boolean):
   });
 }
 
-/** Give a report's id-less criteria the ids ingest stores: without them a whole dimension is
- *  unreadable. Only a team harness keeps a repeated name, as `name#2`. */
-export function identifyCriteria(report: RewardDetails | null, agentName: string | null | undefined): RewardDetails | null {
+/** A group as one detail, as ingest's rows rebuild it: the group's score, its checks' kind and judge. */
+function groupDetail(group: Record<string, unknown>, leaves: readonly unknown[]): unknown {
+  const judged = leaves.filter((leaf) => criteriaOf(leaf));
+  const first = judged[0] as RewardDimension | undefined;
+  return { ...group, kind: first?.kind, judge: first?.judge, criteria: judged.flatMap((leaf) => criteriaOf(leaf) ?? []) };
+}
+
+/** Name the id-less criteria of a report's dimensions that have no stored rows, so they can be read.
+ *  A dimension with rows is left as written: no name given here is matched against a stored id. */
+export function identifyCriteria(
+  report: RewardDetails | null,
+  agentName: string | null | undefined,
+  stored: RewardDetails | null,
+): RewardDetails | null {
   if (!report) return report;
   const keepRepeatedNames = agentName === "team-harness";
   return Object.fromEntries(Object.entries(report as Record<string, unknown>).map(([dimension, value]) => {
+    if (stored && Object.hasOwn(stored, dimension)) return [dimension, value];
     const leaves = identifyLeaves(detailLeaves(value), keepRepeatedNames);
-    if (!isGroup(value)) return [dimension, Array.isArray(value) ? leaves : leaves[0]];
-    // One dimension, as ingest's rows rebuild it: the checks' own kind and judge, the group's score.
-    const judged = leaves.filter((leaf) => criteriaOf(leaf));
-    const first = judged[0] as RewardDimension | undefined;
-    const criteria = judged.flatMap((leaf) => criteriaOf(leaf) ?? []);
-    return [dimension, { ...value, kind: first?.kind, judge: first?.judge, criteria }];
+    let next = 0;
+    const details = (Array.isArray(value) ? value : [value]).flatMap((item) => {
+      const own = leaves.slice(next, (next += detailLeaves(item).length));
+      return isGroup(item) ? [groupDetail(item, own)] : own;
+    });
+    return [dimension, Array.isArray(value) ? details : details[0]];
   })) as RewardDetails;
 }
 

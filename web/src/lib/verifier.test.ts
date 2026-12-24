@@ -513,16 +513,25 @@ describe("identifyCriteria", () => {
   const CASES = JSON.parse(readFileSync("../services/api/tests/fixtures/criterion_ids_cases.json", "utf8"));
 
   it.each([["codex", "agent"], ["team-harness", "team"]])("names a %s report's criteria as ingest does", (agent, mode) => {
-    const named = identifyCriteria(CASES.report, agent) as Record<string, unknown>;
+    const named = identifyCriteria(CASES.report, agent, null) as Record<string, unknown>;
     const ids = Object.entries(named).flatMap(([dimension, value]) =>
       [value].flat().flatMap((leaf) => (leaf as { criteria: { id: string }[] }).criteria.map(({ id }) => [dimension, id])));
     expect(ids).toEqual(CASES[mode]);
   });
 
   it("shows a grouped grader's checks under the group's score and its checks' own kind", () => {
-    const verdict = deriveVerdict({ grouped: 0.5 }, identifyCriteria(CASES.report, "team-harness"));
+    const verdict = deriveVerdict({ grouped: 0.5 }, identifyCriteria(CASES.report, "team-harness", null));
     const grouped = verdict.dimensions.find(({ name }) => name === "grouped");
     expect(grouped).toMatchObject({ score: 0.5, kind: "programmatic", passedCount: 1, totalWeight: 2, agrees: true });
+  });
+
+  it("keeps each group's own score when a report with no stored rows lists several", () => {
+    const leaf = (value: number, name: string) => ({ score: value, criteria: [{ name, value, weight: 1 }] });
+    const group = (score: number, ...details: object[]) =>
+      ({ kind: "group", score, components: details.map((detail) => ({ detail })) });
+    const report = { reward: [group(1, leaf(1, "a")), group(0.5, leaf(0, "b"), leaf(1, "c"))] } as unknown as RewardDetails;
+    const verdict = deriveVerdict(null, identifyCriteria(report, "codex", null));
+    expect(verdict.dimensions[0]).toMatchObject({ score: 0.5, passedCount: 2, totalWeight: 3 });
   });
 
   it.each([["codex", ["a"]], ["team-harness", ["a", "a#2"]]])("merges a %s report with its stored rows without doubling a check", (agent, ids) => {
@@ -532,14 +541,15 @@ describe("identifyCriteria", () => {
       dimension: "reward", criterion_id: id, criterion_name: "a", score: 1, weight: 1, raw: null,
       reasoning: null, description: null, error: null, kind: null, judge_agent: null, judge_model: null,
     }));
-    const merged = mergeRewardDetails(identifyCriteria(report, agent), rewardDetailsFromCriteria(rows, { reward: 1 }));
+    const stored = rewardDetailsFromCriteria(rows, { reward: 1 });
+    const merged = mergeRewardDetails(identifyCriteria(report, agent, stored), stored);
     expect(deriveVerdict({ reward: 1 }, merged).dimensions[0].criteria.map(({ id }) => id)).toEqual(ids);
   });
 
   it.each(["codex", "team-harness"])("keeps a %s name apart from a later retry's id", (agent) => {
     const retry = (check: object) => ({ score: 1, criteria: [{ value: 1, weight: 1, ...check }] });
     const report = { reward: [retry({ name: "a" }), retry({ id: "a", name: "b" })] } as unknown as RewardDetails;
-    const verdict = deriveVerdict({ reward: 1 }, identifyCriteria(report, agent));
+    const verdict = deriveVerdict({ reward: 1 }, identifyCriteria(report, agent, null));
     expect(verdict.dimensions[0].criteria.map(({ id }) => id)).toEqual(["a#2", "a"]);
   });
 });

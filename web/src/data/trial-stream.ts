@@ -1501,15 +1501,16 @@ export async function fetchTrialVerifier(
     scored.length > 0
       ? Object.fromEntries(scored.map((row) => [row.dimension, row.value as number]))
       : null;
+  const stored = rewardDetailsFromCriteria(
+    storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [], reward,
+  );
   return {
     trialId,
     gradingType,
     reward,
     rewardDetails: mergeRewardDetails(
-      identifyCriteria(details.details, trialExceptionSchema.safeParse(detailPayload).data?.agent_name),
-      rewardDetailsFromCriteria(
-        storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [], reward,
-      ),
+      identifyCriteria(details.details, trialExceptionSchema.safeParse(detailPayload).data?.agent_name, stored),
+      stored,
     ),
     detailsError: details.error ?? (regradeUnread ? DETAILS_UNREAD : null),
     evidenceInvalid: details.invalid,

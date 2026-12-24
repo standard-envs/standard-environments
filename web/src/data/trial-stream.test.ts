@@ -19,6 +19,7 @@ import {
   traceDownloadName,
   type TrialStreamEvent,
 } from "./trial-stream";
+import { deriveVerdict } from "@/lib/verifier";
 import { API_BASE, apiUrl } from "./test-support";
 import { trialDetail } from "./trial.test-support";
 
@@ -1319,6 +1320,36 @@ describe("trial traces", () => {
 
     expect(verifier?.rewardDetails?.pongs.criteria?.map(({ id }) => id)).toEqual(["pongs"]);
     expect(verifier?.rewardDetails?.startup.criteria?.map(({ id }) => id)).toEqual(["clean_startup"]);
+  });
+
+  const detail = (value: number, name: string, id?: string) =>
+    ({ score: value, kind: "programmatic", criteria: [{ name, value, weight: 1, ...(id ? { id } : {}) }] });
+  const group = { kind: "group", score: 0.5, aggregation: "mean", components: [
+    { name: "lint", weight: 1, detail: detail(0, "a") }, { name: "tests", weight: 1, detail: detail(1, "b") }] };
+  const LONG = "n".repeat(8193);
+
+  it.each([
+    ["a list of groups", [group], ["a", "b"], 0.5, true],
+    ["a plain list", [detail(0, "a"), detail(1, "b")], ["a", "b"], 0.5, true],
+    // As on main: a list whose checks have ids takes its last item's score.
+    ["a list with ids", [detail(0, "a", "a"), detail(1, "b", "b")], ["a", "b"], 1, false],
+    ["one group", group, ["a", "b"], 0.5, true],
+    ["a name the report read cuts to 8192 bytes", detail(0.5, LONG.slice(0, 8192)), [LONG], 0.5, true],
+  ])("reads a dimension with stored rows past %s", async (_case, report, ids, score, agrees) => {
+    const rows = ids.map((id) => ({ dimension: "d", criterion_id: id, criterion_name: id.slice(0, 8192),
+      score: ({ a: 0, b: 1 } as Record<string, number>)[id] ?? 0.5, weight: 1, raw: null, reasoning: null, description: null, error: null,
+      kind: "programmatic", judge_agent: null, judge_model: null }));
+    vi.stubGlobal("fetch", routed({
+      [`/trials/${TRIAL}/rewards`]: [{ dimension: "d", value: 0.5, status: "scored" }],
+      [`/trials/${TRIAL}`]: { agent_name: "claude-code", criterion_results: rows },
+      [`/trials/${TRIAL}/grading-details`]: { errors: [], evidence_invalid: false, details: { d: report } },
+    }));
+
+    const verifier = await fetchTrialVerifier(TRIAL);
+    const [dimension] = deriveVerdict(verifier!.reward, verifier!.rewardDetails).dimensions;
+
+    expect(dimension.criteria.map(({ id }) => id)).toEqual(ids);
+    expect(dimension).toMatchObject({ score, agrees });
   });
 
   it.each([

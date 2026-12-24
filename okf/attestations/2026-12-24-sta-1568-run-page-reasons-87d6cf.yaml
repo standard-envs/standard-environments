@@ -39,3 +39,10 @@
   status: pass
   method: "Read the sentence that replaced the components one against verifier.ts isGroup, detailLeaves and identifyCriteria and reward_details.detail_leaves. The rest of this note was not re-read."
   details: "STA-1568 review: the page takes a dimension's leaf details as ingest does, grouped ones included."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T21:23:56.345631Z"
+  kind: reread
+  status: pass
+  method: "Read the three changed sentences (names only where no stored rows under a recorded score, such a dimension read as written, groups keep their own score) against verifier.ts identifyCriteria, groupDetail, identifyLeaves, rewardDetailsFromCriteria, normalizedDimension, mergeRewardDetails and trial-stream.ts fetchTrialVerifier. The rest of this note was not re-read."
+  details: "STA-1568 review: a dimension with stored rows reads its report as written; ids are given only to report-only dimensions."
