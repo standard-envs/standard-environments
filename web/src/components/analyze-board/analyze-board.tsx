@@ -347,9 +347,11 @@ export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
-export function AnalyzeBoard({ source, revision, scores, splitPage, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
+export function AnalyzeBoard({ source, revision, scores, splitPage, userId, selected, select, standing = () => selected, limit, rowIdOf = boardRowId, actions, attention }: {
   source: BoardSource; revision?: number | string; scores?: { scores_updating?: boolean; scores_stale?: boolean }; splitPage?: boolean; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
+  /** The selection as it stands now: a click's `select` changes it before the page hands `selected` back. */
+  standing?: () => readonly string[];
   /** The selection id a row carries in the page's URL; the board's own unless the page names rows another way. */
   rowIdOf?: (c: BoardConfiguration) => string;
   actions?: (lineup: BoardConfiguration[], computedAt: string) => ReactNode;
@@ -485,7 +487,9 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   /** The selection id the page's URL carries for a row key. */
   const rowId = useCallback((key: string) => rowIdOf(earlyModel!.cfg[key]), [earlyModel, rowIdOf]);
   // A restored or shared selection may name more rows than the limit; the first ones count.
-  const lineup = useMemo(() => (earlyModel ? selected.flatMap((id) => earlyModel.ids.find((k) => rowId(k) === id) ?? []).slice(0, limit) : []), [earlyModel, selected, limit, rowId]);
+  const keysOf = useCallback(/** The run group keys *ids* name on this board. */ (ids: readonly string[]) =>
+    (earlyModel ? ids.flatMap((id) => earlyModel.ids.find((k) => rowId(k) === id) ?? []).slice(0, limit) : []), [earlyModel, limit, rowId]);
+  const lineup = useMemo(() => keysOf(selected), [keysOf, selected]);
   const earlyView = useMemo<View | null>(() => (earlyModel && theme ? {
     // Every run group keeps one colour, by its place on the board; the lineup adds weight and labels, not colour.
     m: earlyModel, lineup, T: theme, tau, colorOf: (id) => { const i = earlyModel.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
@@ -547,8 +551,14 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
 
   /** Make these run group keys the lineup, the first `limit` of them, in the page's selection. */
   const setLineup = (keys: string[]) => select(keys.slice(0, limit).map(rowId));
-  /** Add a run group to the lineup, or take it out if it is there. */
-  const toggle = (key: string) => setLineup(lineup.includes(key) ? lineup.filter((k) => k !== key) : [...lineup, key]);
+  /** Add a run group the drawn lineup lacks, or take out one it has, from the lineup as it stands: a redraw may lag a click. */
+  const toggle = (key: string) => {
+    const now = keysOf(standing());
+    let next = now;
+    if (lineup.includes(key)) next = now.filter((k) => k !== key);
+    else if (!now.includes(key)) next = [...now, key];
+    setLineup(next);
+  };
   // An every-effort preset sweeps effort alone, so its run groups agree on every other field.
   const byFamily = new Map<string, string[]>();
   for (const id of m.ids) { const c = m.cfg[id], k = [c.model, c.provider, c.harness, c.harness_version].join("|"); byFamily.set(k, byFamily.get(k) ?? []); byFamily.get(k)!.push(id); }

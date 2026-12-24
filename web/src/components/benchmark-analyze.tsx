@@ -147,6 +147,11 @@ function savedGroupRowId(id: string, rows: readonly Candidate[]) {
   return named.length === 1 ? named[0].id : id;
 }
 
+/** *named* as the baseline of the ticked *ids* when it is one of them, else *fallback*. */
+function baselineOf(named: string | null | undefined, ids: readonly string[], fallback: string | undefined) {
+  return named && ids.includes(named) ? named : fallback;
+}
+
 /** One candidate per model row of the selected leaderboard group (or per saved model group), each holding the runs it pools.
  *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
  *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
@@ -226,9 +231,10 @@ interface WorkspaceProps {
 }
 
 /** Render run selection and baseline controls without owning their URL state. */
-function RunSelector({ items, selected, selectedCount, baseline, filter, select }: {
+function RunSelector({ items, selected, standing, selectedCount, baseline, filter, select }: {
   items: Candidate[];
   selected: string[];
+  standing: () => string[];
   selectedCount: number;
   baseline: string | undefined;
   filter: string;
@@ -240,11 +246,18 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select 
     batch.push(item);
     batches.set(item.groupingKey, batch);
   }
+  /** Tick or untick *ids* among the runs ticked now, which may be ahead of the drawn ticks. */
+  function tick(ids: string[], on: boolean) {
+    const now = standing();
+    select(on ? [...new Set([...now, ...ids])] : now.filter((id) => !ids.includes(id)));
+  }
   /** Keep individual round selection and baseline controls available inside each batch. */
   function roundRow(c: Candidate) {
+    // Review (PR 4653): the radio stays disabled until its tick is drawn, when a click changes nothing.
+    // Enabling it sooner needs a second copy of the selection; an unticked run's radio does nothing.
     return <tr key={c.id} className="border-t border-border-soft">
-        <td><input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} checked={selected.includes(c.id)} onChange={(e) => select(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
-        <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.tasks.join("; ") || c.label} (${c.id})`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => select(selected, c.id)} /></td>
+        <td><input type="checkbox" aria-label={`Select ${c.tasks.join("; ") || c.label} (${c.id})`} checked={selected.includes(c.id)} onChange={(e) => tick([c.id], e.target.checked)} /></td>
+        <td><input type="radio" name="analysis-baseline" aria-label={`Baseline ${c.tasks.join("; ") || c.label} (${c.id})`} checked={baseline === c.id} disabled={!selected.includes(c.id)} onChange={() => { const now = standing(); if (now.includes(c.id)) select(now, c.id); }} /></td>
         <td className="min-w-52 max-w-sm py-3 pr-4">{c.tasks.slice(0, 2).map((task, index) => <div key={index}>{task}</div>)}{c.tasks.length > 2 ? <details className="text-xs text-muted"><summary>{c.tasks.length - 2} more tasks</summary>{c.tasks.slice(2).map((task, index) => <div key={index}>{task}</div>)}</details> : null}{!c.tasks.length ? "Completed public round" : null}</td><td className="max-w-xl py-3"><div className="break-words">{c.configurationLabel}</div><details className="text-xs text-muted"><summary>Configuration and identifiers</summary><pre className="overflow-auto">{JSON.stringify({ id: c.id, configuration: c.configuration }, null, 2)}</pre></details></td><td className="whitespace-nowrap px-2">{c.completion}</td>
         <td className="whitespace-nowrap px-2"><time dateTime={c.date}>{new Date(c.date).toLocaleDateString()}<span className="block text-xs text-muted">{new Date(c.date).toLocaleTimeString()}</span></time></td><td>{selected.includes(c.id) && c.target ? <AnalyzeControl target={c.target} launchable={c.launchable} /> : "Select to view"}</td>
       </tr>;
@@ -256,10 +269,9 @@ function RunSelector({ items, selected, selectedCount, baseline, filter, select 
       if (batch.length === 1) return roundRow(batch[0]);
       const first = batch[0], ids = batch.map((c) => c.id);
       const count = ids.filter((id) => selected.includes(id)).length;
-      const union = [...new Set([...selected, ...ids])];
       return <tr key={first.groupingKey} className="border-t border-border-soft"><td colSpan={7} className="py-3">
         <div className="flex items-start gap-4">
-          <input type="checkbox" aria-label={`Select all ${batch.length} rounds of ${first.label}`} aria-checked={count > 0 && count < ids.length ? "mixed" : count === ids.length} ref={(node) => { if (node) node.indeterminate = count > 0 && count < ids.length; }} checked={count === ids.length} onChange={(event) => select(event.target.checked ? union : selected.filter((id) => !ids.includes(id)))} />
+          <input type="checkbox" aria-label={`Select all ${batch.length} rounds of ${first.label}`} aria-checked={count > 0 && count < ids.length ? "mixed" : count === ids.length} ref={(node) => { if (node) node.indeterminate = count > 0 && count < ids.length; }} checked={count === ids.length} onChange={(event) => tick(ids, event.target.checked)} />
           <div className="min-w-0 flex-1"><div>{first.configurationLabel}</div><div className="text-xs text-muted">{first.tasks.slice(0, 2).join("; ")}{first.tasks.length > 2 ? ` · +${first.tasks.length - 2} tasks` : ""}</div>
             <details className="mt-2"><summary className="cursor-pointer">{batch.length} rounds</summary><p className="py-2 text-xs text-muted">{count} selected{baseline && ids.includes(baseline) ? ` · Baseline: ${new Date(batch.find((c) => c.id === baseline)!.date).toLocaleString()}` : ""}</p><table className="w-full text-left text-sm"><tbody>{batch.map(roundRow)}</tbody></table></details>
           </div>
@@ -779,19 +791,28 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Each grouping keeps its ticked rows in its own field; Task QA and launches default to the first row.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
-  const askedRows = modelRows && lineupRows ? savedRows.map((id) => savedGroupRowId(id, lineupRows)) : savedRows;
+  /** A Model groups lineup's old ids as their groups' ids. */
+  const readRows = (ids: string[]) => modelRows && lineupRows ? ids.map((id) => savedGroupRowId(id, lineupRows)) : ids;
+  /** The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
+      and a longer restored or shared selection keeps its first twenty, as the board's lineup does. */
+  const rowsOf = (ids: string[]) => customBoard ? [...new Set(ids.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : ids;
+  /** The selection a lineup field's *ids* make, for the drawn page and a click alike. */
+  const rowsNamed = (ids: string[]) => rowsOf(readRows(ids));
   const splitRows = split && [...split.items, ...split.incomplete].map((row) => GROUPING_ROWS.standard.rowId(row.configuration_id));
   // A saved group not run yet has no attempts to hand over, so the default skips it.
   const candidates = modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data;
   let asked: string[];
-  if (params.has(rowField)) asked = askedRows;
+  if (params.has(rowField)) asked = savedRows;
   else if (splitRows) asked = splitRows.slice(0, 1);
   else if (modelSplit) asked = modelSplit.items.filter((row) => row.evidence_count ?? row.evidence.length).slice(0, 1).map((row) => GROUPING_ROWS.models.rowId(row.model_group_id));
   else if (datasetCandidatesPending) asked = [];
   else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
-  // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
-  // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
-  const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
+  const selected = rowsNamed(asked);
+  /** Read *field* from the address now, which a click writes before the page redraws; *drawn* while it names none. */
+  const standing = (field: string, drawn: string[]) => () => {
+    const now = new URLSearchParams(window.location.search);
+    return now.has(field) ? rowsNamed(now.getAll(field).filter(Boolean)) : drawn;
+  };
   // With nothing chosen the board opens on every row the group holds (STA-1233); `selected` stays for the rest.
   const boardLineup = params.has(rowField) ? selected : splitRows ?? (lineupRows ?? []).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
@@ -806,7 +827,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Excluded or unavailable runs cannot remain the comparison baseline.
   // Only a public dataset's Compare needs an anchor; each row of a private benchmark states its own score.
   const requestedBaseline = params.get("baseline") ?? selected[0];
-  const baseline = custom ? undefined : available.some((c) => c.id === requestedBaseline) ? requestedBaseline : available[0]?.id;
+  const baseline = custom ? undefined : baselineOf(requestedBaseline, available.map((c) => c.id), available[0]?.id);
   const page = rowsPage;
   const allPagesLoaded = page && paged.key === pagesKey && Array.from({ length: Math.ceil(page.total / page.limit) }, (_, index) => index * page.limit).every((offset) => paged.pages.has(offset));
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
@@ -847,7 +868,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     replaceUrl(`${url.pathname}${url.search}`);
     rememberSelection(storageKey, url.searchParams);
   }, [list.data, params, baseline, available, requested, savedSelection, storageKey, unresolvedSelection, customBoard, modelRows, rowsBuilding, datasetCandidatesIncomplete]);
-  const savedLineup = savedRows.join("\n"), readLineup = askedRows.join("\n");
+  const savedLineup = savedRows.join("\n"), readLineup = readRows(savedRows).join("\n");
   useEffect(() => {
     // A lineup saved with board keys is rewritten once with the saved groups' ids, in the URL and the remembered selection.
     if (!modelRows || savedLineup === readLineup) return;
@@ -956,12 +977,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   });
 
   /** Update shareable selection without remounting the benchmark's prompt editors. */
-  function select(ids: string[], base: string | undefined = baseline) {
+  function select(ids: string[], base?: string) {
     const url = new URL(window.location.href);
+    // The address's baseline may be ahead of the drawn one.
+    base ??= baselineOf(url.searchParams.get("baseline"), ids, baseline);
     url.searchParams.delete("compare");
     ids.forEach((id) => url.searchParams.append("compare", id));
     if (!ids.length) url.searchParams.set("compare", "");
-    const nextBase = custom ? undefined : base && ids.includes(base) ? base : ids[0];
+    const nextBase = custom ? undefined : baselineOf(base, ids, ids[0]);
     if (nextBase) url.searchParams.set("baseline", nextBase);
     else url.searchParams.delete("baseline");
     replaceUrl(`${url.pathname}${url.search}`);
@@ -1111,18 +1134,18 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* Review finding (PR 1175, pager left active on the board) does not apply: it shows only past one
         50-row page, and production's largest group holds 20 run groups (2026-10-26). */}
     {custom && !modelRows && !modelDeciding && group.query.data ? <RowPages page={group.query.data} offset={group.offset} setOffset={group.setOffset} /> : null}
-    {custom || boardWorkspace ? null : <RunSelector items={list.data ?? []} selected={selected} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} />}
+    {custom || boardWorkspace ? null : <RunSelector items={list.data ?? []} selected={selected} standing={standing("compare", selected)} selectedCount={selectionCount} baseline={baseline} filter={filter} select={select} />}
 
     {/* The page names the partition the leaderboard shows; reading before it would read twice. */}
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
-      rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
+      rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} standing={standing(GROUPING_ROWS.models.field, boardLineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
     : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard key={losses} source={boardSource} splitPage={!!split} revision={boardRevision} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
-      selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
+      selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} standing={custom ? standing("compare", boardLineup) : standing("lineup", lineup)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
     {workspace === "analysis" ? <AnalyzeIssues source={source} canRefine={canRefine} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}

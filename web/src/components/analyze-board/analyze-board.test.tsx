@@ -87,9 +87,9 @@ function serve(overrides: Record<string, unknown> = {}, status = 200) {
 const urls = (fetchMock: ReturnType<typeof serve>) => fetchMock.mock.calls.map(([input]) => String(input));
 
 /** Render the board for *selected* rows, up to *limit* in the lineup; returns the select spy. */
-function mount(selected: string[], select = vi.fn(), limit = 20) {
+function mount(selected: string[], select = vi.fn(), limit = 20, standing?: () => readonly string[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={select} limit={limit} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={select} standing={standing} limit={limit} /></QueryClientProvider>);
   return select;
 }
 
@@ -2248,4 +2248,15 @@ it.each([["", false], [" in a view opened after every read was asked again with 
   expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
   expect(screen.queryByText(old)).toBeNull();
   expect(screen.queryByText(granted)).toBeNull();
+});
+
+it("keeps the first add when a second made before the redraw would pass the limit", async () => {
+  serve();
+  let written: string[] = [];
+  mount([], vi.fn((ids: string[]) => { written = ids; }), 1, () => written);
+  await userEvent.setup().click(await screen.findByRole("button", { name: "+ Add run group" }));
+  // The page's limit is 20 and 1 stands for it here: as with a seventh add at a limit of six, the add past it is dropped.
+  const boxes = [A, B].map((config) => screen.getByRole("checkbox", { name: labelFor(config) }));
+  act(() => { boxes.forEach((box) => { fireEvent.click(box); }); });
+  expect(written).toEqual([row(A)]);
 });
