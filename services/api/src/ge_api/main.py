@@ -663,7 +663,7 @@ def _private_cache_boundary(app: ASGIApp) -> ASGIApp:
             """Put the private headers on the message that carries headers."""
             if message["type"] == "http.response.start":
                 response = Response()
-                response.raw_headers = list(message["headers"])
+                response.raw_headers = list(message.get("headers", ()))
                 _apply_private_cache_boundary(request, response)
                 message["headers"] = response.raw_headers
             await send(message)
