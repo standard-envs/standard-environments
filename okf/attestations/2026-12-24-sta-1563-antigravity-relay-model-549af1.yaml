@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1563-antigravity-relay-model"
+  at: "2026-12-24T16:35:24.119473Z"
+  kind: reread
+  status: pass
+  method: "Read the new section (lines 148-162) against cli_proxy.py lines 112-153, 303-388 and 601-648 and model_providers.py's effort_suffix_pattern rows. The other sections were read in full but not checked against the code."
+  details: "The relay restores the issued name of a model sent without its level, and logs each 403 of its own."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1563-antigravity-relay-model"
+  at: "2026-12-24T16:35:28.800239Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraph (lines 183-206) against cli_proxy.py lines 587-648. The rest of the note was not read."
+  details: "The replay is no longer always the original bytes."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1563-antigravity-relay-model"
+  at: "2026-12-24T16:35:32.435226Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for cli-proxy, relay, exact model, ProxyUse and api_proxy, and read lines 85-98 and 264-310. The rest was not read."
+  details: "One test seat was added; a grant still names one exact model, and that name still goes upstream."

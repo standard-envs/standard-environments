@@ -1311,8 +1311,12 @@ async def test_each_seat_carries_an_ordinary_runs_agent_entry(
     attempt.seat(7, "cursor", _binding(*cursor, "grok-4.7"))
     claude = ("claude-code", "anthropic", "api_key", "native", "messages")
     attempt.seat(9, "native", _binding(*claude, "claude-opus-5"))
+    agy = ("antigravity-cli", "antigravity", "api_proxy", "proxy", "openai")
+    attempt.seat(10, "agy", _binding(*agy, "gemini-4-neon-high"))
     runs = await _launched_runs(attempt)
-    assert set(runs) == {"a", "b", "c", "login", "proxy", "gemini", "cursor", "native"}
+    assert set(runs) == {
+        *("a", "b", "c", "login", "proxy", "gemini", "cursor", "native", "agy")
+    }
     for run in runs.values():
         assert "registry.npmjs.org" in run.pop("setup_hosts")
     openai = {"OPENAI_API_KEY": "{key}", "OPENAI_BASE_URL": "{base_url}/v1"}
@@ -1352,6 +1356,9 @@ async def test_each_seat_carries_an_ordinary_runs_agent_entry(
     )
     hosts = runs["gemini"]["extra_allowed_hosts"]
     assert "generativelanguage.googleapis.com" not in hosts
+    # agy calls it `gemini-4-neon`; the run is stored under the name that was picked.
+    assert runs["agy"]["model_name"] == "openai/gemini-4-neon-high"
+    assert runs["agy"]["env"]["AGY_LLM_GATEWAY_URL"] == "{base_url}/v1"
     assert (runs["cursor"]["model_name"], runs["cursor"]["env"]) == (
         "cursor/grok-4.7",
         {},

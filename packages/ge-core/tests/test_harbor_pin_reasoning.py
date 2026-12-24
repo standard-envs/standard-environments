@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 # Unused here: AntigravityCli() imports litellm (~2 s) in parse_model_name, so
 # importing it here makes collection, not the first test, pay that load.
@@ -183,3 +184,37 @@ def test_absent_thinking_tokens_omit_extra_key(tmp_path: Path) -> None:
     )
     assert final["total_completion_tokens"] == 20
     assert "total_reasoning_tokens" not in (final.get("extra") or {})
+
+
+def test_antigravity_is_recorded_and_priced_by_its_full_name(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """agy calls a gateway for `gemini-4-neon`; the trial keeps the full name."""
+    from harbor.agents.installed import antigravity_cli
+    from harbor.models.agent.context import AgentContext
+
+    price = MagicMock(return_value=0.25)
+    monkeypatch.setattr(antigravity_cli, "aggregate_cost_usd", price)
+    records = (
+        {"type": "USER_INPUT", "step_index": 0, "content": "do the task"},
+        {"type": "PLANNER_RESPONSE", "step_index": 1, "content": "done"},
+    )
+    (tmp_path / "antigravity-cli.trajectory.jsonl").write_text(
+        "\n".join(map(json.dumps, records)), encoding="utf-8"
+    )
+    usage = {"input_tokens": 500, "output_tokens": 100}
+    (tmp_path / "antigravity-stream.jsonl").write_text(
+        json.dumps({"event": "result", "result": {"usage": usage}}), encoding="utf-8"
+    )
+    name = "openai/gemini-4-neon-high"
+    context = AgentContext()
+    antigravity_cli.AntigravityCli(
+        logs_dir=tmp_path, model_name=name
+    ).populate_context_post_run(context)
+    trace = json.loads((tmp_path / "trajectory.json").read_text(encoding="utf-8"))
+    assert (trace["agent"]["model_name"], trace["steps"][1]["model_name"]) == (
+        name,
+        name,
+    )
+    assert price.call_args.args[:3] == (name, 500, 100)
+    assert (context.n_input_tokens, context.cost_usd) == (500, 0.25)
