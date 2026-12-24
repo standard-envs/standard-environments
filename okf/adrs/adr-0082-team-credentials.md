@@ -167,7 +167,7 @@ one, refuses such a seat.
 | The task gives the agent | What it runs with |
 |---|---|
 | no effort | none: the CLI's own default |
-| an effort its own command has no place for | the level in the model's name, else none |
+| an effort its own command has no place for | the level in the model's name, if the command passes that name, else none |
 | an effort its command or its model's name takes, listed or not | that effort |
 | one level in the model's name and another its command takes | the one the command takes |
 | a level Harbor's class for the CLI cannot take | the level in the model's name, else the one its own command passes, else none |
@@ -180,15 +180,25 @@ starts. The model must still be on the credential's list.
 
 team-harness starts Claude, Codex, Antigravity and Gemini through Harbor's class even
 when the task gives them a command, so a command of theirs passes no level. Every other
-CLI runs its command. `launched_reasoning` holds this rule, and the seat row, the
-preview and the runner's log line all use it. A level that is only in the model's name
-counts too, but not on a gateway key, where the command gets the served name without it.
+CLI runs its command and starts with the effort that command passes, else with none.
+`launched_reasoning` holds this rule, and the seat row, its grant, the preview and the
+runner's log line all use it.
+
+A level that is only in the model's name counts when the command takes `{reasoning}`,
+which it then fills, or `{model}`. On a gateway key `{model}` is not enough: the command
+gets the served name, which ends in a level only when the key's list holds that name whole.
+
+The grant holds no level that the command does not pass, so Harbor's class is not given
+one either. It could hand a level over beside the command, in the environment (Goose,
+OpenHands) or in a settings file (Vibe). Which classes do that is not declared for all of
+them, so the seat row could not have said what ran.
 
 Cursor lists one name per level (`grok-4.7-high`). An effort such a name already ends in
 is not passed to Harbor again (`name_says_effort`).
 
-A seat with no effort shows "default effort". When Harbor cannot take the level, the
-runner logs one line with the agent, the level written and that the CLI's default runs.
+A seat with no effort shows "default effort". When the team still names a level that
+Harbor is not given, the runner logs one line with the agent, the level written and that
+the CLI's default runs.
 For an agent whose own command passes the level, the line adds "unless the task's own
 command passes it": on a saved login team-harness may still start Harbor's class
 ([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)), and only the trial's
@@ -224,13 +234,15 @@ credential and list the API reads itself. Agreed at the plan stop on
   harness's newest release, else the one the model list was read at. A seat
   that keeps its own command may freeze none. This does not prove what the
   image contains.
-- The launch freezes each seat's model and effort once, for the seat row and
-  the team the VM runs. The row holds the model that was admitted, without a
+- The launch freezes each seat's model and effort once, for the seat row, its
+  grant and the team the VM runs. The row holds the model that was admitted, without a
   level in its name (`admitted_model`), and the effort the seat launched with.
   A retry has only that row, so it needs no level that the list may drop
   later. A name the list holds whole (`grok-4.7-high`) stays whole. Rows from
   before 2026-12-24 can still hold a level in the name. Such a row retries
-  when that level is its effort too, else while the list names the level.
+  when that level is its effort too, else while the list names the level. A row
+  and grant stored before the grant followed the command can name a level that
+  the command never passed. Such a row retries as stored and keeps that level.
 - The team keeps the name its author wrote where the seat's command needs the
   level in it, and a level the command fills in that Harbor cannot take. Else
   a level in the name that runs moves to the effort there too.

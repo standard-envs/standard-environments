@@ -1138,8 +1138,15 @@ PI = "pi --model {model} --thinking {reasoning}"
         ),
         (PASSES, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
         (None, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
-        (PI, "sol-ultra", None, ("sol-ultra", None), ("sol", "ultra"), None),
-        ("pi {model}", "sol-ultra", None, ("sol-ultra", None), ("sol", "ultra"), None),
+        (PI, "sol-ultra", None, ("sol-ultra", "ultra"), ("sol", "ultra"), None),
+        (
+            "pi {model}",
+            "sol-ultra",
+            None,
+            ("sol-ultra", "ultra"),
+            ("sol", "ultra"),
+            None,
+        ),
     ],
     ids=[
         "unlisted",
@@ -1464,6 +1471,148 @@ async def test_a_retry_prices_new_seat_routes(
     assert {r.run_id for r in routes} == {replacement.job_id}
     assert {r.key_alias for r in routes}.isdisjoint(r.key_alias for r in old)
     assert all(r.input_cost_per_token is None for r in routes)
+
+
+def _pi_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    kind: CredentialKind,
+    command: str,
+    model: str,
+    reasoning: str | None,
+) -> Callable[..., None]:
+    """Give the first Pi worker this seat on a key of this *kind*, whose list has two
+    levels; the result lists the model with other ones."""
+    key = saved(WORKER_KEY, "deepseek", kind)
+    monkeypatch.setitem(SAVED, WORKER_KEY, key)
+    launch.session.get = AsyncMock(return_value=key)
+    team = TEAM.decode().replace("codex", "pi").replace('"sol"', f'"{DEEPSEEK}"')
+    old = f'model = "{DEEPSEEK}"\ncommand = "pi -m {{model}}"'
+    assert old in team
+    wrote = f'model = "{model}"\ncommand = "{command}"'
+    if reasoning is not None:
+        wrote += f'\nreasoning = "{reasoning}"'
+    files = {"task.toml": team.replace(old, wrote, 1).encode()}
+    monkeypatch.setattr(
+        team_submission, "read_bundle_files", AsyncMock(return_value=files)
+    )
+
+    def lists(*levels: str) -> None:
+        """The key's list names these levels, and one model whose name ends in one."""
+        catalog = listing(key, {DEEPSEEK: levels, f"{DEEPSEEK}-max": ()})
+        monkeypatch.setattr(
+            team_submission,
+            "credential_models_catalog",
+            AsyncMock(return_value=catalog),
+        )
+        launch.catalogs.own_key_catalog = AsyncMock(return_value=catalog)
+
+    lists("high", "bogus")
+    return lists
+
+
+GATEWAY_KEY, PROXY_KEY = CredentialKind.API_KEY, CredentialKind.API_PROXY
+
+
+@pytest.mark.parametrize(
+    "kind, command, model, reasoning, member, seat, granted",
+    [
+        (GATEWAY_KEY, "pi {model}", "-high", None, ("-high", None), ("", None), None),
+        (
+            GATEWAY_KEY,
+            "pi {model}",
+            "-{reasoning}",
+            "high",
+            ("-{reasoning}", None),
+            ("", None),
+            None,
+        ),
+        (GATEWAY_KEY, "pi", "-high", None, ("-high", None), ("", None), None),
+        (PROXY_KEY, "pi", "-high", None, ("-high", None), ("", None), None),
+        (
+            PROXY_KEY,
+            "pi {model}",
+            "-high",
+            None,
+            ("-high", "high"),
+            ("", "high"),
+            "high",
+        ),
+        (GATEWAY_KEY, PI, "-high", None, *[("", "high")] * 2, "high"),
+        (GATEWAY_KEY, "pi {model}", "-max", "max", *[("-max", "max")] * 2, "max"),
+        (GATEWAY_KEY, PI, "-bogus", None, ("-bogus", "bogus"), ("", "bogus"), None),
+        (PROXY_KEY, PI, "-bogus", None, ("-bogus", "bogus"), ("", "bogus"), None),
+        (
+            PROXY_KEY,
+            "pi {model}",
+            "-bogus",
+            "high",
+            ("-bogus", "bogus"),
+            ("", "bogus"),
+            None,
+        ),
+    ],
+    ids=[
+        "gateway: only in the name",
+        "gateway: filled into the name",
+        "gateway: a command that takes neither",
+        "proxy: a command that takes neither",
+        "proxy: in the name its command passes",
+        "gateway: moved to the place its command has",
+        "gateway: a name the list holds whole",
+        "gateway: one Harbor cannot take moves to that place",
+        "proxy: one Harbor cannot take moves to that place",
+        "proxy: one Harbor cannot take, and a written one with no place",
+    ],
+)
+async def test_a_seat_and_its_grant_say_only_a_level_its_own_command_passes(
+    monkeypatch: pytest.MonkeyPatch,
+    pi_launch: Launch,
+    kind: CredentialKind,
+    command: str,
+    model: str,
+    reasoning: str | None,
+    member: tuple[str, str | None],
+    seat: tuple[str, str | None],
+    granted: str | None,
+) -> None:
+    """A gateway key's command gets the served name, which holds no level. A retry gives
+    the same row and grant, also when the list has no level left."""
+    lists = _pi_worker(
+        monkeypatch, pi_launch, kind, command, f"{DEEPSEEK}{model}", reasoning
+    )
+    want = (
+        (f"{DEEPSEEK}{member[0]}", member[1]),
+        (f"{DEEPSEEK}{seat[0]}", seat[1]),
+        granted,
+    )
+    source = await pi_launch.submit(_body())
+    assert _ran(pi_launch.session) == want
+    pi_launch.services.model_gateway = None
+    for levels in (("high", "bogus"), ()):
+        lists(*levels)
+        session = _retried(monkeypatch, pi_launch, source)
+        await _retry(pi_launch, session, source)
+        assert _ran(session) == want
+
+
+async def test_a_gateway_seat_stored_with_a_level_it_never_got_still_retries(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
+) -> None:
+    """Rows from before this rule name the level in the row and in the grant."""
+    _pi_worker(
+        monkeypatch, pi_launch, GATEWAY_KEY, "pi {model}", f"{DEEPSEEK}-high", None
+    )
+    source = await pi_launch.submit(_body())
+    [row] = [s for s in pi_launch.session.of(JobTeamSeat) if s.seat_name == "worker-1"]
+    [grant] = [
+        g for g in pi_launch.session.of(JobSeatCredential) if g.seat_name == "worker-1"
+    ]
+    row.reasoning, grant.binding = "high", {**grant.binding, "effort": "high"}
+    pi_launch.services.model_gateway = None
+    session = _retried(monkeypatch, pi_launch, source)
+    await _retry(pi_launch, session, source)
+    assert _ran(session)[1:] == ((DEEPSEEK, "high"), "high")
 
 
 @pytest.fixture

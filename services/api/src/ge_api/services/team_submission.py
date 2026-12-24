@@ -99,6 +99,7 @@ from ge_cli_core.team import (
     admitted_model,
     command_inputs,
     launched_reasoning,
+    runs_own_command,
     used_reasoning,
     workflow,
 )
@@ -763,6 +764,28 @@ class TeamLaunch:
         )
 
 
+def _launched_effort(
+    member: Mapping[str, Any], binding: Mapping[str, Any]
+) -> str | None:
+    """The effort *member* starts with as *binding* admits it. On a gateway key the
+    worker gives the task's command the served name, which holds no level."""
+    served = binding["route"] == "byok"
+    return launched_reasoning(
+        dict(member), binding["model"], binding["effort"], served=served
+    )
+
+
+def _frozen_binding(
+    member: Mapping[str, Any], binding: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    """*binding* without an effort that the task's own command does not pass, so that
+    Harbor's class sets none either."""
+    if binding is None:
+        return None
+    effort = binding["effort"] and _launched_effort(member, binding)
+    return {**binding, "effort": effort}
+
+
 def _frozen_runtime(
     member: Mapping[str, Any], binding: Mapping[str, Any] | None
 ) -> dict[str, Any]:
@@ -776,8 +799,13 @@ def _frozen_runtime(
         # to tell whose keys pay.
         return {"model": binding["model"], "reasoning": effort}
     if effort is None:
+        # A level Harbor cannot take: its own command passes it, or the runner logs it.
+        own = runs_own_command(dict(member))
+        level = (
+            _launched_effort(member, binding) if own else used_reasoning(dict(member))
+        )
         named = member.get("reasoning") is not None
-        return {"reasoning": used_reasoning(dict(member))} if named else {}
+        return {"reasoning": level} if named or level else {}
     if not member.get("command") or command_inputs(dict(member))[1]:
         model = model.replace("{reasoning}", effort)
         base, tier = admitted_model(model, binding["model"])
@@ -790,28 +818,32 @@ def _frozen_seat(seat: TeamTargetSeat, member: dict[str, Any]) -> TeamTargetSeat
     launched with, so a retry, which has only the seat, needs no level in a name."""
     if seat.binding is None:
         return seat
-    ran = seat.binding["model"]
     named = member["model"].replace("{reasoning}", member.get("reasoning") or "")
-    if seat.binding["route"] == "byok":
-        # The worker gives the task's command this name, which holds no level.
-        member = {**member, "model": ran}
-    effort = launched_reasoning(member, ran, seat.binding["effort"])
-    return replace(seat, model=admitted_model(named, ran)[0], reasoning=effort)
+    return replace(
+        seat,
+        model=admitted_model(named, seat.binding["model"])[0],
+        reasoning=_launched_effort(member, seat.binding),
+    )
 
 
 def _freeze_seats(
     targets: Sequence[TeamTarget], teams: Sequence[dict[str, Any]]
 ) -> tuple[tuple[TeamTarget, ...], list[dict[str, Any]]]:
-    """Admitted *targets* and their *teams*, each seat and its member naming one model
-    and effort: the VM runs the team, and every page and retry reads the seats."""
+    """Admitted *targets* and their *teams*, each seat, its grant and its member naming
+    one model and effort: the VM runs the team, and pages and retries read the seats."""
     frozen_targets, frozen_teams = [], []
     for target, team in zip(targets, teams, strict=True):
-        bindings = {seat.seat_name: seat.binding for seat in target.seats}
+        written = {m["name"]: m for m in team["members"]}
+        admitted = [
+            replace(s, binding=_frozen_binding(written[s.seat_name], s.binding))
+            for s in target.seats
+        ]
+        bindings = {s.seat_name: s.binding for s in admitted}
         members = [
             {**m, **_frozen_runtime(m, bindings[m["name"]])} for m in team["members"]
         ]
         ran = {m["name"]: m for m in members}
-        seats = tuple(_frozen_seat(s, ran[s.seat_name]) for s in target.seats)
+        seats = tuple(_frozen_seat(s, ran[s.seat_name]) for s in admitted)
         frozen_targets.append(replace(target, seats=seats))
         frozen_teams.append({**team, "members": members})
     return tuple(frozen_targets), frozen_teams

@@ -1557,7 +1557,7 @@ class LocalHarborRunner:
                 and not name_says_effort(seat.run.name, ran, written)
             ):
                 logger.warning(
-                    "%s: Harbor cannot pass effort %r to %s, so it runs at the CLI's "
+                    "%s: Harbor does not pass effort %r to %s, so it runs at the CLI's "
                     "own default%s",
                     name,
                     written,

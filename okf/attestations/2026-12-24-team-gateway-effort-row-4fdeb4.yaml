@@ -1,0 +1,94 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:17:55.402869Z"
+  kind: reread
+  status: pass
+  method: "Read the effort section and the freeze and retry bullets against used_reasoning, runs_own_command, launched_reasoning, _launched_effort, _frozen_binding, _frozen_runtime, _frozen_seat, _write_team_seats, the effort fields of Harbor's goose, openhands and vibe classes (not the whole classes), and team-harness main c8522f39c's harbor/start.py and given.py. The rest of the note was not read."
+  details: "On the task's own command the grant and the seat row hold the effort that command passes, else none (2026-12-24)."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:17:58.038070Z"
+  kind: reread
+  status: pass
+  method: "Read 'Limits' lines 150-154 against _launched_effort and the worker's served model names in _plain_team. The rest of the note was not read."
+  details: "A gateway agent whose command has no {reasoning} runs at its CLI's default effort, and the row says so (2026-12-24)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:18:00.660594Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on _freeze_seats in 'Seat and judge credentials' against _freeze_seats, _frozen_binding, _frozen_runtime, _frozen_seat and launched_reasoning. The rest of the note was not read."
+  details: "The grant holds the same effort as the seat row's command passes, and what a gateway key's command needs (2026-12-24)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:08.404825Z"
+  kind: reread
+  status: pass
+  method: "Read lines 120-124 (the custom-benchmarks team paragraphs) against docs_seed/custom-benchmarks.json. The rest of the note was not read."
+  details: "The team-axes paragraph also says when a level that is only in a model's name reaches the program; what the note says of it still holds (2026-12-24)."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:11.078372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:13.812118Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:16.484706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:19.191482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:21.880538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:24.491460Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:27.164338Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:29.792061Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:32.420443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:35.116925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/team-gateway-effort-row"
+  at: "2026-12-24T11:23:37.752006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md, a log line in local_runner.py or a comment in the Batch manifest changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, cannot pass effort, SecretPayload, lzma, and seat or team beside effort or reasoning: the only hits name SecretPayload as the carrier of gateway settings or credentials, or are older attestation text. The note was not re-read."
