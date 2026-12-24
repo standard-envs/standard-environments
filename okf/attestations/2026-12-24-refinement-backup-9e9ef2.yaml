@@ -61,3 +61,10 @@
   status: pass
   method: "Read the sentence on the reader's comparison against the precondition in infra/cloud-sql-backups/main.tf and its variables.tf. The rest was not re-read."
   details: "The reader is compared with every instance account, now three."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T09:22:39.146639Z"
+  kind: reread
+  status: pass
+  method: "Read the part on trying one export of refinement against submit_database, verify_database and the last block of infra/db-dumps/cloud-sql-export.sh, and against the failure cases of cli/tests/test_cloud_sql_export_script.py. The rest was not re-read."
+  details: "The test pass copies ge off-site too, and verify stops at the first database that fails, before it reaches refinement."

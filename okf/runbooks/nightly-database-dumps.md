@@ -404,9 +404,12 @@ CREATE TABLE :"owner".export_test AS SELECT 1 AS n;
 SQL
 ```
 
-Submit one export pass and verify it, as above. If `verify` fails for `ge-refinement-pg/refinement`,
-this database has no off-site copy: read the operation's error and find another way before anyone's data
-is in it. Remove the person in either case:
+Submit one export pass and verify it, as above. The pass always exports all three databases, so this test
+also copies the app's own database, `ge`, off-site. `verify` checks `ge` first, then `litellm`, and stops at
+the first failure, so if it stops before `refinement`, read that operation itself with
+`gcloud sql operations describe <refinement-operation-id> --project=<source-project-id>`. If `verify` fails
+for `ge-refinement-pg/refinement`, this database has no off-site copy: read the operation's error and find
+another way before anyone's data is in it. Remove the person in either case:
 
 ```sh
 psql "$server dbname=refinement" -v ON_ERROR_STOP=1 -v owner="$owner" <<'SQL'
