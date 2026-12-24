@@ -437,6 +437,18 @@ it("keeps both removes clicked before the model board redraws", async () => {
   expect(new URLSearchParams(window.location.search).getAll("model_lineup")).toEqual([""]);
 });
 
+it("keeps a row the address still names by its old board key when another is removed", /** The rewrite of an old key has not reached the address. */ async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}&model_lineup=group:${LATE}`);
+  withSetup();
+  serveModelBoard();
+  mount("custom");
+  await expectBothLineup();
+  synced.heldSearch = window.location.search;
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:c${EARLY.slice(0, 8)}&model_lineup=group:${LATE}`);
+  fireEvent.click(within(screen.getByRole("region", { name: "Lineup" })).getByRole("button", { name: /Remove .*Late window/ }));
+  expect(new URLSearchParams(window.location.search).getAll("model_lineup")).toEqual([`group:${EARLY}`]);
+});
+
 /** Serve a stored model board whose rows the setup's two saved groups name, as `modelPage` does. */
 function serveModelBoard() {
   // The board names its rows by the saved groups' names, which the page maps to their ids.

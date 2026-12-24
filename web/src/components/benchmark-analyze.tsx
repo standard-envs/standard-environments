@@ -784,7 +784,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Each grouping keeps its ticked rows in its own field; Task QA and launches default to the first row.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
-  const askedRows = modelRows && lineupRows ? savedRows.map((id) => savedGroupRowId(id, lineupRows)) : savedRows;
+  /** *ids* from a lineup field as this page reads them: a Model groups lineup's old ids become their groups' ids. */
+  const readRows = (ids: string[]) => modelRows && lineupRows ? ids.map((id) => savedGroupRowId(id, lineupRows)) : ids;
+  const askedRows = readRows(savedRows);
   const splitRows = split && [...split.items, ...split.incomplete].map((row) => GROUPING_ROWS.standard.rowId(row.configuration_id));
   // A saved group not run yet has no attempts to hand over, so the default skips it.
   const candidates = modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data;
@@ -794,14 +796,14 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   else if (modelSplit) asked = modelSplit.items.filter((row) => row.evidence_count ?? row.evidence.length).slice(0, 1).map((row) => GROUPING_ROWS.models.rowId(row.model_group_id));
   else if (datasetCandidatesPending) asked = [];
   else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
-  // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
-  // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
+  /** The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
+      and a longer restored or shared selection keeps its first twenty, as the board's lineup does. */
   const rowsOf = (ids: string[]) => customBoard ? [...new Set(ids.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : ids;
   const selected = rowsOf(asked);
   /** Read *field* from the address now, which a click writes before the page redraws; *drawn* while it names none. */
   const standing = (field: string, drawn: string[]) => () => {
     const now = new URLSearchParams(window.location.search);
-    return now.has(field) ? rowsOf(now.getAll(field).filter(Boolean)) : drawn;
+    return now.has(field) ? rowsOf(readRows(now.getAll(field).filter(Boolean))) : drawn;
   };
   // With nothing chosen the board opens on every row the group holds (STA-1233); `selected` stays for the rest.
   const boardLineup = params.has(rowField) ? selected : splitRows ?? (lineupRows ?? []).map((c) => c.id);
@@ -967,8 +969,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   });
 
   /** Update shareable selection without remounting the benchmark's prompt editors. */
-  function select(ids: string[], base: string | undefined = new URLSearchParams(window.location.search).get("baseline") ?? baseline) {
+  function select(ids: string[], base?: string) {
     const url = new URL(window.location.href);
+    // The address's baseline may be ahead of the drawn one, but one outside *ids* is stale, so the drawn one stands.
+    const named = url.searchParams.get("baseline");
+    base ??= named && ids.includes(named) ? named : baseline;
     url.searchParams.delete("compare");
     ids.forEach((id) => url.searchParams.append("compare", id));
     if (!ids.length) url.searchParams.set("compare", "");

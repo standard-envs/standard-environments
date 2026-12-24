@@ -1879,9 +1879,9 @@ function serveBatch() {
 }
 
 /** Open SE Analyze's run table on a public dataset with *ids* ticked, the first as baseline. */
-async function openRuns(ids: string[]) {
+async function openRuns(ids: string[], baseline = ids[0]) {
   serveBatch();
-  window.history.replaceState(null, "", `/?view=analyze&${ids.map((id) => `compare=${id}`).join("&")}&baseline=${ids[0]}`);
+  window.history.replaceState(null, "", `/?view=analyze&${ids.map((id) => `compare=${id}`).join("&")}&baseline=${baseline}`);
   mount();
   await openAnalyze();
   await screen.findByRole("checkbox", { name: /^Select all 2 rounds/ });
@@ -1922,4 +1922,14 @@ it("keeps a run ticked just before a baseline is chosen", async () => {
   clickBeforeRedraw(round(SECOND), screen.getByRole("radio", { name: new RegExp(`\\(${THIRD}\\)$`) }));
   expect(addressed("compare")).toEqual([FIRST, THIRD, SECOND]);
   expect(addressed("baseline")).toEqual([THIRD]);
+});
+
+it("keeps the drawn baseline when a run is ticked beside a stale one in the address", /** A building rounds board leaves the address's baseline uncleared. */ async () => {
+  const original = vi.mocked(fetchAllDatasetLeaderboard).getMockImplementation()!;
+  vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(async (...args) => ({ ...(await original(...args))!, building: true }));
+  onTestFinished(() => { vi.mocked(fetchAllDatasetLeaderboard).mockImplementation(original); });
+  await openRuns([SECOND, FIRST], "gone");
+  expect(screen.getByRole("radio", { name: new RegExp(`\\(${FIRST}\\)$`) })).toBeChecked();
+  fireEvent.click(round(THIRD));
+  expect(addressed("baseline")).toEqual([FIRST]);
 });
