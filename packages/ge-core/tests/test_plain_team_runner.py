@@ -194,10 +194,11 @@ def test_a_jobs_own_host_list_opens_no_model_host_in_setup(tmp_path: Path) -> No
         "extra_allowed_hosts": ["api.anthropic.com", "example.org"],
     }
     config = _runner(tmp_path)._render_config(spec)
-    assert "api.anthropic.com" in config["agents"][0]["extra_allowed_hosts"]
+    agent = set(config["agents"][0]["extra_allowed_hosts"])
     setup = set(config["environment"]["extra_allowed_hosts"])
-    assert {"example.org", "claude.ai", "chatgpt.com"} <= setup
-    assert "api.anthropic.com" not in setup
+    assert {"api.anthropic.com"} <= agent
+    assert {"example.org"} <= setup
+    assert setup & agent == {"claude.ai", "chatgpt.com"}
 
 
 def test_a_team_of_scripts_can_still_install_its_hub(tmp_path: Path) -> None:
