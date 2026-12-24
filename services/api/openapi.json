@@ -32960,6 +32960,11 @@
             "title": "Shell Classes",
             "type": "object"
           },
+          "skill_reads": {
+            "default": false,
+            "title": "Skill Reads",
+            "type": "boolean"
+          },
           "skills": {
             "additionalProperties": {
               "minimum": 0.0,

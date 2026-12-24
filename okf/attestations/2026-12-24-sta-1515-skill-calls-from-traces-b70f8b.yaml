@@ -1,0 +1,94 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:00:54.521692Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1960-2025 (the start pass and the drain) and the skills and mcp_servers bullet against invocations, reports_skills, SKILL_FILE and IDENTITY_ARGUMENTS in trace_tool_metrics.py, trials_missing_metrics and _project_metrics in trace_metrics.py and pinned_clis.toml; ran the start pass and the drain on a scratch Postgres. The rest of the note was not checked."
+  details: "What counts as a skill load, when no load is 0 and when it is unknown, and which stored traces the start pass re-reads for it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:00:57.847894Z"
+  kind: reread
+  status: pass
+  method: "Read lines 3636-3650 (when trace metrics are saved and re-read) against trials_missing_metrics and save_trial_metrics in trace_metrics.py; searched the body for trial_metric_projections and trace projection. The rest of the note was not read."
+  details: "The start pass also re-reads stored projections that lack skill_reads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:00:59.860262Z"
+  kind: reread
+  status: pass
+  method: "Read lines 175-178 against the analyze-behaviour-p paragraph in docs_seed/analyze.json. The rest of the note was not read."
+  details: "The paragraph now also says what Skill calls and Skills used count."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:01.991363Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trace_metrics.py and metric_registry.py changed. Searched the bodies for skill, EXTRACTOR_VERSION, start pass, trace projection, trials_missing_metrics and read_metrics: ADR-0035 says version 11 fills the session times, which stays true, and the other note has no hit. The notes were not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:01.991363Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trace_metrics.py and metric_registry.py changed. Searched the bodies for skill, EXTRACTOR_VERSION, start pass, trace projection, trials_missing_metrics and read_metrics: ADR-0035 says version 11 fills the session times, which stays true, and the other note has no hit. The notes were not re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:01:04.445307Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because schemas.py and openapi.json gained the skill_reads field on TraceProjectionRead. Searched the bodies for TraceProjectionRead, trace projection, skill_calls, skills_used, read_metrics and metric_registry: the one hit, in custom-benchmarks.md, is about the reward text. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1515-skill-calls-from-traces"
+  at: "2026-12-24T02:05:12.038426Z"
+  kind: reread
+  status: pass
+  method: "Read the skills and mcp_servers bullet again after its last edit, against _project_metrics, _skill_files_checked and trials_missing_metrics in trace_metrics.py and reports_skills in trace_tool_metrics.py; ran the start pass on a scratch Postgres with a trace whose files were gone. The rest of the note was not checked."
+  details: "A trace whose files are gone keeps its figures and is not looked for again."

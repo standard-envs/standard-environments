@@ -80,7 +80,7 @@ async def test_the_start_pass_leaves_each_save_to_the_drain(
     """Every trial the pass re-reads commits without projecting."""
     seen: list[tuple[bool, bool]] = []
 
-    async def project(session: Any, *_: Any) -> dict[str, Any]:
+    async def project(session: Any, *_: Any, **__: Any) -> dict[str, Any]:
         """Stand in for the read and commit its store."""
         seen.append(await commit(session, starter=True))
         return {"state": "available"}
@@ -114,7 +114,7 @@ async def test_a_page_read_is_left_to_the_drain_and_a_run_finish_is_not(
     """A reader never waits for the projection; a finished run's scores show at once."""
     seen: list[tuple[bool, bool]] = []
 
-    async def project(session: Any, *_: Any) -> dict[str, Any]:
+    async def project(session: Any, *_: Any, **__: Any) -> dict[str, Any]:
         """Stand in for the read and commit its store."""
         seen.append(await commit(session, starter=True))
         return {"state": "available"}

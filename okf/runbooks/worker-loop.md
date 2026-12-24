@@ -2076,20 +2076,32 @@ Since 2026-10-21 (`EXTRACTOR_VERSION` 6) the trace projection also keeps facts i
 to drop. Each one's source is a data row, so the next harness is a row:
 
 - **`skills` and `mcp_servers`, by name.** These come from one argument of a dispatcher
-  (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, Antigravity `call_mcp_tool.ServerName`,
+  (`IDENTITY_ARGUMENTS`: Claude Code `Skill.skill`, OpenCode `skill.name`, Antigravity `call_mcp_tool.ServerName`,
   Grok Build's `use_tool.tool_name` and Hermes's `tool_call.name`, each read through
   its MCP naming),
   from a harness's MCP tool names (`MCP_TOOL_NAMES`: Claude Code, Hermes and Codex
-  `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a shell line that prints
-  `skills/<name>/SKILL.md` or Codex's `skills/.system/<name>/SKILL.md` (a line
-  Tool mix calls a read, such as `cat`, `head` or `sed -n '1,200p' FILE`). Two things are read more kindly here than
+  `mcp__server__tool`, Goose, Grok Build and Cline `server__tool`), or from a call that opens
+  `<name>/SKILL.md`, in any folder: a tool whose `TOOL_CLASSES` row says `read` with an argument that ends in that
+  path, or a shell line that prints it (a line
+  Tool mix calls a read, such as `cat`, `head` or `sed -n '1,200p' FILE`). A path that gives the folder no name
+  (`./SKILL.md`, `$DIR/SKILL.md`) counts none. Two things are read more kindly here than
   in Tool mix: a variable that begins an argument's path, `cat $HOME/…`, and the line numbers a code-mode script fills
   in, `sed -n '${a},${b}p' FILE`. Listing, searching, writing, staging or moving the file is not a load. Since version
   10 neither is any other `sed` (`-n -e 1,20p`, `--posix`, `s/a/b/p`, a script that writes), a read behind a launcher's
   option (`env -u PAGER cat`), in parentheses or beside any other variable, `HOME=$HOME/… cat x` included.
-  Skill metrics stay unknown for a harness that is neither a skill dispatcher's nor in `SHELL_SKILL_HARNESSES` (Codex). A model-written
-  name longer than the key limit is shortened (`label_key`) and never refuses the
+  A model-written name longer than the key limit is shortened (`label_key`) and never refuses the
   projection.
+  `skill_calls` and `skills_used` have a value when the trace holds a skill, for any harness. A trace that holds none
+  is 0 only when a load would have shown (`reports_skills`): the harness has a skill tool in `IDENTITY_ARGUMENTS`, or
+  its CLI row in `pinned_clis.toml` has a `skills_dir` and its tools have `TOOL_CLASSES` rows. That is Claude Code,
+  Codex, Antigravity, Grok Build and OpenCode; any other harness stays unknown, such as Pi, whose tools have no rows.
+  Until STA-1515 (2026-12-24) only a shell read under a folder named `skills/` counted, and only Claude Code and
+  Codex had a value. On production all 59 sampled Grok Build and Antigravity trials that stored no skill had opened
+  one with their file-read tool, some of them in `/opt/review-skills`. `EXTRACTOR_VERSION` stayed 11: a projection now
+  carries `skill_reads`, and one without it keeps its values but reads an empty `skills` as unknown. The start pass
+  (`trials_missing_metrics`) re-reads each stored trace that lacks it once, through the same drain; a page's own read
+  serves such a trace as stored. A trace whose output path is gone and that names no stored tree keeps its figures with
+  `skill_reads` false, so no later start looks for it; one that cannot be read for another reason is tried again.
 - **`tool_errors`.** Counted from each harness's result flag (`RESULT_ERROR_FIELDS`:
   Claude Code `tool_result_is_error`, Antigravity `status=ERROR`, and the MCP `isError`
   that Cline and OpenHands put last in a result's JSON content, read from the tail without
