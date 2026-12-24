@@ -254,6 +254,7 @@ it("keeps a Cancel the record turns off from being pressed, and says why", async
 it.each<[string, Answer, string]>([
   ["a refusal in the service's words", { status: 409, body: { detail: "this eval has ended" } }, "This eval has ended"],
   ["no answer as perhaps under way", { status: 503, body: { detail: "Refinement is unavailable. Try again later." } }, NO_ANSWER],
+  ["that the eval is not found", { status: 404, body: { detail: "Eval not found" } }, "This eval was not found."],
 ])("shows %s, and reads the eval again", async (_what, refused, said) => {
   const user = userEvent.setup();
   const { made } = await open();
