@@ -32,6 +32,8 @@ export function foldedAxis(full: Model, axis: SectorAxis, metric: string): Secto
   const middle = full.reg[metric]?.config_aggregate === "median";
   // Review finding (these cells lack the 95% interval a stored one shows) does not hold: the build writes `lo` and `hi` for
   // reward alone (`analyze_sectors.py`), which no ranking offers.
+  // Review finding (this shows a two-task sector the API trimmed, when none of its tasks is graded) does not hold: with no graded
+  // task `cellCovers` gives it no chip, and under five tasks `termScores` returns its notice before it reads a cell.
   return { ...axis, cells: [...cells, ...axis.terms.filter((term) => full.ids.every((id) => means("reward", id, term).length === scoredOn(axis, id, term.key)))
     .flatMap((term) => full.ids.flatMap((id) => {
       const xs = means(metric, id, term), mean = xs.reduce((sum, x) => sum + x, 0) / xs.length;

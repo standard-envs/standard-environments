@@ -90,6 +90,16 @@ it("gives a sector no chip when any of its values is missing, and keeps every ot
   expect(chips()).toEqual([DOMAINS[0], DOMAINS[2], DOMAINS[3]]);
 });
 
+it("gives a sector of two ungraded tasks no chip once the API has dropped its cells, though the measure has values there", () => {
+  const [domain] = SECTORS.axes, small = domain.terms[3];
+  const trimmed = { ...SECTORS, axes: [{ ...domain, cells: domain.cells.filter((c) => c.term !== small.key), marks: [] }] };
+  const values = edited((part) => ({ ...part, mean: { ...part.mean, reward: part.mean.reward.map((x, i) => (small.task_keys.includes(part.tasks[i]) ? null : x)) } }));
+  /** *m* with each run group's stored reward over the graded tasks alone, as the build counts it. */
+  const graded = (m: Model) => buildModel({ ...m.d, configs: m.d.configs.map((row) => (row.key === "reward" ? { ...row, n: row.n - small.tasks } : row)) });
+  page("turns", graded(model(undefined, trimmed)), graded(model(values, trimmed)));
+  expect(chips()).toEqual(DOMAINS.slice(0, 3));
+});
+
 it("gives no sector a chip when one measure's value alone is missing, since nothing names the sector it was in", () => {
   /** c0's turns on its first task taken away, its reward there left. */
   const values = edited((part) => (part === VALUES.c0 ? { ...part, mean: { ...part.mean, turns: part.mean.turns.map((x, i) => (i ? x : null)) } } : part));
