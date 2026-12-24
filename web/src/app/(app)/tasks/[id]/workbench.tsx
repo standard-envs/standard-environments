@@ -120,6 +120,7 @@ export function Workbench({
     agentsLoading,
     agentsError,
     loadAgentModels,
+    heldAgentModels,
     vaultCredentials,
     endpoints,
     judgeChoices,
@@ -673,6 +674,7 @@ export function Workbench({
                 onTargetChange={setTarget}
                 onCredentialListingsChange={setCredentialListings}
                 loadAgentModels={loadAgentModels}
+                heldAgentModels={heldAgentModels}
                 devUserId={identity.userId}
                 credentials={vaultCredentials}
                 endpoints={endpoints}

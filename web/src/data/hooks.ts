@@ -11,7 +11,7 @@ import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 
 /**
  * The host's data layer: TanStack Query over `client.ts`, assembled into the
@@ -1418,6 +1418,10 @@ export interface PickedAgentRows {
   readonly rowErrors: ReadonlyMap<string, Error>;
 }
 
+/** Everything a card's row is built from that sends a live event. */
+const cardSubjects = (devUserId: string): string[] => [liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId),
+  liveSubject.listings(devUserId), liveSubject.platformModels].filter((subject) => subject !== null);
+
 const NO_PICKED_ROWS: PickedAgentRows = { rows: new Map(), rowErrors: new Map() };
 
 /** One card's full row at its release, stamped with its wait on the main VM; a read
@@ -1442,10 +1446,10 @@ async function readCardRow(
       pluginPicks,
       credentials ? credentials.split(",") : [],
     );
-    const stamped = { ...withListingWait(row, queryClient.getQueryData(queryKey), Date.now()), clientReadSequence };
-    // A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
-    // during this read, so a card taking that sign-in reads nothing again (#1784).
-    const preferred = credentials ? undefined : stamped.satisfyingCredentialId;
+    const stamped = { ...withListingWait(row, queryClient.getQueryData(queryKey), Date.now()), clientReadSequence, clientReadAt: startedAt };
+    // Every read lists the preferred sign-in, so it also fills that sign-in's key unless a row landed
+    // there meanwhile: a card taking it reads nothing again (#1784) and shows no older list.
+    const preferred = stamped.satisfyingCredentialId === credentials ? undefined : stamped.satisfyingCredentialId;
     const preferredKey = preferred && queryKeys.agentModels(
       devUserId, pick.harness, pick.harnessVersion, pluginPicks, preferred);
     // Review finding shown invalid: a row written in the millisecond this read began is as recent
@@ -1614,6 +1618,38 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     },
     [devUserId, queryClient, pluginPicks],
   );
+  // The picker read number of the last change heard to what a card is built from; none is known until it listens.
+  const lastChange = useRef(Infinity);
+  const live = useLiveEvents();
+  useEffect(() => {
+    if (!live) return undefined;
+    /** Every read begun before now may hold what just changed. */
+    const heard = () => { lastChange.current = api.nextPickerReadSequence(); };
+    heard();
+    return live.add(cardSubjects(devUserId), heard);
+  }, [live, devUserId]);
+  const heldAgentModels = useCallback(
+    /** The row a pick naming this sign-in would read, when the page holds it and nothing has changed
+     *  since its read began: no event, no key expired, and the stream still up. */
+    (name: string, credentialId = "", vault?: readonly Credential[]): AgentRosterEntry | undefined => {
+      if (!vault || !live?.hearing(cardSubjects(devUserId))) return undefined;
+      /** The current row held under one sign-in's key. */
+      const current = (id: string) => {
+        const state = queryClient.getQueryState<AgentRosterEntry>(
+          queryKeys.agentModels(devUserId, name, undefined, pluginPicks, id));
+        const { data: row, isInvalidated } = state ?? {};
+        if (!row || isInvalidated || (row.clientReadSequence ?? 0) <= lastChange.current) return undefined;
+        const readAt = row.clientReadAt ?? 0;
+        return vault.some(({ expiresAt }) => expiresAt &&
+          Date.parse(expiresAt) >= readAt && Date.parse(expiresAt) <= Date.now()) ? undefined : row;
+      };
+      const plain = current("");
+      // The read naming no sign-in answers for one this harness never offers, or already prefers.
+      return current(credentialId) ?? (plain && cardCovers(
+        { row: plain, credentialIds: [plain.satisfyingCredentialId ?? ""] }, credentialId) ? plain : undefined);
+    },
+    [devUserId, live, pluginPicks, queryClient],
+  );
   return {
     verdicts: list.data?.verdicts ?? NO_VERDICTS,
     unreadable: list.data?.unreadable ?? NO_UNREADABLE,
@@ -1625,6 +1661,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     isPending: list.isPending,
     refetch: list.refetch,
     loadAgentModels,
+    heldAgentModels,
   };
 }
 

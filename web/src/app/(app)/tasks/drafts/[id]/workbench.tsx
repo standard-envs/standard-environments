@@ -222,6 +222,7 @@ function DraftRunControls({
     agentsLoading,
     agentsError,
     loadAgentModels,
+    heldAgentModels,
     vaultCredentials,
     endpoints,
     judgeChoices,
@@ -414,6 +415,7 @@ function DraftRunControls({
         onTargetChange={setTarget}
         onCredentialListingsChange={setCredentialListings}
         loadAgentModels={loadAgentModels}
+        heldAgentModels={heldAgentModels}
         devUserId={identity.userId}
         credentials={vaultCredentials}
         endpoints={endpoints}

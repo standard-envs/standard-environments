@@ -797,6 +797,7 @@ export function useRunSetupController(
     agentsLoading: agents.isPending,
     agentsError: agents.error,
     loadAgentModels: agents.loadAgentModels,
+    heldAgentModels: agents.heldAgentModels,
     ...judge,
     chosenTargets,
     selectedTargets,
@@ -1214,6 +1215,7 @@ export function EmptyRun({
   agentsLoading,
   agentsError,
   loadAgentModels,
+  heldAgentModels,
   target,
   onTargetChange,
   onCredentialListingsChange,
@@ -1267,6 +1269,8 @@ export function EmptyRun({
     credentialId?: string,
     version?: string,
   ) => Promise<AgentRosterEntry>;
+  /** That row when the page holds it unchanged (`usePickerRoster`). */
+  heldAgentModels?: ReturnType<typeof usePickerRoster>["heldAgentModels"];
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
   credentials?: readonly Credential[];
@@ -1382,6 +1386,7 @@ export function EmptyRun({
               maxTargets={1}
               onCredentialListingsChange={onCredentialListingsChange}
               onLoadAgentModels={loadAgentModels}
+              heldAgentModels={heldAgentModels}
             />
           </fieldset>
           <fieldset data-docs-target="run-grading" tabIndex={-1} className="min-w-0 grid gap-3">
