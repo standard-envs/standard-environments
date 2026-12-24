@@ -177,6 +177,121 @@ def _load(folder: Path) -> SandboxSection:
     raise SandboxInvalid(f"missing {DEFAULT_MANIFEST_PATH}")
 
 
+def _upload_and_build(
+    section: SandboxSection,
+    archive: bytes,
+    file_count: int,
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+    user_id: str,
+    organization_id: UUID | None,
+    as_json: bool,
+) -> tuple[str, str, dict[str, Any]]:
+    """Save the folder as a setup, build its image and follow it to ready or failed."""
+    saved = request(
+        "POST",
+        "/sandbox-setups",
+        login=login,
+        client=client,
+        headers={"Content-Type": "application/gzip"},
+        params={"organization_id": str(organization_id)} if organization_id else None,
+        content=archive,
+    )
+    setup_id = str(_field(saved, "setup_id"))
+    revision_id = str(_field(saved, "revision_id"))
+    number = _field(saved, "number")
+    typer.echo(
+        f"Setup    {_cell(section.name)}, revision {number} ({file_count} files)",
+        err=as_json,
+    )
+    if not section.start.command:
+        typer.echo(
+            "A blank start.command opens an idle shell and skips the image's CMD.",
+            err=as_json,
+        )
+    image_id: str | None = None
+    log_after: str | None = None
+
+    def _read_build() -> dict[str, Any] | None:
+        """Re-read this image build and drain unseen log lines."""
+        nonlocal log_after
+        assert image_id is not None
+        while True:
+            params = {"image_id": image_id}
+            if log_after is not None:
+                params["log_after"] = log_after
+            detail = request(
+                "GET",
+                f"/sandbox-setups/{setup_id}",
+                login=login,
+                client=client,
+                params=params,
+            )
+            image = _field(detail, "latest_image")
+            state = _field(image, "state")
+            _field(image, "id")
+            lines = image.get("lines") or []
+            if not isinstance(lines, list):
+                raise InvalidResponse("server response has invalid 'lines'", 200)
+            last_id = log_after
+            for entry in lines:
+                line_id = str(_field(entry, "entry_id"))
+                typer.echo(_cell(str(entry.get("line", ""))), err=as_json)
+                last_id = line_id
+            advanced = last_id != log_after
+            log_after = last_id
+            if state not in ("ready", "failed"):
+                return None
+            if not lines or not advanced:
+                return image
+
+    def _running_note(started_id: str | None) -> str:
+        """Return the billed-build notice for an interrupted or aborted wait."""
+        if started_id is not None:
+            return (
+                f"Build {_cell(started_id)} keeps running on the server and "
+                "is billed for builder time."
+            )
+        return (
+            "Build interrupted while starting; if accepted, it keeps running "
+            "on the server and is billed for builder time."
+        )
+
+    try:
+        try:
+            started = request(
+                "POST",
+                f"/sandbox-setups/{setup_id}/images",
+                login=login,
+                client=client,
+                json={"revision_id": revision_id},
+            )
+            image_id = str(_field(started, "id"))
+        except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+            detail = str(exc) or type(exc).__name__
+            raise _push.PushRefused(
+                f"{detail}; the build may be running on the server and is "
+                "billed for builder time, run the same command again to "
+                "follow it"
+            ) from exc
+        typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
+        try:
+            image = _wait_live(
+                f"sandboxes:{user_id}",
+                _read_build,
+                login=login,
+                client=client,
+            )
+        except _push.PushRefused:
+            typer.echo(_running_note(image_id), err=True)
+            raise
+    except KeyboardInterrupt:
+        typer.echo(_running_note(image_id), err=True)
+        raise typer.Exit(130) from None
+    return setup_id, revision_id, image
+
+
 @app.command()
 def build(
     path: Annotated[Path, typer.Argument(help="Repository root.")] = Path("."),
@@ -197,113 +312,16 @@ def build(
         with _push.client() as http:
             org_id, _org_name = _workspace(login, http)
             user_id = _push.whoami(login, http)
-            setup_params = (
-                {"organization_id": str(org_id)} if org_id is not None else None
-            )
-            saved = request(
-                "POST",
-                "/sandbox-setups",
+            setup_id, revision_id, image = _upload_and_build(
+                section,
+                archive,
+                len(files),
                 login=login,
                 client=http,
-                params=setup_params,
-                headers={"Content-Type": "application/gzip"},
-                content=archive,
+                user_id=user_id,
+                organization_id=org_id,
+                as_json=as_json,
             )
-            setup_id = str(_field(saved, "setup_id"))
-            revision_id = str(_field(saved, "revision_id"))
-            number = _field(saved, "number")
-            typer.echo(
-                f"Setup    {_cell(section.name)}, revision {number} "
-                f"({len(files)} files)",
-                err=as_json,
-            )
-            if not section.start.command:
-                typer.echo(
-                    "A blank start.command opens an idle shell and skips the image's "
-                    "CMD.",
-                    err=as_json,
-                )
-            image_id: str | None = None
-            log_after: str | None = None
-
-            def _read_build() -> dict[str, Any] | None:
-                """Re-read this image build and drain unseen log lines."""
-                nonlocal log_after
-                assert image_id is not None
-                while True:
-                    params = {"image_id": image_id}
-                    if log_after is not None:
-                        params["log_after"] = log_after
-                    detail = request(
-                        "GET",
-                        f"/sandbox-setups/{setup_id}",
-                        login=login,
-                        client=http,
-                        params=params,
-                    )
-                    image = _field(detail, "latest_image")
-                    state = _field(image, "state")
-                    _field(image, "id")
-                    lines = image.get("lines") or []
-                    if not isinstance(lines, list):
-                        raise InvalidResponse(
-                            "server response has invalid 'lines'", 200
-                        )
-                    last_id = log_after
-                    for entry in lines:
-                        line_id = str(_field(entry, "entry_id"))
-                        typer.echo(_cell(str(entry.get("line", ""))), err=as_json)
-                        last_id = line_id
-                    advanced = last_id != log_after
-                    log_after = last_id
-                    if state not in ("ready", "failed"):
-                        return None
-                    if not lines or not advanced:
-                        return image
-
-            def _running_note(started_id: str | None) -> str:
-                """Return the billed-build notice for an interrupted or aborted wait."""
-                if started_id is not None:
-                    return (
-                        f"Build {_cell(started_id)} keeps running on the server and "
-                        "is billed for builder time."
-                    )
-                return (
-                    "Build interrupted while starting; if accepted, it keeps running "
-                    "on the server and is billed for builder time."
-                )
-
-            try:
-                try:
-                    started = request(
-                        "POST",
-                        f"/sandbox-setups/{setup_id}/images",
-                        login=login,
-                        client=http,
-                        json={"revision_id": revision_id},
-                    )
-                    image_id = str(_field(started, "id"))
-                except (httpx.TransportError, ServerError, InvalidResponse) as exc:
-                    detail = str(exc) or type(exc).__name__
-                    raise _push.PushRefused(
-                        f"{detail}; the build may be running on the server and is "
-                        "billed for builder time, run the same command again to "
-                        "follow it"
-                    ) from exc
-                typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
-                try:
-                    image = _wait_live(
-                        f"sandboxes:{user_id}",
-                        _read_build,
-                        login=login,
-                        client=http,
-                    )
-                except _push.PushRefused:
-                    typer.echo(_running_note(image_id), err=True)
-                    raise
-            except KeyboardInterrupt:
-                typer.echo(_running_note(image_id), err=True)
-                raise typer.Exit(130) from None
     if as_json:
         typer.echo(
             json.dumps(
