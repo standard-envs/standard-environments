@@ -164,6 +164,7 @@ def write_config() -> Path:
         folder=_quoted(ssh_dir),
         socket_folder=_quoted(sock_dir),
     )
+    _ensure_private_dir(ssh_dir, strict=False)
     _workflow_state.replace_file(path, text.encode())
     return path
 
@@ -202,7 +203,8 @@ def include(config: Path) -> tuple[Path, bool]:
 def run(sandbox_id: str, command: list[str]) -> int:
     """Run `ssh` on one sandbox with our config alone, and return its exit code."""
     config = str(write_config())
-    # `ssh` also reads options after the host name, until `--`.
+    # Review note: `ssh` keeps reading options after the host and consumes `--` as
+    # their end (not as a remote command), so both shell and command modes work.
     argv = ["ssh", "-F", config, f"{sandbox_id}.sandbox", "--", *command]
     # Review note: only a killed `ssh` gives a negative code, and `se` still ends
     # non-zero on it (-15 becomes 241), so the code is passed on as it is.

@@ -161,6 +161,27 @@ def test_our_config_is_private_and_keeps_the_persons_agent_out(tmp_path: Path) -
     assert proxy.endswith("--port %p -- '%h'")
 
 
+def test_write_config_tightens_a_loose_folder_and_refuses_a_symlink(
+    tmp_path: Path,
+) -> None:
+    """The included SSH folder is made 0700 before writing, and symlinks are refused."""
+    ssh_dir = _sandbox_ssh.folder()
+    ssh_dir.mkdir(parents=True)
+    ssh_dir.chmod(0o755)
+    path = _sandbox_ssh.write_config()
+    assert ssh_dir.stat().st_mode & 0o777 == 0o700
+    assert path.is_file()
+
+    path.unlink()
+    ssh_dir.rmdir()
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    ssh_dir.symlink_to(target)
+    with pytest.raises(_push.PushRefused, match="unsafe SSH directory"):
+        _sandbox_ssh.write_config()
+    assert not (target / "config").exists()
+
+
 def test_a_name_in_someone_elses_link_cannot_leave_its_quotes() -> None:
     """A git link picks host and login name, and `ssh` before 9.6 gives both to a shell
     as they are: a quote in the host skips our block, the login name is never passed."""
