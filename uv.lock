@@ -4970,7 +4970,7 @@ wheels = [
 
 [[package]]
 name = "standardenvs"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "cli" }
 dependencies = [
     { name = "httpx" },
@@ -4997,7 +4997,7 @@ dev = [{ name = "pytest", specifier = "==9.1.1" }]
 
 [[package]]
 name = "standardenvs-core"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "packages/ge-cli-core" }
 dependencies = [
     { name = "packaging" },
