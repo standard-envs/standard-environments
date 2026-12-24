@@ -8,6 +8,7 @@ import * as api from "@/data/client";
 import { usePickerRoster } from "@/data/hooks";
 import { verdictOf } from "@/data/roster.test-support";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { createQueryClient } from "@/lib/query-client";
 
 import { AgentSelector } from "./agent-selector";
 import { CREDENTIAL_ID, OTHER_CREDENTIAL_ID, model, nativeRouteFixtures } from "./agent-selector.test-support";
@@ -56,7 +57,10 @@ function Page({ maxTargets, versions }: { maxTargets?: number; versions?: boolea
 /** Mount the page with a ready stream, and hand back what a person does and sees on it. */
 async function open(props: Parameters<typeof Page>[0] = {}) {
   const user = userEvent.setup();
-  const { Wrapper } = liveWrapper();
+  // The app's own client: what a failed or refused read does to a held row is its rule.
+  const client = createQueryClient();
+  client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+  const { Wrapper } = liveWrapper(client);
   render(<Page {...props} />, { wrapper: Wrapper });
   await waitFor(() => expect(screen.getByRole("option", { name: /^codex/ })).toBeInTheDocument());
   await waitFor(() => expect(streamSubjects()).toContain(`listings:${VIEWER}`));
@@ -178,20 +182,45 @@ describe("picking a harness the page already read", () => {
     expect(page.cards()).toBe("codex gpt-two");
   });
 
-  it("keeps the card and Run when the read behind is refused, and waits on the next pick", async () => {
+  it.each([500, 403])("keeps a sign-in's card and Run when the read behind answers %s, and waits on the next pick", async (status) => {
     const page = await open();
     await page.pick("codex");
     await waitFor(() => expect(page.cards()).toBe("codex gpt-one"));
     await page.remove();
-    const read = hold("codex");
+    cards.codex = async () => { throw new api.ApiRequestError("not now", status); };
+    const reads = vi.mocked(api.fetchAgentModels).mock.calls.length;
     await page.pick("codex");
-    await read.fail(new api.ApiRequestError("refused", 403));
+    // The app reads a 5xx once more and a 403 never.
+    await waitFor(() => expect(api.fetchAgentModels).toHaveBeenCalledTimes(reads + (status === 403 ? 1 : 2)));
+    await act(async () => undefined);
     expect(page.cards()).toBe("codex gpt-one");
     expect(page.run()).toBe("can run");
     await page.remove();
     hold("codex");
     await page.pick("codex");
     expect(page.cards()).toBe("none");
+  });
+
+  it.each([[500, "can run"], [403, "codex: not now"]])("treats a %s behind a card on the owner's route as any re-read of it: %s", async (status, run) => {
+    const gateway = { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] };
+    cards.codex = async () => ({
+      ...stored("codex", []), credentialProvider: undefined, satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined, modelCatalog: { state: "gateway_proven", choices: [] }, gatewayModels: gateway,
+    }) as unknown as AgentRosterEntry;
+    const page = await open();
+    await page.pick("codex");
+    await waitFor(() => expect(page.cards()).toBe("codex vendor/gw"));
+    await page.remove();
+    const read = hold("codex");
+    const reads = vi.mocked(api.fetchAgentModels).mock.calls.length;
+    await page.pick("codex");
+    expect(page.cards()).toBe("codex vendor/gw");
+    expect(page.run()).toBe("can run");
+    await read.fail(new api.ApiRequestError("not now", status));
+    await waitFor(() => expect(api.fetchAgentModels).toHaveBeenCalledTimes(reads + (status === 403 ? 1 : 2)));
+    await act(async () => undefined);
+    expect(page.run()).toBe(run);
+    expect(page.cards()).toBe("codex vendor/gw");
   });
 
   it("waits for a harness that could not run when last read", async () => {

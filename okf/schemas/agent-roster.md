@@ -399,10 +399,17 @@ these are true; else the pick waits for its read, as a first pick does:
 - The harness is `available`, its model list is there, and the read named the key the new card
   joins on, or that key is one the row lists as preferred or never offers.
 
-The read behind changes no card's choices. A model picked meanwhile stays, and if the new row's
-whole list lacks it, Run names it as for any other kept model. If that read fails, the card and Run
-stay as they are, the launch route still checks, and the next pick of that harness waits. Taking
-away an owner's role sends no event for these rows; the read behind and the launch route cover it.
+The read behind changes no card's choices. A model picked meanwhile stays, and if the new row
+lacks it, the card and Run say so as for any other kept model. If that read fails, the card and
+Run stay as they are after the app's one retry. A 403 drops the row it asked for, as any refused
+read does (`dropRefusedRows` in `web/src/lib/query-client.ts`): a card on the owner's route shows
+that row, so it turns to the refusal and Run is refused, while a card on the viewer's own sign-in
+or key shows the row under that key and stays. Either way the launch route still checks, and the
+next pick of that harness waits.
+
+Three changes send no event for these rows, so only the read behind and the launch route cover
+them: taking away an owner's role, a public self-hosted server's last probe passing 30 minutes
+(`live_until`), and the harness registry's evidence aging out (`registry_expiry`).
 
 **Stored CLI lists (2026-10-02).** For `codex`, `claude-code` and `agy`,
 `model_catalog` and each choice's catalog are the list of the picked sign-in's group
