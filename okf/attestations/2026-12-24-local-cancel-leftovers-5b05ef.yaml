@@ -1,10 +1,3 @@
-- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
-  by: "claude/agent7-local-cancel-leftovers"
-  at: "2026-12-24T02:51:47.768688Z"
-  kind: reread
-  status: pass
-  method: "Read the whole ADR. Its gate-supervisor bullet (STA-804: forwards signals, kills the process group, writes the exit receipt, stdlib and ge_cli_core only) and its --judge launch sentence still hold against supervisor.py and _harbor.py after this change; the new _run_until_harbor_exits uses the standard library only."
-  details: "No text change."
 - note: "okf/agents/qualification-2026-09-10.md"
   by: "claude/agent7-local-cancel-leftovers"
   at: "2026-12-24T02:51:50.377755Z"
@@ -24,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because lane-contract.md, a source of this note, changed in its docker-lane checks-tail paragraph. Searched the note for harbor_checks, checks tail, supervisor, SIGTERM, SIGKILL, lane-contract and cancel: only the source entry and cancels of platform-paid runs and refunds, nothing on the docker lane's stop. The note was not read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T03:24:05.194881Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR. Its gate-supervisor bullet (STA-804: forwards signals, kills the process group, writes the exit receipt, stdlib and ge_cli_core only) and its --judge launch sentence still hold against supervisor.py and _harbor.py after this change; _harbor.py now imports the kill grace from that ge_cli_core module, and no dependency was added."
+  details: "No text change."
