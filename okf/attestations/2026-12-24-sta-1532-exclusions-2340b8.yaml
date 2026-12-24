@@ -1,0 +1,43 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T15:20:02.090368Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on Evidence exclusions, the named_run_group_ids sentence and the timing line's field list against analyze_stats._recount_groups, _store_outside, _benchmark_outside, _dataset_outside and _rebuild_marked, leaderboard_groups.outside_exclusions, leaderboard_totals.attempt_counts and pass_timing. Also read the two older passages on named runs (who may read a stored page; what a held board leaves out). The rest of the note was not re-read."
+  details: "A pass now corrects the three counts a run outside a group moves on its unmarked stored pages, with the runs the page names, its id, evidence and keys in one commit; recount_ms joins the timing line."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T15:20:03.951907Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for leaderboard_groups.py, whose exclusion labels became constants and which gained outside_exclusions. Searched for exclusion, not selected, eligible graded, unmarked, group_page and page_id, and read the empty-run and precedence sentences and the group row paragraph: none says when a stored page's counts are corrected. The rest was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T15:20:06.333858Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for leaderboard_groups.py, whose exclusion labels became constants and which gained outside_exclusions. Searched for exclusion, not selected, unmarked, group_page, page_id, saved group and rebuild pass: no sentence says how a stored page's exclusion counts are kept. The rest was not read."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T15:20:08.152179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for leaderboard_groups.py, whose exclusion labels became constants and which gained outside_exclusions. Same searches, and read decision 12: the readers' own pages are scored apart, in a step this change does not touch. The rest was not read."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T15:20:09.986729Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for leaderboard_groups.py, whose exclusion labels became constants and which gained outside_exclusions. Read its decision and consequences: they are about round identity, not exclusion counts."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T15:20:11.661162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for leaderboard_groups.py, whose exclusion labels became constants and which gained outside_exclusions. Read the ADR's text: it is about the notice a group save sends, and this change saves no group."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1532-exclusions"
+  at: "2026-12-24T15:20:13.657979Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed (its Evidence exclusions paragraph). Searched for exclusion, not selected, unmarked, group_page and page_id: no sentence speaks of a stored page's exclusion counts. The note was not read."
