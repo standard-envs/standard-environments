@@ -1142,7 +1142,7 @@ def archive_error_detail(response: httpx.Response) -> str:
     if response.status_code == 402:
         return (
             "The organization paying for this download has no prepaid credit left. "
-            "Ask an owner to add credit in Settings → Charges, then retry."
+            "Ask an owner to add credit in Settings → Usage, then retry."
         )
     return _detail(response)
 

@@ -31,7 +31,7 @@ FORK_NAME = "demo-fork-2"
 FORK_QUALIFIED = "contributor/demo-fork-2"
 PAID_DOWNLOAD_REFUSAL = (
     "The organization paying for this download has no prepaid credit left. "
-    "Ask an owner to add credit in Settings → Charges, then retry."
+    "Ask an owner to add credit in Settings → Usage, then retry."
 )
 
 

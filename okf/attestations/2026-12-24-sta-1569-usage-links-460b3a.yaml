@@ -1,0 +1,33 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1569-usage-links"
+  at: "2026-12-24T17:38:09.667231Z"
+  kind: reread
+  status: pass
+  method: "Read the Download errors (STA-958) bullet against archive_error_detail and its four callers in _harness.py, _task_archive.py and _workflow_pull.py. The rest of the note was not re-read."
+  details: "The 402 message names Settings \u2192 Usage instead of Settings \u2192 Charges; who raises it and when did not change."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/sta-1569-usage-links"
+  at: "2026-12-24T17:38:11.211047Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on how the clients show a refusal against archive_error_detail and PAID_DOWNLOAD_REFUSAL in test_task_fork.py. The rest of the note was not re-read."
+  details: "The paid-download refusal that se task fork prints names Settings \u2192 Usage; the order and exit code did not change."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-1569-usage-links"
+  at: "2026-12-24T17:38:12.596769Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 (Local transfers) against _DOWNLOAD_REFUSAL and paid_download in local_transfer.py. The rest of the note was not re-read."
+  details: "Only the refusal text changed: it names Settings \u2192 Usage. What is metered and charged did not change."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "claude/sta-1569-usage-links"
+  at: "2026-12-24T17:38:14.002441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/_push.py changed one string in archive_error_detail. Searched both notes for archive_error_detail, 402, prepaid, credit and Settings: no match. The notes were not re-read."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "claude/sta-1569-usage-links"
+  at: "2026-12-24T17:38:14.002441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/_push.py changed one string in archive_error_detail. Searched both notes for archive_error_detail, 402, prepaid, credit and Settings: no match. The notes were not re-read."

@@ -124,7 +124,7 @@ rows keep one left edge, with the expand control after the label. A target's `au
 settings section it opens, so a reader never gets a control for a section they cannot see.
 `DOCS_TARGETS` omits links to Settings sections absent from the build, including links
 to controls within those sections. A direct URL to an unknown section still opens Credentials.
-When the build includes Charges, `settings-charges` and `settings-charges-balance` open the all-account Charges section and bind to the Charges and Balance and add credit passages in the Organizations guide that build adds.
+When the build includes them, `settings-usage` and `settings-charges-balance` open the Usage section every account has and bind to the Usage and Balance and add credit passages in the Organizations guide that build adds. `settings-charges` opens the platform owner's Charges section and binds to its passage in that build's People and compute usage guide.
 `tasks-agent-traces` has no `audience` restriction. Every signed-in user can
 reveal Agent traces under Workflows at `/tasks?section=workflows`.
 

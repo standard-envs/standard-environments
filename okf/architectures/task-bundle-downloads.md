@@ -80,7 +80,7 @@ discovery and archive checkout using the stored `se auth` API key:
   before downloading that version with the same extractor. If the checkout fails, the
   recovery command pulls the existing fork. [ADR-0031](../adrs/adr-0031-cli-task-fork-roundtrip.md)
 - **Prepaid credit**. If an archive request returns HTTP 402, ask an organization owner
-  to add credit in Settings → Charges, then retry the pull.
+  to add credit in Settings → Usage, then retry the pull.
 - **Staging and extraction refusals**: downloads `GET /tasks/{task_id}/archive` with
   `Accept-Encoding: identity` (`follow_redirects=False`) into a private staging dir, drains and
   verifies the complete gzip stream, rejects symlinks, hardlinks, FIFOs, devices, `.git`/`.hg`/`.svn`
