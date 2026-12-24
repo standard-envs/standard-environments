@@ -189,7 +189,7 @@ def test_the_own_code_example_sends_steps_then_ends_a_new_run_each_time(
     event names its run. Two runs started in the same second stay apart."""
     names = []
     for _ in range(2):
-        first, end = _run(programs, tmp_path, _pasted("own"))
+        first, end = _run(programs, tmp_path, _pasted("own"), WORKFLOW_KEY="key-1")
         route, content_type, body = _sent(first)
         assert (route, content_type) == ("batches", "application/json")
         batch = SessionBatch.model_validate_json(body)
@@ -207,8 +207,36 @@ def test_the_own_code_script_sends_no_event_after_a_refused_batch(
     tmp_path: Path,
 ) -> None:
     """An event sent anyway would be for steps the app does not hold."""
-    calls = _run(programs, tmp_path, _pasted("own"), refused="batches")
+    script = _pasted("own")
+    calls = _run(programs, tmp_path, script, refused="batches", WORKFLOW_KEY="key-1")
     assert [_sent(call)[0] for call in calls] == ["batches"]
+
+
+def test_the_saved_script_takes_the_key_from_the_environment(
+    programs: Path,
+    tmp_path: Path,
+) -> None:
+    """A saved file goes where code goes, such as a repository or a CI log, so the key
+    is not written in it. With none set, the script sends nothing."""
+    calls = _run(programs, tmp_path, _pasted("own"), WORKFLOW_KEY="from-the-store")
+    sent = [call["headers"][0] for call in calls]
+    assert sent == ["Authorization: Bearer from-the-store"] * 2
+    with pytest.raises(subprocess.CalledProcessError):
+        _run(programs, tmp_path, _pasted("own"))
+    assert (tmp_path / "calls").read_text() == ""
+
+
+def test_no_block_that_names_a_file_has_a_place_for_the_key() -> None:
+    """A reader fills a placeholder in, so the key would be saved with the file."""
+    saved = {
+        block_id: _text(block["content"])
+        for block_id, block in _blocks().items()
+        if block["type"] == "codeBlock"
+        and _text(block["content"]).startswith("# file:")
+    }
+    assert saved, "no block names a file, so nothing was checked"
+    for block_id, script in saved.items():
+        assert "<workflow key>" not in script, block_id
 
 
 def test_no_block_both_starts_an_agent_and_sends_the_event(
@@ -220,7 +248,8 @@ def test_no_block_both_starts_an_agent_and_sends_the_event(
     for block_id, block in _blocks().items():
         if block["type"] != "codeBlock":
             continue
-        calls = _run(programs, tmp_path, _text(block["content"]))
+        script = _text(block["content"])
+        calls = _run(programs, tmp_path, script, WORKFLOW_KEY="key-1")
         started = [call for call in calls if call["program"] in _AGENTS]
         ended = [call for call in calls if call.get("url", "").endswith("/end")]
         assert not (started and ended), block_id
