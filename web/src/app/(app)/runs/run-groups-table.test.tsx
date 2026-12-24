@@ -3784,3 +3784,110 @@ it.each([
     lineage: 2,
   }));
 });
+
+const FIX_LOGIN = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const ADD_CACHE = "238920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+const PENDING_JOB = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+const RUNNING_JOB = "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+const FINISHED_JOB = "5990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+const TEAM_JOB = "6990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+const OTHER_TEAM_JOB = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+
+/** One lineage row as the lineage page returns it. */
+function lineageWire(jobId: string, taskId: string, status: string, isCurrent = true, round = 0) {
+  return {
+    slot_id: `00000000-0000-4000-8000-${jobId.slice(0, 4)}0000000${round}`, task_id: taskId, task_ordinal: 0,
+    target_ordinal: 0, sample_ordinal: round, attempt_number: 0, job_id: jobId, predecessor_job_id: null,
+    status, reason_code: null, failure_reason: null, operator_retry_reason: null, next_attempt_at: null,
+    automatic_retry_decision: null, automatic_retry_state: "not_applicable", automatic_retry_error: null,
+    automatic_retry_evaluated_at: null, is_current: isCurrent,
+  };
+}
+
+/** Answer the group, its lineage page and each cancel request, refusing the cancel with `refusal` if given. */
+function stubCancel(group = groupWire(), lineage: readonly ReturnType<typeof lineageWire>[] = [], refusal?: string) {
+  const cancels: string[] = [];
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/cancel")) {
+      cancels.push(`${init?.method} ${url}`);
+      const jobId = url.split("/").at(-2);
+      return Promise.resolve(refusal
+        ? new Response(JSON.stringify({ detail: refusal }), { status: 403 })
+        : new Response(JSON.stringify({ job_id: jobId, submitted_at: "2026-08-31T15:00:00Z", kind: "trial", status: "running", cancel_requested_at: "2026-08-31T15:02:00Z" }), { status: 200 }));
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(new Response(JSON.stringify({ items: lineage, total: lineage.length, limit: 50, next_cursor: null }), { status: 200 }));
+    }
+    return Promise.resolve(pageResponse(group));
+  }));
+  return cancels;
+}
+
+/** Expand the one listed group and return its list of task rows. */
+async function taskRows() {
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  return screen.findByRole("region", { name: "Jobs in group 63e9790c" });
+}
+
+/** The labels of the job Cancel buttons a section offers. */
+const cancelNames = (section: HTMLElement) =>
+  within(section).queryAllByRole("button", { name: /^Cancel run / }).map((button) => button.getAttribute("aria-label"));
+
+it("cancels only the pressed trial's job, and offers no Cancel on a finished trial", async () => {
+  const cancels = stubCancel();
+  const rows = await taskRows();
+
+  expect(cancelNames(rows)).toEqual(["Cancel run 3990fc52", "Cancel run 4990fc52"]);
+  expect(within(rows).queryByRole("button", { name: `Cancel run ${FINISHED_JOB.slice(0, 8)}` })).toBeNull();
+  fireEvent.click(within(rows).getByRole("button", { name: "Cancel run 4990fc52" }));
+
+  expect(await within(rows).findByText("cancel requested")).toBeVisible();
+  expect(cancels).toEqual([`POST ${apiUrl(`/jobs/${RUNNING_JOB}/cancel`)}`]);
+  expect(cancelNames(rows)).toEqual(["Cancel run 3990fc52"]);
+  expect(cancels.join()).not.toContain(PENDING_JOB);
+});
+
+it("offers a row Cancel to the launcher or an admin and to nobody else", async () => {
+  stubCancel(groupWire({ submitted_by: "someone-else" }));
+  const rows = await taskRows();
+
+  expect(within(rows).getByText("acme/add-cache")).toBeInTheDocument();
+  expect(cancelNames(rows)).toEqual([]);
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+  expect(cancelNames(rows)).toEqual(["Cancel run 3990fc52", "Cancel run 4990fc52"]);
+});
+
+it("offers Cancel on each running job of a task that has several, in its lineage rows only", async () => {
+  const [first] = groupWire().children;
+  const cancels = stubCancel(
+    groupWire({ children: [{ ...first, status: "running", current_job_id: null }, groupWire().children[1]] }),
+    [
+      lineageWire(TEAM_JOB, FIX_LOGIN, "running"),
+      lineageWire(OTHER_TEAM_JOB, FIX_LOGIN, "succeeded", true, 1),
+      lineageWire(PENDING_JOB, FIX_LOGIN, "running", false, 2),
+      lineageWire(RUNNING_JOB, ADD_CACHE, "running"),
+    ],
+  );
+  const rows = await taskRows();
+  const lineage = await screen.findByRole("region", { name: "Execution lineage of group 63e9790c" });
+
+  expect(cancelNames(rows)).toEqual(["Cancel run 4990fc52"]);
+  expect(cancelNames(lineage)).toEqual(["Cancel run 6990fc52"]);
+  fireEvent.click(within(lineage).getByRole("button", { name: "Cancel run 6990fc52" }));
+  expect(await within(lineage).findByText("cancel requested")).toBeVisible();
+  expect(cancels).toEqual([`POST ${apiUrl(`/jobs/${TEAM_JOB}/cancel`)}`]);
+});
+
+it("shows the server's refusal on the trial's row and keeps its Cancel", async () => {
+  stubCancel(groupWire(), [], "job not yours to cancel");
+  const rows = await taskRows();
+
+  fireEvent.click(within(rows).getByRole("button", { name: "Cancel run 4990fc52" }));
+
+  const refusal = await within(rows).findByText("job not yours to cancel");
+  expect(refusal).toHaveAttribute("role", "alert");
+  expect(within(refusal.closest("li")!).getByRole("button", { name: "Cancel run 4990fc52" })).toBeEnabled();
+  expect(within(rows).queryByText("cancel requested")).toBeNull();
+});

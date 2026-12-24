@@ -1835,6 +1835,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   "paused" chip shows until resume, and a paused group's queued work keeps neither the
   runs list, a pinned group, nor an expanded group's lineage and retry state on the
   active refresh cadence.
+- **A group's rows cancel one job.** An expanded group shows Cancel to the launcher and admins on a
+  task's row while the task's one current job is pending or running. A task with several current jobs
+  has Cancel on each pending or running current lineage row instead. Both call `POST /jobs/{id}/cancel`,
+  so that job ends cancelled and the scheduler never retries it. Cancel group instead lets running
+  agents finish. The page holds "cancel requested" in memory, so a reload shows Cancel again until the
+  job ends.
 - **Operator cancellation stops current work.** Admin-only `POST /jobs/{id}/operator-cancel`
   and `POST /run-groups/{id}/operator-cancel` return only `{accepted: true}`, including
   for another owner's private execution. The group route marks current running children

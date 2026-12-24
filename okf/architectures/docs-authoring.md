@@ -360,6 +360,7 @@ an unused Google Cloud reservation has been released and where to find the quota
 The Runs and Read a trial guides explain why workbench actions depend on current task
 access, what a still-visible action does after a share ends, and how to read retained trials.
 The Runs guide covers the individual table and In progress, submitter logs and task-only retries.
+It also says how to cancel one job from an expanded group, what that job ends as, and that Cancel group leaves running agents to finish.
 Its Failure traces paragraph (`runs-section-0-failure-trace`, STA-67) says a Runs-list submitter or admin can download the verifier log for the trial whose stored failure matches the run's error, or for the lone trial when the run has one, and offers no download when several trials disagree or the matching trial is hidden from the viewer.
 It also says Retry agent never shows on a regrade, which runs no agent, and that its trial
 page grades that answer again; the trial guide says a regrade that failed at any stage can

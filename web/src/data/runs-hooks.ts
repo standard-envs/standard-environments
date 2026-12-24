@@ -354,9 +354,11 @@ export function useActiveRuns(devUserId: string, query: RunQuery) {
   return { ...active, data: live.data } as typeof active;
 }
 
+/** Cancel single jobs, tracking the requests in flight, the ones the server accepted and each refusal. */
 export function useCancelRun() {
   const queryClient = useQueryClient();
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
+  const [requestedIds, setRequestedIds] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
 
   const cancel = useCallback(
@@ -370,6 +372,7 @@ export function useCancelRun() {
 
       try {
         await cancelRun(jobId);
+        setRequestedIds((current) => new Set(current).add(jobId));
         await queryClient.invalidateQueries({ queryKey: ["runs"] });
       } catch (error) {
         setErrors((current) =>
@@ -389,7 +392,7 @@ export function useCancelRun() {
     [queryClient],
   );
 
-  return { cancel, pendingIds, errors } as const;
+  return { cancel, pendingIds, requestedIds, errors } as const;
 }
 
 export function useRetryAgentRun() {

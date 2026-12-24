@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:26:07.049788Z"
+  kind: reread
+  status: pass
+  method: "Read the added bullet against run-groups-table.tsx (JobCancel, the task row and lineage row conditions, mayControl), ACTIVE_RUN_STATUSES, routers/jobs.cancel_job, run_groups.request_group_cancel and run_group_settlement.awaiting_automatic_retry; four tests in run-groups-table.test.tsx fail before and pass after. The rest of the note was not re-read."
+  details: "Row Cancel (TEAM-STOP-RUN): a bullet says an expanded run group cancels one job from its task or lineage row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:26:10.382295Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the new runs-group-stop-one-job paragraph in docs_seed/runs.json; test_docs_seed_guides and test_docs_seed_content pass (111). The rest of the note was not re-read."
+  details: "Row Cancel (TEAM-STOP-RUN): the Runs guide says where an expanded group cancels one job."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:26:13.876244Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for cancelRun, runs-hooks, cancel requested, /cancel and invalidat and read the runs-hooks.ts diff; no claim names the cancel hook. The note body was not re-read."
+  details: "useCancelRun now also returns the job ids whose cancel the server took."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:27:17.277392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for run-groups-table, cancel requested, the job cancel route, Cancel on, Cancel button, cancel one and useCancelRun; the two hits (a filling campaign, the worker loop's group Cancel) describe behavior this change leaves alone. The bodies were not otherwise read."
+  details: "Named only because run-submission.md gained one bullet on the run group rows' Cancel."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:27:17.277392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for run-groups-table, cancel requested, the job cancel route, Cancel on, Cancel button, cancel one and useCancelRun; the two hits (a filling campaign, the worker loop's group Cancel) describe behavior this change leaves alone. The bodies were not otherwise read."
+  details: "Named only because run-submission.md gained one bullet on the run group rows' Cancel."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:27:17.277392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for run-groups-table, cancel requested, the job cancel route, Cancel on, Cancel button, cancel one and useCancelRun; the two hits (a filling campaign, the worker loop's group Cancel) describe behavior this change leaves alone. The bodies were not otherwise read."
+  details: "Named only because run-submission.md gained one bullet on the run group rows' Cancel."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:27:17.277392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for run-groups-table, cancel requested, the job cancel route, Cancel on, Cancel button, cancel one and useCancelRun; the two hits (a filling campaign, the worker loop's group Cancel) describe behavior this change leaves alone. The bodies were not otherwise read."
+  details: "Named only because run-submission.md gained one bullet on the run group rows' Cancel."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-stop-run"
+  at: "2026-12-24T01:27:17.277392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for run-groups-table, cancel requested, the job cancel route, Cancel on, Cancel button, cancel one and useCancelRun; the two hits (a filling campaign, the worker loop's group Cancel) describe behavior this change leaves alone. The bodies were not otherwise read."
+  details: "Named only because run-submission.md gained one bullet on the run group rows' Cancel."
