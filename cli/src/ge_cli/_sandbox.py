@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import re
 import sys
@@ -36,6 +37,8 @@ setup_app = typer.Typer(
     help="Set up this computer for sandboxes.", no_args_is_help=True
 )
 app.add_typer(setup_app, name="setup")
+secret_app = typer.Typer(help="Save sandbox secrets.", no_args_is_help=True)
+app.add_typer(secret_app, name="secret")
 
 _COLLECTION_PATHS = frozenset({"/sandboxes", "/sandbox-setups", "/sandbox-sizes"})
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -141,7 +144,10 @@ def request(
     if response.status_code >= 500:
         raise ServerError(_push._detail(response))
     if not response.is_success:
-        raise _push.PushRefused(_push._detail(response))
+        detail = _push._detail(response)
+        if path.startswith("/sandbox-secrets"):
+            raise SecretRefused(detail, response.status_code)
+        raise _push.PushRefused(detail)
     try:
         return response.json()
     except ValueError as exc:
@@ -422,6 +428,11 @@ def _is_tty() -> bool:
     return sys.stdin.isatty()
 
 
+def _prompt_value(name: str) -> str:
+    """Ask for a secret on a terminal without showing what is typed."""
+    return getpass.getpass(f"Value for {_cell(name)}: ")
+
+
 def _confirm_delete(name: str) -> bool:
     """Prompt on stderr for deletion without touching stdout, defaulting to No."""
     typer.echo(
@@ -519,6 +530,243 @@ def ssh_connect(
             port=port,
         )
     raise typer.Exit(code)
+
+
+_LOST_ANSWER = "the save may have landed; run the same command again to be sure"
+
+
+def _read_value(name: str) -> str:
+    """The secret from a hidden prompt on a terminal, else all of standard input."""
+    if _is_tty():
+        value = _prompt_value(name)
+    else:
+        raw = sys.stdin.buffer.read()
+        if raw.endswith(b"\r\n"):
+            raw = raw[:-2]
+        elif raw.endswith(b"\n"):
+            raw = raw[:-1]
+        try:
+            value = raw.decode()
+        except UnicodeDecodeError:
+            raise _push.PushRefused("the value is not text") from None
+    return value
+
+
+class SecretRefused(_push.PushRefused):
+    """A sandbox-secret refusal, with the status beside the server's text."""
+
+    def __init__(self, detail: str, status: int) -> None:
+        """Keep the status so the value can be hidden before printing."""
+        super().__init__(detail)
+        self.status = status
+
+
+def _hosts(hosts: list[str]) -> set[str]:
+    """Hosts as the server stores them: trimmed, lower case, trailing dot dropped."""
+    return {host.strip().lower().rstrip(".") for host in hosts}
+
+
+def _organization(
+    name: str | None, *, login: _push.Login, client: httpx.Client
+) -> str | None:
+    """The id of the named organization, or `None` for the caller's own secrets."""
+    if name is None:
+        return None
+    wanted = name.lower()
+    body = request("GET", "/organizations", login=login, client=client)
+    rows = body["organizations"]
+    exact = [row for row in rows if row["organization_id"] == name]
+    if not exact:
+        exact = [row for row in rows if row["name"].lower() == wanted]
+    if not exact:
+        raise _push.PushRefused(f"no organization named {wanted}")
+    if len(exact) > 1:
+        ids = " ".join(row["organization_id"] for row in exact)
+        raise _push.PushRefused(
+            f"several organizations are named {wanted}; use an id: {ids}"
+        )
+    return str(exact[0]["organization_id"])
+
+
+def _secret_name(name: str, presets: dict[str, Any]) -> str:
+    """The preset a name sets, or a refusal listing the names `set` knows."""
+    if name in presets:
+        return name
+    for preset, body in presets.items():
+        if name in body.get("variables", []):
+            return str(preset)
+    known = " ".join(sorted(presets))
+    raise _push.PushRefused(
+        f"{name} is not a sandbox secret; use `{COMMAND} sandbox secret "
+        f"set-custom`. Names set knows: {known}"
+    )
+
+
+def _own_entry(
+    entries: list[dict[str, Any]], name: str, owner: str
+) -> dict[str, Any] | None:
+    """The sandbox secret of this owner and name, ignoring provider keys."""
+    matches = [
+        entry
+        for entry in entries
+        if entry["name"] == name
+        and entry["owner_key"] == owner
+        and entry["source"] == "sandbox"
+        and entry.get("secret_id")
+    ]
+    return matches[0] if matches else None
+
+
+def _differs(entry: dict[str, Any], *, hosts: set[str], header: str, fmt: str) -> str:
+    """Which of kind, hosts, header or format keeps this secret from updating."""
+    fields = []
+    if entry["kind"] != "stand_in":
+        fields.append("kind")
+    if _hosts(entry["hosts"]) != hosts:
+        fields.append("hosts")
+    if (entry.get("header") or "").lower() != header.lower():
+        fields.append("header")
+    if entry.get("value_format") != fmt:
+        fields.append("format")
+    return " ".join(fields)
+
+
+def _save_secret(
+    name: str,
+    value: str,
+    *,
+    org_name: str | None,
+    hosts: list[str] | None,
+    header: str | None,
+    fmt: str | None,
+    as_json: bool,
+) -> None:
+    """Create or replace one sandbox secret, printing the name and never the value."""
+    login = _push.load_login()
+    with _push.client() as http:
+        org = _organization(org_name, login=login, client=http)
+        params = {"organization_id": org} if org else None
+        preview = request(
+            "GET", "/sandbox-secrets", login=login, client=http, params=params
+        )
+        me = _push.whoami(login, http)
+        owner = f"org_member:{org}" if org else f"user:{me}"
+        if hosts is None:
+            name = _secret_name(name, preview["presets"])
+            preset = preview["presets"][name]
+            wanted_hosts, wanted_header = _hosts(preset["hosts"]), preset["header"]
+            wanted_format = preset["value_format"]
+            body: dict[str, Any] = {
+                "name": name,
+                "kind": "stand_in",
+                "organization_id": org,
+                "value": value,
+            }
+        else:
+            wanted_hosts, wanted_header, wanted_format = _hosts(hosts), header, fmt
+            body = {
+                "name": name,
+                "kind": "stand_in",
+                "organization_id": org,
+                "hosts": hosts,
+                "header": header,
+                "value_format": fmt,
+                "value": value,
+            }
+        entry = _own_entry(preview["entries"], name, owner)
+        if entry is None:
+            method, path, action = "POST", "/sandbox-secrets", "saved"
+        else:
+            fields = _differs(
+                entry, hosts=wanted_hosts, header=wanted_header, fmt=wanted_format
+            )
+            if fields:
+                raise _push.PushRefused(f"{_cell(name)} differs: {fields}")
+            method, path = "PUT", f"/sandbox-secrets/{entry['secret_id']}/value"
+            action, body = "updated", {"value": value}
+        try:
+            request(method, path, login=login, client=http, json=body)
+        except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+            raise _push.PushRefused(f"{exc}; {_LOST_ANSWER}") from None
+        except SecretRefused as exc:
+            detail = f"HTTP {exc.status}" if value and value in str(exc) else str(exc)
+            if method == "POST" and exc.status == 409:
+                detail = f"{_cell(name)}: {detail}"
+            elif exc.status == 503:
+                detail = f"{detail}; {_LOST_ANSWER}"
+            elif method == "PUT" and exc.status == 404:
+                detail = f"{_cell(name)} was removed; run the command again"
+            raise _push.PushRefused(detail) from None
+    if as_json:
+        typer.echo(json.dumps({"name": name, "action": action, "organization_id": org}))
+    else:
+        typer.echo(f"{action} {_cell(name)}")
+
+
+@secret_app.command("set")
+def secret_set(
+    name: Annotated[str, typer.Argument(help="A known secret name.")],
+    org: Annotated[
+        str | None,
+        typer.Option("--org", help="Organization name or id; yours without it."),
+    ] = None,
+    password_stdin: Annotated[
+        bool,
+        typer.Option("--password-stdin", help="Read the value from standard input."),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Save a sandbox secret by a name the server already knows."""
+    del password_stdin
+    with _errors():
+        _save_secret(
+            name,
+            _read_value(name),
+            org_name=org,
+            hosts=None,
+            header=None,
+            fmt=None,
+            as_json=as_json,
+        )
+
+
+@secret_app.command("set-custom")
+def secret_set_custom(
+    env: Annotated[str, typer.Option("--env", help="Name to save the value under.")],
+    host: Annotated[
+        list[str] | None,
+        typer.Option("--host", help="Host the value is sent to. Repeat for more."),
+    ] = None,
+    header: Annotated[
+        str, typer.Option("--header", help="Header that carries the value.")
+    ] = "Authorization",
+    fmt: Annotated[
+        str, typer.Option("--format", help="How the value is written.")
+    ] = "Bearer {value}",
+    org: Annotated[
+        str | None,
+        typer.Option("--org", help="Organization name or id; yours without it."),
+    ] = None,
+    value_stdin: Annotated[
+        bool,
+        typer.Option("--value-stdin", help="Read the value from standard input."),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit JSON.")] = False,
+) -> None:
+    """Save a sandbox secret under any name, with the hosts it goes to."""
+    del value_stdin
+    with _errors():
+        if not host:
+            raise _push.PushRefused("set-custom needs at least one --host")
+        _save_secret(
+            env,
+            _read_value(env),
+            org_name=org,
+            hosts=host,
+            header=header,
+            fmt=fmt,
+            as_json=as_json,
+        )
 
 
 @setup_app.command("ssh")
