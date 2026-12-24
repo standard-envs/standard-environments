@@ -152,3 +152,24 @@
   status: pass
   method: "Compared trace-data 222\u2013232 and 514\u2013530, guide inventory 145\u2013147 and ADR 154\u2013165 with cli.json 55, select_run_to_end, done and _enqueue. Other sections not rechecked."
   details: "Local participants share the end across CLIs. An older checkpoint keeps the explicit cut time on direct success and passes it to lead routing on its next hook."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1140-run-cut"
+  at: "2026-12-24T00:27:36.408560Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 87bd5ab8e, compared trace-data 215-236, 498-581 and 845-857 and ADR-0079 140-185 with _load_meta, _flush, _take_wakes, ended_named_run and Session.reset_position. Other sections not reread."
+  details: "A session that first joins a named run after done starts as done. A replay of a run cut after a fork's copy goes back to start_offset. Main's fork notes kept."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1140-run-cut"
+  at: "2026-12-24T00:27:36.408560Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 87bd5ab8e, compared trace-data 215-236, 498-581 and 845-857 and ADR-0079 140-185 with _load_meta, _flush, _take_wakes, ended_named_run and Session.reset_position. Other sections not reread."
+  details: "A session that first joins a named run after done starts as done. A replay of a run cut after a fork's copy goes back to start_offset. Main's fork notes kept."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1140-run-cut"
+  at: "2026-12-24T00:27:38.480520Z"
+  kind: reread
+  status: pass
+  method: "Read the guide inventory lines 143-156 against the cli-workflow-p and cli-workflow-upload paragraphs of cli.json after the merge. Other sections not reread."
+  details: "The guide keeps main's setup and fork text and adds that a session joining an ended named run later leaves it closed."
