@@ -874,6 +874,7 @@ async def get_refinement_eval_target(
                 part,
                 f"/v1/evals/{eval_id}/target",
                 missing=NO_SUCH_EVAL,
+                refusable=True,
             )
         except HTTPException as exc:
             if exc.status_code != status.HTTP_404_NOT_FOUND:

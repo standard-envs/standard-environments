@@ -275,6 +275,14 @@ async def test_a_repository_that_cannot_be_reached_says_why(world: Presses) -> N
     assert (answer.status_code, answer.json()) == (409, {"detail": said["summary"]})
 
 
+async def test_no_other_read_passes_a_409_on(world: Presses) -> None:
+    """Break: every page's read answering 409 where it said refinement was out."""
+    said = {"error": "repository", "summary": "made up"}
+    world.answer = lambda _request: httpx.Response(409, json=said)
+    answer = await world.get(OWNER, TARGET.replace("target", "reasons"))
+    assert answer.status_code == 503
+
+
 @pytest.mark.parametrize("sent", [ACCEPT, {"action": "drop"}], ids=["accept", "drop"])
 async def test_a_decision_goes_as_confirmed_and_the_owners_pages_hear_of_it(
     world: Presses, sent: dict[str, str]

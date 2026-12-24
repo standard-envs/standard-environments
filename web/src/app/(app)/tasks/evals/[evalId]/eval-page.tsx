@@ -200,6 +200,8 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     // Under the eval's key, so a new round's reasons are read with it.
     queryKey: [...refinementKeys.eval(userId, record.id), "reasons"],
     queryFn: ({ signal }) => fetchEvalReasons(record.id, signal),
+    // Review note: a draft's lines come out of its rounds (the service builds both from one list),
+    // so an eval with no round has no lines to read.
     enabled: data.rounds.length > 0,
   });
   const blocks = taskBlocks(data);
@@ -280,6 +282,10 @@ function Task({ userId, evalId, block, team, why }: {
   const lastTeam = block.rounds.at(-1)?.trials.find((trial) => trial.agent === "team");
   const unfinished =
     lastTeam !== undefined && lastTeam.scores.length === 0 && (lastTeam.status === "exception" || lastTeam.status === "timed_out");
+  // The reasons are listed as the rounds are, so rounds of one number, or of none, pair in order.
+  const said = why?.rounds.filter(own) ?? [];
+  const reasonOf = (round: EvalRound, at: number) =>
+    said.filter((each) => each.number === round.number)[block.rounds.slice(0, at).filter((one) => one.number === round.number).length];
   return (
     <section aria-label={block.name} className="surface-card space-y-1 px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -297,7 +303,7 @@ function Task({ userId, evalId, block, team, why }: {
             round={round}
             label={round.number === null ? "A round" : `Round ${round.number}${of}`}
             team={team}
-            why={why?.rounds.find((each) => own(each) && each.number === round.number)}
+            why={reasonOf(round, at)}
           />
         ))}
         {block.running !== null ? (

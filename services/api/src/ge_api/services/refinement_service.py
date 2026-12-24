@@ -69,14 +69,15 @@ class RefinementService:
         params: dict[str, str | int | list[str]] | None = None,
         *,
         missing: str | None = None,
+        refusable: bool = False,
     ) -> dict[str, Any]:
         """The records at *path* that *viewer_id* may see of *workflows*, 404 with
-        *missing* for none, a 409's sentence, or 503; logs why, without its text."""
+        *missing* for none, or 503; *refusable* passes a 409's sentence on."""
         try:
             headers = await self._headers(viewer_id, workflows)
             reply = await self._call("GET", path, headers, params=params)
             _refuse_missing(reply, missing)
-            if reply.status_code == httpx.codes.CONFLICT:
+            if refusable and reply.status_code == httpx.codes.CONFLICT:
                 raise HTTPException(reply.status_code, _sentence(reply))
             return _records(reply)
         except _NoAnswer as exc:

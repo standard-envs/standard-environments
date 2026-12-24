@@ -1098,6 +1098,7 @@ const evalTargetSchema = z.object({ repository: z.string(), visibility: z.string
 /** The repository an eval's task would go to now, and whether it is public. */
 export type EvalTarget = z.infer<typeof evalTargetSchema>;
 
+/** Read where a task of this eval would be published. */
 export async function fetchEvalTarget(evalId: string, signal?: AbortSignal): Promise<EvalTarget> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/target`;
   return evalTargetSchema.parse(await datasetJson(path, signal));
