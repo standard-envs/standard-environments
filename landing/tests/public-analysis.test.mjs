@@ -154,6 +154,8 @@ test("drawn through the real chart module, a hovered slice keeps its own colour 
   chart._onframe();
   const lit = drawn();
   chart.dispose();
+  // Review finding (the changed shape is not tied to slice 0) does not hold: the test names the slice to ECharts, and our option
+  // sets only the colour and the growth.
   assert.deepEqual(lit.fills, still.fills);
   assert.notDeepEqual(lit.shapes, still.shapes);
 });
