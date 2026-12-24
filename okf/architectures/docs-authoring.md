@@ -444,6 +444,7 @@ seat's one row, `read-a-trial-team-traces` names a step's trace path, and `read-
 seat's trace may be in any step.
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an
 error with Retry, and keeps a known grade when only a regrade or the grading details cannot be read.
+Its `read-a-trial-traces-unread-p` paragraph says Traces shows a file list it cannot read as an error with Retry, and keeps one already shown.
 Since 2026-12-18 the Runs guide's `runs-not-on-leaderboard` section is titled What reaches the leaderboard: it lists
 the check behind each reason a trial can be left off, says pages show no notice and models show by their own name,
 and the trial guide's `read-a-trial-not-on-leaderboard-p` paragraph about the removed notice is gone.
