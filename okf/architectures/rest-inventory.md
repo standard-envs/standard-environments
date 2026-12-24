@@ -67,6 +67,8 @@ STA-1394 (2026-12-23) adds three operations tagged `refinement`, all called from
 
 STA-1422 (2026-12-23) adds four `write` operations tagged `refinement`, called from the same file: `POST /refinement/workflows/{workflow_id}/rounds/{round_id}/revise`, `.../plan`, `.../approve` and `.../send`.
 
+STA-1403 (2026-12-23) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/workflows/{workflow_id}/refinements` (`page-read`) and `POST` to the same address (`write`).
+
 STA-1441 (2026-12-23) adds two operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/credentials` (`page-read` since the settings page calls it, the same day) and `PUT /refinement/workflows/{workflow_id}/credentials/{role}` (`write`).
 
 STA-1401 (2026-12-23) adds one operation tagged `refinement`, `GET /refinement/workflows/{workflow_id}/rounds/{round_id}/pull-request`, `api-read` until a page reads it.

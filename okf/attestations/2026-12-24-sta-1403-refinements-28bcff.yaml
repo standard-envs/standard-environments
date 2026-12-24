@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1403-refinements"
+  at: "2026-12-24T05:01:38.925821Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for _linked, named_run, run_names, refinement_jobs and the linked repository; its body was not re-read."
+  details: "STA-1403: _linked is renamed linked_repository and run_names is added; admission is unchanged."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1403-refinements"
+  at: "2026-12-24T05:01:40.459527Z"
+  kind: reread
+  status: pass
+  method: "Lines 677 to 699 were read after the last edit; the added paragraph was checked against the two custom refinement routes. The rest of the note was not read."
+  details: "STA-1403: the two routes for a refinement a person starts from a run."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1403-refinements"
+  at: "2026-12-24T05:01:42.002155Z"
+  kind: reread
+  status: pass
+  method: "Lines 219 to 229 were read after the last edit; the added sentences were checked against the new guide blocks. The rest was not read."
+  details: "STA-1403: the guide's Custom refinements subsection."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1403-refinements"
+  at: "2026-12-24T05:01:43.705560Z"
+  kind: reread
+  status: pass
+  method: "The added line and its neighbors were read after the last edit and checked against web/rest-inventory.json. The rest was not read."
+  details: "STA-1403: two operations added."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1403-refinements"
+  at: "2026-12-24T05:01:45.302792Z"
+  kind: reread
+  status: pass
+  method: "The status paragraph was read after the last edit; the added sentence was checked against routers/refinement.py and the form page. The decisions were not re-read."
+  details: "STA-1403: a person starts a refinement from one run."

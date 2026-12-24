@@ -734,6 +734,17 @@ retry, a switch on and the grouping setting) has no limit of the app's on its ca
 proxy stops waiting for it after 240 seconds and answers 502, and Cloud Run's request
 timeout on the service, 300 seconds unless its release sets another, ends the call itself.
 
+A refinement that a person starts from one run (STA-1403) has two routes. `GET
+/refinement/workflows/{id}/refinements` passes on the service's list for whoever may read the
+workflow, as a round's plan is read: those going or waiting and the newest, or with `before`,
+one's id, the older ones a page at a time. The app adds each run's own name, in one read. `POST`
+to the same address is a press under the rule above, with no limit of the app's on its call.
+The browser sends an id for this opening of the form, the lane, the run's folder and the typed
+`goal`, `wrong` and `notes`; the app adds the run's id and times and the linked repository's id
+and folder from its own rows, and refuses with 409 where none is linked. The app stores none of
+the text. The workflow's page lists them under Custom refinements and
+`/tasks/workflows/{id}/refine` is the form, which keeps what was typed in the tab.
+
 Where the folder's `refinement` is set, its name on the list links to the workflow's own
 page, `/tasks/workflows/{id}` (STA-1395). The page lists the ended runs of
 `GET /workflows/{id}/runs` by lane and joins each to the service's record by lane and run
