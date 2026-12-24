@@ -1,0 +1,21 @@
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/cli-publish-without-approval"
+  at: "2026-12-24T13:20:58.429827Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook against pypi-publish.yml, the four environments and both cli-v* tag rulesets from the GitHub API on 2026-12-24. Ran step 1 as written: manual dispatch 51593393119 built both packages, skipped all four publish jobs, and se --help ran from its wheels. The smoke command ran on 0.2.3 from PyPI. Step 2 (the tag push) and the live checks were not run."
+  details: "The required reviewers on pypi and pypi-cli are gone. The check moved before the tag, and deleting a reviewer rule was seen to fail a waiting run (51559372775), which a re-run of its failed jobs then published."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/cli-publish-without-approval"
+  at: "2026-12-24T13:20:59.865034Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-12-15 release update, the Trusted Publishing bullet and Release setup against pypi-publish.yml, the four environments and both cli-v* tag rulesets from the GitHub API on 2026-12-24. The import boundary, projector and consequences sections were not re-read."
+  details: "Records that a cli-v* tag publishes to PyPI with no approval, and that the live check runs on a manual dispatch's wheels before the tag."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/cli-publish-without-approval"
+  at: "2026-12-24T13:24:44.139295Z"
+  kind: reread
+  status: pass
+  method: "Read the changed step 1 against Code rule 10 in CLAUDE.md. Ran its second block from the note itself against finished run 51593393119: it downloaded both packages and se --help ran from the wheels. The first command had started that run; opening the run's page with --web was not run. The rest of the note stands as read in this file's first record."
+  details: "Step 1 no longer uses gh run watch, which polls the run every 3 seconds. The run's page shows when it finishes."

@@ -89,8 +89,8 @@ before importing the full CLI; other commands load the existing `ge_cli.main` ap
 PyPI rejected two pending projects with identical publisher settings.
 Each package now uses its own environment on each index and uploads only
 its directory from the shared artifact. Both TestPyPI jobs must finish
-before production review. The [release runbook](../runbooks/cli-pypi-release.md)
-lists the four environments and both approvals for
+before PyPI gets the files. The [release runbook](../runbooks/cli-pypi-release.md)
+lists the four environments for
 [STA-790](https://linear.app/standard-environments/issue/STA-790).
 
 On 2026-12-22 both distributions were set to version 0.2.0 in source, and `cli/pyproject.toml`
@@ -300,12 +300,15 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   from tag pushes. TestPyPI receives the artifact first.
   The original workflow used a single `pypi` approval. Since 2026-12-15,
   `pypi` publishes `standardenvs-core` and `pypi-cli` publishes `standardenvs`.
-  Approve core first, then approve the CLI once its dependency is available.
+  Core publishes first, then the CLI once its dependency is available.
   Manual dispatch builds only.
-  The repository is public as `standard-envs/standard-environments`, so its
-  plan supports required reviewers on `pypi`. The
+  Since 2026-12-24 neither production environment has a required reviewer, so
+  releases no longer wait for a person: a `cli-v*` tag publishes all the way to PyPI.
+  The live check moved before the tag and runs on a manual dispatch's wheels,
+  because PyPI never lets a published version be replaced. A bad release that gets
+  past it needs a new version. Repository admins alone can create the tags. The
   [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
-  registration and release approval.
+  registration and the check.
 
 ## Step projectors, STA-1137
 
@@ -320,7 +323,7 @@ these modules with a new `standardenvs-core` version, pinned in `cli/pyproject.t
 
 The 2026-12-15 update to D6 requires registering `standardenvs-core` and
 `standardenvs` on both indexes. Confirm the tag rules on all four environments
-and required reviewers on both production environments before tagging.
+before tagging.
 See the [publisher table](../runbooks/cli-pypi-release.md#one-time-setup).
 
 ## Alternatives considered
