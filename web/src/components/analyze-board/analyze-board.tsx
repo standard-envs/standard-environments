@@ -426,6 +426,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   // Over REST the rows, read again on every rebuild event, tell this board's rebuild: they name another build or stop
   // saying scores are updating. A shared answer still being prepared is stored after that event, so it is not asked for again.
   // Review finding (no ask when the rows start updating, so no notice then) is the agreed design (STA-1034): one read a rebuild.
+  // The notice is not drawn from `rows.updating` either: the rows do not tell a run in progress from a recalculation, and a task
+  // that leaves the score queue with no figure moved sends no `leaderboard:` event, so the notice would stay on.
   const { at: builtAt, updating = false } = rows ?? {};
   const overRest = !Array.isArray(parts) && !status.pending;
   const statusUpdating = !!ids && (ids.scores_updating || !!ids.run_in_progress);
