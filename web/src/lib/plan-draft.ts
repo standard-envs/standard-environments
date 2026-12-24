@@ -121,3 +121,57 @@ export function useTypedComments(userId: string, roundId: string) {
 }
 
 export type TypedComments = ReturnType<typeof useTypedComments>;
+
+/** A plan's text typed over *version* and not yet saved. */
+export interface KeptEdit {
+  readonly version: number;
+  readonly text: string;
+}
+
+/** Where one person's unsaved edit of one round's plan is kept in this browser. */
+function editSlot(userId: string, roundId: string): string {
+  return `ge.plan-edit.v1:${encodeURIComponent(userId)}:${encodeURIComponent(roundId)}`;
+}
+
+/** The unsaved edit kept in this browser, or null when there is none or storage is off. */
+function readEdit(userId: string, roundId: string): KeptEdit | null {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(editSlot(userId, roundId)) ?? "null");
+    if (typeof value !== "object" || value === null) return null;
+    const { version, text } = value as Record<string, unknown>;
+    return typeof version === "number" && typeof text === "string" ? { version, text } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep *edit* in the browser; null removes it. */
+function keepEdit(userId: string, roundId: string, edit: KeptEdit | null): void {
+  const slot = editSlot(userId, roundId);
+  try {
+    if (edit) window.localStorage.setItem(slot, JSON.stringify(edit));
+    else window.localStorage.removeItem(slot);
+  } catch {
+    // A full store must not keep older words, which a reload would give back as the newest.
+    try {
+      window.localStorage.removeItem(slot);
+    } catch {
+      // Storage is off altogether.
+    }
+  }
+}
+
+/** One person's unsaved edit of a round's plan, held by the page and kept in the browser until saved. */
+export function useKeptEdit(userId: string, roundId: string) {
+  const [edit, setEdit] = useState(() => readEdit(userId, roundId));
+  return {
+    edit,
+    /** Hold *next*, on the page and in the browser; null lets go of it. */
+    write: (next: KeptEdit | null) => {
+      setEdit(next);
+      keepEdit(userId, roundId, next);
+    },
+    /** Remove the copy kept in the browser; the page goes on showing the text. */
+    forget: () => keepEdit(userId, roundId, null),
+  };
+}

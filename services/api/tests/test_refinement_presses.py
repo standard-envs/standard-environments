@@ -48,6 +48,10 @@ MARK = (f"{ONE}/mark", {**NIGHTLY, "refined": True})
 ROUND = "run-0123456789abcdef"
 RETRY = (f"{ONE}/rounds/{ROUND}/build/retry", None)
 COMMENT = (f"{ONE}/rounds/{ROUND}/comments", {"item": "Skills", "text": "Why?"})
+REVISE = (f"{ONE}/rounds/{ROUND}/revise", None)
+EDIT = (f"{ONE}/rounds/{ROUND}/plan", {"plan": "# Plan", "version": 2})
+APPROVE = (f"{ONE}/rounds/{ROUND}/approve", {"version": 2})
+SEND = (f"{ONE}/rounds/{ROUND}/send", {})
 PRESSES = {
     "switch": SWITCH,
     "setting": GROUP,
@@ -55,6 +59,10 @@ PRESSES = {
     "mark": MARK,
     "retry": RETRY,
     "comment": COMMENT,
+    "revise": REVISE,
+    "edit": EDIT,
+    "approve": APPROVE,
+    "send": SEND,
 }
 RUN = UUID(int=7)
 STARTED = datetime(2026, 12, 22, 10, tzinfo=UTC)
@@ -487,8 +495,24 @@ async def test_a_name_that_is_no_round_builds_no_address(
         (SWITCH, False),
         (MARK, False),
         ((f"{ONE}/settings/hide_off", {"value": "on"}), False),
+        (REVISE, True),
+        (APPROVE, True),
+        (SEND, True),
+        (EDIT, False),
     ],
-    ids=["refine", "retry", "on", "group", "off", "mark", "another setting"],
+    ids=[
+        "refine",
+        "retry",
+        "on",
+        "group",
+        "off",
+        "mark",
+        "another setting",
+        "revise",
+        "approve",
+        "send",
+        "edit",
+    ],
 )
 async def test_only_a_press_that_can_start_work_is_waited_for(
     world: Presses,
@@ -508,6 +532,29 @@ async def test_only_a_press_that_can_start_work_is_waited_for(
     world.answer = slow
     answer = await world.press(OWNER, *press)
     assert answer.status_code == (200 if waited_for else 503)
+
+
+@pytest.mark.parametrize(
+    ("press", "action"),
+    [(REVISE, "revise"), (EDIT, "plan"), (APPROVE, "approve"), (SEND, "send")],
+    ids=["revise", "edit", "approve", "send"],
+)
+async def test_a_press_on_a_plan_goes_to_its_rounds_own_address_as_sent(
+    world: Presses, press: tuple[str, Any], action: str
+) -> None:
+    """Break: a press sent to another action, a field added or dropped on the way,
+    or a claim for more than the workflow the caller was checked to own."""
+    answer = await world.press(OWNER, *press)
+
+    (call,) = world.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        f"{SERVICE_URL}/v1/rounds/{ROUND}/{action}",
+    )
+    body = None if press[1] is None else json.loads(call.content)
+    assert (body, answer.status_code) == (press[1], 200)
+    claim = _claim(call)
+    assert (claim["may_act"], claim["workflows"]) == (True, [str(WORKFLOW)])
 
 
 async def test_a_comment_goes_to_its_rounds_own_address_as_typed(

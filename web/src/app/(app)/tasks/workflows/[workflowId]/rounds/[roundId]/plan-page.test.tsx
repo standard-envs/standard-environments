@@ -9,6 +9,9 @@ import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from 
 
 import { PlanPageView } from "./plan-page";
 
+// The page pushes an address after a send; `plan-actions.test.tsx` watches which.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 const ROUND = "shop-web-1";

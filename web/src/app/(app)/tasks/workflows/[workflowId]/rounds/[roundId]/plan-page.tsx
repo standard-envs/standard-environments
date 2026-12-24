@@ -14,6 +14,7 @@ import { formatRelative } from "@/lib/utils";
 
 import { workflowHref } from "../../../workflow-addresses";
 import { WorkflowFolder } from "../../workflow-page";
+import { PlanActions, ReasonLine } from "./plan-actions";
 import type { CommentMode, CommentPlace } from "./plan-comment";
 import { PlanPoints } from "./plan-points";
 
@@ -110,7 +111,7 @@ function Plan({ place, data, owned }: { place: CommentPlace; data: RoundPlan; ow
   const newest = data.versions.at(-1);
   if (!newest) {
     if (AT_PLANNING.has(data.status)) return <p className="text-[12.5px] text-muted">The plan appears here when it is written.</p>;
-    if (data.status === "plan_failed" && data.failure !== null) return <p className="text-[12.5px] text-err">{data.failure}</p>;
+    if (data.status === "plan_failed" && data.failure !== null) return <ReasonLine reason={data.failure} workflowId={place.workflowId} />;
     return <p className="text-[12.5px] text-muted">This round has no plan.</p>;
   }
   return <Versions place={place} data={data} owned={owned} newest={newest} />;
@@ -171,8 +172,10 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
         ) : null}
       </div>
       {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
-      {data.problem !== null ? <p className="text-[12.5px] text-err">{data.problem}</p> : null}
+      {data.problem !== null ? <ReasonLine reason={data.problem} workflowId={place.workflowId} /> : null}
       {data.approved !== null ? <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p> : null}
+      {/* An approved plan whose build did not start, or failed, says why: it is not being built. */}
+      {data.approved !== null && data.failure !== null ? <ReasonLine reason={data.failure} workflowId={place.workflowId} /> : null}
       {mode === "write" && unsent.length > 0 ? (
         <p className="text-[12.5px]">
           {/* Review note: the first draft is enough. The service holds a point's name back from no ordinary
@@ -187,25 +190,38 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
         </p>
       ) : null}
       {!latest && data.commentAction ? (
-        <p>
+        <p className="flex flex-wrap items-center gap-2 text-[12.5px]">
+          {data.approved === null ? "Act on the newest version." : null}
           <button type="button" className="button-secondary" onClick={() => setPicked(null)}>
             Comment on the newest version
           </button>
         </p>
       ) : null}
-      {shown.text === null ? (
-        <p className="text-[12.5px] text-muted">{shown.withheld}</p>
-      ) : (
-        <PlanPoints
-          place={place}
-          shown={{ ...shown, text: shown.text }}
-          older={older}
-          comments={data.comments}
-          mode={mode}
-          newest={latest}
-          typed={typed}
-        />
-      )}
+      <PlanActions
+        place={place}
+        data={data}
+        newest={newest}
+        latest={latest}
+        typed={typed}
+        onCompare={(version) => {
+          setPicked(null);
+          setAgainst(version);
+        }}
+      >
+        {shown.text === null ? (
+          <p className="text-[12.5px] text-muted">{shown.withheld}</p>
+        ) : (
+          <PlanPoints
+            place={place}
+            shown={{ ...shown, text: shown.text }}
+            older={older}
+            comments={data.comments}
+            mode={mode}
+            newest={latest}
+            typed={typed}
+          />
+        )}
+      </PlanActions>
     </>
   );
 }
