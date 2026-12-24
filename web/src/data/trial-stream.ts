@@ -1475,6 +1475,8 @@ export async function fetchTrialVerifier(
     // `null` is a regrade with nothing to read (a 404); `undefined` is a read that failed.
     regradeUnread = regraded === undefined;
   }
+  // Review finding (the unread regrade's notice is lost when the original has no rewards) shown invalid: the rewards
+  // route answers `[]` for a trial with none, and 404 only for one the viewer may not see (`visible_trial`).
   if (rewardPayload === null) return null;
   const read = rewardsReadSchema.parse(rewardPayload);
   const rows = Array.isArray(read) ? read : read.rewards;
