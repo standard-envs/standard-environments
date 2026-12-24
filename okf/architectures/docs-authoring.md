@@ -147,6 +147,9 @@ user-held key, status (including how to correct an invalid API address), off, th
 named runs, seats, lanes and ending a run. It explains per-CLI defaults,
 credential and address selection, permission warnings and the loss of unsent
 work through the latest change to `standardenvs.json`.
+It explains how `se workflow done` handles an upgrade and a shared run across CLIs,
+how a lead or subagent upload triggers a saved end, and where the closing
+turn and next prompt go.
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, forks that send only their own turns, retries and which session pauses
 when a batch is malformed or a step is too large.

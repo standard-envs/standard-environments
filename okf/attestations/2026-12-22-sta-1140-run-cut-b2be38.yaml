@@ -1,0 +1,175 @@
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1140-run-cut"
+  at: "2026-12-22T13:56:44.665855Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited adr-0079 lines 124-154 and trace-data lines 143-160 and 225-258 against cli/src/ge_cli/_workflow*.py after edits"
+  details: "Updated run-boundary, se workflow done selection, lead routing, timestamp cut, subagent exclusion, resume-after-done, and named-run status."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1140-run-cut"
+  at: "2026-12-22T13:56:44.665855Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited adr-0079 lines 124-154 and trace-data lines 143-160 and 225-258 against cli/src/ge_cli/_workflow*.py after edits"
+  details: "Updated run-boundary, se workflow done selection, lead routing, timestamp cut, subagent exclusion, resume-after-done, and named-run status."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "antigravity/sta-1140-run-cut"
+  at: "2026-12-22T13:56:47.365797Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for se workflow, workflow done, and llms.txt references; full notes not re-read"
+  details: "No structural change to docs authoring, llms.txt policy, or main-vm runbook; only workflow-run description updated."
+- note: "okf/runbooks/main-vm.md"
+  by: "antigravity/sta-1140-run-cut"
+  at: "2026-12-22T13:56:47.365797Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for se workflow, workflow done, and llms.txt references; full notes not re-read"
+  details: "No structural change to docs authoring, llms.txt policy, or main-vm runbook; only workflow-run description updated."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1140-run-cut"
+  at: "2026-12-22T14:07:21.934914Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited trace-data.md lines 224-244 after local-review filter update against _workflow_cli.py"
+  details: "Documented bash-stdout/interrupted and Codex injected non-prompt exclusions."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T19:05:56.296715Z"
+  kind: reread
+  status: pass
+  method: "Read the Codex usage and run boundary paragraphs against _cut_and_flush, Session.send, Session._advance and project_codex_session."
+  details: "The next run keeps SessionPiece.carried for Codex model and token deltas and starts its own totals at zero."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:17:48.894423Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 345-375 against _cut_and_flush, Session.read, find_next_prompt and _grok_prompt_time. Did not reread the rest of the note."
+  details: "After done the checked prefix bounds the old run even before the prompt wake. Grok waits for its hook timestamp."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:25:09.552756Z"
+  kind: reread
+  status: pass
+  method: "Read lines 351-371 against find_next_prompt and _grok_prompt_time. Did not reread unrelated sections."
+  details: "For the run boundary an undated Grok prompt can use the next dated prompt in the unread records."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:26:15.353370Z"
+  kind: reread
+  status: pass
+  method: "Read lines 132-144 and compared the workflow guide in cli.json lines 42 and 50 to select_run_to_end and _cut_and_flush. Did not reread other guide sections."
+  details: "The CLI guide describes run selection, closing turns and the next prompt after se workflow done."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:37:58.371881Z"
+  kind: reread
+  status: pass
+  method: "Read lines 198-208 and 847-853 against select_run_to_end, done and RunEnd. Did not reread the rest of the note."
+  details: "The run override uses the default lane when unset. A calling session or sole open run selects the recorded lane without that override."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T21:54:46.678504Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013219 and 365\u2013392, ADR 142\u2013152 and docs-authoring 132\u2013140 to done, lead selection, position, child routing and the cli.json line 42 selection paragraph. Other sections not reread."
+  details: "Documented saving the cut before the request, child start times and the guide changes for retry and run selection."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T21:54:46.678504Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013219 and 365\u2013392, ADR 142\u2013152 and docs-authoring 132\u2013140 to done, lead selection, position, child routing and the cli.json line 42 selection paragraph. Other sections not reread."
+  details: "Documented saving the cut before the request, child start times and the guide changes for retry and run selection."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T21:54:46.678504Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013219 and 365\u2013392, ADR 142\u2013152 and docs-authoring 132\u2013140 to done, lead selection, position, child routing and the cli.json line 42 selection paragraph. Other sections not reread."
+  details: "Documented saving the cut before the request, child start times and the guide changes for retry and run selection."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T23:07:36.764902Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013224 and 369\u2013407, ADR 142\u2013156 and docs-authoring 132\u2013141 with run selection, stored_runs, done, deferred ends, child lookup and the selection paragraph in cli.json line 42. Other sections not reread."
+  details: "Earlier uploads count alongside leads. The sender keeps pending run IDs through cuts, accepts child batches and resumes child checkpoints after session end."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T23:07:36.764902Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013224 and 369\u2013407, ADR 142\u2013156 and docs-authoring 132\u2013141 with run selection, stored_runs, done, deferred ends, child lookup and the selection paragraph in cli.json line 42. Other sections not reread."
+  details: "Earlier uploads count alongside leads. The sender keeps pending run IDs through cuts, accepts child batches and resumes child checkpoints after session end."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T23:07:36.764902Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013224 and 369\u2013407, ADR 142\u2013156 and docs-authoring 132\u2013141 with run selection, stored_runs, done, deferred ends, child lookup and the selection paragraph in cli.json line 42. Other sections not reread."
+  details: "Earlier uploads count alongside leads. The sender keeps pending run IDs through cuts, accepts child batches and resumes child checkpoints after session end."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T20:32:12.161376Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013224 and 378\u2013411, ADR 142\u2013176 and guide inventory 132\u2013142 to done, locked_leads, prompt detectors, child routing and cli.json 42. Other sections not rechecked."
+  details: "The lead retains child timing after session end. Claude Code, Codex and Pi accept image-only prompts. Direct end success marks locked older checkpoints ended."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T20:32:12.161376Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013224 and 378\u2013411, ADR 142\u2013176 and guide inventory 132\u2013142 to done, locked_leads, prompt detectors, child routing and cli.json 42. Other sections not rechecked."
+  details: "The lead retains child timing after session end. Claude Code, Codex and Pi accept image-only prompts. Direct end success marks locked older checkpoints ended."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T20:32:12.161376Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013224 and 378\u2013411, ADR 142\u2013176 and guide inventory 132\u2013142 to done, locked_leads, prompt detectors, child routing and cli.json 42. Other sections not rechecked."
+  details: "The lead retains child timing after session end. Claude Code, Codex and Pi accept image-only prompts. Direct end success marks locked older checkpoints ended."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T23:00:03.225071Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 222\u2013232 and 514\u2013530, guide inventory 145\u2013147 and ADR 154\u2013165 with cli.json 55, select_run_to_end, done and _enqueue. Other sections not rechecked."
+  details: "Local participants share the end across CLIs. An older checkpoint keeps the explicit cut time on direct success and passes it to lead routing on its next hook."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T23:00:03.225071Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 222\u2013232 and 514\u2013530, guide inventory 145\u2013147 and ADR 154\u2013165 with cli.json 55, select_run_to_end, done and _enqueue. Other sections not rechecked."
+  details: "Local participants share the end across CLIs. An older checkpoint keeps the explicit cut time on direct success and passes it to lead routing on its next hook."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-23T23:00:03.225071Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 222\u2013232 and 514\u2013530, guide inventory 145\u2013147 and ADR 154\u2013165 with cli.json 55, select_run_to_end, done and _enqueue. Other sections not rechecked."
+  details: "Local participants share the end across CLIs. An older checkpoint keeps the explicit cut time on direct success and passes it to lead routing on its next hook."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1140-run-cut"
+  at: "2026-12-24T00:27:36.408560Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 87bd5ab8e, compared trace-data 215-236, 498-581 and 845-857 and ADR-0079 140-185 with _load_meta, _flush, _take_wakes, ended_named_run and Session.reset_position. Other sections not reread."
+  details: "A session that first joins a named run after done starts as done. A replay of a run cut after a fork's copy goes back to start_offset. Main's fork notes kept."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1140-run-cut"
+  at: "2026-12-24T00:27:36.408560Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 87bd5ab8e, compared trace-data 215-236, 498-581 and 845-857 and ADR-0079 140-185 with _load_meta, _flush, _take_wakes, ended_named_run and Session.reset_position. Other sections not reread."
+  details: "A session that first joins a named run after done starts as done. A replay of a run cut after a fork's copy goes back to start_offset. Main's fork notes kept."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1140-run-cut"
+  at: "2026-12-24T00:27:38.480520Z"
+  kind: reread
+  status: pass
+  method: "Read the guide inventory lines 143-156 against the cli-workflow-p and cli-workflow-upload paragraphs of cli.json after the merge. Other sections not reread."
+  details: "The guide keeps main's setup and fork text and adds that a session joining an ended named run later leaves it closed."

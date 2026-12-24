@@ -145,24 +145,41 @@ and trace-to-skill without slowing the single-process API.
    It records the acknowledged byte offset and interval together so reconnecting
    and retrying preserve those exclusions.
 5. **Where a run starts and stops (decided for STA-1139, STA-1140, STA-1143).**
+   - A run is one piece of work, cut by `se workflow done`. Without `done`, one
+     session is one run and ends when the lead session ends. After `done`, the rest
+     of that turn still arrives as late batches (leaving `ended_at` intact), and the
+     next prompt after `done` starts a new run (`<session>-2`, `<session>-3`, …)
+     from batch 1, step 1, and 0 tokens; sub-agents already running stay with the run
+     that started them. After `/clear`, a new session starts a new run.
+   - For an open unnamed lead, save the transcript position and pending end under
+     the sender lock before contacting the server. Use the cut time if the position
+     is unavailable. Keep the end with its run across a cut. A subagent can
+     supply the first stored batch that lets the sender retry the end. A late
+     child resumes its checkpoint even after the lead ends. Nested children
+     follow their parent. For a direct child, use the run open at its start
+     or, without a timestamp, at first sighting.
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
-     `/clear`, ending at `se workflow done`. A Codex session joins only
-     from its own process in a terminal, such as `codex --no-daemon`. Its shared background
-     process gives hooks another terminal's variables, so there these and `SE_WORKFLOW_ID`
-     are ignored (STA-1146).
+     `/clear`, ending only at `se workflow done`. After `done`, later batches keep
+     sending without `reopen` so the run stays closed, also from a session of the same
+     project on that machine that first joins afterwards, and `status` tells the user to
+     choose a new `SE_WORKFLOW_RUN` for new work. A Codex session joins only from its
+     own process in a terminal, such as `codex --no-daemon`; its shared background
+     process gives hooks another terminal's variables, so there these and
+     `SE_WORKFLOW_ID` are ignored (STA-1146).
      Antigravity hooks also keep them from their own terminal process and ignore them
      for a shared server, a headless process or an unreadable caller.
-   - Without `SE_WORKFLOW_RUN`, one session is one run and ends when the lead session
-     ends.
+   - `se workflow done` ends `SE_WORKFLOW_RUN`, or the calling CLI session's current
+     run (by its row's `session_env_vars`: `CLAUDE_CODE_SESSION_ID`,
+     `CODEX_THREAD_ID`, `ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID`,
+     `PI_SESSION_ID`, or `GROK_SESSION_ID` when present), or when no session variable
+     is set the project's sole open run (refusing and listing open runs when more than
+     one is open).
    - A crashed run stays open showing `last_event_at` and is closed manually via the
      **End run** button (`POST /workflows/{workflow_id}/end`); no timer guesses run end.
-   - Reusing an existing run name in the same lane joins that run. Sending a batch after
-     a run or session ended still stores and displays it without changing `ended_at`,
-     unless the batch carries `reopen: true` (for resumed CLI sessions), which clears
-     `ended_at` on the session and its run and emits start notices. The CLI marks
-     a lead it ended locally so a new prompt can recover a lost resume hook.
-     Ending on the page leaves that local checkpoint unchanged.
+   - Resuming after a plain close sends `reopen: true` (clearing `ended_at` and
+     emitting start notices); after `done`, resuming stays closed and the next prompt
+     starts a new run. Ending on the page leaves the local checkpoint unchanged.
    - A forked session is its own session and sends only its own turns, not the parent's
      copied into its log, even if the parent was never traced (STA-1503). Where the end
      of the copy cannot be found, the whole log is sent, so no new turn is lost.

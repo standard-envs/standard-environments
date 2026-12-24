@@ -390,16 +390,39 @@ splits between steps. If one step is too large, status gives its ID and size.
 A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.
 
-By default the lead session and its subagents share a run. Ending the lead
-flushes their remaining turns and ends that run. Resuming reopens it. A fork
-(`--fork-session` or `/branch`) is a session of its own and sends only its own turns,
-not those copied from its parent, even if the parent was never traced. If the fork's
-start hook did not run, the copied turns are sent too. Set
-`SE_WORKFLOW_RUN` to group sessions under one run and optionally set
-`SE_WORKFLOW_SEAT` to name a seat and `SE_WORKFLOW_LANE` to select a lane.
-Blank run and lane values count as unset. Run `se workflow done` to end the
-named run. Without a run name, it ends this project's most recently sent run.
+A run is one piece of work. `se workflow done` ends the run. What the agent
+still writes in that turn is added to it, and subagents already running stay
+with the run that started them. Your next prompt starts a new run, with its own
+steps and token count. If nobody runs `done`, the lead session and its subagents
+share one run that ends with the lead and reopens on resume; after `done`,
+resuming leaves the run closed until your next prompt. After `/clear`, a new
+session starts a new run. A fork (`--fork-session` or `/branch`) is a session of its
+own and sends only its own turns, not those copied from its parent, even if the
+parent was never traced. If the fork's start hook did not run, the copied turns are
+sent too. Set `SE_WORKFLOW_RUN` to group sessions under one run
+(including across `/clear`), with optional `SE_WORKFLOW_SEAT` and
+`SE_WORKFLOW_LANE`. Blank run and lane values count as unset. `se workflow done`
+ends `SE_WORKFLOW_RUN`, or the calling session's current run
+(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
+`ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID`, or
+`PI_SESSION_ID`), or when no session variable is set (such as in a plain
+terminal or a CLI shell that sets none) the project's one open run (if more
+than one run is open, it ends none and lists them).
+Antigravity uses the root ID first. With just a conversation ID, the command
+looks up its run and lists open choices if the ID is unknown. After an
+upgrade, a plain terminal counts open runs from earlier uploads alongside
+newer runs. If you resume the same unnamed session after a successful
+`done`, the next prompt starts a new run even after an upgrade.
+Choosing a connection with `--cli` ends the shared run for every CLI in
+the project on this machine.
+If the command says it saved the end, the uploader retries once
+the platform has a batch from the lead or a subagent, even if the next run
+has started.
+
 Reusing a run name joins the existing run, so choose a new name for each run.
+After `done` on a named run, further work is added without reopening it, also from a
+session of the same project on that machine that joins later, and
+`status` reminds you to set a new `SE_WORKFLOW_RUN` for new work.
 
 #### Codex
 

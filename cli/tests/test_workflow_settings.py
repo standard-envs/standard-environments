@@ -1350,7 +1350,9 @@ def test_antigravity_delayed_stop_across_settings_edit_loses_stale_generation(
     monkeypatch.setattr(
         _workflow_upload,
         "_enqueue",
-        lambda adapter, lead, wake, run, **kw: captured.append(dict(wake)),
+        lambda adapter, path, accepted, *args, **kw: captured.append(
+            dict(accepted.wake)
+        ),
     )
     cli_arg, wait_flag, pos_arg, gen_arg, reset_arg, at_arg = (
         _workflow_upload._parse_argv(argv[argv.index("ge_cli._workflow_upload") + 1 :])

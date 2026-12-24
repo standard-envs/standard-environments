@@ -102,6 +102,14 @@ class Session:
         "interval": None,
         "carried": None,
     }
+    folder: Path | None = None
+    cutting: bool = False
+    read_through: int | None = None
+
+    @property
+    def state_dir(self) -> Path:
+        """Private per-lead state folder shared across cut runs."""
+        return self.folder or self.path.with_suffix("")
 
     @property
     def started(self) -> bool:
@@ -128,7 +136,10 @@ class Session:
                 stream.seek(min(skip, size))
                 parts.append(stream.read())
                 skip = max(skip - size, 0)
-        return b"".join(parts)
+        data = b"".join(parts)
+        if self.read_through is not None:
+            return data[: max(0, self.read_through - self.row["offset"])]
+        return data
 
     def save(self, **changes: Any) -> None:
         """Publish counters and their cursor together for status and recovery."""
@@ -153,7 +164,9 @@ class Session:
             if exc.status not in (413, 422):
                 raise
 
-    def end(self, target: Destination, *, whole_run: bool = False) -> None:
+    def end(
+        self, target: Destination, *, whole_run: bool = False, cleanup: bool = True
+    ) -> None:
         """End a session or its implicit run after the final batches."""
         body = target.run.copy()
         if not whole_run:
@@ -163,7 +176,7 @@ class Session:
             raise _refused("end", response.status_code)
         if not self.row.get("pending"):
             self.save(last_error=None)
-            if target.cli.on_ended is not None:
+            if cleanup and target.cli.on_ended is not None:
                 target.cli.on_ended(self)
 
     def recover_receipt(self, target: Destination) -> tuple[int, int, bool]:
@@ -207,7 +220,7 @@ class Session:
         changes: dict[str, Any] = (
             {
                 **self.INITIAL_CURSOR,
-                "offset": start,
+                "offset": max(self.row.get("start_offset", 0), start),
                 "carried": self.row.get("copy_carried"),
             }
             if rewind

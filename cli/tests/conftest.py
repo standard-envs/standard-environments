@@ -22,3 +22,13 @@ def _gate_without_mise(monkeypatch):
     # Review (pre-push), shown invalid: the hook suites skip the hand-off on purpose, as
     # they fake `uv`; `test_pre_push_mise_task.py` runs it with the real hook and mise.
     monkeypatch.setenv("GE_PRE_PUSH_PYTHON", sys.executable)
+
+
+@pytest.fixture(autouse=True)
+def _clear_workflow_session_env_vars(monkeypatch):
+    """Clear every CLI row's session env vars so ambient shells cannot steer done."""
+    from ge_cli._workflow_cli import WORKFLOW_CLIS
+
+    for row in WORKFLOW_CLIS.values():
+        for var in row.session_env_vars:
+            monkeypatch.delenv(var, raising=False)

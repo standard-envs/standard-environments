@@ -15,7 +15,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import UUID, uuid4
 
 from ge_cli._entry import (
@@ -131,6 +131,19 @@ class WorkflowCli:
     on_ended: Callable[[Session], None] | None = None
     #: Hook payload key carrying the workspace dir when the hook runs elsewhere.
     cwd_key: str | None = None
+    #: Env vars a CLI sets in tool shells to identify its current lead session.
+    session_env_vars: tuple[str, ...] = ()
+    child_env: str | None = None
+    #: Wake kinds announcing a new prompt after `done`; empty cuts on prompt records.
+    new_work_events: frozenset[str] = frozenset({"UserPromptSubmit"})
+    #: Prompt time in UTC, "pending" while awaiting its hook, or None otherwise.
+    prompt_time: (
+        Callable[
+            [dict[str, Any], dict[str, Any], int, int],
+            float | Literal["pending"] | None,
+        ]
+        | None
+    ) = None
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -164,6 +177,137 @@ def _claude_home() -> Path:
     return Path(
         os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
     ).absolute()
+
+
+_CLAUDE_NON_PROMPT = (
+    "<local-command-caveat>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<task-notification>",
+    "[Request interrupted by user",
+)
+# Review of 83a291f38, invalid: "AGENTS.md text put back by a compaction cuts early".
+# Codex 0.179.0 compacting mid-turn keeps it inside the `compacted` record; as its own
+# message it only precedes a new turn's prompt, which belongs to the next run too.
+_CODEX_NON_PROMPT = (
+    "<subagent_notification>",
+    "<turn_aborted>",
+    "<environment_context>",
+    "<permissions instructions>",
+    "<collaboration_mode>",
+)
+
+
+def _record_timestamp(value: object) -> float | None:
+    """Parse an aware ISO-8601 timestamp into UTC epoch seconds, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        instant = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return instant.timestamp() if instant.tzinfo is not None else None
+
+
+def _content_text(content: object, block_types: tuple[str, ...]) -> str:
+    """Join text from a string or typed content-block list."""
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list):
+        return ""
+    return "\n\n".join(
+        b["text"]
+        for b in content
+        if isinstance(b, dict)
+        and b.get("type") in block_types
+        and isinstance(b.get("text"), str)
+    ).strip()
+
+
+def _has_prompt(
+    content: object,
+    *,
+    image_type: str,
+    text_types: tuple[str, ...] = ("text",),
+    excluded: tuple[str, ...] = (),
+) -> bool:
+    """Recognize user text or a top-level image, keeping injected text excluded."""
+    if text := _content_text(content, text_types):
+        return not text.startswith(excluded)
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == image_type for block in content
+    )
+
+
+def child_start(data: bytes) -> float | None:
+    """Use the first timestamp on a complete record in a child's own log."""
+    for raw in data.splitlines(keepends=True):
+        if not raw.endswith(b"\n"):
+            break
+        with suppress(ValueError):
+            event = json.loads(raw)
+            if isinstance(event, dict):
+                stamp = _record_timestamp(
+                    event.get("timestamp", event.get("created_at"))
+                )
+                if stamp is not None:
+                    return stamp
+    return None
+
+
+def find_next_prompt(
+    cli: WorkflowCli,
+    lead: Session,
+    data: bytes,
+    done_at: float,
+    done_pos: int | None,
+    prompt_at: float | None,
+) -> tuple[int, float | None]:
+    """Return the checked prefix length and the next prompt's time."""
+    if cli.prompt_time is None:
+        return len(data), None
+    base, pos = lead.row["offset"], 0
+    pending: int | None = None
+    for raw in data.splitlines(keepends=True):
+        if not raw.endswith(b"\n"):
+            break
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            event = None
+        if isinstance(event, dict) and (done_pos is None or base + pos >= done_pos):
+            ts = cli.prompt_time(event, lead.row, base + pos, base + pos + len(raw))
+            if ts == "pending":
+                if pending is None:
+                    pending = pos
+            elif ts is not None:
+                if done_pos is not None or ts >= done_at:
+                    return (pending if pending is not None else pos), ts
+                pending = None
+        pos += len(raw)
+    if pending is not None and prompt_at is not None and prompt_at >= done_at:
+        return pending, prompt_at
+    return (pending if pending is not None else pos), None
+
+
+def _claude_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
+    """Return the timestamp of a genuine Claude prompt, including slash commands."""
+    if (
+        event.get("type") != "user"
+        or event.get("isMeta")
+        or event.get("isCompactSummary")
+        or event.get("isVisibleInTranscriptOnly")
+    ):
+        return None
+    message = event.get("message")
+    if not isinstance(message, dict) or not _has_prompt(
+        message.get("content"), image_type="image", excluded=_CLAUDE_NON_PROMPT
+    ):
+        return None
+    return _record_timestamp(event.get("timestamp"))
 
 
 def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
@@ -327,7 +471,7 @@ def _claude_read_group(
         if not child.started:
             parent = calls.get(own[child.row["session"]] or "")
             if parent is None:
-                if (
+                if lead.cutting or (
                     not lead.row.get("ending")
                     and child.row["session"] not in lead.row["stopped"]
                 ):
@@ -346,6 +490,8 @@ CLAUDE_CODE = WorkflowCli(
     project_session=project_claude_session,
     note_wake=_claude_note_wake,
     peek_wake=_claude_note_wake,
+    session_env_vars=("CLAUDE_CODE_SESSION_ID",),
+    prompt_time=_claude_prompt_time,
 )
 
 
@@ -424,6 +570,26 @@ def _codex_parent(data: bytes) -> str | None:
     except (ValueError, KeyError, TypeError, AttributeError):
         return ""
     return parent if isinstance(parent, str) else ""
+
+
+def _codex_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
+    """Return the timestamp of a genuine Codex user-message record."""
+    payload = event.get("payload")
+    if (
+        event.get("type") != "response_item"
+        or not isinstance(payload, dict)
+        or payload.get("type") != "message"
+        or payload.get("role") != "user"
+    ):
+        return None
+    if not _has_prompt(
+        payload.get("content"),
+        image_type="input_image",
+        text_types=("input_text", "text"),
+        excluded=_CODEX_NON_PROMPT,
+    ):
+        return None
+    return _record_timestamp(event.get("timestamp"))
 
 
 def _codex_read_group(
@@ -532,6 +698,8 @@ CODEX = WorkflowCli(
         "and, when it asks or under /hooks, trust each one that ends "
         "in `workflow hook codex`."
     ),
+    session_env_vars=("CODEX_THREAD_ID",),
+    prompt_time=_codex_prompt_time,
 )
 
 
@@ -576,6 +744,13 @@ def _antigravity_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         session_id=root_name,
         wake=wake,
     )
+
+
+def _antigravity_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
+    """Return the timestamp of an Antigravity USER_INPUT prompt record."""
+    if event.get("type") != "USER_INPUT":
+        return None
+    return _record_timestamp(event.get("created_at"))
 
 
 def _antigravity_read_group(
@@ -678,8 +853,7 @@ def _antigravity_record_off(lead: Session, accepted: AcceptedHook) -> None:
 
     if not accepted.wake.get("idle"):
         return
-    folder = lead.path.with_suffix("")
-    path = folder / f"{time.time_ns()}-{uuid4()}.wake"
+    path = lead.state_dir / f"{time.time_ns()}-{uuid4()}.wake"
     state.write_state(path, accepted.wake)
 
 
@@ -721,6 +895,7 @@ def _antigravity_project(
         idle_stops=saved.get("idle_stops"),
         idle_history=saved.get("idle_history"),
         start_offset=session.row["offset"],
+        tail=not session.cutting,
         **options,
     )
 
@@ -740,6 +915,13 @@ ANTIGRAVITY = WorkflowCli(
     project_stateful=_antigravity_project,
     reset_saved=reset_antigravity_saved,
     cwd_key=POS_CAPTURE["antigravity"]["cwd_key"],
+    session_env_vars=(
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+    ),
+    new_work_events=frozenset(),
+    child_env="ANTIGRAVITY_CONVERSATION_ID",
+    prompt_time=_antigravity_prompt_time,
 )
 
 _PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
@@ -923,6 +1105,24 @@ def _pi_add_hooks() -> tuple[Path, str]:
     return path, content
 
 
+def _pi_prompt_time(
+    event: dict[str, Any], row: dict[str, Any], start: int, _stop: int
+) -> float | None:
+    """Return a Pi user prompt's timestamp, skipping copied fork history."""
+    if start == 0 and event.get("type") == "session" and event.get("parentSession"):
+        row["fork_cutoff"] = _record_timestamp(event.get("timestamp"))
+    msg = event.get("message")
+    if (
+        event.get("type") != "message"
+        or not isinstance(msg, dict)
+        or msg.get("role") != "user"
+        or not _has_prompt(msg.get("content"), image_type="image")
+    ):
+        return None
+    ts, cutoff = _record_timestamp(event.get("timestamp")), row.get("fork_cutoff")
+    return None if ts is not None and isinstance(cutoff, float) and ts < cutoff else ts
+
+
 PI = WorkflowCli(
     name="pi",
     home=_pi_agent_home,
@@ -934,6 +1134,9 @@ PI = WorkflowCli(
         "Start Pi again, or run /reload in an open session, to load the extension. "
         "There is no separate approval prompt."
     ),
+    session_env_vars=("PI_SESSION_ID",),
+    new_work_events=frozenset(),
+    prompt_time=_pi_prompt_time,
 )
 
 _GROK_HOOKS: dict[str, int | None] = {
@@ -1039,7 +1242,7 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
 def _grok_result_path(session: Session, key: str, kind: str = "results") -> Path:
     """Private disk path for one masked tool result, or one cancel, by its Grok id."""
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return session.path.with_suffix("") / kind / f"{digest}.json"
+    return session.state_dir / kind / f"{digest}.json"
 
 
 def _grok_record_hook(
@@ -1083,7 +1286,7 @@ def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
     """Record only prompt/Stop turn boundaries while tracing is off (no text/HTTP)."""
     import fcntl
 
-    folder = lead.path.with_suffix("")
+    folder = lead.state_dir
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (folder / "send").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1101,7 +1304,7 @@ def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
 
 def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
     """Read every masked pending tool result kept on disk for *session*."""
-    folder = session.path.with_suffix("") / "results"
+    folder = session.state_dir / "results"
     if not folder.is_dir():
         return {}
     loaded: dict[str, GrokToolResult] = {}
@@ -1122,7 +1325,7 @@ def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
 def _grok_load_cancels(session: Session) -> dict[str, float]:
     """Read the time of every cancel the user made, by prompt id."""
     loaded: dict[str, float] = {}
-    for item in (session.path.with_suffix("") / "cancels").glob("*.json"):
+    for item in (session.state_dir / "cancels").glob("*.json"):
         with suppress(OSError, ValueError, KeyError, TypeError):
             data = json.loads(item.read_text())
             loaded[str(data["id"])] = float(data["ts"])
@@ -1138,6 +1341,7 @@ def _grok_turns(raw: Any) -> list[GrokTurnEntry]:
         if (
             isinstance(item, list)
             and len(item) in (3, 4)
+            and item[0] is not None
             and (
                 item[2] is None
                 or (isinstance(item[2], (int, float)) and not isinstance(item[2], bool))
@@ -1403,7 +1607,8 @@ def _grok_read_group(
     if cut is not None:
         lead.save()
         _grok_confirm_steps(lead, data[previous : row["offset"]])
-    return [(lead, data[row["offset"] - start :])]
+    stop = lead.read_through - start if lead.read_through is not None else None
+    return [(lead, data[row["offset"] - start : stop])]
 
 
 def _grok_matched_turns(
@@ -1491,7 +1696,7 @@ def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
 def _grok_cleanup_results(session: Session) -> None:
     """Delete leftover tool results and cancels once the session end is confirmed."""
     for kind in ("results", "cancels"):
-        folder = session.path.with_suffix("") / kind
+        folder = session.state_dir / kind
         if not folder.is_dir():
             continue
         for item in folder.glob("*.json"):
@@ -1517,6 +1722,23 @@ def _grok_add_hooks() -> tuple[Path, str]:
     )
 
 
+def _grok_prompt_time(
+    event: dict[str, Any], row: dict[str, Any], start: int, stop: int
+) -> float | Literal["pending"] | None:
+    """Match a Grok user record to its saved UserPromptSubmit hook timestamp."""
+    msg = event.get("message")
+    if (
+        event.get("role") != "user"
+        or not isinstance(msg, dict)
+        or not _content_text(msg.get("content"), ("text",))
+    ):
+        return None
+    turns = _grok_turns(row.get("turns"))
+    return max(
+        (e.prompt_ts for e in turns if start <= e.pos <= stop), default="pending"
+    )
+
+
 GROK = WorkflowCli(
     name="grok",
     home=_grok_home,
@@ -1535,6 +1757,8 @@ GROK = WorkflowCli(
     project_stateful=_grok_project_stateful,
     on_confirmed=_grok_confirm_steps,
     on_ended=_grok_cleanup_results,
+    session_env_vars=("GROK_SESSION_ID",),
+    prompt_time=_grok_prompt_time,
 )
 
 WORKFLOW_CLIS: dict[str, WorkflowCli] = {

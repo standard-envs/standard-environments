@@ -210,11 +210,38 @@ group or other read permission on a file with a key. Use `--cli` on `status`
 to select one CLI or on `done` and `pull` to disambiguate connections.
 It shows sending off during an open interval or when the endpoint cannot be
 used (no key, signed out, invalid address or address mismatch). It reads the connected workflow and its saved session
-batch and error state. `done` ends the run named
-by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project
-(filtered to `--cli` when specified).
-It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
-ending that session's run. A 404 means nothing to end.
+batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
+`done` selects the run by
+`SE_WORKFLOW_RUN`, the calling CLI session's env var (`WorkflowCli.session_env_vars`:
+`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_THREAD_ID` for Codex,
+`ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID` for Antigravity,
+`PI_SESSION_ID` for Pi, and `GROK_SESSION_ID` for Grok when set; when unset in a
+shell, `done` falls back to open-run selection), or the project's sole open run
+(refusing and listing open runs when more than one is open). It sends
+`SE_WORKFLOW_LANE` when set. Otherwise a named override targets `default`,
+and a run selected from local leads uses its recorded lane. Antigravity prefers
+the root ID. A conversation ID can match a lead or a child in its recorded files.
+After a cut, the child must have a checkpoint in the current run. An unknown
+conversation ID alone selects nothing and the command lists open choices.
+Caller and open-run selection use leads and earlier uploads in the project
+and workflow. An earlier checkpoint needs a run name and `last_sent_at`,
+with no parent, `start_offset` or lead of the same filename. Open-run selection
+excludes rows marked `done` or `ended`. The CLI and lane filters narrow the
+candidates. Once the run and lane are known, the command locks matching
+participants across CLIs, even when `--cli` selected the connection.
+On a direct 200 from `POST /end`, earlier checkpoints get `ended` and the
+time of the explicit cut, captured before the request. Their next hook
+carries that time into lead routing before checking for a resume. An ordinary
+session close has no such time and still reopens. Deferred retries leave
+earlier checkpoints unchanged.
+
+For an open unnamed lead, `done` locks the sender, saves the boundary and adds
+the run to `end_pending`, then holds the lock through `POST /end`. Success or
+a 404 after an acknowledged batch removes that run from the list. A 404 before
+the first batch keeps it pending. A named 404 leaves the run alone.
+A 401, 403, 413 or 422 restores the previous cut state. On a lost response the
+command reports the saved end and exits 1. The next sending hook can finish it.
+A repeated end returns the original end time on the server.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
 its original stdin and inherited environment, with `-PE` as above for every CLI, so a
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
@@ -473,16 +500,61 @@ the stop and end events for the next hook.
 An incomplete turn keeps its stop until the cursor reaches that position.
 Later hooks can send the missing result without treating a newer turn as
 stopped. `SessionEnd` flushes remaining turns before ending the implicit run
-or just its sessions when `SE_WORKFLOW_RUN` names a shared run.
-`SessionStart` with source `resume` requests reopening until a new batch is stored.
-After the uploader ends the lead, its next `UserPromptSubmit` also requests reopening
-if the resume hook was lost. Late tool and stop events leave it ended.
-Ending on the page sets no local flag.
+or just its sessions when `SE_WORKFLOW_RUN` names a shared run (unless `done`
+already ended it). Each CLI session keeps one lead routing record (`leads/`)
+sharing its Run 1 wake/lock/state folder (`sessions/<key>/`, `Session.state_dir`,
+so Run 2 shares Antigravity off-idle wakes and Grok `results/` and `send` lock).
+After `done`, closing-turn bytes flush to the ended run as late batches without
+`reopen`. Saved ends survive a cut. Both `done` and the sender count a positive
+`last_batch` from any session in the same project, workflow, lane and run.
+The sender then retries `/end` without running `on_ended`, so leftover Grok
+results clear at CLI session end. A permanent 401/403/413/422 on that end or
+on the current lead before its run has a batch clears the saved end.
+After `done` on an unnamed run,
+each flush scans complete records for the first prompt starting at or beyond
+the saved end of the lead transcript, measured across its files. If no position
+was available it uses the first prompt at or after `done_at`.
+Group reads and retries stop at that checked byte position
+even before the prompt hook arrives. For the run boundary, an undated Grok
+prompt waits for its hook or takes the time of the next dated prompt in
+the unread records. The next run starts once the uploader sees the prompt and a
+`new_work_events` wake at or after `done_at` (any wake for Antigravity and Pi).
+`WorkflowCli.prompt_time` counts a top-level image without text in a Claude Code
+or Pi user record, and an `input_image` in a Codex user record. It identifies
+prompts, including Claude slash commands,
+skipping `tool_result`, `isMeta`, `isCompactSummary`,
+`isVisibleInTranscriptOnly`, local-command/bash output, `[Request interrupted
+by user`, `<task-notification>`, and Codex injected context/notification blocks; Antigravity `USER_INPUT`; Pi `message`/`user` after
+any `parentSession` fork cutoff. Grok matches a user record to a saved turn
+position or uses the latest prompt wake since the cut when no position matches.
+A missing path does not borrow a position from a previous file.
+The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 tokens),
+carrying session state (`carried`, `saved`, `antigravity_idle`, `reset`, `interval`,
+`fork_cutoff`, Grok turns with their marks and stop positions). Antigravity passes
+`tail=False` at a mid-file cut.
+The lead record keeps each closed run, the time of the prompt that opened the
+next one and each child's first sighting, even after session end. The sender
+keeps child files and pending stops through the cut. It uses the lead's
+sequence number to find a child's checkpoint and
+resume at the saved byte, even after the lead ends. Across a cut, a child
+without a checkpoint follows its parent. For a direct child the first timestamp
+in its log selects the run, with first sighting breaking a tie. An undated child
+waits until session end. The sender then uses the first hook time if recorded,
+otherwise the run open at first sighting, including an unlinked Claude file.
+Without an observation it uses the current run.
+After `/clear`, a new session starts a new run.
+`SessionStart` with source `resume` (or a prompt after a plain close) requests
+reopening only when `done` is false; after `done`, resuming stays closed until the
+next prompt starts a new run (or, for `SE_WORKFLOW_RUN`, keeps sending late batches
+without `reopen`). A session that first joins a named run after its `done` does the
+same: `_load_meta` starts its lead record as done when a lead of that project, workflow,
+lane and run already is (`ended_named_run`). Ending on the page sets no local flag.
 
 A forked Claude Code or Grok session has its own id and a log that opens with a copy
 of the parent's turns. The uploader finds where the copy ends once, before the reader
 runs, and saves that byte as `copy_end` with the cursor there. Step numbers and tokens
-cover only the fork's own turns, and a replay from the start goes back to `copy_end`.
+cover only the fork's own turns, and a replay from the start goes back to `copy_end`
+(or, in a run cut after it, to that run's `start_offset`).
 The parent's turns stay out whether or not `se` ever sent the parent session.
 
 - Claude Code (`_claude_copy_end`): copied lines keep their dates, so the copy ends at
@@ -1415,8 +1487,9 @@ so it shows no error.
 
 **Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
 run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so
-a named run in another lane needs both. With `SE_WORKFLOW_RUN` unset, it ends the most
-recently sent session's run, in that session's lane unless `SE_WORKFLOW_LANE` is set.
+a named run in another lane needs both. Without a run name, the calling session
+selects the run. With no session variable, `done` ends the project's sole open run
+or lists the choices if several are open. A lane override narrows the search.
 A run name joins the run that already has it, even one that has ended, and that run stays ended
 until a batch with `reopen: true` arrives, so a new run needs a new name.
 
