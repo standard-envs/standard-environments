@@ -3514,10 +3514,10 @@ A job whose config holds `start_sh` runs the package's own launcher, which adds 
 its copy of the task, so the digest in the trial's `lock.json` names no task row. For a
 `harbor_run` job with that key the worker skips the digest lookup and passes ingest the
 job's own `task_id` (`_finish_terminal` in `ge_worker/service.py`, `slot_task_id`), as it
-does for a draft run. The trial keeps the digest it ran. A leaderboard counts a trial only
-when that digest is a task version's or its group's recorded draft (`_member_trials` in
-`dataset_leaderboard.py`, `ran_in_slot` in `leaderboard_groups.py`), so a start.sh run,
-which runs on `gcpbatch` alone, is on its run and trial pages and on no leaderboard.
+does for a draft run. The trial keeps the digest it ran. The dataset and benchmark
+leaderboards count a trial only when that digest is a task version's or its group's
+recorded draft (`_member_trials` in `dataset_leaderboard.py`, `ran_in_slot` in
+`leaderboard_groups.py`), so a start.sh run, which runs on `gcpbatch` alone, is on neither.
 
 ## Where run files live (2026-10-05, #710)
 
