@@ -1147,6 +1147,22 @@ def archive_error_detail(response: httpx.Response) -> str:
     return _detail(response)
 
 
+#: httpx 0.28.1 reads no IPv6 address in NO_PROXY written `[::1]` or `::1/128`.
+_IPV6_PATTERN = re.compile(r"^all://\*?\[([^\]/]*:[^\]/]*)(/\d+)?\]")
+
+
+class _Client(httpx.Client):
+    """An `httpx.Client` that reads the IPv6 forms of NO_PROXY."""
+
+    def _get_proxy_map(self, proxy: Any, allow_env_proxies: bool) -> dict[str, Any]:
+        """Repair keys from a private httpx method; the `httpx==0.28.1` pin and
+        `test_client_reads_ipv6_no_proxy` guard it."""
+        found = super()._get_proxy_map(proxy, allow_env_proxies)
+        return {
+            _IPV6_PATTERN.sub(r"all://[\1]\2", key): to for key, to in found.items()
+        }
+
+
 def client() -> httpx.Client:
     """An HTTP client with upload-sized timeouts."""
-    return httpx.Client(timeout=_TIMEOUT, follow_redirects=False)
+    return _Client(timeout=_TIMEOUT, follow_redirects=False)

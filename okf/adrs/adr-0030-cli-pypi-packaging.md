@@ -223,6 +223,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     `scrub_cuts`, which `se traces push` reaches on a line over 16 MiB with no newline.
   - `ge-cli` declares `typer`, `httpx==0.28.1` and `ge-cli-core`, and no longer `ge-core`. The two
     wheels install with no `ge-core` and no Harbor.
+  - `_push.client()` reads `[::1]`, `[::1]:8000` and `::1/128` in `NO_PROXY`, which
+    `httpx==0.28.1` cannot parse, by rewriting that version's private proxy patterns. A range
+    still matches only its first address. A new httpx pin needs `test_client_reads_ipv6_no_proxy`.
   - `ge_cli_core.harbor.publishable_files.collect_publishable_files` selects files as the pinned
     Harbor's (`1bf9a50b`) `Packager.collect_files` does, without importing Harbor:
     - `task.toml`, `instruction.md`, `README.md` and `trajectory.json` at the root;

@@ -598,7 +598,18 @@ def _enqueue(
             message = auth.redact(str(exc)) if auth is not None else str(exc)
             lead.error(UploadFailed(message))
             return
-        with _push.client() as client:
+        try:
+            client = _push.client()
+        except Exception as exc:
+            # Only the type: httpx's text can hold part of a proxy password.
+            lead.error(
+                UploadFailed(
+                    f"could not make the HTTP client ({type(exc).__name__}); "
+                    "check your proxy and certificate variables"
+                )
+            )
+            return
+        with client:
             target = Destination(
                 client,
                 url,

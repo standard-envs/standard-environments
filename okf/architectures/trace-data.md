@@ -133,6 +133,11 @@ If tracing is on and a workflow key is saved, the uploader records the error
 when the next hook attempts an upload. `status` shows
 `invalid API address` and exits normally. Run `se auth --url https://<site>/api/ge`
 again to correct the address.
+If the uploader cannot make its HTTP client, for example over a proxy or
+certificate variable, `status` shows `could not make the HTTP client` with the
+exception type. The exception's text is left out, as it can hold part of a proxy
+password. Nothing is sent and the read position stays, so a later hook sends the
+steps.
 
 By default the command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
