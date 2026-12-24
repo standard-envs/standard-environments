@@ -42,7 +42,6 @@ from ge_api.services.harness_releases import (
     HarnessCatalogUnavailable,
     cancel_inflight_harness_syncs,
 )
-from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
@@ -584,9 +583,6 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
             )
         services = build_services(
             oidc_provider=provider,
-            principal_repository=DatabasePrincipalRepository(sessionmaker)
-            if provider is None
-            else None,
             handle_store=PostgresHandleStore(sessionmaker),
         )
         await warm_runner_code(services.runners)

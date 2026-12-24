@@ -25,7 +25,7 @@ _ISSUERS = ("accounts.google.com", "https://accounts.google.com")
 _PUBLISHED: TypeAdapter[dict[str, str]] = TypeAdapter(
     Annotated[dict[str, str], Field(min_length=1)]
 )
-#: As long as the app waits for its sign-in provider's keys (`oidc_identity.py`).
+#: A slower answer counts as no keys.
 _KEYS_TIMEOUT_SECONDS = 5.0
 
 
@@ -35,7 +35,7 @@ class GoogleKeysUnavailable(Exception):
 
 class GoogleKeys:
     """Google's public keys, kept only as long as its answer allows. No application data
-    (Code rule 13): no stored row owns them, as with WorkOS's in `oidc_identity.py`."""
+    (Code rule 13): no stored row owns them."""
 
     def __init__(
         self,

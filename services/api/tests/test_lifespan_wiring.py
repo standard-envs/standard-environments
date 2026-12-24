@@ -469,27 +469,16 @@ async def test_lifespan_counts_only_while_listening(
     ]
 
 
-async def test_oidc_without_a_registered_provider_looks_up_no_profiles(
+async def test_oidc_without_a_registered_provider_refuses_to_start(
     lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The default OIDC repository reads this startup's sessions and has no source."""
-    from ge_api.services.identity import DatabasePrincipalRepository
-    from ge_core.adapters.api_key_identity import ApiKeyIdentity
-    from ge_core.adapters.oidc_identity import OidcIdentity
-
+    """This repository alone never serves a deployment that expects sign-in."""
     monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
-    monkeypatch.setenv("GE_IDENTITY__OIDC_ISSUER", "https://api.workos.com/")
-    monkeypatch.setenv("GE_IDENTITY__WORKOS_CLIENT_ID", "client_startup")
     get_settings.cache_clear()
-    app = create_app(ApiSettings())
-    async with lifespan(app):
-        identity = app.state.services.identity
-        assert isinstance(identity, ApiKeyIdentity)
-        assert isinstance(identity._delegate, OidcIdentity)
-        repository = identity._delegate._repository
-        assert isinstance(repository, DatabasePrincipalRepository)
-        assert repository._profiles is None
-        assert repository._sessions is app.state.sessionmaker
+    with pytest.raises(ValueError, match="a build that signs people in"):
+        async with lifespan(create_app(ApiSettings())):
+            pytest.fail("startup should fail")
+    assert lifespan_stubs.events == ["engine disposed"]
 
 
 async def test_api_process_starts_with_configured_gcs_storage(

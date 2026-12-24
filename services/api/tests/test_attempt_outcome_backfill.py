@@ -186,8 +186,8 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
         return AttemptOutcomeBackfillReport()
 
     def no_identity_services():
-        """An OIDC deployment cannot build these without a principal repository."""
-        raise ValueError("OIDC requires a durable principal repository")
+        """An OIDC deployment cannot build these without its sign-in provider."""
+        raise ValueError("OIDC requires a build that signs people in")
 
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "build_services", no_identity_services, raising=False)

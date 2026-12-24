@@ -74,12 +74,11 @@ covers:
   - "services/api/tests/test_blog_review_remainders.py"
   - "services/api/tests/test_blog_comment_decisions.py"
 sources:
-  - resource: "scripts/setup_local_workos.py"
-  - resource: "packages/ge-core/tests/test_setup_local_workos_script.py"
+  - resource: "packages/ge-core/tests/test_config_factory.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/cli.py"
-  - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/factory.py"
   - resource: "services/api/src/ge_api/services/identity.py"
   - resource: "services/api/src/ge_api/services/api_keys.py"
   - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
@@ -128,11 +127,14 @@ Slack, GitHub, gateway, refinement and CLI proxy) still answer.
 A build that signs people in, such as the production build, supplies those pages and the
 WorkOS webhook relay and replaces `web/src/proxy.ts`,
 `lib/auth-session.ts`, `lib/usage-viewer.ts`, the sign-out action, the bridge and the
-draft route. Everything below about the web in OIDC mode describes that build. The API and
-worker in this repository still verify WorkOS tokens as described. Since slice 1.15 they
-look up no WorkOS profile, receive no webhook, call no invitation API and run no identity
-sync; the same build supplies those
-([identity lifecycle](workos-identity-lifecycle.md)).
+draft route. Everything below about OIDC mode describes that build. Since slice 1.15 the
+API and worker in this repository look up no WorkOS profile, receive no webhook, call no
+invitation API and run no identity sync; the same build supplies those
+([identity lifecycle](workos-identity-lifecycle.md)). Since slice 1.17 they check no
+WorkOS token either. That build passes its own provider to `build_services`
+(`oidc_provider`), and with `GE_IDENTITY__BACKEND=oidc` and no provider the API and the
+worker refuse to start (`build_identity_provider` in
+`packages/ge-core/src/ge_core/adapters/factory.py`).
 
 GE's hosted development app uses invite-only WorkOS sign-in until the Production
 cutover in [ADR-0051](../adrs/adr-0051-open-self-signup.md). The existing
@@ -150,11 +152,11 @@ identity through key-free PKCE with the existing Google-backed WorkOS session, l
 and returned sign-out to localhost:3028/auth/signed-out. API readiness reported
 database and object storage healthy. The client-specific issuer matched the
 deployed control plane; no trial or worker execution was tested. Each collaborator must still verify their own invited identity and provider credentials. The earlier 2026-09-05 foundation tests used synthetic signing keys
-and sessions; this later bounded owner login is also recorded in the
-[local setup runbook](local-workos-setup.md). Account
+and sessions; this later bounded owner login used the local setup helper,
+which slice 1.17 removed. Account
 lifecycle behavior is documented in [workos-identity-lifecycle](workos-identity-lifecycle.md).
 
-The backend accepts only RS256 access tokens against the explicitly configured
+That build's backend accepts only RS256 access tokens against the explicitly configured
 issuer and the client-specific WorkOS signing-key endpoint. It requires subject,
 session ID, issue and expiration times; configured audiences must match. GE loads
 active state, role and capability grants from its own database on every resolution.
@@ -182,8 +184,10 @@ Set these in the API and worker environments for the checkout:
 | `GE_ENVIRONMENT_NAME` | The intended environment name. Development headers require an explicit `local` setting. |
 
 The supported contributor setup uses shared Cloud SQL and existing identity mappings.
-Signing in does not automatically reassign the owner's dev-user rows. Missing
-repository or invalid OIDC configuration refuses startup. No backend WorkOS
+Signing in does not automatically reassign the owner's dev-user rows. This repository
+has no sign-in provider, so on its own it refuses to start under `oidc` and does not check
+the client ID or issuer. The build that signs people in checks both when it starts and
+refuses an invalid one. No backend WorkOS
 administrative API key is needed merely to verify these JWTs.
 
 The operator-only `ge-ingest gcpbatch reconcile` command constructs the Batch runner
@@ -195,7 +199,7 @@ The signing-key cache lasts five minutes. Refresh attempts are coalesced and lim
 to one per thirty seconds per process; a newly rotated unknown key can be temporarily
 refused during that cooldown. Expired cache plus unavailable JWKS fails closed. HTTP
 redirects are not followed and the key response is bounded to 128 KB/50 entries.
-Bearer tokens are bounded to 16,384 characters (`OidcIdentity._authenticate`). JWKS
+Bearer tokens are bounded to 16,384 characters. JWKS
 `kid` values, token-header `kid` values, and verified `sub` and `sid` claims must be
 non-empty strings, with no separate length limit.
 The OIDC principal lookup refuses a signed session ID after its WorkOS revocation is
@@ -233,7 +237,7 @@ automatically. Deployed configuration belongs in the deployment secret store:
 | `WORKOS_API_KEY` | Empty for local public PKCE; an administrative server key is owner-only |
 | `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret of at least 32 characters |
 | `NEXT_PUBLIC_WORKOS_REDIRECT_URI` | Same callback registered in the dashboard |
-| `WORKOS_COOKIE_MAX_AGE` | The local helper defaults to `28800` seconds (eight hours). The pinned AuthKit Next.js SDK 4.6.4 falls back to 400 days when unset. The hosted override is tracked on STA-102. |
+| `WORKOS_COOKIE_MAX_AGE` | Set `28800` seconds (eight hours) locally. The pinned AuthKit Next.js SDK 4.6.4 falls back to 400 days when unset. The hosted override is tracked on STA-102. |
 
 The build derives `NEXT_PUBLIC_GE_AUTH_BACKEND` from `GE_IDENTITY__BACKEND`; rebuild
 when changing auth mode. Never prefix administrative keys or the cookie password with
@@ -353,11 +357,11 @@ Protected signed downloads require their own later review. The signed provider r
 
 ## Verification and release limits
 
-Focused backend suites: `packages/ge-core/tests/test_oidc_identity.py`,
-`packages/ge-core/tests/test_config_factory.py`,
+Focused backend suites: `packages/ge-core/tests/test_config_factory.py`,
 `packages/ge-core/tests/test_queue_and_identity.py`,
 and worker shutdown tests (STA-107 deleted `services/api/tests/test_workos_identity.py`). None of
-them needs a database: STA-107 removed the test-database fixtures.
+them needs a database: STA-107 removed the test-database fixtures. The token check's
+own tests live with the build that signs people in.
 
 Run the retained frontend authentication checks from the repository root:
 
@@ -581,7 +585,7 @@ Every account has Settings → Profile: first name, last name, GitHub, LinkedIn 
 
 First and last name are required when saving Profile; GitHub, LinkedIn and website are optional, and a link that is given is still checked (below). Since 2026-10-15 a WorkOS account needs no profile to view: every read (`GET`, `HEAD`, `OPTIONS`) answers, through a browser session or an API key, on required and optional-user routes alike. A write (`POST`, `PUT`, `PATCH`, `DELETE`) from an account without both names is refused with 403, "Add your first and last name in Settings → Profile to contribute."; `PUT /settings/profile` stays open, since saving is how the profile completes. A read sent as POST only to carry a long id list counts as a read: `_READ_POSTS` in `deps.py` lists them (`POST /runs/by-tasks` and `POST /custom-benchmarks/match`). So does `POST /agents/reprobe` (STA-224), which only asks for a re-probe of the caller's own stale public endpoints, so an account without a profile that may read the roster may also ask for it. `profile_complete` means both names are saved, so the names WorkOS supplies complete it on their own. The authenticated layout (`profile-gate.tsx`) always shows the requested page, with a banner linking to Settings → Profile while `profile_complete` is false. From 2026-10-14 to 2026-10-15 LinkedIn was also required and an incomplete account saw only the Profile form (PR #933). Already queued work is not blocked. Local `dev_header` fixtures are exempt from the entry gate, and People explicitly labels development sign-in and links to Profile.
 
-Email is never typed, and only a verified email (`email_verified` literally `true`) reaches `users.email` on new writes (pre-existing rows are updated on the next verified token or WorkOS lookup, with no backfill migration). A signed access token's `email` claim remains the primary source when `email_verified` is `true` (`_email_claim` in `oidc_identity.py`), which requires the WorkOS Production and Staging JWT templates to include `"email_verified": {{user.email_verified}}` alongside `isEmailVerificationRequired = true`. In a build that signs people in, with `WORKOS_API_KEY` configured, the profile source also looks up the verified subject through WorkOS User Management. This repository has no such source since STA-1061 slice 1.15, so here only the signed email claim and the saved profile fill an account. Missing or unverified token email falls back to `profile.verified_email` (`None` when WorkOS has not verified it, withholding or clearing `users.email`) only if the stored email still matches the value read before the lookup, preserving concurrent signed-token updates and existing stored emails when a token carries no `email_verified` claim yet. Missing first and last names are filled without replacing saved names or a saved display name. A lookup runs only while email or a name is missing from the saved account (a signed email claim also supplies email), or when an account accepts or declines an organization invitation. Accepting and declining read `email_verified` and write no profile field. The database holds recovered fields and an atomic per-identity `profile_lookup_at` claim: empty names and failed requests wait five minutes before retrying, including across API processes. The claim commits before HTTP I/O, so unrelated identities and simultaneous requests do not wait on an upstream lookup. Signed email is saved in that first transaction; a second write transaction opens only when WorkOS returns a profile. No process-local profile cache is used. Each lookup validates the exact provider and returned subject and has a two-second total deadline. Together with the five-second cold JWKS deadline, that leaves three seconds for database and HTTP overhead within the web identity request’s ten-second timeout. An unavailable lookup preserves stored fields and does not prevent sign-in; profile completion still applies. No profile lookup runs for development fixture authentication, and opening People triggers none. An account that sends no OIDC request is filled by that build's identity sync instead, under the same cooldown and write rules (`recover_missing_profiles`). People shows "no WorkOS account" in place of "no email" for an account with no `identities` row (the row's `has_identity`), such as the `dev-contributor` fixture the dev-header backend signs in as or an account a CLI import created with `_ensure_user`. An account with an identity and no email still shows "no email". The API key must belong to the configured WorkOS environment. Without it, signed email claims still work and users enter missing names themselves.
+Email is never typed, and only a verified email (`email_verified` literally `true`) reaches `users.email` on new writes (pre-existing rows are updated on the next verified token or WorkOS lookup, with no backfill migration). A signed access token's `email` claim remains the primary source when `email_verified` is `true`, which requires the WorkOS Production and Staging JWT templates to include `"email_verified": {{user.email_verified}}` alongside `isEmailVerificationRequired = true`. In a build that signs people in, with `WORKOS_API_KEY` configured, the profile source also looks up the verified subject through WorkOS User Management. This repository has neither: no profile source since STA-1061 slice 1.15 and no token check since slice 1.17. Missing or unverified token email falls back to `profile.verified_email` (`None` when WorkOS has not verified it, withholding or clearing `users.email`) only if the stored email still matches the value read before the lookup, preserving concurrent signed-token updates and existing stored emails when a token carries no `email_verified` claim yet. Missing first and last names are filled without replacing saved names or a saved display name. A lookup runs only while email or a name is missing from the saved account (a signed email claim also supplies email), or when an account accepts or declines an organization invitation. Accepting and declining read `email_verified` and write no profile field. The database holds recovered fields and an atomic per-identity `profile_lookup_at` claim: empty names and failed requests wait five minutes before retrying, including across API processes. The claim commits before HTTP I/O, so unrelated identities and simultaneous requests do not wait on an upstream lookup. Signed email is saved in that first transaction; a second write transaction opens only when WorkOS returns a profile. No process-local profile cache is used. Each lookup validates the exact provider and returned subject and has a two-second total deadline. Together with the five-second cold JWKS deadline, that leaves three seconds for database and HTTP overhead within the web identity request’s ten-second timeout. An unavailable lookup preserves stored fields and does not prevent sign-in; profile completion still applies. No profile lookup runs for development fixture authentication, and opening People triggers none. An account that sends no OIDC request is filled by that build's identity sync instead, under the same cooldown and write rules (`recover_missing_profiles`). People shows "no WorkOS account" in place of "no email" for an account with no `identities` row (the row's `has_identity`), such as the `dev-contributor` fixture the dev-header backend signs in as or an account a CLI import created with `_ensure_user`. An account with an identity and no email still shows "no email". The API key must belong to the configured WorkOS environment. Without it, signed email claims still work and users enter missing names themselves.
 
 WorkOS supplies email and optional first and last names; its standard user record has no LinkedIn field. GE keeps LinkedIn, GitHub and website in its own editable profile. Profile events are not consumed, and the deleted `POST /settings/profile/email-sync` route is not restored.
 

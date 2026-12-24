@@ -23,7 +23,6 @@ sources:
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
-  - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
   - resource: "web/src/components/measured-verdicts.tsx"
@@ -72,9 +71,7 @@ covers:
   - "services/api/tests/test_benchmark_analysis_owners.py"
   - "services/api/tests/test_live_drain.py"
   - "packages/ge-core/src/ge_core/ports/identity.py"
-  - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
-  - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/trial_stream.py"
   - "services/worker/src/ge_worker/batch_events.py"
@@ -968,7 +965,8 @@ This uses the same credential and account policy as a fresh request. The API rec
 Authorization or development identity headers; in a build that signs people in, the web
 bridge turns a browser's AuthKit session into an Authorization bearer before forwarding.
 Since STA-1061 slice 1.13 this repository's own bridge sends only the development
-identity, and the AuthKit stream expiry described below belongs to that other build.
+identity, and the AuthKit stream expiry described below belongs to that other build, as
+does the OIDC token check since slice 1.17.
 API-key authentication may update
 its usage timestamp once per five minutes. OIDC verifies JWT signature and expiry with
 cached JWKS (five-minute lifetime and bounded discovery), and normal account resolution may

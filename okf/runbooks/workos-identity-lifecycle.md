@@ -31,7 +31,6 @@ verified:
     method: "Repo sources (2026-10-10): searched the body for the schema head, GitHub App settings, requestErrorDetail, private-cache paths and route lists; no claim names what changed. Not re-read otherwise. Earlier: Self-service keys (2026-10-08): read the section against the 20261008_api_key_events migration, tables/identity.ApiKeyEvent and both writers in services/api_keys.py. The rest of the note was not re-read. Earlier: Merge of main (#784) into round analyses (2026-10-08): checked the merged note holds both sides' sentences unchanged. Main: Rounds keyed by the model (2026-10-08): Attestation only: searched the note's schema-head paragraphs; none names the current head or the round tables. The rest of the note was not re-read. Earlier: Round analyses (2026-10-08): searched the note for the schema head, leaderboard row fields, router registration and task tree reads the diff touches; it names none of them. Not re-read otherwise. Earlier: Email from the token (2026-10-08): read that paragraph against deps.py (get_workos_users removed, get_workos_invitations kept) and the deleted services/workos_users.py. The rest of the note was not re-read. Earlier: User profiles (2026-10-07): read both passages against services/workos_users.py, deps.get_workos_users, tables/identity.User and migration 20261007_user_profile_columns.py; identity_lifecycle.py is unchanged. The rest of the note was not re-read. Earlier: Attestation only (self-hosted reasoning, 2026-10-06): searched the note for the previous head id and for either table; it names none. The body was not otherwise re-read. Earlier: Attestation only (Alembic merge revision b980fe205c1b, 2026-10-05): schema_revision.ALEMBIC_HEAD moved from 2ea34cde8901 to b980fe205c1b, a merge of two heads with no schema operations; the 2026-10-03 section names an earlier head as history and no identity table or reconciliation claim moves. Earlier: Read schema_revision.ALEMBIC_HEAD and both runner preparation migrations. Identity schema and reconciliation paths are unchanged; this attestation covers only the schema-head delta and new follow-up, not identity operations. Earlier: OKF sweep (2026-10-02): Read the opening, deletion reconciliation and scheduled reconcile sections against infra/main-vm/compose.yaml, infra/main-vm/env.example, services/api/src/ge_api/settings.py and services/api/src/ge_api/routers/people.py. Earlier: Attestation only (agy base plus --effort, 2026-10-02): the agy provider row gains effort_suffix_pattern, effort_agent_kwarg and its efforts binding, agy_model_efforts admits a tiered family's base, and the schema head moves to 2c7d9e1f3a5b; only the schema head constant moves; no identity step changes."
     status: pass
 sources:
-  - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "services/api/src/ge_api/services/identity_lifecycle.py"
   - resource: "services/api/src/ge_api/services/identity.py"
   - resource: "services/api/src/ge_api/services/api_keys.py"
@@ -60,16 +59,17 @@ migration, or scheduler was configured; the scheduler arrived on 2026-09-25 (see
 "Scheduled reconcile and its freshness"). The operator must review the mapping and
 recovery procedure before use.
 
-Since STA-1061 slice 1.15 this repository reads nothing from WorkOS except its signing
-keys. It has no webhook route, Events API client, identity sync, profile lookup, invitation
-client, reconcile command or owner-mapping command. A build that signs people in, such as
-the production build, supplies them: its own API route, `identity_startup` and
-`identity_recovery` on the control worker, and a profile source for account storage. The
+This repository reads nothing from WorkOS. Since STA-1061 slice 1.15 it has no webhook
+route, Events API client, identity sync, profile lookup, invitation client, reconcile
+command or owner-mapping command, and since slice 1.17 no token check. A build that signs
+people in, such as the production build, supplies them: its own API route,
+`identity_startup` and `identity_recovery` on the control worker, a profile source for
+account storage, and the provider that checks tokens (`OidcIdentity` below). The
 sections below about them, and the class and function names in them, describe that build.
 
-This repository keeps what every build shares: the token check (`OidcIdentity`), account
-storage with its tombstone and revocation checks (`DatabasePrincipalRepository`), the
-identity locks (`services/identity_lifecycle.py`), and the `identity_deletions` and
+This repository keeps what every build shares: account storage with its tombstone and
+revocation checks (`DatabasePrincipalRepository`), the identity locks
+(`services/identity_lifecycle.py`), and the `identity_deletions` and
 `session_revocations` tables. It writes to neither table. The `identity_event_cursors`,
 `session_revocation_cursors`, `people_directory_rows`, `people_directory_state` and
 `people_invitations` tables stay in the database with no Python class here.
@@ -115,7 +115,7 @@ operator's managed environment. It never accepts an event payload from the calle
 Use a separate reconciliation workload identity. The key stays server-side: the
 reconcile workload, the webhook catch-up and, in a build that sends them, People and
 organization invitations read
-`WORKOS_API_KEY` (`ApiSettings.workos_api_key`), and no browser request carries it. The
+`WORKOS_API_KEY`, and no browser request carries it. The
 main worker runs one full sync at startup and folds WorkOS deletion and revocation catch-up
 into `remote-lane-reconcile` (below); the People page, in a build that has it, marks
 deletion sync stale after three missed intervals. After the deletions, each startup or manual pass also fills a missing email or name on

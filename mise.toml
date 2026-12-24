@@ -354,10 +354,6 @@ run = "infra/control-plane/scripts/verify_database_copy.sh"
 description = "Restore the guarded pre-cutover Cloud SQL snapshot"
 run = "infra/control-plane/scripts/restore_database_snapshot.sh"
 
-[tasks."dev:workos"]
-description = "Configure this checkout's local WorkOS auth safely (--check validates without writing)"
-run = "uv run python scripts/setup_local_workos.py"
-
 [tasks."harbor:status"]
 description = "Is a newer upstream Harbor release out than the fork's patched branch and our pin? (exit 3 when behind)"
 run = "uv run python scripts/harbor_update.py status"

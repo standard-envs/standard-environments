@@ -192,14 +192,8 @@ class ApiSettings(BaseSettings):
     #: Cap on the host's materialised task bundles (`Settings.bundle_root`).
     bundle_cache_max_bytes: int = Field(default=16 * 1024**3, gt=0)
     bundle_cache_max_files: int = Field(default=500_000, gt=0)
-    #: The WorkOS server key for a build that signs people in; unused here.
-    workos_api_key: SecretStr | None = Field(
-        default=None, validation_alias="WORKOS_API_KEY", exclude=True
-    )
-    #: The WorkOS webhook's signing secret for such a build; unused here.
-    workos_webhook_secret: SecretStr | None = Field(
-        default=None, validation_alias="WORKOS_WEBHOOK_SECRET", exclude=True
-    )
+    # A build that signs people in reads its WorkOS key, webhook secret and sync
+    # interval from its own settings class, so none of them is a field here.
     #: The Slack app's signing secret; unset, `/plugin-events/slack` answers 404.
     slack_signing_secret: SecretStr | None = Field(default=None, exclude=True)
     web_origin: str = ""
@@ -241,8 +235,6 @@ class ApiSettings(BaseSettings):
     review_runners_service_account: str | None = None
     #: The runner VM's machine type.
     review_runners_machine_type: str = "e2-medium"
-    #: How often a build that signs people in expects its sync to run; unused here.
-    identity_sync_interval_seconds: int = Field(default=300, gt=0)
     #: The refinement service's address (ADR-0086); empty, a workflow shows no
     #: refinement, and its records and the link to a repository (ADR-0088) answer 404.
     refinement_service_url: str = ""

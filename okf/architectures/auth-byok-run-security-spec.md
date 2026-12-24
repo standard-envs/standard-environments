@@ -96,7 +96,7 @@ run, or role can obtain access by supplying an identifier or changing a default.
 Checked against the code on `main` at `6ec76e209b`. Sections 4-11 are the design; this list says what the code has today.
 
 Implemented:
-- WorkOS OIDC token validation: `packages/ge-core/src/ge_core/adapters/oidc_identity.py` (JWKS from `api.workos.com/sso/jwks/<client id>`, one 5-second fetch deadline); account mapping in `services/api/src/ge_api/services/identity.py`.
+- WorkOS OIDC token validation, in a build that signs people in since STA-1061 slice 1.17 (JWKS from `api.workos.com/sso/jwks/<client id>`, one 5-second fetch deadline); account mapping in `services/api/src/ge_api/services/identity.py`.
 - Dev header identity exists for local use only: `packages/ge-core/src/ge_core/adapters/dev_identity.py`.
 - KMS-wrapped secret store: `packages/ge-core/src/ge_core/adapters/kms_secrets.py`.
 - Run-group retries keep the original credential binding and refuse when it is unusable: `reresolve_for_retry` and `CredentialUnusable` in `services/api/src/ge_api/services/credentials.py`.
@@ -116,7 +116,7 @@ identity, retry and secret-store rows were re-read against `8e492d9ac` on
 
 | Existing behavior | Required production behavior |
 |---|---|
-| Identity factory builds development-header authentication (local only) or `OidcIdentity` with the API-key authenticator for OIDC deployments. | WorkOS adapter validates identity and resolves GE's internal active user. Shared deployments fail closed without production identity. |
+| Identity factory builds development-header authentication (local only), or puts the API-key authenticator in front of the OIDC provider that a build that signs people in supplies, and refuses OIDC without one. | WorkOS adapter validates identity and resolves GE's internal active user. Shared deployments fail closed without production identity. |
 | Credentials carry `user_id`, provider, kind, metadata, and opaque `secret_ref`. | Preserve ownership and reference separation; add version/use/consent evidence. |
 | `job_credentials` binds one credential per job and agent/judge role. | Preserve role bindings; include child/attempt/payer/version provenance. |
 | Worker resolves ownership and secret material immediately before execution. | Preserve late resolution; add durable run authority, suspension/revocation checks, and narrowly scoped delivery. |

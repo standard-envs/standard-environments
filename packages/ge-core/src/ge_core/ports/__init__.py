@@ -8,7 +8,7 @@ local -> GCP move a wiring change instead of a rewrite.
     local (POC)                 cloud (later)
     ---------------------------------------------------
     LocalFileStorage            GcsStorage
-    DevHeaderIdentity           OidcIdentity
+    DevHeaderIdentity           (a build that signs people in)
     LocalHarborRunner           GkeHarborRunner
     NoopCostMeter               LiteLlmCostMeter
     InMemoryQueue               CloudTasksQueue
