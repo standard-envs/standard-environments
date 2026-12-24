@@ -180,6 +180,36 @@ def test_a_kept_job_statement_is_each_roles_own(
     ) == _compile_pg(alone)
 
 
+def test_the_campaign_rule_is_asked_where_a_page_links_and_not_for_logs() -> None:
+    """A run on a campaign's board opens its page and links to it, never its logs."""
+    viewer = BoundViewer(is_admin=False)
+    review = str(human_review_results._openable_job(viewer))
+    workbench = str(visibility._targets_query(viewer, False, True))
+    page = str(job_routes._job_granted(viewer, True))
+    logs = str(job_routes._job_granted(viewer, False))
+    asked = ["campaign_tasks" in sql for sql in (review, workbench, page, logs)]
+    assert asked == [True, True, True, False]
+
+
+@pytest.mark.parametrize(
+    ("route", "board"), [(job_routes.get_job, True), (job_routes.get_job_logs, False)]
+)
+async def test_a_jobs_page_asks_with_the_campaign_rule_and_its_logs_without(
+    route: Callable[..., Awaitable[Any]], board: bool
+) -> None:
+    """Each route sends its own statement for a run someone else submitted."""
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=_Result()), get=AsyncMock()
+    )
+    session.get.return_value = _job(uuid4(), submitted_by="someone")
+    with pytest.raises(HTTPException):
+        await route(CONTRIBUTOR, session, None, uuid4())
+    statement, _ = session.execute.await_args.args
+    assert statement is viewer_statement(
+        job_routes._job_granted, BoundViewer(is_admin=False), board
+    )
+
+
 async def _ask_job(viewer: Principal, job_id: UUID, session: Any) -> None:
     """`GET /jobs/{id}` of a run someone else submitted."""
     session.get.return_value = _job(job_id, submitted_by="someone")
