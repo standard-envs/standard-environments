@@ -71,6 +71,10 @@ const stageSchema = z.object({
   started_at: z.string().nullable(),
   ended_at: z.string().nullable(),
 });
+/** A round's steps; the service lists them in their own order, so their `position` is not read. */
+function stagesOf(stages: z.infer<typeof stageSchema>[]): RefinementStage[] {
+  return stages.map((stage) => ({ label: stage.label, status: stage.status, startedAt: stage.started_at, endedAt: stage.ended_at }));
+}
 const roundSchema = z.object({
   id: z.string(),
   workflow: z.string().nullable(),
@@ -152,7 +156,13 @@ export interface EventSearch {
 // One round with its plan, its comments and their words. A version or an answer the service keeps back says why.
 const roundDocumentSchema = z.object({
   // `run` is the folder the service knows the run by; the app adds the run's own name where it has one.
-  rounds: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional(), status: z.string(), failure: noteSchema, actions: z.array(actionSchema) })),
+  rounds: z.array(z.object({
+    lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional(), status: z.string(), failure: noteSchema, actions: z.array(actionSchema),
+    stages: z.array(stageSchema),
+    // Left out when nothing says which files of the round are kept.
+    kept: z.object({ branch: z.boolean(), patch: z.boolean() }).optional(),
+  })),
+  pull_requests: z.array(z.object({ state: z.string(), url: z.string().nullable(), files: z.array(z.string()).optional() })).optional(),
   plans: z.array(
     z.object({
       versions: z.array(z.object({ version: z.number(), source: z.string(), at: z.string().nullable(), withheld: noteSchema })),
@@ -217,6 +227,12 @@ export interface RoundPlan {
   /** Only on a grouped lane's plan that waits for its group. */
   readonly sendAction: RefinementAction | null;
   readonly comments: readonly PlanComment[];
+  readonly stages: readonly RefinementStage[];
+  readonly retryBuild: RefinementAction | null;
+  readonly retryPullRequest: RefinementAction | null;
+  /** What became of the pull request; null before one was tried. */
+  readonly pullRequest: { readonly state: string; readonly url: string | null; readonly files: readonly string[] } | null;
+  readonly kept: { readonly branch: boolean; readonly patch: boolean } | null;
 }
 
 /** The document of one round as the page keeps it. */
@@ -225,6 +241,7 @@ function roundPlanOf(payload: unknown): RoundPlan {
   const [round] = document.rounds;
   if (!round) throw new Error("The answer holds no round.");
   const [plan] = document.plans;
+  const pull = document.pull_requests?.[0];
   return {
     lane: round.lane,
     run: round.run_name ?? round.run,
@@ -248,6 +265,11 @@ function roundPlanOf(payload: unknown): RoundPlan {
     editAction: plan ? actionOf(plan.actions, "edit") : null,
     approveAction: plan ? actionOf(plan.actions, "approve") : null,
     sendAction: actionOf(round.actions, "send_to_master"),
+    stages: stagesOf(round.stages),
+    retryBuild: actionOf(round.actions, "retry_build"),
+    retryPullRequest: actionOf(round.actions, "retry_pull_request"),
+    pullRequest: pull ? { state: pull.state, url: pull.url, files: pull.files ?? [] } : null,
+    kept: round.kept ?? null,
     comments: document.comments.flatMap((comment) => {
       const words = document.comment_texts.find((each) => each.id === comment.id);
       return words
@@ -421,6 +443,8 @@ export interface RefinementRound {
   readonly failure: Reason | null;
   /** Starts a build that has no machine, or builds again after it failed. */
   readonly retryBuild: RefinementAction | null;
+  /** Opens the pull request of a finished build again. */
+  readonly retryPullRequest: RefinementAction | null;
 }
 
 /** What the service holds of one workflow. */
@@ -440,7 +464,7 @@ const LIVE_ROUNDS: ReadonlySet<string> = new Set([
 
 /** Round statuses of the record format under which nothing more happens. */
 const OVER_ROUNDS: ReadonlySet<string> = new Set([
-  "plan_failed", "plan_in_master", "build_failed", "pr_opened", "pr_failed", "built",
+  "plan_failed", "plan_in_master", "build_failed", "pr_opened", "pr_failed", "built", "not_published",
 ]);
 
 /** Whether a round is known to be over; a status added later is not. */
@@ -524,15 +548,10 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
           createdAt: round.created_at,
           retryOf: round.retry_of,
           agent: round.agent,
-          // The service lists a round's steps in their own order, so their `position` is not read.
-          stages: round.stages.map((stage) => ({
-            label: stage.label,
-            status: stage.status,
-            startedAt: stage.started_at,
-            endedAt: stage.ended_at,
-          })),
+          stages: stagesOf(round.stages),
           failure: reasonOf(round.failure),
           retryBuild: actionOf(round.actions, "retry_build"),
+          retryPullRequest: actionOf(round.actions, "retry_pull_request"),
         }))
       : null,
   };
@@ -1309,4 +1328,24 @@ const startedSchema = z.object({ evals: z.array(z.object({ id: z.string() })).mi
 export async function startEval(workflowId: string, roundId: string, form: EvalStartRequest): Promise<string> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/evals`;
   return startedSchema.parse(await datasetJson(path, undefined, false, "POST", form)).evals[0].id;
+}
+
+/** Open the pull request of a finished build again. */
+export async function retryPullRequest(workflowId: string, roundId: string): Promise<void> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/pull-request/retry`;
+  await datasetJson(path, undefined, false, "POST");
+}
+
+/** How GitHub says the round's pull request stands now: open, merged, closed or unknown. */
+export async function fetchPullRequestState(workflowId: string, roundId: string, signal?: AbortSignal): Promise<string> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/pull-request`;
+  return z.object({ state: z.string() }).parse(await datasetJson(path, signal)).state;
+}
+
+/** What the round's build changed, as a patch for `git apply`. Fetched, not linked, as `lib/download.ts` says why. */
+export async function fetchRoundPatch(workflowId: string, roundId: string): Promise<Blob> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/patch`;
+  const response = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+  return response.blob();
 }

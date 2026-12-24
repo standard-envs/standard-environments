@@ -751,9 +751,10 @@ round the page showed for it or null; `.../mark` with the lane, folder and `refi
 `.../rounds/{round_id}/build/retry` with no body. Refine's run id and times come from the
 app's own row, so a run the service has no record of can be refined, and a folder the
 workflow has no run at answers 404 with no call. A press that can start work (Refine, a
-retry, a switch on and the grouping setting) has no limit of the app's on its call: the web
-proxy stops waiting for it after 240 seconds and answers 502, and Cloud Run's request
-timeout on the service, 300 seconds unless its release sets another, ends the call itself.
+build's or a pull request's retry, a switch on and the grouping setting) has no limit of the
+app's on its call: the web proxy stops waiting for it after 240 seconds and answers 502, and
+Cloud Run's request timeout on the service, 300 seconds unless its release sets another,
+ends the call itself.
 
 A refinement that a person starts from one run (STA-1403) has two routes. `GET
 /refinement/workflows/{id}/refinements` passes on the service's list for whoever may read the
@@ -835,6 +836,18 @@ it, with a token that reads pull requests and nothing else. A name that rounds o
 workflow used for two repositories is `unknown`, as is whatever GitHub refuses, leaves
 unanswered or answers in a shape of its own, each a 200. The tokens made to ask are ended
 before the answer. The answer is stored nowhere and no timer asks again.
+
+Above an approved plan the page draws **Build** (STA-1401): the round's `stages`, its failure
+sentence, the pull request the record names with the state from that read, what a
+`not_published` entry says, what the record's `kept` says the round still has and, for the
+owner, the buttons the record offers, `retry_build` and `retry_pull_request`, each with the
+cost line. The workflow's page draws the same two on a round. The page asks GitHub's state
+when it is shown, on the round's notices and when the tab is looked at again, and not once
+it is `merged`. `POST .../rounds/{round_id}/pull-request/retry` passes to the service under
+the rules of the build's retry. `GET .../rounds/{round_id}/patch`, offered where
+`kept.patch` is true, passes the service's text on to the owner alone as a file download,
+answers 404 for anyone else or where there is none, and 503 when the service gives no
+usable answer.
 
 A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399); no page links
 to it yet. For the workflow's owner alone it reads

@@ -593,12 +593,12 @@ it("keeps what it showed when a re-read fails, and reads again on Retry", async 
 
 // The record format's round statuses, and one it does not have yet: only a round known to be over lets its lane go.
 it.each([
-  ...["plan_failed", "plan_in_master", "build_failed", "pr_opened", "pr_failed", "built"].map((status) => [status, true] as const),
+  ...["plan_failed", "plan_in_master", "build_failed", "pr_opened", "pr_failed", "built", "not_published"].map((status) => [status, true] as const),
   ...["starting", "plan_queued", "planning", "plan_ready", "build_queued", "building", "pr_opening", "added_later"].map(
     (status) => [status, false] as const,
   ),
 ])("an off lane with a round that is %s is left out by Hide: %s", (status, left) => {
   const agent = { cli: "claude", model: "made-up-model", effort: "high" };
-  const rounds = [{ id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null, retryBuild: null }];
+  const rounds = [{ id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null, retryBuild: null, retryPullRequest: null }];
   expect(hideable({ name: "mac", runs: [] }, { workflow: null, lanes: [], runs: [], rounds })).toBe(left);
 });

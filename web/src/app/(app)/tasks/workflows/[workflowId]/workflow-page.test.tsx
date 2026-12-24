@@ -704,6 +704,20 @@ it("offers a failed or unstarted build's button only when it can be pressed, wit
   expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/build/retry`, undefined]]);
 });
 
+// Break: the pull request's button drawn only on the plan page, or saying that a model runs.
+it("offers a failed pull request its own button on the run's row, with no model's cost", async () => {
+  app({ runs: [run("mac", "nightly")] });
+  const made = service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1" })],
+    rounds: [round("r1", { status: "pr_failed", actions: [action("retry_pull_request", "Retry the pull request")] })],
+  }));
+  renderPage();
+  const nightly = await refinedRow("nightly");
+  expect(within(nightly).getByText("Opening the pull request runs on a new machine. Its time is charged to your balance. No model runs.")).toBeInTheDocument();
+  await userEvent.click(within(nightly).getByRole("button", { name: "Retry the pull request" }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/pull-request/retry`, undefined]]);
+});
+
 it.each([
   [false, "No repository is linked."],
   [true, "The linked repository can't be reached."],

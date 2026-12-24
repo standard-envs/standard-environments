@@ -2,9 +2,19 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { MachineCost } from "@/components/machine-cost";
 import { refusalOf } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
-import { markRun, refineRun, refinementKeys, retryBuild, type RefinementRound, type RefinementRun } from "@/data/refinement-client";
+import {
+  markRun,
+  refineRun,
+  refinementKeys,
+  retryBuild,
+  retryPullRequest,
+  type RefinementAction,
+  type RefinementRound,
+  type RefinementRun,
+} from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 
 const NO_ANSWER = "No answer came back, so this may already be under way. The page was read again.";
@@ -22,13 +32,17 @@ export function pressFailure(error: unknown, on: "run" | "round" | "eval"): stri
   return refused.charAt(0).toUpperCase() + refused.slice(1);
 }
 
-/** One button's press: the workflow is read again however it is answered, and nothing is pressed again. */
-function usePress<Sent>(userId: string, workflowId: string, send: (sent: Sent) => Promise<void>) {
+/** One button's press: what it was pressed on is read again however it is answered, and nothing is pressed again. */
+function usePress<Sent>(userId: string, workflowId: string, send: (sent: Sent) => Promise<void>, roundId?: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: send,
-    /** Stays "Sending…" until the workflow is read again. */
-    onSettled: () => client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
+    /** Stays "Sending…" until the workflow is read again, and the round where one was pressed on. */
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
+      // An answer that was lost tells only the workflow's pages, so a round's page reads it here.
+      ...(roundId ? [client.invalidateQueries({ queryKey: refinementKeys.round(userId, workflowId, roundId) })] : []),
+    ]),
   });
 }
 
@@ -90,23 +104,49 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   );
 }
 
-/** The owner's button on a round whose build failed, or that no machine has taken, with what it does. */
-export function RetryBuild({ userId, workflowId, round }: { userId: string; workflowId: string; round: RefinementRound }) {
-  const retry = usePress<void>(userId, workflowId, () => retryBuild(workflowId, round.id));
-  const offer = round.retryBuild;
+/** The owner's buttons on a round whose build or pull request can be tried again, each with what it does and costs. */
+export function RetryBuild({ userId, workflowId, round }: {
+  userId: string;
+  workflowId: string;
+  round: Pick<RefinementRound, "id" | "retryBuild" | "retryPullRequest">;
+}) {
+  const of = { userId, workflowId, roundId: round.id };
+  return (
+    <>
+      <Retry {...of} offer={round.retryBuild} send={retryBuild} what="Building" />
+      {/* No agent starts for the pull request alone. */}
+      <Retry {...of} offer={round.retryPullRequest} send={retryPullRequest} what="Opening the pull request" model={false} />
+    </>
+  );
+}
+
+/** One of them, drawn from its offer. */
+function Retry({ userId, workflowId, roundId, offer, send, what, model }: {
+  userId: string;
+  workflowId: string;
+  roundId: string;
+  offer: RefinementAction | null;
+  send: (workflowId: string, roundId: string) => Promise<void>;
+  what: string;
+  model?: boolean;
+}) {
+  const retry = usePress<void>(userId, workflowId, () => send(workflowId, roundId), roundId);
   // The service also offers it switched off while a build runs; the page draws it only when it can be pressed.
   const shown = retry.isPending || offer?.enabled === true;
   if (!shown && !retry.isError) return null;
   return (
     <div className="space-y-1">
       {shown ? (
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Review note: never blank. Pending reads "Sending…", and `shown` otherwise needs the offer. */}
-          <button type="button" className="button-secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
-            {retry.isPending ? "Sending…" : offer?.label}
-          </button>
-          {offer?.note ? <span className="text-[11px] text-muted">{offer.note}</span> : null}
-        </div>
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Review note: never blank. Pending reads "Sending…", and `shown` otherwise needs the offer. */}
+            <button type="button" className="button-secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
+              {retry.isPending ? "Sending…" : offer?.label}
+            </button>
+            {offer?.note ? <span className="text-[11px] text-muted">{offer.note}</span> : null}
+          </div>
+          <MachineCost what={what} model={model} />
+        </>
       ) : null}
       {retry.isError ? <Refused error={retry.error} on="round" /> : null}
     </div>
