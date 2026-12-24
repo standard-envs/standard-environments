@@ -972,7 +972,7 @@ def test_only_a_public_regrade_or_re_run_keeps_the_answer(
     }
     for table, event in conditional:
         bit = " ".join(records[table][event][0][0].split())
-        assert bit.startswith("NOT EXISTS ( SELECT 1 FROM job_submissions j")
+        assert bit.startswith("(NOT EXISTS ( SELECT 1 FROM job_submissions j")
         assert (
             "AND (j.retry_of_trial_id IS NOT NULL OR EXISTS ( "
             "SELECT 1 FROM run_group_attempt_executions e "
@@ -980,10 +980,8 @@ def test_only_a_public_regrade_or_re_run_keeps_the_answer(
             "AND j.purged_at IS NULL AND NOT coalesce("
         ) in bit
         assert bit.count("AND NOT coalesce((j.harbor_job_config->") == 2
-        assert bit.endswith(
-            "AND NOT EXISTS ( SELECT 1 FROM trials o "
-            "WHERE o.job_id = j.job_id AND o.owner_only))"
-        )
+        assert ") OR EXISTS ( SELECT 1 FROM trials o WHERE o.job_id = " in bit
+        assert bit.endswith(" AND o.owner_only))")
     (_, every), (always, access) = records["job_submissions"]["UPDATE"]
     assert always == "true"
     fields = [
@@ -1041,6 +1039,44 @@ def test_access_lost_while_a_rebuild_waits_removes_the_waiting_outcome(
     assert waits.index("FROM closed WHERE NOT withdraw") < waits.index(
         "INSERT INTO public_analyze_asks"
     )
+
+
+def test_a_kept_job_made_private_later_withdraws_through_its_run_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-run or regrade keeps the charts before its board watches the new job, so
+    losing access to that job withdraws through ids the board already watches."""
+    import re
+
+    functions = _installed(monkeypatch)
+    lost = re.compile(
+        r"INSERT INTO public_analyze_pending \(txid, source_id, withdraw\) "
+        r"SELECT DISTINCT txid_current\(\), reached\.id, true FROM \((.*?)\) delta "
+        r"CROSS JOIN LATERAL \( SELECT r\.retry_of_trial_id FROM job_submissions r "
+        r"WHERE r\.job_id = delta\.job_id UNION ALL "
+        r"SELECT e\.group_id FROM run_group_attempt_executions e "
+        r"WHERE e\.job_id = delta\.job_id AND e\.attempt_number > 0 \) reached\(id\) "
+        r"WHERE reached\.id IS NOT NULL AND (.*?) ON CONFLICT DO NOTHING; "
+        r"IF FOUND THEN INSERT INTO public_analyze_markers"
+    )
+    found = {
+        table: lost.findall(" ".join(functions[f"pa_{table}"].split()))
+        for table in _CAPTURED["rerun"]
+    }
+    assert {table: len(writes) for table, writes in found.items()} == {
+        "job_submissions": 1,
+        "trials": 2,
+        "trial_rewards": 0,
+        "run_group_attempt_executions": 0,
+    }
+    ((access, hidden),) = found["job_submissions"]
+    # Its status steps alone never reach the run group again.
+    assert "AS private" in access and "AS skill_private" in access
+    assert "purged_at" in access and " status" not in access
+    assert hidden.startswith("(NOT EXISTS (") and "o.owner_only" in hidden
+    for rows, turned in found["trials"]:
+        assert "owner_only" in rows
+        assert turned.startswith("delta.owner_only AND EXISTS ( SELECT 1 FROM job_s")
 
 
 def test_the_rebuild_waits_downgrade_restores_each_installed_body(

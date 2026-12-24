@@ -60,10 +60,9 @@ _JOB_ACCESS = (
 )
 
 
-def _hides(job: str) -> str:
-    """Whether a changed row withdraws: always, unless *job* is a public regrade or a
-    public re-run of an attempt in a run group."""
-    return f"""NOT EXISTS (
+def _shared(job: str) -> str:
+    """Whether *job* itself is a public regrade or run-group re-run, trials aside."""
+    return f"""EXISTS (
             SELECT 1 FROM job_submissions j WHERE j.job_id = {job}
             AND (j.retry_of_trial_id IS NOT NULL OR EXISTS (
                 SELECT 1 FROM run_group_attempt_executions e
@@ -71,9 +70,34 @@ def _hides(job: str) -> str:
             AND j.purged_at IS NULL
             AND NOT coalesce((j.harbor_job_config->>'owner_only')::boolean, false)
             AND NOT coalesce((j.harbor_job_config->'skill_overlay'
-                ->>'owner_only')::boolean, false)
-            AND NOT EXISTS (
-                SELECT 1 FROM trials o WHERE o.job_id = j.job_id AND o.owner_only))"""
+                ->>'owner_only')::boolean, false))"""
+
+
+def _hides(job: str) -> str:
+    """Whether a changed row withdraws: always, unless *job* is such a job and none of
+    its trials is owner-only."""
+    return f"""(NOT {_shared(job)} OR EXISTS (
+            SELECT 1 FROM trials o WHERE o.job_id = {job} AND o.owner_only))"""
+
+
+def _lost(rows: str, where: str) -> str:
+    """Withdraw through the regraded trial and the run group of each of *rows*' jobs: a
+    board keeps its charts when the job is saved, before it watches the job itself."""
+    return f"""
+        INSERT INTO public_analyze_pending (txid, source_id, withdraw)
+        SELECT DISTINCT txid_current(), reached.id, true FROM ({rows}) delta
+        CROSS JOIN LATERAL (
+            SELECT r.retry_of_trial_id FROM job_submissions r
+            WHERE r.job_id = delta.job_id
+            UNION ALL
+            SELECT e.group_id FROM run_group_attempt_executions e
+            WHERE e.job_id = delta.job_id AND e.attempt_number > 0
+        ) reached(id)
+        WHERE reached.id IS NOT NULL AND {where} ON CONFLICT DO NOTHING;
+        IF FOUND THEN
+            INSERT INTO public_analyze_markers VALUES (txid_current(), 1)
+            ON CONFLICT DO NOTHING;
+        END IF;"""
 
 
 def _queue(table: str, rows: str, withdraw: str | None) -> str:
@@ -129,9 +153,18 @@ def _rerun_capture(table: str) -> str:
     body = {event: _queue(table, rows[event], withdraw[event]) for event in rows}
     if table == "job_submissions":
         # A status step keeps the answer; a change to any other field withdraws it.
-        body["UPDATE"] = _queue(table, rows["UPDATE"], hides) + _queue(
-            table, _changed(_JOB_ACCESS)["UPDATE"], "true"
+        access = _changed(_JOB_ACCESS)["UPDATE"]
+        body["UPDATE"] = (
+            _queue(table, rows["UPDATE"], hides)
+            + _queue(table, access, "true")
+            + _lost(access, hides)
         )
+    if table == "trials":
+        # Only the trial that hides a job no one had hidden yet, so a private job's own
+        # trials withdraw nothing more.
+        turned = f"delta.owner_only AND {_shared(job)}"
+        body["INSERT"] += _lost(rows["INSERT"], turned)
+        body["UPDATE"] += _lost(rows["UPDATE"], turned)
     return _function(table, body)
 
 

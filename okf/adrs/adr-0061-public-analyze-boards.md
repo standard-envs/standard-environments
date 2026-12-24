@@ -100,10 +100,13 @@ looks like a loss of access:
 A regrade's job names `retry_of_trial_id`; a re-run's holds a run-group execution with
 `attempt_number > 0`. Either is public while its job is not purged or owner-only and none
 of its trials is owner-only. A private one withdraws at once, because one private job
-makes its whole run owner-only. A status step may change only `status`, `submitted_at`,
-`retained_output_ref` and `source_evidence_digest`; any other field withdraws. A new
-source withdraws unless it is written as a regrade, a re-run or a rebuild, and
-`test_every_captured_table_is_sorted_and_an_unlisted_one_hides` fails until it is listed.
+makes its whole run owner-only. The board does not watch a job it has just kept its charts
+for, so a later change that makes that job private, purges it or gives it an owner-only
+trial withdraws through the regraded trial and the run group. A status step may change
+only `status`, `submitted_at`, `retained_output_ref` and `source_evidence_digest`; any
+other field withdraws. A new source withdraws unless it is written as a regrade, a re-run
+or a rebuild, and `test_every_captured_table_is_sorted_and_an_unlisted_one_hides` fails
+until it is listed.
 Rebuild ids go to their own private table, `public_analyze_rebuilds`, because a new
 column on `public_analyze_pending` would have waited for every open writer. The grant
 cannot stay through a rebuild: it carries the board's live parts, and new ones may cover
