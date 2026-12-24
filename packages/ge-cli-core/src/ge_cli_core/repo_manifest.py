@@ -6,9 +6,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import tomllib
 from collections.abc import Iterable
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -188,6 +189,33 @@ def authored_package_task(task: bytes) -> bytes:
         b"",
         task,
     )
+
+
+def restore_package(content: Path) -> Path:
+    """Put the launcher back around its task beside *content*, and return the package;
+    *content* itself when it holds no launcher. ValueError names a file held twice."""
+    launcher = content / LAUNCHER
+    if not (launcher / "start.sh").is_file():
+        return content
+    package = content.parent / "package"
+    launcher.rename(package)
+    declaration = content / "task.toml"
+    raw = declaration.read_bytes()
+    authored = authored_package_task(raw)
+    if authored != raw:
+        declaration.write_bytes(authored)
+    task = package / "task"
+    if task.exists():
+        for override in task.rglob("*"):
+            if override.is_file():
+                target = content / override.relative_to(task)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    raise ValueError(f"duplicate launcher file: {override.name}")
+                override.rename(target)
+        shutil.rmtree(task)
+    content.rename(task)
+    return package
 
 
 def package_version(task: bytes, files: Iterable[tuple[str, str]]) -> bytes:

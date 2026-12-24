@@ -59,6 +59,7 @@ from ge_api.services.task_runtime import (
     registry_digest_reference,
 )
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
+from ge_cli_core.repo_manifest import LAUNCHER
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
 from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
@@ -477,6 +478,7 @@ async def resolve_sandbox(
     image_publisher: ImagePublishStarter | None = None,
     image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
+    start_sh: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
     with image_work_budget():
@@ -490,6 +492,7 @@ async def resolve_sandbox(
                 image_publisher=image_publisher,
                 image_liveness=image_liveness,
                 gateway=gateway,
+                start_sh=start_sh,
             )
         except ImageReferenceBudgetError as exc:
             raise JobSubmissionRefused(
@@ -544,8 +547,12 @@ async def _resolve_sandbox(
     image_publisher: ImagePublishStarter | None,
     image_liveness: ImageLiveness | None,
     gateway: str | None,
+    start_sh: bool,
 ) -> tuple[str, dict[str, Any]]:
-    """Resolve one sandbox within its task image budget."""
+    """Resolve one sandbox within its task image budget. A `start_sh` launch builds and
+    pulls its own images on the run's machine, so none is checked or frozen here."""
+    if start_sh and (selection is None or selection.provider != GCPBATCH):
+        raise JobSubmissionRefused(f"start.sh runs on {GCPBATCH} only")
     trusted_ids = await _require_generated_validation(session, [task], storage)
     if selection is None:
         # A request that names no sandbox runs on the configured runner; when
@@ -637,11 +644,14 @@ async def _resolve_sandbox(
         reasons.append("task has no stored bundle to run")
     else:
         async with _admission(storage, task.archive_digest, GCPBATCH) as root:
-            await require_task_compose(
-                root,
-                GCPBATCH,
-                approve_verifier=partial(_approve_subject_verifier, session, task),
-            )
+            if not start_sh:
+                await require_task_compose(
+                    root,
+                    GCPBATCH,
+                    approve_verifier=partial(_approve_subject_verifier, session, task),
+                )
+            elif not (root / LAUNCHER / "start.sh").is_file():
+                reasons.append("this task version has no start.sh")
             toml_path = root / "task.toml"
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
@@ -656,13 +666,16 @@ async def _resolve_sandbox(
                     kwargs.get("host_kernel_min")
                 ):
                     reasons.append(kernel_reason)
-            sources, local_refs = await asyncio.to_thread(
-                _admission_images,
-                root,
-                GCPBATCH,
-                trusted_runtime,
-                inspect=toml_path.is_file(),
-            )
+            sources: ImageSources | None = None
+            local_refs: list[str] = []
+            if not start_sh:
+                sources, local_refs = await asyncio.to_thread(
+                    _admission_images,
+                    root,
+                    GCPBATCH,
+                    trusted_runtime,
+                    inspect=toml_path.is_file(),
+                )
             approved = (
                 await asyncio.to_thread(
                     _approved_sources,
@@ -707,6 +720,9 @@ async def _resolve_sandbox(
                 kwargs["images"] = {**kwargs.get("images", {}), **mapping}
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
+    if start_sh:
+        # The launcher starts its own grader, so no second machine grades it.
+        kwargs[GRADED_IN_PLACE] = True
     return GCPBATCH, kwargs
 
 

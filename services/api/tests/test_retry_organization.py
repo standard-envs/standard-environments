@@ -725,7 +725,7 @@ async def test_individual_regrade_uses_its_submitters_organization(
     source.credential_for.return_value = None
     source.environment = "docker"
     source.sandbox_gpus = []
-    source.harbor_job_config = {}
+    source.harbor_job_config = {"start_sh": {"args": []}, "n_attempts": 1}
     trial = SimpleNamespace(
         trial_id=UUID(int=3),
         job_id=source.job_id,
@@ -803,6 +803,8 @@ async def test_individual_regrade_uses_its_submitters_organization(
         **given,
     )
 
+    # A regrade grades the recorded trial, so it never starts the launcher again.
+    assert "start_sh" not in constructor.call_args.kwargs["harbor_job_config"]
     filed = expected if checked_by == "fan-out" else CHECKED
     assert constructor.call_args.kwargs["organization_id"] == filed
     if checked_by == "itself":

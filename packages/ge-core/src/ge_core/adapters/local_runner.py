@@ -169,6 +169,7 @@ from ge_core.process_identity import process_start_identity
 
 if TYPE_CHECKING:
     from ge_core.gcp_batch.operator_exec import OperatorLaunch
+    from ge_core.gcp_batch.start_sh import StartShLaunch
 
 logger = logging.getLogger(__name__)
 
@@ -480,7 +481,7 @@ class LocalHarborRunner:
         work_dir: Path,
         *,
         harbor_bin: str = "harbor",
-        operator: OperatorLaunch | None = None,
+        operator: OperatorLaunch | StartShLaunch | None = None,
         environment: str = "docker",
         n_concurrent_trials: int | None = None,
         launch_intent_timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS,

@@ -1,0 +1,158 @@
+"""Run a team package's own `start.sh` where a Batch phase would start Harbor."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import shutil
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from ge_cli_core import harbor_telemetry_env
+from ge_cli_core.repo_manifest import restore_package
+from ge_core.gcp_batch.operator_exec import (
+    _docker,
+    _label,
+    _mount,
+    _private,
+    recover_operator,
+)
+from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.thread_work import joined
+
+if TYPE_CHECKING:
+    from ge_core.ports.runner import JobSpec
+
+logger = logging.getLogger(__name__)
+
+#: The job config's key for a launch from the package's `start.sh`: `{"args": [...]}`.
+START_SH_KEY = "start_sh"
+
+#: The runner image packs its `uv` in the hub runtime; a launcher looks for it on PATH.
+_ENTRY = (
+    "tar -xf /opt/ge/hub-runtime.tar -C / opt/multi-agent-harness/bin/uv && "
+    'PATH="$PATH:/opt/multi-agent-harness/bin" && export PATH && exec ./start.sh "$@"'
+)
+
+
+def start_sh_args(config: Mapping[str, Any]) -> list[str] | None:
+    """The arguments a job gives `start.sh`, empty for the default ones; None when the
+    job runs Harbor as usual."""
+    chosen = config.get(START_SH_KEY)
+    return list(chosen.get("args") or []) if isinstance(chosen, Mapping) else None
+
+
+@dataclass(frozen=True)
+class StartShLaunch:
+    """The command that attaches to one job's created launcher container."""
+
+    job_id: UUID
+    executable: Path
+
+    def config(self, spec: JobSpec) -> dict[str, Any]:
+        """The record kept in `job.yaml`: the launcher builds Harbor's own config."""
+        if spec.job_id != self.job_id:
+            raise ValueError("start.sh launch does not match this job")
+        return {
+            "job_name": str(self.job_id),
+            "jobs_dir": LOCAL_JOBS_SUBDIR,
+            "environment": {"type": "docker"},
+            START_SH_KEY: spec.harbor_job_config[START_SH_KEY],
+        }
+
+
+def _restore(bundle: Path, private: Path, jobs: Path) -> Path:
+    """Lay the package out as its author wrote it, its `jobs` in the shipped folder."""
+    private.mkdir(mode=0o700)
+    for name in ("home", "tmp"):
+        (private / name).mkdir(mode=0o700)
+    content = private / "content"
+    shutil.copytree(bundle, content, symlinks=True)
+    package = restore_package(content)
+    if package == content:
+        raise ValueError("this task version has no start.sh")
+    jobs.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (package / LOCAL_JOBS_SUBDIR).symlink_to(jobs, target_is_directory=True)
+    return package
+
+
+async def _create(
+    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str]
+) -> StartShLaunch:
+    """Create the launcher's container, its folders at the VM's own paths, since the
+    Docker daemon it drives resolves every mount there."""
+    private = _private(work, job_id)
+    jobs = work / "runner" / str(job_id) / LOCAL_JOBS_SUBDIR
+    package = await asyncio.to_thread(_restore, bundle, private, jobs)
+    environment = {
+        **harbor_telemetry_env(),
+        "HOME": str(private / "home"),
+        "TMPDIR": str(private / "tmp"),
+    }
+    mounts = (
+        _mount(private),
+        _mount(jobs),
+        "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
+    )
+    container = await joined(
+        asyncio.create_task(
+            _docker(
+                "create",
+                # A launcher that is process 1 would ignore Stop's TERM.
+                "--init",
+                "--label",
+                _label(job_id),
+                "--log-driver=none",
+                *(f"--env={name}={value}" for name, value in environment.items()),
+                "--workdir",
+                str(package),
+                *(arg for mount in mounts for arg in ("--mount", mount)),
+                "--entrypoint=/bin/sh",
+                image,
+                "-c",
+                _ENTRY,
+                "start.sh",
+                *(args or ["--yes", "--job-name", str(job_id)]),
+            )
+        )
+    )
+    if not re.fullmatch("[0-9a-f]{64}", container):
+        raise RuntimeError("invalid start.sh container ID")
+    # Attached Docker passes on INT and TERM and returns the container's exit status.
+    executable = private / "attach"
+    executable.write_text(f"#!/bin/sh\nexec docker start --attach {container}\n")
+    executable.chmod(0o700)
+    return StartShLaunch(job_id, executable)
+
+
+@asynccontextmanager
+async def start_sh_container(
+    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str]
+) -> AsyncIterator[StartShLaunch]:
+    """Hold one launcher container; its package and settings go with it, unshipped."""
+    await recover_operator(work, job_id)
+    completed = False
+    try:
+        yield await _create(work, job_id, bundle, image, args)
+        completed = True
+    finally:
+        try:
+            await joined(asyncio.create_task(recover_operator(work, job_id)))
+        except Exception:
+            if completed:
+                raise
+            logger.exception("start.sh cleanup failed during error handling")
+
+
+def adopt_job_folder(jobs: Path, job_id: UUID) -> None:
+    """Give the only folder a launcher left under *jobs* the job's id, for one that
+    names its own runs."""
+    expected = jobs / str(job_id)
+    found = [path for path in jobs.iterdir() if path.is_dir()] if jobs.is_dir() else []
+    if len(found) == 1 and found[0] != expected:
+        found[0].rename(expected)

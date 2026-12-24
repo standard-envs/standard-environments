@@ -204,6 +204,7 @@ from ge_core.bundle import (
 from ge_core.config import get_settings, retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.shape import phase_seconds, trial_waves
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
@@ -2865,6 +2866,8 @@ async def retry_grading_job(
     if not inherits:
         # The skill overlay record is an owner-only read; a grading runs no agent.
         config.pop(SKILL_OVERLAY_CONFIG_KEY, None)
+    # Harbor grades the recorded trial again; the launcher only ever starts a new one.
+    config.pop(START_SH_KEY, None)
     # Harbor matches a recorded trial to the task by name and steps, never digest,
     # so any version of the same task can grade it; ingest files it under that one.
     config["tasks"] = [{"path": task_reference(task.archive_digest or "")}]
@@ -5123,6 +5126,7 @@ async def submit_task_job(
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
     team: TeamLaunchConfig | None = None,
+    start_sh: Mapping[str, Any] | None = None,
     flush: bool = True,
     # True when its group already ran the prepaid gate once for every child.
     balance_checked: bool = False,
@@ -5811,6 +5815,8 @@ async def submit_task_job(
     # Review finding declined: Harbor's JobConfig ignores extra fields; the worker
     # reads this submit-time duration before passing the config to either runner.
     config[CREDENTIAL_RUN_SECONDS_CONFIG_KEY] = credential_run_seconds
+    if start_sh is not None:
+        config[START_SH_KEY] = dict(start_sh)
     if (
         model_admission is not None
         and model_admission.can_be_held

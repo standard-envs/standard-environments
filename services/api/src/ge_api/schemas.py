@@ -97,7 +97,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
-from ge_cli_core.team import LineupChoices
+from ge_cli_core.team import TEAM_HARNESS, LineupChoices
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
@@ -889,6 +889,15 @@ class TeamLaunchConfig(BaseModel):
         return out
 
 
+class StartShLaunchRequest(BaseModel):
+    """Run the task's own `start.sh` on the run's machine."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: What `start.sh` gets, word for word; empty starts a live run under the job's id.
+    args: list[str] = Field(default_factory=list)
+
+
 class JobSubmitRequest(BaseModel):
     """Ask for one Harbor run against one stored task version (SPEC 8.7).
 
@@ -956,6 +965,8 @@ class JobSubmitRequest(BaseModel):
     team_lineup: LineupChoices | None = None
     #: Seat or profile name -> the caller's saved key for every seat it runs.
     profile_credentials: dict[str, UUID] = Field(default_factory=dict)
+    #: Set only by the version's own contributor; the launcher picks its own models.
+    start_sh: StartShLaunchRequest | None = None
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
@@ -969,6 +980,18 @@ class JobSubmitRequest(BaseModel):
         ):
             raise ValueError(
                 "provide task_id or draft_id with expected_revision_id, but not both"
+            )
+        if self.start_sh is not None and (
+            self.task_id is None
+            or self.agents != [TEAM_HARNESS]
+            or self.n_attempts != 1
+            or self.models
+            or self.targets
+            or self.team_lineup
+        ):
+            raise ValueError(
+                f"start_sh runs one round of a stored task, agents=['{TEAM_HARNESS}'] "
+                "and no models"
             )
         if names_a_team(self):
             if self.n_attempts != 1:
