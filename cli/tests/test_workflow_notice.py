@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -83,7 +85,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Server:
 
 
 @pytest.fixture
-def hook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> Any:
+def hook(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> Any:
     """Run one hook over an event; what it printed and what the sender got."""
 
     def run(event: Any, cli: str | None = None) -> tuple[str, Sender]:
@@ -95,7 +97,7 @@ def hook(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) ->
         monkeypatch.setattr(_entry, "_in_own_terminal", lambda server: True)
         monkeypatch.setattr(sys, "stdin", io.StringIO(text))
         _entry.launch_hook(cli)
-        printed = capsys.readouterr()
+        printed = capfd.readouterr()
         assert printed.err == ""
         return printed.out, sender
 
@@ -110,8 +112,8 @@ def _turn(path: Path, text: str) -> None:
 
 
 def _notice(status: int) -> str:
-    """The one line a hook prints for *status*."""
-    return json.dumps({"systemMessage": WORDS[status]}) + "\n"
+    """What a hook prints for *status*."""
+    return json.dumps({"systemMessage": WORDS[status]})
 
 
 @pytest.mark.parametrize("status", [401, 403])
@@ -258,6 +260,28 @@ def test_prompt_and_turn_end_print_only_the_notice_also_when_it_fails(
     for event in events:
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
         _entry.launch_hook()
+
+
+def test_a_stdout_nobody_reads_leaves_the_exit_code_alone() -> None:
+    """A host that stopped reading still gets exit 0 and no traceback."""
+    pending = Path(f"{_entry.notice_marker('claude-code', 'lead')}.pending")
+    pending.parent.mkdir(parents=True)
+    pending.write_text("401")
+    code = (
+        "import subprocess; from ge_cli import _entry; "
+        "subprocess.Popen = lambda *args, **kwargs: None; _entry.launch_hook()"
+    )
+    read, write = os.pipe()
+    os.close(read)
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        input=b'{"hook_event_name": "Stop", "session_id": "lead"}',
+        stdout=write,
+        stderr=subprocess.PIPE,
+    )
+    os.close(write)
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert not pending.exists()  # the hook got as far as printing
 
 
 def test_a_subagents_refused_batch_shows_in_the_leads_session(

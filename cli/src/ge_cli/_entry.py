@@ -152,10 +152,10 @@ def _show_notice(cli: str, raw: bytes) -> None:
     shown = ""
     with suppress(FileNotFoundError), open(f"{marker}.shown") as last:
         shown = last.read()
-    # Of two hooks at once only one can move the file, so only one prints.
+    # Only one of two hooks can move it; os.write leaves nothing for exit to flush.
     os.replace(f"{marker}.pending", f"{marker}.shown")
     if status != shown:
-        print(json.dumps({"systemMessage": NOTICES[int(status)]}), flush=True)
+        os.write(1, json.dumps({"systemMessage": NOTICES[int(status)]}).encode())
 
 
 def cli_home(cli: str) -> Path:

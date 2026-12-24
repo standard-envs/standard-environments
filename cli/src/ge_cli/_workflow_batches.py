@@ -77,7 +77,7 @@ class Destination:
 
 
 def _note_reply(marker: str, status: int) -> None:
-    """Save a refusal the session has not been told; an accepted request clears it."""
+    """Save a refusal not yet told; a 200, the routes' only success reply, clears it."""
     pending, shown = Path(f"{marker}.pending"), Path(f"{marker}.shown")
     if status == 200:
         pending.unlink(missing_ok=True)
