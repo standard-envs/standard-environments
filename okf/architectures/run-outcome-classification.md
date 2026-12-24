@@ -3066,7 +3066,8 @@ the seat worked in lacks it (`_total`). The hub keeps its board between steps, s
 `messages.json` repeats the earlier ones, and only messages numbered above them count. CLI, model,
 version, trace path and digest come from the last step that left a trace, else the last that names
 them. `retained_agent_metadata._agent_directories` counts every step's seat traces for the trial's
-totals, only when `result.json` names `team-harness`.
+totals, only when `result.json` names `team-harness`, and `harbor_inventory_matches` counts the
+declared traced seats of each step that started an agent (or `1` where a step declares none).
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).

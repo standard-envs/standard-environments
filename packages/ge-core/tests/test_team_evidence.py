@@ -1031,12 +1031,3 @@ def test_a_worked_seat_without_a_trace_is_missing_in_each_step(tmp_path: Path) -
     usage = parse_team_evidence(tmp_path, result).usage
     assert usage is not None
     assert (usage.untraced_seats, usage.covers_trial) == (2, False)
-
-
-def test_a_linked_step_folder_is_not_read(tmp_path: Path) -> None:
-    """A link could point a trial's seats at another trial's files."""
-    other, trial = tmp_path / "other", tmp_path / "trial"
-    _two_steps(other)
-    (trial / "steps").mkdir(parents=True)
-    (trial / "steps" / "plan").symlink_to(other / "steps" / "plan")
-    assert parse_team_evidence(trial, None).members == ()

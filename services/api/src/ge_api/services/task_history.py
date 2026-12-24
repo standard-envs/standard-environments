@@ -36,6 +36,7 @@ from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import is_seat_trace
 from ge_core.bundle import task_reference
+from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.team_evidence import (
     TeamEvidence,
     TeamMemberEvidence,
@@ -238,8 +239,16 @@ async def read_attempt(
                 "roster": roster,
             }
         )
-    usage = _object(await document("agent/hub/usage.json")) if not parent else {}
-    total = _object(usage.get("total"))
+    ran_steps = [
+        f"steps/{step}/agent"
+        for step, record in step_records(result).items()
+        if not agent_skipped(record)
+    ]
+    totals = [
+        _object(_object(await document(f"{folder}/hub/usage.json")).get("total"))
+        for folder in (ran_steps or ["agent"])
+        if not parent
+    ]
     details = _object(await document("verifier/reward-details.json"))
     criteria = await document("verifier/criteria.json")
     values = _object(_object(result.get("verifier_result")).get("rewards"))
@@ -282,9 +291,9 @@ async def read_attempt(
         "earned": points.earned if points else None,
         "available": points.available if points else None,
         "usage": {
-            k: total[k]
+            k: sum(total[k] for total in totals)
             for k in ("usd", "requests", "unpriced")
-            if type(total.get(k)) in (int, float)
+            if totals and all(type(total.get(k)) in (int, float) for total in totals)
         },
         "source_job": str(UUID(str(_object(result.get("config"))["job_id"])))
         if _object(result.get("config")).get("job_id")

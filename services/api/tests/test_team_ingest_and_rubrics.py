@@ -1123,6 +1123,39 @@ def test_a_linked_seat_leaves_a_stepped_teams_totals_incomplete(tmp_path: Path) 
     assert retained_agent_metadata.collect_atif_final_metrics(trial_dir) is None
 
 
+def test_a_seat_under_a_linked_steps_folder_is_not_read(tmp_path: Path) -> None:
+    """The link check runs from the seat up to the trial, past its step's folder."""
+    real, linked = tmp_path / "team__1", tmp_path / "team__2"
+    _team_of_two_steps(real)
+    linked.mkdir()
+    (linked / "steps").symlink_to(real / "steps")
+    seat = Path("steps", "one", "agent", "dev")
+    assert retained_agent_metadata._atif_document(real / seat) is not None
+    assert retained_agent_metadata._atif_document(linked / seat) is None
+
+
+def test_harbors_totals_cover_the_traces_a_teams_step_declares() -> None:
+    """A team's step holds one context for all its seats, not one trace."""
+    seats = {
+        "lead": {"trajectory": "lead/trajectory.json"},
+        "dev": {"trajectory": "dev/trajectory.json"},
+        "idle": {"trajectory": None},
+    }
+    record = {
+        "agent_info": {"name": TEAM_HARNESS},
+        "agent_result": None,
+        "step_results": [
+            {
+                "step_name": "one",
+                "agent_result": {"metadata": {"team": {"seats": seats}}},
+            }
+        ],
+    }
+    matches = retained_job_metrics.harbor_inventory_matches
+    assert matches(record, {"total_trajectories": 2})
+    assert not matches(record, {"total_trajectories": 1})
+
+
 def test_a_single_agents_steps_are_counted_once_each(tmp_path: Path) -> None:
     """Only a team has seats, so another agent's own subfolders are not agents."""
     trial_dir = tmp_path / "codex__1"

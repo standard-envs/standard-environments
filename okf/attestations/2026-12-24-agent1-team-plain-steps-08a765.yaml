@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: Searched the three bodies for trajectory, trace, SEAT_PATH, several steps, multi-step and steps/: one hit, ADR-0063's line on keeping each member's own trajectory, which still holds. The bodies were not read otherwise."
   details: "ge_cli_core/team.py gains is_seat_trace; no lineup, model or credential rule in it changes (STA-1073)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:34:50.911724Z"
+  kind: reread
+  status: pass
+  method: "Read the last sentence of the paragraph on tasks with steps against retained_job_metrics.py harbor_inventory_matches. The rest of the note was not re-read."
+  details: "harbor_inventory_matches applies the traced-seat count to each step (STA-1073)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/team-plain-steps"
+  at: "2026-12-24T04:34:53.636380Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on an import's own usage against task_history.py read_attempt. The rest of the ADR was not re-read."
+  details: "An import of a task with steps adds up each step's usage.json (STA-1073)."

@@ -407,6 +407,8 @@ def _merge_steps(steps: Sequence[TeamEvidence]) -> TeamEvidence:
     for step in steps:
         for member in step.members:
             seats.setdefault(member.seat_name, []).append(member)
+    # Review finding shown invalid: no usage file repeats an earlier step's calls.
+    # PlainTeam writes none; TeamAgent, which does, closes its hub after one step.
     usage = [step.usage or TeamUsageSummary() for step in steps]
     return TeamEvidence(
         members=tuple(_merge_member(seats[seat]) for seat in sorted(seats)),

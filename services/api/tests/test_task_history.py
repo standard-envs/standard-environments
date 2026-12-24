@@ -622,6 +622,27 @@ async def test_an_imported_team_of_steps_keeps_every_seat():
     }
 
 
+@pytest.mark.parametrize(
+    ("steps", "usage"),
+    [
+        (("one", "two"), {"usd": 0.18, "requests": 6, "unpriced": 0}),
+        (("two",), {}),
+        ((), {}),
+    ],
+)
+async def test_an_imported_team_of_steps_adds_up_the_usage_every_step_has(steps, usage):
+    """A step with no usage file leaves the import's usage unknown, not 0 or partial."""
+    from ge_api.services.task_history import read_attempt
+
+    hub = {
+        f"steps/{step}/agent/hub/usage.json": _TEAM_FILES["agent/hub/usage.json"]
+        for step in steps
+    }
+    storage, entries = _stored({"result.json": _stepped_team_result(), **hub})
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    assert attempt.provenance["usage"] == usage
+
+
 async def test_a_team_export_of_steps_without_a_result_reads_its_traces():
     """A folder of step traces alone is still a team's."""
     from ge_api.services.task_history import read_attempt
