@@ -37,6 +37,8 @@ function app(first: Answer = { body: evalDocument() }) {
     if (pathname.endsWith(base) && (init?.method ?? "GET") === "GET") {
       made.reads += 1;
       answer = made.read;
+    } else if (pathname.endsWith(`${base}/reasons`)) {
+      answer = { body: { drafts: [], rounds: [] } };
     } else if (pathname.endsWith(`${base}/cancel`) && init?.method === "POST") {
       made.presses += 1;
       answer = await made.onCancel();

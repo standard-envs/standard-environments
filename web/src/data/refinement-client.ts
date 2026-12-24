@@ -553,6 +553,11 @@ export const refinementKeys = {
   custom: (userId: string, workflowId: string) => ["refinement-custom", userId, workflowId] as const,
   evals: (userId: string) => ["refinement-evals", userId] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
+  /** A saved file never changes, so no notice about the eval reads it again. */
+  taskFile: (userId: string, evalId: string, taskId: string, path: string) =>
+    ["refinement-task-file", userId, evalId, taskId, path] as const,
+  /** The repository as one confirm step shows it: kept until that step closes. */
+  target: (userId: string, evalId: string, taskId: string) => ["refinement-target", userId, evalId, taskId] as const,
 };
 
 /** The first and last instants the events read takes: `services/workflow_events.py` refuses a time outside UTC's dates. */
@@ -832,12 +837,22 @@ const evalSchema = z.object({
   attempts: z.array(z.object({ task: z.string().nullable(), status: z.string(), reason: noteSchema })),
   actions: z.array(actionSchema),
 });
+const decisionSchema = z.object({
+  action: z.string(),
+  state: z.string(),
+  error: noteSchema,
+  pull_request: z.string().nullable(),
+  repository: z.string().nullable(),
+  branch: z.string().nullable(),
+}).nullable();
 const evalTaskSchema = z.object({
   id: z.string(),
   name: z.string(),
   status: z.string(),
   reason: noteSchema,
   setup: z.object({ missing: z.number() }).nullable(),
+  decision: decisionSchema,
+  actions: z.array(actionSchema),
 });
 const trialSchema = z.object({
   agent: z.string(),
@@ -898,6 +913,13 @@ export interface RefinementEval {
   readonly cancel: RefinementAction | null;
 }
 
+/** What the owner can decide on a task. */
+export const DECISIONS = ["accept", "take", "drop"] as const;
+export type DecisionAction = (typeof DECISIONS)[number];
+
+/** What was decided on a task, and how far that got. */
+export type EvalDecision = NonNullable<z.infer<typeof decisionSchema>>;
+
 /** A task of an eval, or a draft stopped for setup. */
 export interface EvalTask {
   readonly id: string;
@@ -906,6 +928,9 @@ export interface EvalTask {
   readonly reason: string | null;
   /** How many things a draft's setup lacks. */
   readonly missing: number | null;
+  readonly decision: EvalDecision | null;
+  /** The decisions the record offers, each as its button. */
+  readonly buttons: readonly (RefinementAction & { readonly id: DecisionAction })[];
 }
 
 /** A trial of a gate round: a control's or the team's. One that never ran has no record. */
@@ -970,6 +995,11 @@ function evalDetailOf(payload: unknown): EvalDetail {
       status: task.status,
       reason: task.reason?.summary ?? null,
       missing: task.setup?.missing ?? null,
+      decision: task.decision,
+      buttons: DECISIONS.flatMap((id) => {
+        const action = actionOf(task.actions, id);
+        return action ? [{ ...action, id }] : [];
+      }),
     })),
     rounds: document.gates.map((gate) => ({
       task: gate.task,
@@ -1010,4 +1040,77 @@ export async function fetchEval(evalId: string, signal?: AbortSignal): Promise<E
 export async function cancelEval(evalId: string): Promise<void> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/cancel`;
   await datasetJson(path, undefined, false, "POST");
+}
+
+/** A text of the eval's owner; the service withholds one that still names a home folder. */
+const privateText = z
+  .union([z.string(), z.object({ withheld: z.literal(true) })])
+  .transform((value) => (typeof value === "string" ? value : "Withheld"));
+const reasonOfTask = { task: z.string().nullable(), task_id: z.string().nullable() };
+const evalReasonsSchema = z.object({
+  drafts: z.array(z.object({ ...reasonOfTask, missing: z.array(privateText), next: z.array(privateText) })),
+  rounds: z.array(
+    z.object({
+      ...reasonOfTask,
+      number: z.number().nullable(),
+      problems: z.array(privateText),
+      criteria: z.array(z.object({ id: z.string(), explanation: privateText })),
+    }),
+  ),
+});
+
+/** Why an eval's rounds ended as they did, and what each draft lacks. */
+export type EvalReasons = z.infer<typeof evalReasonsSchema>;
+
+/** Where the app serves one of the caller's evals. */
+function evalPath(evalId: string): string {
+  return `/refinement/evals/${encodeURIComponent(evalId)}`;
+}
+
+/** The owner's read of why the rounds ended as they did. */
+export async function fetchEvalReasons(evalId: string, signal?: AbortSignal): Promise<EvalReasons> {
+  return evalReasonsSchema.parse(await datasetJson(`${evalPath(evalId)}/reasons`, signal));
+}
+
+const taskFilesSchema = z.object({
+  files: z.array(z.object({ path: z.string(), size: z.number() })),
+  /** Why there is none: "still_running" or "files_lost". */
+  missing: z.string().nullable(),
+});
+const taskFileSchema = z.object({ binary: z.boolean(), truncated: z.boolean(), text: z.string().nullable() });
+
+/** The names and sizes of a task's files. */
+export type TaskFileList = z.infer<typeof taskFilesSchema>;
+/** One file of a task: its text, cut where `truncated`, and none for a binary one. */
+export type TaskFile = z.infer<typeof taskFileSchema>;
+
+/** Where the app serves the files of one task. */
+function filesPath(evalId: string, taskId: string): string {
+  return `${evalPath(evalId)}/tasks/${encodeURIComponent(taskId)}/files`;
+}
+
+/** The task's file list, or why it has none. */
+export async function fetchTaskFiles(evalId: string, taskId: string, signal?: AbortSignal): Promise<TaskFileList> {
+  return taskFilesSchema.parse(await datasetJson(filesPath(evalId, taskId), signal));
+}
+
+/** The one file listed under *file*. */
+export async function fetchTaskFile(evalId: string, taskId: string, file: string, signal?: AbortSignal): Promise<TaskFile> {
+  const asked = `${filesPath(evalId, taskId)}?${new URLSearchParams({ path: file })}`;
+  return taskFileSchema.parse(await datasetJson(asked, signal));
+}
+
+const evalTargetSchema = z.object({ repository: z.string(), visibility: z.string() });
+
+/** The repository an eval's task would go to now, and whether it is public. */
+export type EvalTarget = z.infer<typeof evalTargetSchema>;
+
+export async function fetchEvalTarget(evalId: string, signal?: AbortSignal): Promise<EvalTarget> {
+  return evalTargetSchema.parse(await datasetJson(`${evalPath(evalId)}/target`, signal));
+}
+
+/** Decide on a task, with the repository the person was shown; a drop names none. */
+export async function decideEvalTask(evalId: string, taskId: string, action: DecisionAction, repository?: string): Promise<void> {
+  const path = `${evalPath(evalId)}/tasks/${encodeURIComponent(taskId)}/decision`;
+  await datasetJson(path, undefined, false, "POST", { action, repository });
 }
