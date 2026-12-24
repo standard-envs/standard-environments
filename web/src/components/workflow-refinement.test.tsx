@@ -609,7 +609,7 @@ it("keeps an off lane listed while the group holds its plan or an unfinished mas
   const agent = { cli: "claude", model: "made-up-model", effort: "high" };
   const master = (id: string, status: string, from: string) => ({
     id, kind: "master", run: null, group: 1, lane: null, status, createdAt: null, retryOf: null, agent, stages: [],
-    failure: null, retryBuild: null, sources: [{ lane: from, run: "f-1", round: `${from}-1` }],
+    failure: null, retryBuild: null, retryPullRequest: null, sources: [{ lane: from, run: "f-1", round: `${from}-1` }],
   });
   const group = {
     number: 2, done: [{ lane: "billing", round: "billing-2" }], review: [], waiting: [], failed: [], missing: [],
