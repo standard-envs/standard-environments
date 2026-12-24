@@ -1,0 +1,25 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1190-8-files"
+  at: "2026-12-24T17:17:09.330271Z"
+  kind: reread
+  status: pass
+  method: "read the new se sandbox files paragraph against cli/src/ge_cli/_sandbox_files.py and ran the command against a local stand-in server and storage; the note's repository import and Repositories page text was not read, as this PR touches none of their code"
+  details: "added what se sandbox files lists and downloads, what it refuses to write, and what an empty list says; covers the two new files"
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent2/sta-1190-8-files"
+  at: "2026-12-24T17:17:10.624542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/main.py, a source of each, changed: it imports _sandbox_files and adds its files command to the sandbox group (the import line is now wrapped). Searched the three notes for main.py, sandbox, subcommand and groups: ADR-0030's lines on main.py are about extra groups and base groups, and the other two name it only as a source; test_import_boundary.py passed. Their other claims and sources were not re-verified"
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "agent2/sta-1190-8-files"
+  at: "2026-12-24T17:17:10.624542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/main.py, a source of each, changed: it imports _sandbox_files and adds its files command to the sandbox group (the import line is now wrapped). Searched the three notes for main.py, sandbox, subcommand and groups: ADR-0030's lines on main.py are about extra groups and base groups, and the other two name it only as a source; test_import_boundary.py passed. Their other claims and sources were not re-verified"
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "agent2/sta-1190-8-files"
+  at: "2026-12-24T17:17:10.624542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because cli/src/ge_cli/main.py, a source of each, changed: it imports _sandbox_files and adds its files command to the sandbox group (the import line is now wrapped). Searched the three notes for main.py, sandbox, subcommand and groups: ADR-0030's lines on main.py are about extra groups and base groups, and the other two name it only as a source; test_import_boundary.py passed. Their other claims and sources were not re-verified"
