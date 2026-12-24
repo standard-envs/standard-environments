@@ -1,0 +1,13 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1581-live-read"
+  at: "2026-12-24T21:24:35.162905Z"
+  kind: reread
+  status: pass
+  method: "Read the row on live and terminal transcript files against read_latest_step_batch, _read_control and _batch_append_is_current in live_trajectory.py. The rest of the note was not re-read."
+  details: "The row says where a live update finds the stream's last batch, and that an append still checks every record."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1581-live-read"
+  at: "2026-12-24T21:24:37.378917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live_trajectory, steps.jsonl, last batch and live stream: the one passage names parse_authoritative, parse_step_records and steps_of, which this change leaves as they are. Not otherwise re-read."
