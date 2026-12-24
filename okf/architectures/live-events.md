@@ -1547,7 +1547,7 @@ authorization and durable evidence rules.
     read only when the CLI exposes a persistence or completion signal.
 13. `packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py` waits for child exit in
     100 ms slices and checks process-group existence during its one-shot kill grace
-    (`_PROCESS_GROUP_GRACE_SECONDS`). The worker runs it through `ge_core.harbor_process`,
+    (`PROCESS_GROUP_GRACE_SECONDS`). The worker runs it through `ge_core.harbor_process`,
     and `se`'s judge rungs run it directly. The supervisor sends each group one stop signal
     and then only the SIGKILL at the end of the grace, because a second signal ends
     Harbor's container teardown early; a Local Docker cancel therefore signals Harbor

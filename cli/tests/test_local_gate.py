@@ -15,6 +15,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -631,6 +632,40 @@ pathlib.Path({str(cleaned)!r}).touch()
         signal.signal(signal.SIGINT, previous)
 
     assert cleaned.exists()
+
+
+@pytest.mark.parametrize("ignores", [False, True])
+def test_a_ctrl_c_only_se_got_still_ends_harbor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignores: bool
+) -> None:
+    """SIGINT sent to `se` alone misses Harbor: after its grace `se` stops it."""
+    cleaned = tmp_path / "cleaned"
+    harbor = tmp_path / "harbor"
+    handler = "signal.SIG_IGN" if ignores else "stop"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import os, pathlib, signal, sys, time
+def stop(*_):
+    pathlib.Path({str(cleaned)!r}).touch()
+    sys.exit(130)
+signal.signal(signal.SIGINT, {handler})
+os.kill(os.getppid(), signal.SIGINT)
+time.sleep(5)
+"""
+    )
+    harbor.chmod(0o755)
+    monkeypatch.setattr(_harbor, "PROCESS_GROUP_GRACE_SECONDS", 0.3)
+    monkeypatch.setattr(_harbor, "require", lambda *_args: str(harbor))
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    began = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _harbor.harbor("run")
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+    assert time.monotonic() - began < 4
+    assert cleaned.exists() is not ignores
 
 
 def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(

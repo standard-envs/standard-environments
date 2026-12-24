@@ -21,9 +21,14 @@ from ge_cli_core.credential_channel import (
     agent_model_key,
 )
 
-_PROCESS_GROUP_GRACE_SECONDS = 60.0  # PROVISIONAL, not yet measured
+PROCESS_GROUP_GRACE_SECONDS = 60.0  # PROVISIONAL, not yet measured
 _PROCESS_WAIT_POLL_SECONDS = 0.1
-_FORWARDED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+# `se` imports this module, and Windows has no SIGHUP.
+_FORWARDED_SIGNALS = tuple(
+    getattr(signal, name)
+    for name in ("SIGHUP", "SIGINT", "SIGTERM")
+    if hasattr(signal, name)
+)
 #: Process groups already asked to stop.
 _asked_to_stop: weakref.WeakSet[subprocess.Popen[bytes]] = weakref.WeakSet()
 
@@ -205,7 +210,7 @@ def _process_group_exists(process: subprocess.Popen[bytes]) -> bool:
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     """Give the complete Harbor group a bounded graceful shutdown, then kill."""
     _ask_to_stop(process, signal.SIGTERM)
-    deadline = time.monotonic() + _PROCESS_GROUP_GRACE_SECONDS
+    deadline = time.monotonic() + PROCESS_GROUP_GRACE_SECONDS
     while _process_group_exists(process) and time.monotonic() < deadline:
         remaining = deadline - time.monotonic()
         with contextlib.suppress(subprocess.TimeoutExpired):
@@ -242,7 +247,7 @@ def main(platform: Platform | None = None) -> int:
                 signal.SIGALRM,
                 lambda *_: _signal_process_group(stopped, signal.SIGKILL),
             )
-            signal.setitimer(signal.ITIMER_REAL, _PROCESS_GROUP_GRACE_SECONDS)
+            signal.setitimer(signal.ITIMER_REAL, PROCESS_GROUP_GRACE_SECONDS)
 
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)

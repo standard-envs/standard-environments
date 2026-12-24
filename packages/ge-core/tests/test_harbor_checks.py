@@ -608,7 +608,7 @@ def test_a_cancel_kills_a_running_tail_that_ignores_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The tail's wait has no deadline: a stop it ignores must still end in SIGKILL."""
-    grace = "ge_cli_core.harbor.supervisor._PROCESS_GROUP_GRACE_SECONDS"
+    grace = "ge_cli_core.harbor.supervisor.PROCESS_GROUP_GRACE_SECONDS"
     monkeypatch.setattr(grace, 0.2)
     stubborn = (
         "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "

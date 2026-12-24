@@ -51,7 +51,7 @@ _ROLLBACK_SETTLEMENT_GRACE_SECONDS = 1.0
 async def _terminate_active_smoke(runner, handle) -> None:
     """Request cancellation and require bounded terminal acknowledgement."""
     # The supervisor may use Harbor's whole kill grace before a cancel settles.
-    async with asyncio.timeout(supervisor._PROCESS_GROUP_GRACE_SECONDS + 10):
+    async with asyncio.timeout(supervisor.PROCESS_GROUP_GRACE_SECONDS + 10):
         current = handle
         while current.status not in _TERMINAL:
             current = await runner.cancel(current)

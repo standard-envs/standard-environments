@@ -388,7 +388,7 @@ async def test_termination_outlasts_the_supervisors_kill_grace(
         limits.append(seconds)
         return real_timeout(seconds)
 
-    monkeypatch.setattr(supervisor, "_PROCESS_GROUP_GRACE_SECONDS", 100.0)
+    monkeypatch.setattr(supervisor, "PROCESS_GROUP_GRACE_SECONDS", 100.0)
     monkeypatch.setattr(_gateway_smoke.asyncio, "timeout", record_timeout)
     stopped = RunHandle(job_id=uuid4(), status=RunStatus.CANCELLED)
 

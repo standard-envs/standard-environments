@@ -2045,7 +2045,7 @@ def test_delayed_sigterm_exit_remains_cancelled(
 _SHORT_GRACE_SUPERVISOR = (
     "import ge_cli_core.harbor.supervisor as generic\n"
     "import ge_core.harbor_process as supervisor\n"
-    "generic._PROCESS_GROUP_GRACE_SECONDS = 0.2\n"
+    "generic.PROCESS_GROUP_GRACE_SECONDS = 0.2\n"
     "raise SystemExit(supervisor.main())\n"
 )
 

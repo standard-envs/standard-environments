@@ -134,7 +134,7 @@ time.sleep(30)
 
     monkeypatch.setattr(supervisor, "_signal_process_group", record)
     monkeypatch.setattr(supervisor, "_poll_process", cancel_twice)
-    monkeypatch.setattr(supervisor, "_PROCESS_GROUP_GRACE_SECONDS", 0.2)
+    monkeypatch.setattr(supervisor, "PROCESS_GROUP_GRACE_SECONDS", 0.2)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -166,3 +166,9 @@ time.sleep(30)
 
     assert sent == expected
     assert (tmp_path / "exit-code").read_text() == str(128 + signum)
+
+
+def test_the_supervisor_imports_where_there_is_no_sighup() -> None:
+    """`se` imports it to read Harbor's grace, and Windows has no SIGHUP."""
+    code = "import signal; del signal.SIGHUP; import ge_cli_core.harbor.supervisor"
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

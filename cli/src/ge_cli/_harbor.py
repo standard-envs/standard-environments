@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from collections.abc import Iterable, Iterator, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +31,7 @@ from ge_cli_core.harbor.safe_read import (
     resolve_chosen_root,
 )
 from ge_cli_core.harbor.scoring import NoMainScore, main_score
+from ge_cli_core.harbor.supervisor import PROCESS_GROUP_GRACE_SECONDS
 from ge_cli_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
     PROVIDER_ENV_SURFACE,
@@ -74,8 +78,8 @@ def require(tool: str, install_hint: str) -> str:
 def _run_until_harbor_exits(
     command: list[str], *, capture_output: bool = False, **kwargs: Any
 ) -> subprocess.CompletedProcess[str]:
-    """`subprocess.run` for Harbor, except Ctrl-C waits for Harbor's own clean-up.
-    The terminal sent Harbor that SIGINT too; `run` would kill it 0.25 s later."""
+    """`subprocess.run` for Harbor, except Ctrl-C waits up to the kill grace for
+    Harbor's own clean-up; `run` would kill it 0.25 s later."""
     pipe = subprocess.PIPE if capture_output else None
     with subprocess.Popen(
         command, stdout=pipe, stderr=pipe, text=True, **kwargs
@@ -83,7 +87,14 @@ def _run_until_harbor_exits(
         try:
             stdout, stderr = process.communicate()
         except KeyboardInterrupt:
-            process.communicate()
+            # The terminal sent Harbor this SIGINT too, and a second one cuts its
+            # clean-up short, so only a Harbor still up after the grace gets ours.
+            ask = signal.SIGINT if os.name == "posix" else signal.SIGTERM
+            for stop in (partial(process.send_signal, ask), process.kill):
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.communicate(timeout=PROCESS_GROUP_GRACE_SECONDS)
+                    break
+                stop()
             raise
         except BaseException:
             process.kill()
@@ -271,9 +282,9 @@ def secure_gate_run(
     if channel_path is not None:
         command.extend(("--verifier-channel", str(channel_path)))
     try:
-        # Review finding shown invalid: no `hold_forwarded_signals` here. A Ctrl-C also
-        # interrupts this CLI, and `subprocess.run` then SIGKILLs the supervisor, so no
-        # receipt is read in any timing and holding the signals would change nothing.
+        # Review finding shown invalid: neither `hold_forwarded_signals` nor a longer
+        # wait belongs here. On Ctrl-C `run` SIGKILLs the supervisor, so no receipt is
+        # read, and Harbor, in its own session, has the forwarded SIGINT to clean up on.
         supervisor = subprocess.run(
             command,
             cwd=launch_dir,
