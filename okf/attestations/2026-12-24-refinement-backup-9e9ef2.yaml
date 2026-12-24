@@ -54,3 +54,10 @@
   status: pass
   method: "Read the export sentence of the Cloud SQL section against infra/db-dumps/cloud-sql-export.sh, and the refinement database paragraph against infra/refinement/README.md. The rest was not re-read."
   details: "The independent exports include the refinement database."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T08:00:53.159469Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the reader's comparison against the precondition in infra/cloud-sql-backups/main.tf and its variables.tf. The rest was not re-read."
+  details: "The reader is compared with every instance account, now three."

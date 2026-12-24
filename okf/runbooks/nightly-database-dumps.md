@@ -307,7 +307,7 @@ to export those databases. Treat direct Cloud SQL export authority as
 database-read authority; the script's destination checks are not an IAM
 restriction on that operator. A future automated principal needs separate
 review of destination enforcement, not a new direct export grant here.
-Terraform compares the reader with the export operator and both instance accounts without
+Terraform compares the reader with the export operator and every instance account without
 regard to case. The export script also ignores case when comparing the two account emails
 for submission and verification.
 The independent reader gets bucket and object viewer access to that bucket
