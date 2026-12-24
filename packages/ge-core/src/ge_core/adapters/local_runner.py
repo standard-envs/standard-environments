@@ -881,8 +881,10 @@ class LocalHarborRunner:
                         [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]
                     )
                 )
-        # One environment serves every agent: no agent's model host is a setup host.
-        setup_hosts = [host for host in setup_hosts if host not in model_hosts]
+        # One environment serves every agent: no agent's model host is a setup host. A
+        # plain team keeps the ones whose vendor serves its installer there too.
+        if spec.plain_team is None:
+            setup_hosts = [host for host in setup_hosts if host not in model_hosts]
         environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
         if (judge_host := _judge_route_host(spec)) is not None:
             # Replace the previous run's host. Harbor applies it to allowlists only.

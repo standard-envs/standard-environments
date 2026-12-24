@@ -3095,7 +3095,8 @@ configuration document keyed by `round_identity_digest` without altering other h
 A team run as one ordinary task ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md))
 names `team_harness.harbor:PlainTeam` as its agent, in the task's own environment, on GCP Batch and
 local Docker. `_without_team_launch` sets aside what the runner adds for it: the seats file's path, the
-agents' model hosts and their setup hosts. A setup host that no harness has, a seats file
+agents' model hosts and their setup hosts, with the vendors' install script hosts
+(`offered_installers`) among them. A setup host that no harness has, a seats file
 elsewhere, or any other option leaves the trial with the label `agent_option_not_accepted`. The
 document records the environment's type as `team`, like the team's own classes, and whether the
 task's image was built, which no digest covers (`ROUND_EXCLUDED_PATHS`).

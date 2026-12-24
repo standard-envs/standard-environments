@@ -275,7 +275,9 @@ and needs no table of its own.
   variables on the `gemini` route. `{key}` and `{base_url}` mark where the operator
   writes the seat's hub token and the hub's address. No key is in `run`.
 - The host lists are an ordinary run's (`run_hosts`), without the address that
-  only the hub calls.
+  only the hub calls. The setup list also names the hosts of the vendor's install
+  script, which a plugin's install line runs
+  ([hosts](../architectures/two-vm-gcp-batch.md#a-team-as-an-ordinary-task)).
 - In [a team that runs as an ordinary task](../architectures/two-vm-gcp-batch.md#a-team-as-an-ordinary-task)
   the runner fills `{key}` and `{base_url}` with the agent's own key and address, and
   names one of our own harnesses by its class, which is how Harbor finds it.

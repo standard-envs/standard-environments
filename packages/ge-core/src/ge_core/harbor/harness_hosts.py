@@ -22,6 +22,7 @@ __all__ = [
     "harness_hosts",
     "provider_hosts",
     "run_hosts",
+    "offered_installers",
     "offered_setup_hosts",
     "runner_route_hosts",
 ]
@@ -136,7 +137,11 @@ def _offered_harness_hosts(harness: str) -> HarnessHosts:
     endpoints = {*provider_hosts(frozenset(PROVIDERS)), *inference}
     named = [host for host in _source_hosts(source) if host not in endpoints]
     setup = [*INSTALLER_HOSTS, *(reviewed.setup if reviewed else ()), *named]
-    return HarnessHosts(setup=with_companions(setup), inference=inference)
+    return HarnessHosts(
+        setup=with_companions(setup),
+        inference=inference,
+        installers=reviewed.installers if reviewed else (),
+    )
 
 
 @cache
@@ -147,6 +152,16 @@ def offered_setup_hosts() -> frozenset[str]:
 
     rows = [harness_hosts(harness) for harness in PINNED_HARNESS_PROVIDER_SUPPORT]
     return frozenset(host for row in rows if row is not None for host in row.setup)
+
+
+@cache
+def offered_installers() -> frozenset[str]:
+    """The hosts of every offered harness's vendor script: what `local_runner` gives a
+    plain team's setup beside `offered_setup_hosts`."""
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    rows = [harness_hosts(harness) for harness in PINNED_HARNESS_PROVIDER_SUPPORT]
+    return frozenset(host for row in rows if row is not None for host in row.installers)
 
 
 def run_hosts(
@@ -179,7 +194,7 @@ def run_hosts(
     if not inference:
         return None
     setup = tuple(host for host in hosts.setup if host not in inference)
-    return HarnessHosts(setup=setup, inference=inference)
+    return HarnessHosts(setup=setup, inference=inference, installers=hosts.installers)
 
 
 def runner_route_hosts(

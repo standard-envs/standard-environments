@@ -1,0 +1,91 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:00.569285Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Hosts bullet against local_runner._render_config, provider_support.team_seat_run, reviewed_hosts.REVIEWED_HOSTS, Harbor's trial/network_policy.py and team-harness 20fc8c0's installers.run_install_lines. The rest was not re-read."
+  details: "A plain team's setup keeps the vendors' install script hosts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:03.333135Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraph against evaluation_config._without_team_launch and harness_hosts.offered_installers. The rest was not re-read."
+  details: "Install script hosts are among the hosts set aside for a plain team."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:06.116759Z"
+  kind: reread
+  status: pass
+  method: "Read the installers paragraph against source_network._with_installer_hosts and ran it for chatgpt.com, releases.openai.com, claude.ai, cursor.com and antigravity.google. The rest was not re-read."
+  details: "Codex's row names its install script's hosts; no build gains a host."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:08.901504Z"
+  kind: reread
+  status: pass
+  method: "Read the section Each seat's agent entry against provider_support.team_seat_run. The rest was not re-read."
+  details: "The setup list adds the vendor's install script hosts."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:11.768864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, install host, installer, extra_allowed_hosts, allowlist, _render_config and local_runner; read the lines found. worker-loop's passage describes an ordinary run's list, which is unchanged. Not re-read otherwise."
+  details: "local_runner keeps installer hosts for a plain team only."
+- note: "okf/architectures/live-events.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:11.768864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, install host, installer, extra_allowed_hosts, allowlist, _render_config and local_runner; read the lines found. worker-loop's passage describes an ordinary run's list, which is unchanged. Not re-read otherwise."
+  details: "local_runner keeps installer hosts for a plain team only."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:11.768864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, install host, installer, extra_allowed_hosts, allowlist, _render_config and local_runner; read the lines found. worker-loop's passage describes an ordinary run's list, which is unchanged. Not re-read otherwise."
+  details: "local_runner keeps installer hosts for a plain team only."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:11.768864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, install host, installer, extra_allowed_hosts, allowlist, _render_config and local_runner; read the lines found. worker-loop's passage describes an ordinary run's list, which is unchanged. Not re-read otherwise."
+  details: "local_runner keeps installer hosts for a plain team only."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:11.768864Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, install host, installer, extra_allowed_hosts, allowlist, _render_config and local_runner; read the lines found. worker-loop's passage describes an ordinary run's list, which is unchanged. Not re-read otherwise."
+  details: "local_runner keeps installer hosts for a plain team only."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:14.594810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, installer, REVIEWED_HOSTS, provider_support, chatgpt.com and claude.ai; read the lines found, which name no Codex install host and no team entry. Not re-read otherwise."
+  details: "Codex's row names its install script's hosts; team_seat_run adds installers to setup_hosts."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:14.594810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, installer, REVIEWED_HOSTS, provider_support, chatgpt.com and claude.ai; read the lines found, which name no Codex install host and no team entry. Not re-read otherwise."
+  details: "Codex's row names its install script's hosts; team_seat_run adds installers to setup_hosts."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:14.594810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, installer, REVIEWED_HOSTS, provider_support, chatgpt.com and claude.ai; read the lines found, which name no Codex install host and no team entry. Not re-read otherwise."
+  details: "Codex's row names its install script's hosts; team_seat_run adds installers to setup_hosts."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/team-setup-hosts"
+  at: "2026-12-24T04:43:14.594810Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for setup host, installer, REVIEWED_HOSTS, provider_support, chatgpt.com and claude.ai; read the lines found, which name no Codex install host and no team entry. Not re-read otherwise."
+  details: "Codex's row names its install script's hosts; team_seat_run adds installers to setup_hosts."
