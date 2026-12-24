@@ -9,40 +9,46 @@ import { resolveConfig } from "vitest/node";
 
 const CONFIG = resolve(dirname(fileURLToPath(import.meta.url)), "..", "vitest.config.mts");
 const realParallelism = availableParallelism;
-const realEnv = process.env.VITEST_MAX_WORKERS;
+const WORKER_VARS = ["VITEST_MAX_WORKERS", "GE_TEST_MAX_LANES"];
+const realEnv = WORKER_VARS.map((name) => process.env[name]);
+
+/** Set the variable *name* to *value*, or delete it when *value* is undefined. */
+function setEnv(name, value) {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
 
 afterEach(() => {
   os.availableParallelism = realParallelism;
   syncBuiltinESMExports();
-  if (realEnv === undefined) delete process.env.VITEST_MAX_WORKERS;
-  else process.env.VITEST_MAX_WORKERS = realEnv;
+  WORKER_VARS.forEach((name, index) => setEnv(name, realEnv[index]));
 });
 
-/** Resolve the real vitest config with mocked `availableParallelism` and optional `VITEST_MAX_WORKERS`. */
-async function workersFor(cases) {
-  const found = [];
-  for (const [threads, watch, requested] of cases) {
-    os.availableParallelism = () => threads;
-    syncBuiltinESMExports();
-    if (requested === null) delete process.env.VITEST_MAX_WORKERS;
-    else process.env.VITEST_MAX_WORKERS = requested;
-    const { test } = await resolveConfig({ watch, config: CONFIG });
-    found.push(test.maxWorkers);
-  }
-  return found;
-}
-
-it("pins <=4 cores to 1 worker, keeps 8 at vitest's default, caps >=32 at 16, and honors VITEST_MAX_WORKERS", async () => {
-  expect(
-    await workersFor([
-      [4, false, null],
-      [3, false, null],
-      [2, false, null],
-      [8, false, null],
-      [18, true, null],
-      [32, false, null],
-      [32, true, null],
-      [4, false, "2"],
-    ]),
-  ).toEqual([1, 1, 1, 7, 9, 16, 16, 2]);
+// One config load a test: eight loads under one 5 s limit timed out on a busy machine.
+it.each([
+  // threads, watch, VITEST_MAX_WORKERS, GE_TEST_MAX_LANES, workers
+  [4, false, undefined, undefined, 1],
+  [3, false, undefined, undefined, 1],
+  [2, false, undefined, undefined, 1],
+  [8, false, undefined, undefined, 7],
+  [18, true, undefined, undefined, 9],
+  [32, false, undefined, undefined, 16],
+  [32, true, undefined, undefined, 16],
+  // vitest itself reads VITEST_MAX_WORKERS (resolveTestConfig) and it wins over maxWorkers,
+  // so vitest.config.mts need not read it for this row or the last one.
+  [4, false, "2", undefined, 2],
+  [32, false, undefined, "2", 2],
+  [8, false, undefined, "2", 2],
+  [8, false, undefined, "10", 7],
+  [4, false, undefined, "4", 1],
+  [32, false, undefined, "many", 16],
+  [32, false, undefined, "0", 16],
+  [32, false, "3", "2", 3],
+])("on %i threads (watch %s, VITEST_MAX_WORKERS %s, GE_TEST_MAX_LANES %s) runs %i workers", async (threads, watch, requested, lanes, workers) => {
+  os.availableParallelism = () => threads;
+  syncBuiltinESMExports();
+  setEnv("VITEST_MAX_WORKERS", requested);
+  setEnv("GE_TEST_MAX_LANES", lanes);
+  const { test } = await resolveConfig({ watch, config: CONFIG });
+  expect(test.maxWorkers).toBe(workers);
 });

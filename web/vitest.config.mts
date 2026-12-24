@@ -12,6 +12,13 @@ const MAX_WORKERS = 16;
 // 2026-12-05 dependency-bump__AnQLftz: reorder/skill2env timed out at ~1.8 cores with 3 workers.
 const SMALL_CONTAINER_CORES = 4;
 const SMALL_CONTAINER_MAX_WORKERS = 1;
+const THREADS = availableParallelism();
+const SIZED_WORKERS =
+  THREADS >= 2 * MAX_WORKERS ? MAX_WORKERS : THREADS <= SMALL_CONTAINER_CORES ? SMALL_CONTAINER_MAX_WORKERS : undefined;
+// 2026-12-23: a push held to 2 lanes still ran 16 web workers and pinned a busy box. The limit only
+// lowers `vitest run`'s count (threads - 1 unless set above), one worker a lane.
+const LANES = Number.parseInt(process.env.GE_TEST_MAX_LANES ?? "", 10);
+const WORKERS = LANES > 0 ? Math.min(LANES, SIZED_WORKERS ?? THREADS - 1) : SIZED_WORKERS;
 
 // jsdom exercises component and data behavior without a browser server.
 export default defineConfig({
@@ -31,10 +38,6 @@ export default defineConfig({
     include: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.mjs"],
     exclude: ["node_modules/**", ".next/**"],
     restoreMocks: true,
-    ...(availableParallelism() >= 2 * MAX_WORKERS
-      ? { maxWorkers: MAX_WORKERS }
-      : availableParallelism() <= SMALL_CONTAINER_CORES
-        ? { maxWorkers: SMALL_CONTAINER_MAX_WORKERS }
-        : {}),
+    ...(WORKERS ? { maxWorkers: WORKERS } : {}),
   },
 });
