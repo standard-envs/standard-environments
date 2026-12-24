@@ -496,7 +496,7 @@ def _team_catalog_model(
 ) -> tuple[CatalogModel, str | None]:
     """Match the complete catalog ID, else a listed model with one of its tiers. A tier
     must be named, unless *harness* can take none of the model's on this route."""
-    from ge_core.cli_listing import ListingKind, listing_provider_id, listing_row
+    from ge_core.cli_listing import listing_provider_id, listing_row
     from ge_core.harbor.launch_options import effort_option, takes_a_tier
 
     listing = listing_row(listing_provider_id(provider))
@@ -531,11 +531,12 @@ def _team_catalog_model(
         or not item.provider_model_id
         or (
             item.provider != funding.provider.value
-            # A CLI's own list names no provider; the sign-in it ran on does.
+            # A CLI's own list may name no provider (API ones before 2026-12-19): the
+            # sign-in it was read with does.
             and not (
                 item.provider is None
                 and own_list is not None
-                and own_list.kind is ListingKind.CLI
+                and provider.harness is not None
             )
         )
         or item.harbor_model_name != provider.harbor_model_name(item.provider_model_id)
