@@ -2,7 +2,6 @@
 
 import asyncio
 import gc
-import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -69,7 +68,9 @@ def _no_collection() -> Iterator[None]:
     gc.enable()
 
 
-async def _pool_with_one_idle() -> tuple[TimedAsyncAdaptedQueuePool, _Driver]:
+async def _pool_with_one_idle(
+    recycle: int = -1,
+) -> tuple[TimedAsyncAdaptedQueuePool, _Driver]:
     """The application's pool with a single place, whose connection was used once."""
     dbapi = adapter.AsyncAdapt_asyncpg_dbapi(asyncpg)
     drivers: list[_Driver] = []
@@ -85,11 +86,12 @@ async def _pool_with_one_idle() -> tuple[TimedAsyncAdaptedQueuePool, _Driver]:
         pool_size=1,
         max_overflow=0,
         timeout=0.05,
+        recycle=recycle,
         pre_ping=True,
         dialect=adapter.PGDialect_asyncpg(dbapi=dbapi),
     )
     await _use(pool)
-    return pool, drivers[0]
+    return pool, drivers[-1]
 
 
 async def _use(pool: TimedAsyncAdaptedQueuePool) -> None:
@@ -101,11 +103,9 @@ async def _use(pool: TimedAsyncAdaptedQueuePool) -> None:
 @pytest.mark.parametrize("step", ["begin", "statement", "rollback", "close"])
 async def test_a_reader_who_leaves_a_checkout_gives_its_place_back(step: str) -> None:
     """Starlette's cancel scope cancels again at every await, also in the clean-up."""
-    pool, driver = await _pool_with_one_idle()
+    # With `recycle=0` every checkout first closes the old connection to replace it.
+    pool, driver = await _pool_with_one_idle(recycle=0 if step == "close" else -1)
     driver.stuck_at = step
-    if step == "close":
-        # The pool replaces what it opened before this moment, so it closes the old one.
-        pool._invalidate_time = time.time() + 1
     async with anyio.create_task_group() as request:
         request.start_soon(greenlet_spawn, pool.connect)
         await asyncio.wait_for(driver.reached.wait(), 1)
