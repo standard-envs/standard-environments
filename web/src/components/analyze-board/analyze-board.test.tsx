@@ -280,11 +280,11 @@ it("draws Coverage and By task's chart through their own pickers, the lineup's b
   serve({ board: { ...stored, configs: [...stored.configs, ...stored.configs.filter((r) => r.key === "wall_seconds").map((r) => ({ ...r, key: "turns" }))],
     cells: [...cells, ...cells.filter((c) => c.key === "wall_seconds").map((c) => ({ ...c, key: "turns" }))] } });
   mount([row(A)]);
-  const cover = (await screen.findByRole("group", { name: "Coverage (Cover@τ)" })).closest("article")!;
+  const cover = (await screen.findByRole("group", { name: "Share of tasks at or above τ" })).closest("article")!;
   expect(within(cover).getByRole("combobox", { name: "Line τ" })).toBeTruthy();
-  expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 1, pressed: "Lineup" });
+  expect(drawn("Share of tasks at or above τ")).toEqual({ rows: 1, pressed: "Lineup" });
   fireEvent.click(within(cover).getByRole("button", { name: "All" }));
-  expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 2, pressed: "All" });
+  expect(drawn("Share of tasks at or above τ")).toEqual({ rows: 2, pressed: "All" });
   for (const sector of ["Time and speed", "Behaviour"]) {
     const byTask = taskCard(sector);
     expect(within(byTask).getByRole("combobox", { name: "Task" })).toBeTruthy();
@@ -1229,7 +1229,7 @@ it("draws every run group on a card that draws only the lineup when no lineup is
   expect(within(gap).queryByRole("img")).toBeNull();
   expect(within(gap).getByText(/Your lineup is empty/)).toBeVisible();
   expect(within(gap).getByRole("button", { name: "Show all" })).toBeVisible();
-  const coverage = within(screen.getByRole("img", { name: "Coverage (Cover@τ)" }).closest("article")!);
+  const coverage = within(screen.getByRole("img", { name: "Share of tasks at or above τ" }).closest("article")!);
   fireEvent.change(coverage.getByRole("combobox"), { target: { value: "1.0" } });
   fireEvent.click(coverage.getByRole("button", { name: "Lineup" }));
   fireEvent.click(coverage.getByRole("button", { name: "Show all" }));

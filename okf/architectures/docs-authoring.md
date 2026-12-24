@@ -187,6 +187,7 @@ The Analyze guide's `analyze-behaviour-p` paragraph says what Tool calls and MCP
 `analyze-metrics-sections` says that By task, Tools called and the tasks under Where to look load as the reader reaches them (STA-1392).
 `analyze-standard-lineup` says that charts under Model groups open while trial details load, and what Task QA uses when you open it before they arrive (STA-1034).
 `analyze-time-p` says how Ranked narrows to a sector and which measures are medians, `analyze-time-first-token` and `analyze-behaviour-p` point at it, and `analyze-metrics-sections` lists both By task cards in the fold (STA-1506).
+`analyze-tasks-p` says which tasks Task discrimination opens on and when the Difficulty card's (i) counts tasks with no dot, `analyze-behaviour-p` which kind Tools called opens on, and `analyze-reliability-p` that Trial outcomes' axis counts attempts (STA-1514).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge

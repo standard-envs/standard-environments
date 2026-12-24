@@ -131,10 +131,55 @@ it("names each tool a run group called, busiest first, and its MCP servers apart
   const row = (config: string, kind: "tool" | "server", name: string, per: number) => ({ config, kind, name, class: kind === "tool" ? "run" : undefined, calls: per * 10, trials: 5, traced: 10, per_trial: per });
   const w = view({ tool_names: [row(a, "tool", "exec_command", 1.3), row(b, "tool", "exec_command", 4), row(a, "tool", "read_file", 2.7), row(a, "server", "enterprise_matter", 0.3)] });
   render(<ToolTable v={w} ids={[a, b]} />);
+  expect(firstCells()).toEqual(["enterprise_matter"]);
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
   const rows = screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
   expect(rows).toEqual([["exec_command", "run", "1.3", "4.0"], ["read_file", "run", "2.7", "–"]]);
   fireEvent.click(screen.getByRole("button", { name: "MCP servers" }));
-  expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(["enterprise_matter"]);
+  expect(firstCells()).toEqual(["enterprise_matter"]);
+});
+
+/** The first cell of each row under the table's heading. */
+const firstCells = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent);
+
+/** The pressed state of Tools called's two kinds, Tools then MCP servers. */
+const kinds = () => ["Tools", "MCP servers"].map((name) => screen.getByRole("button", { name }).getAttribute("aria-pressed") === "true");
+
+/** A view whose first run group called a tool and whose second called a tool and, with *server*, an MCP server. */
+function calls(server: boolean) {
+  const [a, b] = view().m.order;
+  /** One call of *name* by run group *config*, as the board stores it. */
+  const row = (config: string, kind: "tool" | "server", name: string) => ({ config, kind, name, class: kind === "tool" ? "run" : undefined, calls: 3, trials: 1, traced: 3, per_trial: 1 });
+  return { v: view({ tool_names: [row(a, "tool", "exec_command"), row(b, "tool", "browse"), ...(server ? [row(b, "server", "mail-app")] : [])] }), a, b };
+}
+
+it("opens Tools called on MCP servers only where a run group it draws called one, and keeps a press", () => {
+  const none = calls(false);
+  const { unmount } = render(<ToolTable v={none.v} ids={[none.a, none.b]} />);
+  expect(kinds()).toEqual([true, false]);
+  unmount();
+  const { v, a, b } = calls(true);
+  // The one server is outside the drawn run groups, so the card opens on their tools and not on an empty server table.
+  const { rerender } = render(<ToolTable v={v} ids={[a]} />);
+  expect([kinds(), firstCells()]).toEqual([[true, false], ["exec_command"]]);
+  rerender(<ToolTable v={v} ids={[a, b]} />);
+  expect([kinds(), firstCells()]).toEqual([[false, true], ["mail-app"]]);
+  fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+  rerender(<ToolTable v={v} ids={[b]} />);
+  expect([kinds(), firstCells()]).toEqual([[true, false], ["browse"]]);
+});
+
+it("opens Task discrimination's table on the clearest separating tasks, with the weakest a press away", () => {
+  const v = view();
+  const [a, b, c] = v.m.tasks;
+  /** A stored task row with this discrimination, significant or not. */
+  const row = (task: string, discrimination: number, significant: boolean) => ({ task, field_mean: 0.5, spread: 0.2, discrimination, discrimination_significant: significant, saturated: false });
+  render(<WeakTasks v={view({ stats: { ...v.m.d.stats, tasks: [row(a, -0.7, true), row(b, 1, false), row(c, 0.8, true)] } })} />);
+  /** The discrimination column as drawn, top to bottom. */
+  const shown = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[1].textContent);
+  expect(shown()).toEqual(["0.80", "1.00", "-0.70"]);
+  fireEvent.click(screen.getByRole("button", { name: "Weakest first" }));
+  expect(shown()).toEqual(["-0.70", "0.80", "1.00"]);
 });
 
 it("orders tools on a model board by most model groups, not run groups", () => {

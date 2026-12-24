@@ -78,7 +78,7 @@ export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (
   </div>;
 }
 
-/** Coverage's chart: a select of the stored lines τ, opening at 0.5, over each run group's share of tasks reaching it. */
+/** Share of tasks at or above τ: a select of the stored lines, opening at 0.5, over each run group's share. */
 export function CoverBars({ v, draw }: { v: View; draw: (built: Built) => ReactNode }) {
   const taus = useMemo(() => [...new Set(v.m.ids.flatMap((id) => Object.keys(v.m.d.stats.config[id]?.cover ?? {})))]
     .sort((a, b) => Number(a) - Number(b)), [v.m]);
