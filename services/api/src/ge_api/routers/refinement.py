@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
@@ -358,6 +358,8 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
     asked for the machine, so giving up on it would call a press that worked failed."""
     if action == "switch":
         return bool(body and body["on"])
+    if action == "decision":
+        return bool(body and body["action"] != "drop")
     return action in (
         "refine",
         "refinements",
@@ -797,6 +799,158 @@ async def get_refinement_eval(
     )
 
 
+@router.get(
+    "/evals/{eval_id}/reasons",
+    response_model=dict[str, Any],
+    summary="Why the rounds of one of the caller's evals ended as they did",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_reasons(
+    eval_id: EvalId, principal: CurrentUser, refinement: Refinement
+) -> dict[str, Any]:
+    """Each draft's setup lines, and each round's problems and failed criteria."""
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        f"/v1/evals/{eval_id}/reasons",
+        missing=NO_SUCH_EVAL,
+    )
+
+
+def _task_id(task: str) -> str:
+    """A task's id from the eval's record, which can name no other address."""
+    if not re.fullmatch(ROUND_ID, task):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    return task
+
+
+TaskId = Annotated[str, Depends(_task_id)]
+
+
+@router.get(
+    "/evals/{eval_id}/tasks/{task}/files",
+    response_model=dict[str, Any],
+    summary="The files of one task of the caller's eval, or the text of one",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_files(
+    eval_id: EvalId,
+    task: TaskId,
+    principal: CurrentUser,
+    refinement: Refinement,
+    path: str | None = None,
+) -> dict[str, Any]:
+    """The task's file names and sizes, or with *path* the file listed under it."""
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        f"/v1/evals/{eval_id}/tasks/{task}/files",
+        None if path is None else {"path": path},
+        missing=NO_SUCH_EVAL,
+    )
+
+
+@router.get(
+    "/evals/{eval_id}/target",
+    response_model=dict[str, Any],
+    summary="The repository a task of the caller's eval would be published to",
+    responses={409: {"description": "The repository can't be reached"}, **_NO_EVAL},
+)
+async def get_refinement_eval_target(
+    eval_id: EvalId,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The repository as the service knows it now, and whether it is public."""
+    # The service answers only a claim that names the eval's workflow, and no record
+    # says which that is, so the caller's own are named, one claim's worth at a time.
+    readable = await readable_workflow_owners(session, principal)
+    await session.commit()
+    for part in for_claims(row for row in readable if row[0] == principal.user_id):
+        try:
+            return await refinement.read(
+                principal.user_id,
+                part,
+                f"/v1/evals/{eval_id}/target",
+                missing=NO_SUCH_EVAL,
+            )
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+
+
+async def _eval_press(
+    user_id: str,
+    session: DbSession,
+    refinement: Refinement,
+    path: str,
+    action: str,
+    body: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """One press on the caller's own eval, and its pages told once."""
+    told = False
+
+    async def tell(_rounds: list[str]) -> None:
+        """Commit the notice for the caller's eval pages, which is when it goes out."""
+        nonlocal told
+        told = True
+        await notify_refinement(session, evals_of=user_id)
+        await session.commit()
+
+    document = await refinement.write(
+        user_id,
+        _own(user_id),
+        path,
+        body,
+        tell,
+        unhurried=_starts_work(action, body),
+        missing=NO_SUCH_EVAL,
+    )
+    # An answer may name no change for an eval, which has no workflow, so the pages
+    # are told here, unless the answer's own naming already told them.
+    if not told:
+        await tell([])
+    return document
+
+
+class EvalDecision(BaseModel):
+    """What the owner decides on a task. `repository` is the one the page showed,
+    which a drop can leave out."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["accept", "take", "drop"]
+    repository: Text | None = None
+
+
+@router.post(
+    "/evals/{eval_id}/tasks/{task}/decision",
+    response_model=dict[str, Any],
+    summary="Accept, take or drop one task of the caller's eval",
+    responses={**_REFUSED, **_NO_EVAL},
+)
+async def decide_refinement_eval_task(
+    eval_id: EvalId,
+    task: TaskId,
+    sent: EvalDecision,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> dict[str, Any]:
+    """The eval's records with the decision made or under way, or the service's
+    sentence."""
+    return await _eval_press(
+        principal.user_id,
+        session,
+        refinement,
+        f"/v1/evals/{eval_id}/tasks/{task}/decision",
+        "decision",
+        sent.model_dump(exclude_none=True),
+    )
+
+
 @router.post(
     "/evals/{eval_id}/cancel",
     response_model=dict[str, Any],
@@ -810,28 +964,13 @@ async def cancel_refinement_eval(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The eval's records once it is asked to stop, or the service's sentence."""
-    told = False
-
-    async def tell(_rounds: list[str]) -> None:
-        """Commit the notice for the caller's eval pages, which is when it goes out."""
-        nonlocal told
-        told = True
-        await notify_refinement(session, evals_of=principal.user_id)
-        await session.commit()
-
-    document = await refinement.write(
+    return await _eval_press(
         principal.user_id,
-        _own(principal.user_id),
+        session,
+        refinement,
         f"/v1/evals/{eval_id}/cancel",
-        None,
-        tell,
-        missing=NO_SUCH_EVAL,
+        "cancel",
     )
-    # An answer may name no change for an eval, which has no workflow, so the pages
-    # are told here, unless the answer's own naming already told them.
-    if not told:
-        await tell([])
-    return document
 
 
 @router.get(
