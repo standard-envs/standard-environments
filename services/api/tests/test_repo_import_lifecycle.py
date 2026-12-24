@@ -161,6 +161,16 @@ def tree(path=PATH, sha=TREE):
     ]
 
 
+def package(path, sha):
+    """One team package in a commit tree: a launcher beside its nested task."""
+    return [
+        TreeEntry(path, "040000", "tree", sha, 0),
+        TreeEntry(f"{path}/start.sh", "100755", "blob", "c" * 40, 5),
+        TreeEntry(f"{path}/task", "040000", "tree", "f" * 40, 0),
+        TreeEntry(f"{path}/task/task.toml", "100644", "blob", "c" * 40, 20),
+    ]
+
+
 def folders_query(imported, *, ordered=False):
     """The folder rows of one import, optionally ordered for display."""
     statement = sa.select(RepoImportTask).where(
@@ -436,6 +446,30 @@ async def test_start_keeps_manifest_context_and_qualifying_prior_version(start):
     start.seams._standing.assert_awaited_once_with(
         start.session, current.task_id, False, "schema check failed"
     )
+
+
+async def test_start_records_both_nested_packages_of_one_repository(start):
+    """Each package is one folder, not the task/ folder nested inside it."""
+    manifest = RepoManifest.model_validate(
+        {"schema": 1, "tasks": {"root": "evals", "kind": "team-package"}}
+    )
+    digest = "sha256:" + "d" * 64
+    start.seams.chosen_set.return_value = ManifestReport(
+        "found",
+        commit=COMMIT,
+        manifest=manifest,
+        path=MANIFEST,
+        manifest_digest=digest,
+    )
+    start.seams.commit_tree.return_value = package("evals/alpha", TREE) + package(
+        "evals/beta", "e" * 40
+    )
+    start.session.answer(reuse_query(start.source, digest=digest), [])
+    imported = await begin(start)
+    rows = [r for r in start.session.added if isinstance(r, RepoImportTask)]
+    assert [r.path for r in rows] == ["evals/alpha", "evals/beta"]
+    assert_new_folder(rows[0], imported, "evals/alpha", TREE)
+    assert_new_folder(rows[1], imported, "evals/beta", "e" * 40)
 
 
 @pytest.mark.parametrize("binding_fails", [True, False])

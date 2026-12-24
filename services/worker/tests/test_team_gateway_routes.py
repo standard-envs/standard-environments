@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -26,13 +27,16 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
-from ge_api.services import gateway_activation, signed_tokens
+from ge_api.schemas import RunGroupLaunchRequest
+from ge_api.services import gateway_activation, signed_tokens, team_submission
 from ge_api.services.api_proxy import proxy_signing_key
 from ge_api.services.credentials import CredentialForbidden, CredentialUnusable
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
 from ge_cli_core.models.model_shapes import login_deployment_alias
 from ge_cli_core.scrubber import Scrubber, scrub_materials
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
+from ge_core.harbor.team_contract import TEAM_SEATS_FILE
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.model_gateway import ModelPrice
@@ -1532,6 +1536,68 @@ async def test_a_team_with_no_operator_record_launches_as_an_ordinary_task(
         assert seat.run.model_name == "openai/deepseek/deepseek-flash"
         assert route.cli_model == "deepseek/deepseek-flash"
     assert attempt.job.credential_source is CredentialSource.BYO_API_KEY
+
+
+async def test_each_seats_plugins_reach_the_file_its_team_installs_from(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A swapped seat and a default one each keep their own plugin list and source."""
+    task = b"""
+[[metadata.team.plugins]]
+name = "probe"
+source = "team/plugins/probe"
+[[metadata.team.plugins]]
+name = "notes"
+source = "team/plugins/notes"
+[[metadata.team.members]]
+name = "a"
+cli = "pi"
+model = "deepseek-flash"
+plugins = ["probe"]
+[[metadata.team.members]]
+name = "b"
+cli = "pi"
+model = "deepseek-flash"
+plugins = ["notes"]
+[[metadata.team.members]]
+name = "c"
+cli = "pi"
+model = "deepseek-flash"
+[[metadata.team.members]]
+name = "script"
+cli = "script"
+command = "true"
+"""
+    run = RunGroupLaunchRequest.model_validate(
+        {
+            "team_lineup": {
+                "seats": {"a": {"harness": "pi", "provider_model_id": "swapped"}}
+            },
+            "sandbox": {"provider": "docker"},
+        }
+    )
+    targets, teams = team_submission.plan_lineups(task, run, {})
+    _, [stored] = team_submission._freeze_seats(targets, teams)  # noqa: SLF001
+    attempt = Launch(monkeypatch)
+    attempt.lineup.effective_team = stored
+    attempt.seats[0].is_override = True
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    roles = attempt.runner.submit.await_args.args[0].plain_team
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    runner._write_team_seats(roles, tmp_path)  # noqa: SLF001
+    team = json.loads((tmp_path / "secrets" / TEAM_SEATS_FILE).read_text())["team"]
+    assert team.get("plugins") == [
+        {"name": "probe", "source": "team/plugins/probe"},
+        {"name": "notes", "source": "team/plugins/notes"},
+    ]
+    assert [(m["name"], m.get("plugins")) for m in team["members"]] == [
+        ("a", ["probe"]),
+        ("b", ["notes"]),
+        ("c", None),
+        ("script", None),
+    ]
+    assert team["members"][0]["model"] == "swapped"
 
 
 async def test_a_team_of_scripts_launches_with_no_grants(
