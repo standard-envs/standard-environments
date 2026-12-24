@@ -26,6 +26,8 @@ export function planBlocks(text: string, points: readonly PlanPoint[]): PlanBloc
     seen.set(cut.item, nth + 1);
     return {
       item: cut.item,
+      // Review finding shown invalid: a plan gives each point its own name; the number only
+      // keeps two apart when it doesn't.
       key: `${cut.item}\n${nth}`,
       text: part.join("\n").trimEnd(),
       bare: at > 0 && part.slice(1).join("").trim() === "",

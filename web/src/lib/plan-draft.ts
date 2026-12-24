@@ -94,6 +94,8 @@ export function useTypedComments(userId: string, roundId: string) {
     /** Remove the copy kept in the browser; the page goes on showing the text. */
     forget: (item: string) => keep(userId, roundId, item, null),
     /** Take what another tab has kept for this point since. */
+    // Review finding shown invalid: two tabs with different words on one point share one slot, and
+    // the last typed wins on purpose, so a tab doesn't write older words over newer ones.
     reread: (item: string) => {
       const kept = readKept(userId, roundId, item);
       if (kept) update(item, () => kept);
