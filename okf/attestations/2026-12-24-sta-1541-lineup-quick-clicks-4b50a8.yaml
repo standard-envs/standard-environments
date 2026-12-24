@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1541-lineup-quick-clicks"
+  at: "2026-12-24T06:01:21.110851Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Read the diff to that note (4 lines in its selection paragraph, about :3330) and the campaigns note's two references to it (the sources entry, and line 63's pointer to 'Round completion on a Standard saved group', which the diff does not touch). Searched the campaigns note for lineup, standing, RunSelector and toggle: the hits are campaign-standing.ts, Run immediately's toggle and 'standing' as a result or a return, none about the Analyze selection. The rest of the campaigns note was not read."
