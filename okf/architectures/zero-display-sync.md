@@ -652,8 +652,8 @@ The rule and its keys are the same on every lane (docker, gke, gcpbatch). These 
 The public custom Analyze writer (STA-1034, [ADR-0061](../adrs/adr-0061-public-analyze-boards.md))
 stores a common answer separately in `public_analyze_boards` and non-grant
 outcomes in `public_analyze_states` (with no relation to parts). Since
-STA-1034-P2Z both tables are published; their inputs, asks and settlement rows
-are not. `analyzeBoards.publicSelection` takes a selection (a model setup, or a
+STA-1034-P2Z both tables are published; their inputs, asks, access numbers
+(`public_analyze_access`, STA-1542) and settlement rows are not. `analyzeBoards.publicSelection` takes a selection (a model setup, or a
 group with a named partition or else its `is_default` row) and returns its grant
 row under one of the viewer's keys (`ctx.keys`), with the main board's and the
 judge's document parts through the row's `parts` and `judgeParts` relationships,

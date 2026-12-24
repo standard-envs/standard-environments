@@ -143,11 +143,12 @@ number per board in a private table of its own, `public_analyze_access`. Pass fi
 with every withdrawal and every rebuild and leaves it only for a change recorded as neither,
 so a source nobody has sorted moves it. It moves for each new request too, so an answer read
 for a request since served and removed matches none. A board with no row there has not moved
-since that revision, and its first number counts as a move. An answer is stored while `access` has not moved, even when a
-newer change to scores waits; before, any newer change threw it away, so a board whose
-scores kept changing faster than a pass had no answer until they stopped. The request is
-removed only when its generation is also the one read, and one that stays keeps every
-dependency it had, because a slower worker may still hold an answer that relied on them.
+since that revision, and its first number counts as a move. An answer is stored while
+`access` has not moved, even when a newer change to scores waits; before, any newer
+change threw it away, so a board whose scores kept changing faster than a pass had no
+answer until they stopped. The request is removed only when its generation is also the
+one read, and one that stays keeps every dependency it had, because a slower worker may
+still hold an answer that relied on them.
 
 `access` is not a column on the request, because adding one needs an exclusive lock on a table
 each pass reads for as long as it calculates. Beside a 10 s read, 21 of 102 tries of 2 s got
