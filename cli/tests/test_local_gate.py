@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -573,7 +575,7 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
         observed["config"] = json.loads(config_path.read_text())
         return subprocess.CompletedProcess(command, 0, "stock output", "")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(_harbor, "_run_until_harbor_exits", fake_run)
 
     result = _harbor.secure_gate_run(
         task_dir=task_dir,
@@ -597,6 +599,73 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
     }
     assert not (jobs_dir / ".ge-launch/verifier-channel.json").exists()
     assert result.returncode == 0
+
+
+@pytest.mark.parametrize("launch", ["gate", "run"])
+def test_ctrl_c_waits_for_harbor_to_remove_its_containers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launch: str
+) -> None:
+    """The terminal interrupts Harbor too; killing it then left its containers."""
+    cleaned = tmp_path / "cleaned"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import os, pathlib, signal, time
+os.kill(os.getppid(), signal.SIGINT)
+time.sleep(0.5)
+pathlib.Path({str(cleaned)!r}).touch()
+"""
+    )
+    harbor.chmod(0o755)
+    (tmp_path / "jobs").mkdir()
+    monkeypatch.setattr(_harbor, "require", lambda *_args: str(harbor))
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            if launch == "gate":
+                _harbor.secure_gate_run(
+                    task_dir=tmp_path, rung=GateRung.NOP, jobs_dir=tmp_path / "jobs"
+                )
+            else:
+                _harbor.harbor("run", capture=True)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+    assert cleaned.exists()
+
+
+@pytest.mark.parametrize("ignores", [False, True])
+def test_a_ctrl_c_only_se_got_still_ends_harbor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ignores: bool
+) -> None:
+    """SIGINT sent to `se` alone misses Harbor: after its grace `se` stops it."""
+    cleaned = tmp_path / "cleaned"
+    harbor = tmp_path / "harbor"
+    handler = "signal.SIG_IGN" if ignores else "stop"
+    harbor.write_text(
+        f"""#!{sys.executable}
+import os, pathlib, signal, sys, time
+def stop(*_):
+    pathlib.Path({str(cleaned)!r}).touch()
+    sys.exit(130)
+signal.signal(signal.SIGINT, {handler})
+os.kill(os.getppid(), signal.SIGINT)
+time.sleep(5)
+"""
+    )
+    harbor.chmod(0o755)
+    monkeypatch.setattr(_harbor, "PROCESS_GROUP_GRACE_SECONDS", 0.3)
+    monkeypatch.setattr(_harbor, "require", lambda *_args: str(harbor))
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    began = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _harbor.harbor("run")
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+    assert time.monotonic() - began < 4
+    assert cleaned.exists() is not ignores
 
 
 def test_secure_gate_transports_exact_judge_secret_outside_argv_and_env(

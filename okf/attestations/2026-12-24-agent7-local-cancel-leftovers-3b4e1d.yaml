@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T07:27:18.120223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py changed: RunHandle gained the optional field supervisor_start_identity, None for every runner but the local one. Searched each ADR for RunHandle, handle.json, external_ref, supervisor, launch_nonce, start identity and pid: the only match is the ports/runner.py source entry. The ADRs were not read."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T07:27:18.120223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py changed: RunHandle gained the optional field supervisor_start_identity, None for every runner but the local one. Searched each ADR for RunHandle, handle.json, external_ref, supervisor, launch_nonce, start identity and pid: the only match is the ports/runner.py source entry. The ADRs were not read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T07:27:18.120223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py changed: RunHandle gained the optional field supervisor_start_identity, None for every runner but the local one. Searched each ADR for RunHandle, handle.json, external_ref, supervisor, launch_nonce, start identity and pid: the only match is the ports/runner.py source entry. The ADRs were not read."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T07:27:18.120223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py changed: RunHandle gained the optional field supervisor_start_identity, None for every runner but the local one. Searched each ADR for RunHandle, handle.json, external_ref, supervisor, launch_nonce, start identity and pid: the only match is the ports/runner.py source entry. The ADRs were not read."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T07:27:18.120223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py changed: RunHandle gained the optional field supervisor_start_identity, None for every runner but the local one. Searched each ADR for RunHandle, handle.json, external_ref, supervisor, launch_nonce, start identity and pid: the only match is the ports/runner.py source entry. The ADRs were not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T07:27:20.795900Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py changed: RunHandle gained the optional field supervisor_start_identity, None for every runner but the local one. Searched for the same terms: a job folder's list naming handle.json (line 994) and ports/runner.py gaining RunnerLaunchMetering (line 1198), neither about the handle's fields. The note was not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/agent7-local-cancel-leftovers"
+  at: "2026-12-24T07:27:23.461905Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because ports/runner.py changed: RunHandle gained the optional field supervisor_start_identity, None for every runner but the local one. Searched for the same terms: matches are Batch handle fields (retained_output_ref, next_look_at, placement_held), the Batch external_ref column and the handle.json a Batch tree carries, which this field leaves unchanged. The note was not read."

@@ -66,6 +66,7 @@ from ge_core.ports.model_gateway import (
     ProviderRuntimeRoute,
 )
 from ge_core.ports.runner import JobRunner, JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.process_identity import process_start_identity
 from ge_core.pytest_isolation import await_terminal as _await_terminal
 
 #: Every CLI's update switch; the runner gives the verifier all of them.
@@ -1003,9 +1004,13 @@ def test_stalled_rollback_does_not_delay_asyncio_run_shutdown(
 
 
 async def test_submit_records_its_launch_nonce_on_the_handle_it_writes(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The launcher's own handle names the intent it published, before any claim."""
+    """The launcher's own handle names its intent and supervisor, before any claim."""
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.process_start_identity",
+        lambda pid: f"boot:{pid}",
+    )
     runner = LocalHarborRunner(
         tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
     )
@@ -1018,6 +1023,7 @@ async def test_submit_records_its_launch_nonce_on_the_handle_it_writes(
 
     runtime = json.loads((runner.job_dir(spec.job_id) / "runtime.json").read_text())
     assert written[0].launch_nonce == runtime["run_id"]
+    assert written[0].supervisor_start_identity == f"boot:{written[0].external_ref}"
 
 
 async def test_submit_makes_the_platform_job_directory_owner_only(
@@ -2041,11 +2047,11 @@ def test_delayed_sigterm_exit_remains_cancelled(
     assert runner._status_sync(handle).status is RunStatus.CANCELLED
 
 
-#: The real supervisor's `__main__`, with a 0.2 s kill grace in place of its 5 s.
+#: The real supervisor's `__main__`, with a 0.2 s kill grace in place of its own.
 _SHORT_GRACE_SUPERVISOR = (
     "import ge_cli_core.harbor.supervisor as generic\n"
     "import ge_core.harbor_process as supervisor\n"
-    "generic._PROCESS_GROUP_GRACE_SECONDS = 0.2\n"
+    "generic.PROCESS_GROUP_GRACE_SECONDS = 0.2\n"
     "raise SystemExit(supervisor.main())\n"
 )
 
@@ -3978,6 +3984,7 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     assert recovered.job_id == job_id
     assert recovered.output_dir == output_dir
     assert recovered.launch_nonce == run_id
+    assert recovered.supervisor_start_identity == process_start_identity(os.getpid())
     assert stat.S_IMODE(recovery_handle.stat().st_mode) == 0o600
 
 
@@ -3990,7 +3997,7 @@ async def test_signal_racing_large_config_broken_pipe_is_authoritative(
     )
 
     assert signal_delivered
-    assert signalled == [signal.SIGTERM, signal.SIGTERM]
+    assert signalled == [signal.SIGTERM]
     assert terminal.status is RunStatus.FAILED
     assert (job_dir / "exit_code").read_text() == str(128 + signal.SIGTERM)
     assert "BrokenPipeError" in (job_dir / "harbor.log").read_text()

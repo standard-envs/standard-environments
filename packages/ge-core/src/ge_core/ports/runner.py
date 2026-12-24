@@ -113,6 +113,9 @@ class RunHandle(BaseModel):
     #: The local launch's intent nonce, so recovery retires only that launch's intent;
     #: None for other runners and for handles written before it was recorded.
     launch_nonce: str | None = None
+    #: The local supervisor's kernel start identity, beside its pid in `external_ref`;
+    #: None for other runners and for handles written before it was recorded.
+    supervisor_start_identity: str | None = None
 
 
 _Amount = Annotated[int, Field(strict=True, ge=0)]

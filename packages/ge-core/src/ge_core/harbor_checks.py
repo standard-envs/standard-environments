@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import signal
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -295,8 +296,14 @@ def line_item_dicts(items: list[LineItem]) -> list[dict[str, Any]]:
     return [asdict(item) for item in items]
 
 
+def _interrupt(_signum: int, _frame: object) -> None:
+    """Stop as `harbor run` does, so the running Harbor job removes its containers."""
+    raise KeyboardInterrupt
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the tail; the agent's env arrives on stdin, never argv or disk."""
+    signal.signal(signal.SIGTERM, _interrupt)
     parser = argparse.ArgumentParser()
     parser.add_argument("--task", type=Path, required=True)
     parser.add_argument("--trials", type=Path, required=True)

@@ -15,6 +15,7 @@ import pytest
 from pydantic import SecretStr
 
 from ge_cli import _gateway_smoke
+from ge_cli_core.harbor import supervisor
 from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.evidence import EvidenceCleanupResult
@@ -372,6 +373,30 @@ async def test_termination_retries_until_cancel_is_acknowledged(tmp_path: Path) 
     await _gateway_smoke._terminate_active_smoke(runner, handle)
 
     assert runner.cancel_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_termination_outlasts_the_supervisors_kill_grace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancel can take Harbor's whole grace, so the smoke's stop limit exceeds it."""
+    limits: list[float] = []
+    real_timeout = asyncio.timeout
+
+    def record_timeout(seconds: float):
+        """Note the limit the smoke arms, then arm it."""
+        limits.append(seconds)
+        return real_timeout(seconds)
+
+    monkeypatch.setattr(supervisor, "PROCESS_GROUP_GRACE_SECONDS", 100.0)
+    monkeypatch.setattr(_gateway_smoke.asyncio, "timeout", record_timeout)
+    stopped = RunHandle(job_id=uuid4(), status=RunStatus.CANCELLED)
+
+    await _gateway_smoke._terminate_active_smoke(
+        _Runner(tmp_path / "run", status=RunStatus.CANCELLED), stopped
+    )
+
+    assert limits[0] > 100.0
 
 
 @pytest.mark.asyncio
