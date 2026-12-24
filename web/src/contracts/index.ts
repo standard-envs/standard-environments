@@ -913,6 +913,8 @@ export interface Task {
   readonly taskToml?: string;
   readonly config?: Readonly<Record<string, JsonValue>> | null;
   readonly verifierModes?: VerifierModes | null;
+  /** The log file the task names with `[metadata.ge] live_log`; null when it names none. */
+  readonly liveLog?: string | null;
   /** A lineage digest marks a fork even when its origin is private to someone else. */
   readonly isFork?: boolean;
   /** A fork's origin versions; null on a non-fork or an origin the reader cannot open. */

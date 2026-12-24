@@ -31,6 +31,7 @@ from ge_cli_core.native_projection_registry import (
 )
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.universal_projection import UniversalProjector
+from ge_core.live.task_log import LOG_FILE_NAME
 from ge_core.live_trajectory import (
     MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
@@ -52,7 +53,6 @@ MAX_RAW_BYTES_PER_POLL = 256 * 1024
 _MAX_PARTIAL_BYTES = 3
 _CHECKPOINT_BYTES = 64
 _AGENT_TRANSCRIPT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-_LOG_FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*")
 
 
 @dataclass(slots=True)
@@ -289,9 +289,10 @@ class RawTextNativeTailer:
         model_name: str | None = None,
         scrub: Callable[[str], str] = shape_scrub,
         final: bool = False,
+        live_log: str | None = None,
     ) -> NativeTailResult:
         """Tail `agent/<agent_name>.txt`, structured when *agent_name* has a projector
-        (181); *model_name* holds until the log names one; *final* folds held lines."""
+        (181), or the task's own *live_log* as plain text; *final* folds held lines."""
         return self._tail_source(
             trial,
             last_step_id=last_step_id,
@@ -299,11 +300,11 @@ class RawTextNativeTailer:
             model_name=model_name,
             final=final,
             scrub=scrub,
-            opened=_open_agent_transcript(trial, agent_name),
+            opened=_open_agent_transcript(trial, agent_name, live_log),
             step_source="agent",
             step_extra=None,
             announce_phase=False,
-            structured=agent_name in SAME_FILE_PROJECTED_AGENTS,
+            structured=live_log is None and agent_name in SAME_FILE_PROJECTED_AGENTS,
         )
 
     def tail_verifier(
@@ -852,11 +853,12 @@ def _open_native_log(trial: Path) -> tuple[Path, int, os.stat_result] | None:
 
 
 def _open_agent_transcript(
-    trial: Path, agent_name: str
+    trial: Path, agent_name: str, live_log: str | None = None
 ) -> tuple[Path, int, os.stat_result] | None:
+    """The agent's own output under `agent/`, or the *live_log* its task names there."""
     _require_descriptor_traversal()
-    name = agent_log_name(agent_name)
-    if not _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name) or not _LOG_FILE_NAME.fullmatch(
+    name = live_log or agent_log_name(agent_name)
+    if not _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name) or not LOG_FILE_NAME.fullmatch(
         name
     ):
         raise TailLimitError("agent transcript name is unsafe")

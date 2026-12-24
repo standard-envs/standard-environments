@@ -42,3 +42,69 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because routers/jobs.py changed. Searched for get_job, live_trial and routers/jobs: only the sources entries matched. The notes were not re-read."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:17.086287Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against task_log.py, publisher.py (_publish_locked, _tail, _tail_agent), native_tail.py (_open_agent_transcript, _tail_open_file), routers/authoring.py (read_task_workspace), live-log.tsx and workbench.tsx; tried the setting on made-up runs through the publisher and in the browser."
+  details: "STA-1581: new decision."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:18.929921Z"
+  kind: reread
+  status: pass
+  method: "Read the new Live log section and the workspace sentence against task_log.py (LOG_FILE_NAME, task_live_log), routers/authoring.py and live-log.tsx (ENTRY, logEntries); se task validate passed its structure and profile checks with a good and with a bad name. The rest of the note was not re-read."
+  details: "STA-1581: the [metadata.ge] live_log setting."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:20.939235Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on live_log against _publish_locked, _tail_agent, read_task_live_log and RawTextNativeTailer.tail. The rest of the note was not re-read."
+  details: "STA-1581: a task's named log is tailed in place of the agent's own output."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:22.989111Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence on what each publication writes against VmLivePublication, TrialWatcher and _publish_locked. The rest of the note was not re-read."
+  details: "STA-1581: the sentence names the task's live_log."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:25.085526Z"
+  kind: reread
+  status: pass
+  method: "Read the new Live log tab bullet against live-log.tsx, workbench.tsx (cancelRun, additionalTabs, initialTabId) and useLiveTranscript in hooks.ts. The rest of the note was not re-read."
+  details: "STA-1581: the Live log tab."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:27.102020Z"
+  kind: reread
+  status: pass
+  method: "Read the new Live log paragraph against the two guide files and test_docs_seed_content.py. The rest of the note was not re-read."
+  details: "STA-1581: the Live log sections of Task format and Workbench."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:29.223295Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because authoring-client.ts changed (the workspace read now carries live_log). Searched for workspace, live and authoring-client: only the sources entry matched. The note was not re-read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:31.169897Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because hooks.ts changed (useWorkspace also returns its live stream, useLiveTranscript its steps). Searched each note for live preview, live transcript, live stream, useWorkspace and hooks.ts. run-outcome-classification's sentence that the workbench selects Logs for a failed run still holds in workbench.tsx (runHasError comes first). The notes were not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:31.169897Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because hooks.ts changed (useWorkspace also returns its live stream, useLiveTranscript its steps). Searched each note for live preview, live transcript, live stream, useWorkspace and hooks.ts. run-outcome-classification's sentence that the workbench selects Logs for a failed run still holds in workbench.tsx (runHasError comes first). The notes were not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1581-live-log"
+  at: "2026-12-24T22:39:31.169897Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because hooks.ts changed (useWorkspace also returns its live stream, useLiveTranscript its steps). Searched each note for live preview, live transcript, live stream, useWorkspace and hooks.ts. run-outcome-classification's sentence that the workbench selects Logs for a failed run still holds in workbench.tsx (runHasError comes first). The notes were not re-read."

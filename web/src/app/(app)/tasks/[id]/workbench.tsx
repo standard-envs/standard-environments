@@ -14,6 +14,7 @@ import { AnalyzeControl } from "@/components/analyze-control";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { TaskTomlPanel } from "@/components/task-toml-panel";
 import { JobLogs } from "@/components/job-logs";
+import { LiveLog } from "@/components/live-log";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { RunFolder, shouldOfferAgentPhaseFolder } from "@/components/run-folder";
 import {
@@ -190,7 +191,7 @@ export function Workbench({
     }),
     [run.job?.environment, run.job?.lastError],
   );
-  const { resources, actions, isLoading, error, transcriptRead, recordedTrial } = useWorkspace(
+  const { resources, actions, isLoading, error, transcriptRead, recordedTrial, liveStream } = useWorkspace(
     taskId,
     activeTrial,
     intents,
@@ -337,6 +338,17 @@ export function Workbench({
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading workspace…</p>;
   }
 
+  /* One control, in the page's header and beside the live log. */
+  const cancelRun = runIsActive ? (
+    <Button
+      variant="danger"
+      onClick={() => void run.cancel().catch(() => undefined)}
+      disabled={run.isCancelling}
+    >
+      {run.isCancelling ? "Cancelling…" : "Cancel"}
+    </Button>
+  ) : null;
+
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
       <div className="workspace-header flex min-h-[45px] shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 px-3.5 py-1.5">
@@ -427,15 +439,7 @@ export function Workbench({
               ? "Load and run"
               : "Run"}
         </Button>
-        {runIsActive ? (
-          <Button
-            variant="danger"
-            onClick={() => void run.cancel().catch(() => undefined)}
-            disabled={run.isCancelling}
-          >
-            {run.isCancelling ? "Cancelling…" : "Cancel"}
-          </Button>
-        ) : null}
+        {cancelRun}
         {editsPrivately ? (
           <Button
             disabled={openingDraft}
@@ -606,11 +610,25 @@ export function Workbench({
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               key={`${run.job?.id}:${runHasError}`}
-              initialTabId={runHasError ? "wb-logs" : undefined}
+              initialTabId={runHasError ? "wb-logs" : task.liveLog && !sourceJobTerminal ? "wb-live-log" : undefined}
               layout={workbenchLayout}
               slot="run"
               resources={resources}
               additionalTabs={run.job ? [
+                ...(task.liveLog ? [{
+                  id: "wb-live-log",
+                  title: "Live log",
+                  content: (
+                    <LiveLog
+                      key={activeTrial}
+                      trialId={activeTrial}
+                      devUserId={identity.userId}
+                      live={liveStream}
+                      running={!sourceJobTerminal}
+                      cancel={cancelRun}
+                    />
+                  ),
+                }] : []),
                 ...(retainedTrial ? [{
                   id: "wb-outputs",
                   title: "Outputs",

@@ -17,6 +17,7 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
   - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
   - "packages/ge-core/src/ge_core/harbor/authoring.py"
+  - "packages/ge-core/src/ge_core/live/task_log.py"
   - "cli/example/demo-sheet/task.toml"
   - "cli/example/demo-mcp/task.toml"
 verified:
@@ -103,7 +104,7 @@ review_state = "draft"
 
 ## Where task.toml is read and edited in the web app
 
-`GET /tasks/{id}/workspace` returns the stored `task_toml`, `config` (the same file parsed with `tomllib`, as the draft workspace read does) and `verifier_modes`: the mode Harbor resolves for the task and for each `[[steps]]` entry by index, from `harbor.models.task.verifier_mode` (`effective_verifier_modes` in `services/api/src/ge_api/services/task_workspace.py`). Harbor resolves a step's mode as its own `environment_mode`, else `separate` when the step sets a verifier `environment`, else the task-level `[verifier]` resolution. A task-level `environment_mode = "separate"` therefore makes every step without a `[steps.verifier]` mode run a separate verifier. A stored file that no longer parses returns `config: null`, and one the pinned Harbor no longer accepts returns `verifier_modes: null`; the read still succeeds, and the panel shows the raw file. Every authoring `config` in an API response (task and draft workspace reads, preview, compile) sends a TOML date, time or datetime as its ISO text, since JSON has no such type. The task workbench shows the file, each step's own `[steps.verifier]` table and the resolved mode in its task.toml panel. Editing a field there saves the task's next private version through its draft; see "Task Authoring Workbench" in `okf/architectures/ui-lab-consoles.md`.
+`GET /tasks/{id}/workspace` returns the stored `task_toml`, `config` (the same file parsed with `tomllib`, as the draft workspace read does) and `verifier_modes`: the mode Harbor resolves for the task and for each `[[steps]]` entry by index, from `harbor.models.task.verifier_mode` (`effective_verifier_modes` in `services/api/src/ge_api/services/task_workspace.py`). Harbor resolves a step's mode as its own `environment_mode`, else `separate` when the step sets a verifier `environment`, else the task-level `[verifier]` resolution. A task-level `environment_mode = "separate"` therefore makes every step without a `[steps.verifier]` mode run a separate verifier. A stored file that no longer parses returns `config: null`, and one the pinned Harbor no longer accepts returns `verifier_modes: null`; the read still succeeds, and the panel shows the raw file. The read's `live_log` is the log the file names, or null (see "Live log" below). Every authoring `config` in an API response (task and draft workspace reads, preview, compile) sends a TOML date, time or datetime as its ISO text, since JSON has no such type. The task workbench shows the file, each step's own `[steps.verifier]` table and the resolved mode in its task.toml panel. Editing a field there saves the task's next private version through its draft; see "Task Authoring Workbench" in `okf/architectures/ui-lab-consoles.md`.
 
 ## Continue until budget: `[metadata.ge] continue_until_budget` (2026-10-02)
 
@@ -121,6 +122,26 @@ file is the only place it is set: no launch, round completion or campaign can tu
 it on or off (2026-11-12). When `[environment.env]` sets `TASK_BUDGET_SECS`, codex
 reads the remaining time from `sandbox-timer remaining`; otherwise its budget is
 `[agent].timeout_sec`. Any value other than a boolean refuses the launch.
+
+## Live log: `[metadata.ge] live_log` (2026-12-24)
+
+```toml
+[metadata.ge]
+live_log = "team.log"   # optional; one plain file name
+```
+
+Names the one file directly in `/logs/agent` that the task's runs show live, in place of the
+agent's own output ([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). `task_live_log`
+(`packages/ge-core/src/ge_core/live/task_log.py`) reads it, for the live publisher and for the
+workspace read alike. A name is letters, digits, `-` and `_`, with single dots inside it, and it
+starts with a letter or digit (`LOG_FILE_NAME`). Any other value names nothing: the run shows its
+agent's output, and neither `se task validate` nor a launch refuses the task. A task with
+`[[steps]]` can carry the key, but its runs show no live log.
+
+The page reads a line as `time  source  kind  text` (`web/src/components/live-log.tsx`): a line that
+opens with a time, or with `--:--:--`, starts an entry, and the next word is its source. A date may
+stand before the time. Every other line belongs to the entry above it. A log with no times is shown
+line by line, with no filter.
 
 ## Privileged agent environment: `[metadata.ge] privileged_environment` (2026-11-09)
 

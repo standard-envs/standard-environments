@@ -303,6 +303,8 @@ class TaskWorkspaceRead(BaseModel):
     config: TomlConfig | None
     #: None when the pinned Harbor no longer accepts the stored task.toml.
     verifier_modes: TaskVerifierModesRead | None
+    #: The log the task names with `[metadata.ge] live_log`, shown while a run is live.
+    live_log: str | None = None
     criteria: TaskCriteriaRead
     can_edit: bool
     can_save_private: bool = False

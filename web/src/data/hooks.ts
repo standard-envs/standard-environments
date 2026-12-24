@@ -1751,6 +1751,8 @@ export interface Workspace {
   transcriptRead?: TranscriptReadState;
   /** The selected trial's successful detail for the current viewer. */
   recordedTrial?: Pick<Awaited<ReturnType<typeof api.fetchApiTrial>>, "trial_id" | "redacted">;
+  /** The page's own stream of the selected trial, open until its run ends. */
+  liveStream?: LiveTranscriptResult;
   isLoading: boolean;
   error: Error | null;
   resources: ResourceEnvelope;
@@ -2254,6 +2256,7 @@ export function useWorkspace(
   const taskQueries = authoringMode ? [authoring] : liveWorkspace ? [previewWorkspace] : [task, criteria];
   return {
     transcriptRead,
+    liveStream: liveTranscript,
     recordedTrial: recordedDetail.isSuccess ? recordedDetail.data : undefined,
     isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle") || taskReauthorizing && !previewWorkspace.error,
     error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
@@ -2262,8 +2265,10 @@ export function useWorkspace(
   };
 }
 
-interface LiveTranscriptResult {
+export interface LiveTranscriptResult {
   readonly transcript?: Transcript;
+  /** Every step the run streamed; a final trajectory replaces the transcript, never these. */
+  readonly steps?: readonly AtifStep[];
   readonly error: Error | null;
   readonly isPending: boolean;
   /** The ingested trial a terminal event named, where the recorded row lives. */
@@ -2337,7 +2342,7 @@ export function useLiveTranscript(
     const publish = (transcript: Transcript) => {
       latest = transcript;
       if (active) {
-        setSnapshot({ key, transcript, error: null, isPending: false, recordedTrialId });
+        setSnapshot({ key, transcript, steps, error: null, isPending: false, recordedTrialId });
       }
     };
     const publishPreview = () => {
@@ -2501,6 +2506,7 @@ export function useLiveTranscript(
                   "Live stream disconnected",
                   cause.message,
                 ),
+                steps,
                 error: null,
                 isPending: false,
               });

@@ -603,6 +603,11 @@ which imports require full validation and which checks can refuse publication.
 It distinguishes a run ID used for recovery from the dataset ID used at launch.
 Replay confirms that repeating the import returns the same publication.
 
+The Task format guide's Live log section says how a task names the log its runs show live, how a line is read,
+when the live view stops and what it leaves out ([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md));
+`test_docs_seed_content.py` holds its example and its size to the live reader. The Workbench guide's Live log section
+says what the tab does, and that Cancel stands beside it.
+
 The Task format guide's Separate verifier approval section explains when Docker and
 GCP Batch require approval and how to run a draft without privileged verifier settings.
 
