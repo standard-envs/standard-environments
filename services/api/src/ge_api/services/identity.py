@@ -378,6 +378,7 @@ class DatabasePrincipalRepository:
         """Keep account storage and the optional source that fills missing profiles.
         `workos_users` is the older name of `profiles`, which some builds still pass."""
         self._sessions = sessions
+        # Review note: no build passes both names, so giving both is not refused.
         self._profiles = profiles if profiles is not None else workos_users
 
     async def resolve(

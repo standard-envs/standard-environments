@@ -137,10 +137,11 @@ running product or its data.
    Account storage fills missing names and emails from a profile source
    (STA-1061 slice 1.13): `ProfileSource`, `SignInProfile` and `ProfileUnavailable`
    in `ge_core.ports.identity`. A source names the one provider it serves and looks
-   up one subject at a time, and raises `ProfileUnavailable` for a failed lookup when
-   the caller asks for errors. `DatabasePrincipalRepository(sessions, profiles=...)`
-   takes any source and fills nothing without one. It also accepts the older argument
-   name `workos_users`, for builds that have not changed over.
+   up one subject at a time. It answers None for another provider's subject, and
+   raises `ProfileUnavailable` for a failed lookup when the caller asks for errors.
+   `DatabasePrincipalRepository(sessions, profiles=...)` takes any source and fills
+   nothing without one. It also accepts the older argument name `workos_users`, for
+   builds that have not changed over.
 
    `ge_worker.main.main(factory=..., oidc_factory=...)` accepts the same identity
    factory for job workers and a [worker registration](../runbooks/worker-loop.md#start-and-inspect)

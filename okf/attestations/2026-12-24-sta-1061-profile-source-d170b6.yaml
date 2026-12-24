@@ -103,3 +103,17 @@
   status: unknown
   method: "Dependency-only: Searched the body for WorkOSUsers, WorkOSUnavailable, DatabasePrincipalRepository, oidc_factory, profile lookup, profile recovery and missing name or email: no hit in any of the nine. The bodies were not read otherwise."
   details: "STA-1061 slice 1.13, first step: account storage takes any ProfileSource (ge_core.ports.identity) instead of the WorkOS client class; WorkOSUsers is still the only source this repository builds, and no lookup, write or refusal changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T01:07:15.624763Z"
+  kind: reread
+  status: pass
+  method: "Read the fill pass paragraph against services/identity.py (recover_missing_profiles) and identity_sync.py (sync_identities: the profile error is raised after store_directory_state). The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, first step, after review: the identity sync pass catches ProfileUnavailable, so any source's failed lookup still lets the pass store the People snapshot before it raises."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "claude/sta-1061-profile-source"
+  at: "2026-12-24T01:07:18.142054Z"
+  kind: reread
+  status: pass
+  method: "Read the profile source paragraph against ports/identity.py and workos_users.py, which answers None for another provider's subject. The rest of the note was not re-read."
+  details: "STA-1061 slice 1.13, first step, after review: the identity sync pass catches ProfileUnavailable, so any source's failed lookup still lets the pass store the People snapshot before it raises."

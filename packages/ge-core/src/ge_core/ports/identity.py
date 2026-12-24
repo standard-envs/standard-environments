@@ -187,8 +187,8 @@ class ProfileSource(Protocol):
     async def get(
         self, provider: str, subject: str, *, raise_on_error: bool = False
     ) -> SignInProfile | None:
-        """The profile, or None when there is none. A failed lookup is also None, or
-        raises `ProfileUnavailable` with *raise_on_error*."""
+        """The profile, or None when there is none or *provider* is another. A failed
+        lookup is None too, or raises `ProfileUnavailable` with *raise_on_error*."""
         ...
 
 
