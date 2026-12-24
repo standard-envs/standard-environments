@@ -203,24 +203,36 @@ locals {
   # (peak 1.4 GiB, 2026-11-03); storage autoresize, unlimited, covers disk utilization.
   # The measurement stays beside the threshold so the next change can check it.
   zero_storage_alerts = {
-    database_wal = {
-      name      = "ge-dev-pg WAL above 3 GiB"
-      metric    = "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type"
-      selector  = " AND metric.labels.data_type = \"Wal\""
-      threshold = 3221225472
-    }
+    for key, alert in {
+      database_wal = {
+        enabled = var.zero_enabled
+        server  = module.ge_database.instance_name
+        text    = "Cloud SQL WAL stayed above twice what checkpoints keep for five minutes. Something is likely holding it, most often the Zero logical slot, though a long heavy write burst can also exceed max_wal_size, which is a soft limit. Inspect pg_replication_slots retained bytes and consumer lag using infra/zero/README.md. Preserve replication slots while diagnosing."
+      }
+      # This server has no Zero slot, so its alert doesn't depend on Zero.
+      refinement_wal = {
+        enabled = var.main_vm_enabled
+        server  = local.refinement_server
+        text    = "Cloud SQL WAL stayed above 3 GiB for five minutes. This server has no Zero slot. A long heavy write burst can exceed max_wal_size, which is a soft limit. Look for the writer in pg_stat_activity, for a slot in pg_replication_slots and for files not archived in pg_stat_archiver."
+      }
+      } : key => merge(alert, {
+        name      = "${alert.server} WAL above 3 GiB"
+        metric    = "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type"
+        selector  = " AND metric.labels.data_type = \"Wal\""
+        threshold = 3221225472
+    }) if alert.enabled
   }
 }
 
 resource "google_monitoring_alert_policy" "zero_storage" {
-  for_each              = var.zero_enabled ? local.zero_storage_alerts : {}
+  for_each              = local.zero_storage_alerts
   display_name          = each.value.name
   combiner              = "OR"
   notification_channels = local.alert_channels
   conditions {
     display_name = each.value.name
     condition_threshold {
-      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"${each.value.metric}\"${each.value.selector}"
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${each.value.server}\" AND metric.type = \"${each.value.metric}\"${each.value.selector}"
       comparison      = "COMPARISON_GT"
       threshold_value = each.value.threshold
       duration        = "300s"
@@ -234,7 +246,7 @@ resource "google_monitoring_alert_policy" "zero_storage" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "Cloud SQL WAL stayed above twice what checkpoints keep for five minutes. Something is likely holding it, most often the Zero logical slot, though a long heavy write burst can also exceed max_wal_size, which is a soft limit. Inspect pg_replication_slots retained bytes and consumer lag using infra/zero/README.md. Preserve replication slots while diagnosing."
+    content   = each.value.text
     mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]

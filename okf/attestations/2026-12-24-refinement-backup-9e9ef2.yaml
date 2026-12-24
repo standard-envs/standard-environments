@@ -1,0 +1,28 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:53:58.042416Z"
+  kind: reread
+  status: pass
+  method: "Read the refinement database paragraph and the alert paragraphs of the Cloud SQL section against infra/control-plane/dev/main_vm.tf, zero.tf and alerting.tf. The rest was not re-read."
+  details: "ge-dev-pg's four alerts watch ge-refinement-pg too, at the same thresholds."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:53:59.391055Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud SQL entries of the alert list and the Memory, CPU and Lock pile-ups sections against infra/control-plane/dev/main_vm.tf and zero.tf and infra/refinement/database.tf and README.md. The rest was not re-read."
+  details: "The alerts of ge-refinement-pg, and what differs there when one fires."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:54:00.746280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for alert, refinement and the four alerts' names, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: neither speaks of the database servers' alerts."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/refinement-backup"
+  at: "2026-12-24T07:54:00.746280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for alert, refinement and the four alerts' names, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: neither speaks of the database servers' alerts."

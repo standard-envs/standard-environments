@@ -8,6 +8,13 @@ locals {
   runtime_sa_member = "serviceAccount:${module.ge_database.runtime_service_account}"
   main_vm_env_files = var.main_vm_enabled ? toset(["control-plane", "web"]) : toset([])
   temporal_clients  = var.main_vm_enabled ? toset(["main-api", "main-worker"]) : toset([])
+  # infra/refinement makes this server; an alert on it may exist before it does.
+  refinement_server = "ge-refinement-pg"
+  # The database servers whose alerts email the operator, by the key of their alerts.
+  alerted_servers = var.main_vm_enabled ? {
+    "ge-dev-main"   = module.ge_database.instance_name
+    "ge-refinement" = local.refinement_server
+  } : {}
   # Each client's certificate and key in one secret (KTD3); `tls.sh client-secret` fills it.
   temporal_client_secrets = {
     for client in local.temporal_clients :
@@ -278,14 +285,14 @@ resource "google_compute_instance" "main_vm" {
 # At 8 GiB (2026-10-24 to 28) hourly peaks reached 84%, leaks and connection bursts held 96 to 98%,
 # and Cloud SQL killed Postgres at 98% on 2026-10-27; memory, not a backend count, is what runs out.
 resource "google_monitoring_alert_policy" "cloud_sql_memory" {
-  for_each              = local.main_vm
-  display_name          = "ge-dev-pg memory above 90%"
+  for_each              = local.alerted_servers
+  display_name          = "${each.value} memory above 90%"
   combiner              = "OR"
   notification_channels = [for channel in google_monitoring_notification_channel.alerts : channel.id]
   conditions {
     display_name = "memory utilization above 90% for 10 minutes"
     condition_threshold {
-      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/memory/utilization\""
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${each.value}\" AND metric.type = \"cloudsql.googleapis.com/database/memory/utilization\""
       comparison      = "COMPARISON_GT"
       threshold_value = 0.9
       duration        = "600s"
@@ -305,14 +312,14 @@ resource "google_monitoring_alert_policy" "cloud_sql_memory" {
 # On 2026-11-14 `ge-billing` passes held both cores at 100% for 102 and then 639 minutes, and nothing
 # paged; in the 7 days before, the 60 s mean stayed above 90% for 15+ minutes twice (37 and 21 minutes).
 resource "google_monitoring_alert_policy" "cloud_sql_cpu" {
-  for_each              = local.main_vm
-  display_name          = "ge-dev-pg CPU above 90%"
+  for_each              = local.alerted_servers
+  display_name          = "${each.value} CPU above 90%"
   combiner              = "OR"
   notification_channels = local.alert_channels
   conditions {
     display_name = "CPU utilization above 90% for 15 minutes"
     condition_threshold {
-      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\""
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${each.value}\" AND metric.type = \"cloudsql.googleapis.com/database/cpu/utilization\""
       comparison      = "COMPARISON_GT"
       threshold_value = 0.9
       duration        = "900s"
@@ -335,14 +342,14 @@ resource "google_monitoring_alert_policy" "cloud_sql_cpu" {
 # In the 72 h to 2026-10-28, 10+ lock waiters lasting 10 minutes came three times (88-200
 # minutes, peaks 58-126); two were leaked sessions, one ending in an OOM restart.
 resource "google_monitoring_alert_policy" "cloud_sql_lock_waits" {
-  for_each              = local.main_vm
-  display_name          = "ge-dev-pg sessions waiting on locks"
+  for_each              = local.alerted_servers
+  display_name          = "${each.value} sessions waiting on locks"
   combiner              = "OR"
   notification_channels = [for channel in google_monitoring_notification_channel.alerts : channel.id]
   conditions {
     display_name = "10+ client sessions waiting on locks for 10 minutes"
     condition_threshold {
-      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${module.ge_database.instance_name}\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/backends_in_wait\" AND metric.label.wait_event_type = \"Lock\" AND metric.label.backend_type = \"client backend\""
+      filter          = "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"${var.project_id}:${each.value}\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/backends_in_wait\" AND metric.label.wait_event_type = \"Lock\" AND metric.label.backend_type = \"client backend\""
       comparison      = "COMPARISON_GT" # Monitoring refuses GE; above 9 sessions is 10 or more.
       threshold_value = 9
       duration        = "600s"

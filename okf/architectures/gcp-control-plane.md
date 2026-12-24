@@ -337,7 +337,9 @@ one job's login can fill a server's table of locks, and then nobody can sign in 
 its own server that stops refinement and not the app. The server takes 100 connections, Google's default
 for its size. A job on 4 processors held at most 4 at once, one for each processor (counted on 2026-12-23
 on a local server). Nothing caps the service's share, or what one job's login may open. Count again before
-20 jobs run at once. The alerts on `ge-dev-pg` don't watch this server.
+20 jobs run at once. `ge-dev-pg`'s alerts on memory, CPU, lock waits and WAL watch this server too, at the
+same thresholds ([alerts](../runbooks/main-vm.md#alerts-2026-10-18)). `infra/control-plane/dev` makes them, because
+the email channel is in that root.
 
 ## Billing export dataset (2026-10-04)
 

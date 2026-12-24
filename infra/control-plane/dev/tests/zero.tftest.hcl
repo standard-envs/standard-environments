@@ -65,8 +65,8 @@ run "zero_pilot_contract" {
     error_message = "Zero must not inherit the control-plane runtime's credentials or storage roles."
   }
   assert {
-    condition     = toset(keys(google_monitoring_alert_policy.zero_storage)) == toset(["database_wal"])
-    error_message = "The pilot keeps only the WAL alert; storage autoresize covers disk utilization."
+    condition     = toset(keys(google_monitoring_alert_policy.zero_storage)) == toset(["database_wal", "refinement_wal"])
+    error_message = "Each server keeps only the WAL alert; storage autoresize covers disk utilization."
   }
   assert {
     condition     = google_monitoring_alert_policy.zero_storage["database_wal"].conditions[0].condition_threshold[0].threshold_value == 3221225472

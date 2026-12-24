@@ -361,6 +361,47 @@ run "a_lock_pileup_reaches_the_operator" {
   }
 }
 
+run "the_refinement_server_alerts_as_the_apps_does" {
+  command = plan
+
+  variables {
+    main_vm_enabled = true
+    zero_enabled    = false
+    alert_email     = "ops@example.com"
+  }
+
+  # The mock leaves a channel id unknown at plan, so give it one to compare against.
+  override_resource {
+    target          = google_monitoring_notification_channel.alerts
+    override_during = plan
+    values = {
+      id = "projects/test/notificationChannels/ops"
+    }
+  }
+
+  assert {
+    condition = {
+      for policy in [
+        google_monitoring_alert_policy.cloud_sql_memory["ge-refinement"],
+        google_monitoring_alert_policy.cloud_sql_cpu["ge-refinement"],
+        google_monitoring_alert_policy.cloud_sql_lock_waits["ge-refinement"],
+        google_monitoring_alert_policy.zero_storage["refinement_wal"],
+        ] : policy.display_name => [
+        policy.conditions[0].condition_threshold[0].threshold_value,
+        policy.conditions[0].condition_threshold[0].duration,
+        strcontains(policy.conditions[0].condition_threshold[0].filter, "resource.labels.database_id = \"${var.project_id}:ge-refinement-pg\""),
+        join(",", policy.notification_channels),
+      ]
+      } == {
+      "ge-refinement-pg memory above 90%"          = [0.9, "600s", true, "projects/test/notificationChannels/ops"]
+      "ge-refinement-pg CPU above 90%"             = [0.9, "900s", true, "projects/test/notificationChannels/ops"]
+      "ge-refinement-pg sessions waiting on locks" = [9, "600s", true, "projects/test/notificationChannels/ops"]
+      "ge-refinement-pg WAL above 3 GiB"           = [3221225472, "300s", true, "projects/test/notificationChannels/ops"]
+    }
+    error_message = "The refinement server emails the operator at the app server's four thresholds, with Zero off too."
+  }
+}
+
 run "the_operator_can_release_by_hand" {
   command = plan
 
@@ -523,6 +564,7 @@ run "no_production_alerting_without_the_main_vm" {
       && length(google_logging_metric.workflow_stalls) == 0
       && length(google_monitoring_dashboard.control_plane) == 0
       && length(google_monitoring_alert_policy.cloud_sql_cpu) == 0
+      && length(google_monitoring_alert_policy.zero_storage) == 0
       && length(google_monitoring_alert_policy.billing_failures) == 0
       && length(google_monitoring_alert_policy.cloud_run_errors) == 0
     )
