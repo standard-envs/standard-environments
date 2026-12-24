@@ -428,6 +428,8 @@ def _traced_lane(connection: state.Connection, agents: set[str]) -> str:
     """Tracing's lane for these CLIs' logs, or the connection's if theirs differ."""
     lanes = set()
     for agent in agents:
+        # Review, not built: a broken file of an agent `--cli` did not name stops the
+        # push. It takes a hand-edited file and a `--cli` against the log's own path.
         own = state.Settings.read(WORKFLOW_CLIS[agent])
         lanes.add(state.configured_lane(connection._replace(settings=own))[0])
     return lanes.pop() if len(lanes) == 1 else state.configured_lane(connection)[0]
@@ -476,6 +478,8 @@ def push(
         if not found:
             raise _push.PushRefused("no session logs found")
         lane = lane or _traced_lane(connection, {agent for agent, _ in found})
+        # Review, invalid: "`--lane default` is dropped". No lane reads as `default`, on
+        # the server and in our keys.
         names = {"run": run} | ({} if lane == "default" else {"lane": lane})
         with _push.client() as client:
             counts, made, lost, held = _send(

@@ -319,6 +319,8 @@ def lane_name() -> str:
 
 def _named_lane(data: object) -> str:
     """The lane a connection file's JSON names, or none."""
+    # Review, not built: "check the name here". `connect` checks it, the server refuses
+    # a hand edit (422) and `status` shows that; `SE_WORKFLOW_LANE` is unchecked too.
     value = data.get("lane") if isinstance(data, dict) else None
     return trimmed(value) if isinstance(value, str) else ""
 
@@ -328,6 +330,8 @@ def configured_lane(connection: Connection) -> tuple[str, str]:
     the tool's settings file, else the server's default."""
     if lane := lane_name():
         return lane, "SE_WORKFLOW_LANE"
+    # Review, invalid: "a file's lane reaches another workflow". Ruled (STA-1456):
+    # a lane names a machine or process, and `status` prints the file it came from.
     path = connection.project / ".se" / "workflow.json"
     # `SE_WORKFLOW_ID` can name the workflow while this file is absent or unreadable.
     with suppress(OSError, ValueError):
@@ -777,6 +781,8 @@ def page_run(
             return None
         run, lane = own.run, own.lane or ""
     elif run:
+        # Review, invalid: "find the run's lane in lead records". Ruled (STA-1456): no
+        # search of other sessions'; with no lane in a file this is what it was before.
         lane = configured
     else:
         # Review, shown invalid: "raw `lane` here". `_lane_key` keeps a non-empty lane.
