@@ -403,7 +403,7 @@ def launch_hook(
 
             with suppress(Exception):
                 if line := registry.session_start_output(cli, raw):
-                    print(line, flush=True)
+                    os.write(1, f"{line}\n".encode())
             row = registry.WORKFLOW_CLIS.get(cli or registry.DEFAULT_CLI)
             if row and not row.session_start_uploads:
                 return

@@ -296,6 +296,24 @@ def test_a_stdout_nobody_reads_leaves_the_exit_code_alone() -> None:
     assert not pending.exists()  # the hook got as far as printing
 
 
+def test_a_session_start_nobody_reads_leaves_the_exit_code_alone() -> None:
+    """The hook's other print keeps its newline, and exits 0 with no reader."""
+    code = (
+        "import subprocess; from ge_cli import _entry, _workflow_cli; "
+        "subprocess.Popen = lambda *args, **kwargs: None; "
+        "_workflow_cli.session_start_output = lambda cli, raw: 'context'; "
+        "_entry.launch_hook(session_start=True)"
+    )
+    args = [sys.executable, "-c", code]
+    heard = subprocess.run(args, input=b"{}", capture_output=True)
+    assert (heard.returncode, heard.stdout, heard.stderr) == (0, b"context\n", b"")
+    read, write = os.pipe()
+    os.close(read)
+    done = subprocess.run(args, input=b"{}", stdout=write, stderr=subprocess.PIPE)
+    os.close(write)
+    assert (done.returncode, done.stderr) == (0, b"")
+
+
 def test_a_subagents_refused_batch_shows_in_the_leads_session(
     transcript: Path, server: Server, hook: Any
 ) -> None:

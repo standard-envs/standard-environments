@@ -138,7 +138,7 @@ def _run_hook(
     cli: str,
     raw: bytes,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> tuple[str, list[bytes]]:
     """Invoke launch_hook in session-start mode with *raw* stdin and capture outputs."""
     seen = _capture_spawn(monkeypatch)
@@ -146,7 +146,7 @@ def _run_hook(
         sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
     )
     _entry.launch_hook(cli, session_start=True)
-    captured = capsys.readouterr()
+    captured = capfd.readouterr()
     assert captured.err == ""
     return captured.out, seen
 
@@ -166,12 +166,12 @@ def test_session_start_emits_exact_json_when_connected_and_on(
     cli: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Emit each CLI's exact JSON shape with the shared run-end words on lead start."""
     _make_home(tmp_path, monkeypatch)
     raw = json.dumps(_payload(cli, tmp_path)).encode("utf-8")
-    out, seen = _run_hook(cli, raw, monkeypatch, capsys)
+    out, seen = _run_hook(cli, raw, monkeypatch, capfd)
     words = _expected_instruction(cli)
     parsed = json.loads(out)
     if cli in ("claude-code", "codex"):
@@ -201,7 +201,7 @@ def test_session_start_prints_nothing_for_named_run(
     cli: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A session in a named run is shared, so never tell it to run done."""
     _make_home(tmp_path, monkeypatch)
@@ -209,7 +209,7 @@ def test_session_start_prints_nothing_for_named_run(
     if cli in _entry.SHARED_SERVERS:
         monkeypatch.setattr(_entry, "_in_own_terminal", lambda server: True)
     raw = json.dumps(_payload(cli, tmp_path)).encode("utf-8")
-    out, seen = _run_hook(cli, raw, monkeypatch, capsys)
+    out, seen = _run_hook(cli, raw, monkeypatch, capfd)
     assert out == ""
     assert seen == ([] if cli == "pi" else [raw])
 
@@ -217,14 +217,14 @@ def test_session_start_prints_nothing_for_named_run(
 def test_codex_shared_daemon_drops_named_run_and_still_emits_instruction(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Shared-daemon Codex ignores SE_WORKFLOW_RUN and therefore gets told."""
     _make_home(tmp_path, monkeypatch)
     monkeypatch.setenv("SE_WORKFLOW_RUN", "other-terminal-run")
     monkeypatch.setattr(_entry, "_in_own_terminal", lambda server: None)
     raw = json.dumps(_payload("codex", tmp_path)).encode("utf-8")
-    out, seen = _run_hook("codex", raw, monkeypatch, capsys)
+    out, seen = _run_hook("codex", raw, monkeypatch, capfd)
     assert "SE_WORKFLOW_RUN" not in os.environ
     assert json.loads(out) == {
         "hookSpecificOutput": {
@@ -240,12 +240,12 @@ def test_session_start_prints_nothing_for_subagent(
     cli: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A sub-agent must never be told to end the lead conversation's run."""
     _make_home(tmp_path, monkeypatch)
     raw = json.dumps(_payload(cli, tmp_path, subagent=True)).encode("utf-8")
-    out, seen = _run_hook(cli, raw, monkeypatch, capsys)
+    out, seen = _run_hook(cli, raw, monkeypatch, capfd)
     assert out == ""
     assert seen == [raw]
 
@@ -255,14 +255,14 @@ def test_session_start_prints_nothing_when_tracing_is_off(
     cli: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Project tracing switched off prints nothing while still waking the uploader."""
     project = _make_home(tmp_path, monkeypatch)
     with state.tracing_switch(project, off=True):
         pass
     raw = json.dumps(_payload(cli, tmp_path)).encode("utf-8")
-    out, seen = _run_hook(cli, raw, monkeypatch, capsys)
+    out, seen = _run_hook(cli, raw, monkeypatch, capfd)
     assert out == ""
     assert seen == ([] if cli == "pi" else [raw])
 
@@ -270,12 +270,12 @@ def test_session_start_prints_nothing_when_tracing_is_off(
 def test_session_start_prints_nothing_for_bad_payload_and_forwards_bytes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Malformed hook input prints nothing and still reaches the detached uploader."""
     _make_home(tmp_path, monkeypatch)
     raw = b"{not-json"
-    out, seen = _run_hook("claude-code", raw, monkeypatch, capsys)
+    out, seen = _run_hook("claude-code", raw, monkeypatch, capfd)
     assert out == ""
     assert seen == [raw]
 
@@ -283,32 +283,32 @@ def test_session_start_prints_nothing_for_bad_payload_and_forwards_bytes(
 def test_session_start_prints_nothing_when_unconnected_or_missing_key(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """No output without a connection or key; no output for Grok."""
     project = _make_home(tmp_path, monkeypatch)
     key_file = state.key_path(WORKFLOW)
     key_file.unlink()
     raw = json.dumps(_payload("claude-code", tmp_path)).encode("utf-8")
-    out, _ = _run_hook("claude-code", raw, monkeypatch, capsys)
+    out, _ = _run_hook("claude-code", raw, monkeypatch, capfd)
     assert out == ""
 
     (project / ".se" / "workflow.json").unlink()
     key_file.write_text("made-up-workflow-key\n")
-    out, _ = _run_hook("claude-code", raw, monkeypatch, capsys)
+    out, _ = _run_hook("claude-code", raw, monkeypatch, capfd)
     assert out == ""
 
     (project / ".se" / "workflow.json").write_text(
         json.dumps({"workflow_id": WORKFLOW})
     )
-    out, _ = _run_hook("grok", raw, monkeypatch, capsys)
+    out, _ = _run_hook("grok", raw, monkeypatch, capfd)
     assert out == ""
 
 
 def test_session_start_prints_nothing_when_cli_disabled(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A CLI settings file with enabled=false suppresses the session-start rule."""
     _make_home(tmp_path, monkeypatch)
@@ -316,7 +316,7 @@ def test_session_start_prints_nothing_when_cli_disabled(
     settings_file.parent.mkdir(parents=True, exist_ok=True)
     settings_file.write_text(json.dumps({"enabled": False}))
     raw = json.dumps(_payload("claude-code", tmp_path)).encode("utf-8")
-    out, seen = _run_hook("claude-code", raw, monkeypatch, capsys)
+    out, seen = _run_hook("claude-code", raw, monkeypatch, capfd)
     assert out == ""
     assert seen == [raw]
 
@@ -366,7 +366,7 @@ def test_inline_key_counts_only_for_the_connected_workflow(
     told: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A CLI default's key for another workflow cannot send this project's run."""
     _make_home(tmp_path, monkeypatch)
@@ -377,7 +377,7 @@ def test_inline_key_counts_only_for_the_connected_workflow(
         json.dumps({"workflow_id": key_for, "api_key": "made-up-inline-key"})
     )
     raw = json.dumps(_payload("claude-code", tmp_path)).encode("utf-8")
-    out, seen = _run_hook("claude-code", raw, monkeypatch, capsys)
+    out, seen = _run_hook("claude-code", raw, monkeypatch, capfd)
     assert ("se workflow done --cli claude-code" in out) is told
     assert seen == [raw]
 
@@ -387,7 +387,7 @@ def test_a_machine_with_only_the_variables_is_told(
     cli: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The environment's key counts with no login, saved key or project file."""
     _make_home(tmp_path, monkeypatch)
@@ -399,7 +399,7 @@ def test_a_machine_with_only_the_variables_is_told(
     monkeypatch.setenv("SE_WORKFLOW_URL", "https://environment.test/api/ge")
     monkeypatch.setenv("SE_WORKFLOW_KEY", "made-up-environment-key")
     raw = json.dumps(_payload(cli, tmp_path)).encode("utf-8")
-    out, _ = _run_hook(cli, raw, monkeypatch, capsys)
+    out, _ = _run_hook(cli, raw, monkeypatch, capfd)
     assert f"se workflow done --cli {cli}" in out
     assert "made-up-environment-key" not in out
 
@@ -407,7 +407,7 @@ def test_a_machine_with_only_the_variables_is_told(
 def test_antigravity_finds_the_project_named_in_the_event(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Antigravity runs hooks beside hooks.json, so the event names the project."""
     _make_home(tmp_path, monkeypatch)
@@ -415,7 +415,7 @@ def test_antigravity_finds_the_project_named_in_the_event(
     elsewhere.mkdir(parents=True)
     monkeypatch.chdir(elsewhere)
     raw = json.dumps(_payload("antigravity", tmp_path)).encode("utf-8")
-    out, seen = _run_hook("antigravity", raw, monkeypatch, capsys)
+    out, seen = _run_hook("antigravity", raw, monkeypatch, capfd)
     assert "se workflow done --cli antigravity" in out
     assert seen == [raw]
 
@@ -423,12 +423,12 @@ def test_antigravity_finds_the_project_named_in_the_event(
 def test_pi_start_call_wakes_no_uploader_in_an_unconnected_project(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Pi's own session_start event already woke it, whatever this call finds."""
     project = _make_home(tmp_path, monkeypatch)
     (project / ".se" / "workflow.json").unlink()
     raw = json.dumps(_payload("pi", tmp_path)).encode("utf-8")
-    out, seen = _run_hook("pi", raw, monkeypatch, capsys)
+    out, seen = _run_hook("pi", raw, monkeypatch, capfd)
     assert out == ""
     assert seen == []
