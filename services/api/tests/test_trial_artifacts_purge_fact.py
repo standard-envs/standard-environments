@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.orm import make_transient_to_detached
+from sqlalchemy.orm import make_transient_to_detached, raiseload
 from sqlalchemy.orm.attributes import set_committed_value
 
 import ge_api.services.job_logs as job_logs
@@ -178,7 +178,8 @@ class _JobSession:
         assert (model, key) == (JobSubmission, self.columns["job_id"])
         if self.held is not None and not populate_existing:
             return self.held
-        slim = [option.strategy for option in options] == [(("lazy", "raise"),)]
+        refuse: Any = raiseload("*")
+        slim = [option.strategy for option in options] == [refuse.strategy]
         self.loads.append("slim" if slim else "full")
         return _row(self.columns, slim=slim)
 

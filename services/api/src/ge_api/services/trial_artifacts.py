@@ -716,6 +716,8 @@ async def locate_trial_artifacts(
     if trial.job_id is None:
         return None
     # Finding files reads no side table of the job, and each one costs a query.
+    # Review (2026-12-24, the slim job stays for later loads), shown invalid: a session
+    # holds rows weakly and this one is not returned, so a later `get` loads it whole.
     job = await session.get(JobSubmission, trial.job_id, options=[raiseload("*")])
     if job is None or job.output_dir is None:
         return None
