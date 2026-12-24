@@ -16,3 +16,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only for routers/refinement.py. Searched it for route, GET, POST and /refinement: it lists no app route, and the new read needs no setting it does not name. The rest was not re-read."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1401-pr-state"
+  at: "2026-12-24T07:45:56.890734Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked only the STA-1401 sentence, added here, against services/refinement_pull_request.py, its route in routers/refinement.py and PULL_ONLY_PERMISSIONS in github_app.py. STA-1397's sentence beside it came from main; it and the rest of the note were not checked against code."
+  details: "STA-1401: each time a page asks, the app asks GitHub how a round's pull request stands, with a token that reads pull requests only; nothing is stored."
