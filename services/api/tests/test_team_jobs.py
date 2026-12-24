@@ -1039,11 +1039,18 @@ def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
         ("byok", "pi {model}", {"model": "sol-ultra"}, None),
         ("byok", "pi {model}", {"model": "sol-ultra", "reasoning": "ultra"}, None),
         ("byok", "pi {reasoning}", {"model": "sol", "reasoning": "ultra"}, "ultra"),
+        ("native", None, {"model": "sol", "reasoning": "ultra"}, None),
     ],
-    ids=["its own key", "a gateway key", "written twice", "a place for the level"],
+    ids=[
+        "its own key",
+        "a gateway key",
+        "written twice",
+        "a place for the level",
+        "no command",
+    ],
 )
 def test_a_gateway_seat_claims_no_level_that_only_its_models_name_holds(
-    route: str, command: str, written: dict[str, str], level: str | None
+    route: str, command: str | None, written: dict[str, str], level: str | None
 ) -> None:
     """There the worker gives the task's command the served name, which has no level."""
     binding = {"route": route, "kind": "api_key", "model": "openai/sol", "effort": None}
@@ -1117,6 +1124,7 @@ PI = "pi --model {model} --thinking {reasoning}"
         (None, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", None), None),
         (PI, "sol", "bogus", *[("sol", "bogus")] * 2, None),
         (PI, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", "bogus"), None),
+        (PI, "sol-low", "bogus", *[("sol", "low")] * 2, "low"),
         (
             "pi {model}",
             "sol-bogus",
@@ -1166,6 +1174,7 @@ PI = "pi --model {model} --thinking {reasoning}"
         "not taken, in the name, with no command",
         "not taken, passed by its command",
         "not taken, in the name and passed by its command",
+        "not taken, beside one in the name that is",
         "not taken, in the name its command passes",
         "not taken, filled into the name its command passes",
         "filled into a name the list holds whole",
@@ -2430,6 +2439,21 @@ async def test_a_self_hosted_model_named_like_an_effort_launches_and_retries_who
         assert _bindings(rows)["worker-1"]["model"] == model
         [route] = rows.of(PluginRunGatewayRoute)
         assert (route.model, route.deployment_alias) == (model, entry)
+
+
+async def test_a_harness_picked_on_the_platform_keeps_the_effort_picked_with_it(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """The pick replaces the task's command, which has no place for an effort, so the
+    roster, the seat row and the grant name the picked one, and the retry's do too."""
+    pick = _owner_seats()["seats"]["lead"]
+    pick["options"] = {"reasoning_effort": "high"}
+    seats = {"lead": {"credential_id": str(LEAD_KEY)}, **WORKERS, "worker-1": pick}
+    source = await owner_launch.submit(_body({"seats": seats}))
+    session = _retried(monkeypatch, owner_launch, source)
+    await _retry(owner_launch, session, source)
+    for rows in (owner_launch.session, session):
+        assert _ran(rows) == ((OWNER_MODEL, "high"), (OWNER_MODEL, "high"), "high")
 
 
 @pytest.mark.parametrize(
