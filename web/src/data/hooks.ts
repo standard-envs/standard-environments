@@ -1629,10 +1629,14 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     return live.add(cardSubjects(devUserId), heard);
   }, [live, devUserId]);
   const heldAgentModels = useCallback(
-    /** The row a pick naming this sign-in would read, when the page holds it and nothing has changed
-     *  since its read began: no event, no key expired, and the stream still up. */
+    /** The row a pick naming this sign-in would read, when the page holds it and since its read began
+     *  no event came, no key expired, no read of the harness failed, and the stream is still up. */
     (name: string, credentialId = "", vault?: readonly Credential[]): AgentRosterEntry | undefined => {
       if (!vault || !live?.hearing(cardSubjects(devUserId))) return undefined;
+      // A harness has a row for each sign-in its reads named: a failed read of one counts for all.
+      const failedAt = Math.max(0, ...queryClient.getQueryCache()
+        .findAll({ queryKey: queryKeys.agentModels(devUserId, name).slice(0, -1) })
+        .map(({ state }) => state.errorUpdatedAt));
       /** The current row held under one sign-in's key. */
       const current = (id: string) => {
         const state = queryClient.getQueryState<AgentRosterEntry>(
@@ -1640,7 +1644,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
         const { data: row, isInvalidated } = state ?? {};
         if (!row || isInvalidated || (row.clientReadSequence ?? 0) <= lastChange.current) return undefined;
         const readAt = row.clientReadAt ?? 0;
-        return vault.some(({ expiresAt }) => expiresAt &&
+        return failedAt > readAt || vault.some(({ expiresAt }) => expiresAt &&
           Date.parse(expiresAt) >= readAt && Date.parse(expiresAt) <= Date.now()) ? undefined : row;
       };
       const plain = current("");

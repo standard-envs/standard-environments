@@ -73,3 +73,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because live-events.md changed. Searched for live-events; the hit is the resource list. The note was not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1546-held-pick"
+  at: "2026-12-24T14:49:01.541426Z"
+  kind: reread
+  status: pass
+  method: "Read the passage 'A harness picked again (2026-12-24, STA-1546)' again after the edit, against heldAgentModels, readCardRow and dropRefusedRows at this change, and Query's error action in query-core 5.108.4. The rest of the note was not re-read."
+  details: "A held row counts as old once any read of its harness failed after its own read began, whichever sign-in that read named."

@@ -389,8 +389,9 @@ these are true; else the pick waits for its read, as a first pick does:
 - The row's own read began after the last `credentials:`, `endpoints:`, `listings:` or
   `platform_models` event this box heard, and after the box started listening. Reads and events
   share one sequence (`nextPickerReadSequence`), so a read under way when a change lands is old.
-- Nothing in the tab marked it old, such as a key saved here or Refresh models, and its last read
-  did not fail.
+- Nothing in the tab marked it old, such as a key saved here or Refresh models.
+- No read of the harness has failed since the row's own read began. The page keeps one row for
+  each sign-in its reads named, and a failed read of one counts for all of them.
 - The live stream is up and the server has confirmed all four subjects (`LiveEvents.hearing`).
   After a drop, the catch-up counts every held row as old.
 - No key in the vault has expired since the read began. An expiry sends no event, so the click

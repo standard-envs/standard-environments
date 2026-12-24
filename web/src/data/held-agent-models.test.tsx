@@ -151,6 +151,26 @@ describe("heldAgentModels", () => {
     expect(held()).toBeUndefined();
   });
 
+  it.each([
+    ["the preferred key's", OWN, OWN],
+    ["a key's the harness never offers", "another-providers-key", "another-providers-key"],
+    ["a key's, for a pick naming none", OWN, undefined],
+    ["the one naming none, for a pick on the preferred key", undefined, OWN],
+  ])("holds nothing once a read has failed, whichever row it was for: %s", async (_which, failing, picked) => {
+    const { held, read, result } = await picker();
+    await read();
+    await read("another-providers-key");
+    expect(held(picked)).toBeDefined();
+    await new Promise((settle) => setTimeout(settle, 2));
+    answer = () => { throw new api.ApiRequestError("down", 403); };
+    await act(() => result.current.loadAgentModels("goose", failing).catch(() => undefined));
+    expect(held(picked)).toBeUndefined();
+    await new Promise((settle) => setTimeout(settle, 2));
+    answer = (name) => row(name, "vendor/second");
+    await read(picked);
+    expect(listed(held(picked))).toEqual(["vendor/second"]);
+  });
+
   it("counts a card as old once a key has expired since it was read, never for one that lapsed before", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00Z") });
     const { held, read } = await picker();

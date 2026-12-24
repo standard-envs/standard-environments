@@ -201,6 +201,28 @@ describe("picking a harness the page already read", () => {
     expect(page.cards()).toBe("none");
   });
 
+  it.each([500, 403])("waits on the next pick where one card replaces the other and the read behind answered %s", async (status) => {
+    const page = await open({ maxTargets: 1 });
+    // The first read names no sign-in, the failing one the replaced card's: each has its own row.
+    await page.pick("codex");
+    await waitFor(() => expect(page.cards()).toBe("codex gpt-one"));
+    await page.pick("claude-code");
+    await waitFor(() => expect(page.cards()).toBe("claude-code claude-one"));
+    cards.codex = async () => { throw new api.ApiRequestError("not now", status); };
+    const reads = vi.mocked(api.fetchAgentModels).mock.calls.length;
+    await page.pick("codex");
+    expect(page.cards()).toBe("codex gpt-one");
+    await waitFor(() => expect(api.fetchAgentModels).toHaveBeenCalledTimes(reads + (status === 403 ? 1 : 2)));
+    await act(async () => undefined);
+    await page.pick("claude-code");
+    await waitFor(() => expect(page.cards()).toBe("claude-code claude-one"));
+    const read = hold("codex");
+    await page.pick("codex");
+    expect(page.cards()).toBe("claude-code claude-one");
+    await read.land(stored("codex", ["gpt-new"]));
+    expect(page.cards()).toBe("codex gpt-new");
+  });
+
   it.each([[500, "can run"], [403, "codex: not now"]])("treats a %s behind a card on the owner's route as any re-read of it: %s", async (status, run) => {
     const gateway = { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] };
     cards.codex = async () => ({
