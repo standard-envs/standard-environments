@@ -1,7 +1,10 @@
 """Reading a jobs target's analyses from a request body."""
 
+from collections.abc import Callable
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
+from operator import attrgetter
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -9,10 +12,16 @@ import pytest
 from fastapi import FastAPI
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis
+from ge_api.db.tables import Analysis, JobSubmission, Trial
 from ge_api.deps import get_current_user, get_session
 from ge_api.routers import analyses
-from ge_api.services.analyses import AnalysisFacts
+from ge_api.services.analyses import (
+    AnalysisFacts,
+    AnalysisTargetMissing,
+    readable_history_jobs,
+    resolve_target,
+    target_spec,
+)
 from ge_core.ports.identity import Principal, Role
 
 _ROW_JOBS = 362
@@ -132,3 +141,49 @@ async def test_history_rejects_first_missing_job_before_listing(
     assert response.json() == {"detail": f"no job {jobs[1]}"}
     listed.assert_not_awaited()
     session.scalars.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("read", "selected"),
+    [(readable_history_jobs, attrgetter("job_id")), (resolve_target, lambda job: job)],
+    ids=["history", "launch"],
+)
+@pytest.mark.parametrize(
+    ("trial_jobs", "refusal"),
+    [
+        ((0, 1, 2), "no trial {trials[2]} in the named jobs"),
+        ((0, 0, 0), "job {jobs[1]} has none of the named trials"),
+    ],
+    ids=["stray-trial", "job-without-a-trial"],
+)
+async def test_named_trials_that_do_not_fit_the_named_jobs_are_refused(
+    read: Callable[..., Any],
+    selected: Callable[[JobSubmission], object],
+    trial_jobs: tuple[int, ...],
+    refusal: str,
+) -> None:
+    """Each named trial is of a named job, and each named job has one, on both reads."""
+    jobs = [uuid4() for _ in range(3)]
+    trials = [uuid4() for _ in range(3)]
+    session = AsyncMock()
+    # The caller owns both named jobs, so only their trials can refuse the target.
+    session.scalars.return_value = [
+        selected(JobSubmission(job_id=job_id, submitted_by="contributor"))
+        for job_id in jobs[:2]
+    ]
+    session.execute.return_value = Mock()
+    session.execute.return_value.all.return_value = [
+        (trial, jobs[index]) for trial, index in zip(trials, trial_jobs, strict=True)
+    ]
+    spec = target_spec(round_id=None, group_id=None, job_ids=jobs[:2], trial_ids=trials)
+    caller = Principal(user_id="contributor", role=Role.CONTRIBUTOR)
+
+    with pytest.raises(AnalysisTargetMissing) as refused:
+        await read(session, spec, caller)
+
+    assert str(refused.value) == refusal.format(jobs=jobs, trials=trials)
+    # A mock answers any query, so only the condition shows which trials are read.
+    asked = session.execute.await_args.args[0].whereclause.compile()
+    named = Trial.trial_id.in_(spec.trial_ids).compile()
+    assert (str(asked), asked.params) == (str(named), named.params)
