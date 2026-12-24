@@ -40,7 +40,9 @@ name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 if name == "date":
     print(time.strftime(args[-1][1:], time.gmtime(int(os.environ["NOW"]))))
     sys.exit()
-call = {"program": name, "run": os.environ.get("SE_WORKFLOW_RUN")}
+call = {"program": name} | {
+    part: os.environ.get("SE_WORKFLOW_" + part.upper()) for part in ("lane", "run")
+}
 if name == "curl":
     pairs = list(zip(args, args[1:]))
     body = dict(pairs).get("-d")
@@ -104,6 +106,7 @@ def _run(
     *,
     now: int = 0,
     refused: str = "nothing",
+    **exported: str,
 ) -> list[dict[str, Any]]:
     """Run *script* with only the stand-ins and the system's tools on PATH, and
     return the stand-ins' calls."""
@@ -116,6 +119,7 @@ def _run(
         "CALLS": str(calls),
         "NOW": str(now),
         "REFUSED": refused,
+        **exported,
     }
     subprocess.run(["/bin/sh", "-c", script], env=env, check=refused == "nothing")
     return [json.loads(line) for line in calls.read_text().splitlines()]
@@ -166,6 +170,15 @@ def test_the_one_agent_example_ends_a_new_run_each_time(
         assert (event.lane, event.run) == ("default", agent["run"])
         names.append(event.run)
     assert len(names) == len(set(names)) == 3
+
+
+def test_the_one_agent_example_ends_the_run_in_the_lane_the_reader_exported(
+    programs: Path, tmp_path: Path
+) -> None:
+    """`se` takes the lane from SE_WORKFLOW_LANE, so an event that names none is for a
+    run no steps went to."""
+    agent, end = _run(programs, tmp_path, _pasted("agent"), SE_WORKFLOW_LANE="nightly")
+    assert (agent["lane"], _event(end).lane) == ("nightly", "nightly")
 
 
 def test_the_own_code_example_sends_steps_then_ends_a_new_run_each_time(
