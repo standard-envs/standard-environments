@@ -886,11 +886,12 @@ Share workflow dialog, which says what the person will be able to read, reads
 Delete… asks in the row, naming the workflow and saying its runs and saved traces
 will be deleted, stored files are removed later by cleanup and its keys stay active;
 the server removes the rows and queues the file sweep, so the wording does not
-promise copies are gone at once. While a delete runs the row stops its detail,
-refinement and live reads and hides its body; on success it
-leaves the list at once without a 404, and on refusal it shows the server's error
-and restores its body. Shared rows show no Actions menu, `Setup` toggle, workflow
-id, or keys.
+promise copies are gone at once. Starting a delete puts away every panel of that
+workflow, its rename form and the setup panel shown after a create included; the
+new key's notice stays. While it runs the row stops its detail, refinement and live
+reads and hides its body; on success it leaves the list at once without a 404, and
+on refusal it shows the server's error, restores its body and lets `Setup` open
+again. Shared rows show no Actions menu, `Setup` toggle, workflow id, or keys.
 The target workflow selector includes only workflows the caller owns (`owner_id === userId`)
 plus a "New workflow…" option (or a direct "New workflow name" field when the caller owns
 none), keeping shared workflows read-only; a blank new workflow name shows an inline alert

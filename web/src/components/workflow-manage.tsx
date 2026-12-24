@@ -32,11 +32,12 @@ export interface WorkflowDeletion {
   readonly confirm: () => Promise<void>;
 }
 
-/** Delete a workflow, drop its row at once on success, and restore it on refusal. */
+/** Delete a workflow: *onDeleting* puts its panels elsewhere away as the delete starts, the row
+ * goes at once on success, and a refusal restores it. */
 export function useWorkflowDeletion(
   userId: string,
   folderId: string,
-  onDeleted?: () => void,
+  onDeleting?: () => void,
 ): WorkflowDeletion {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -49,6 +50,7 @@ export function useWorkflowDeletion(
     setConfirming(false);
     setDeleting(true);
     setError(null);
+    onDeleting?.();
     try {
       await deleteTraceFolder(folderId);
       queryClient.setQueryData<TraceFolder[]>(traceKeys.folders(userId), (rows) =>
@@ -56,7 +58,6 @@ export function useWorkflowDeletion(
       );
       queryClient.removeQueries({ queryKey: traceKeys.folder(userId, folderId) });
       queryClient.removeQueries({ queryKey: traceKeys.shares(userId, folderId) });
-      onDeleted?.();
     } catch (cause) {
       setDeleting(false);
       setError(errorText(cause, "Could not delete workflow."));
@@ -318,36 +319,39 @@ export function WorkflowManage({
         <p role="status" className="w-full font-mono text-[11px] text-muted">
           Deleting…
         </p>
-      ) : null}
-      {deletion.error ? (
-        <p role="alert" className="w-full font-mono text-[11.5px] text-err">
-          {deletion.error}
-        </p>
-      ) : null}
-      {deletion.confirming && !deletion.deleting ? (
-        <div className="flex w-full flex-wrap items-center gap-2 border-t border-border-soft pt-1.5">
-          <span className="font-mono text-[11px] text-muted">
-            {`Delete "${folder.name}"? Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stay active until they expire or you revoke them.`}
-          </span>
-          <Button size="sm" variant="danger" onClick={() => void deletion.confirm()}>
-            Delete
-          </Button>
-          <Button size="sm" variant="ghost" autoFocus onClick={deletion.keep}>
-            Keep
-          </Button>
-        </div>
-      ) : null}
-      {renaming ? (
-        <WorkflowRenameForm
-          folder={folder}
-          userId={userId}
-          onRenamed={onRenamed}
-          onClose={() => setRenaming(false)}
-        />
-      ) : null}
-      {sharing ? (
-        <WorkflowSharing folder={folder} userId={userId} onClose={() => setSharing(false)} />
-      ) : null}
+      ) : (
+        <>
+          {deletion.error ? (
+            <p role="alert" className="w-full font-mono text-[11.5px] text-err">
+              {deletion.error}
+            </p>
+          ) : null}
+          {deletion.confirming ? (
+            <div className="flex w-full flex-wrap items-center gap-2 border-t border-border-soft pt-1.5">
+              <span className="font-mono text-[11px] text-muted">
+                {`Delete "${folder.name}"? Its runs and saved traces will be deleted. Stored files are removed later by cleanup. Its keys stay active until they expire or you revoke them.`}
+              </span>
+              <Button size="sm" variant="danger" onClick={() => void deletion.confirm()}>
+                Delete
+              </Button>
+              <Button size="sm" variant="ghost" autoFocus onClick={deletion.keep}>
+                Keep
+              </Button>
+            </div>
+          ) : null}
+          {renaming ? (
+            <WorkflowRenameForm
+              folder={folder}
+              userId={userId}
+              onRenamed={onRenamed}
+              onClose={() => setRenaming(false)}
+            />
+          ) : null}
+          {sharing ? (
+            <WorkflowSharing folder={folder} userId={userId} onClose={() => setSharing(false)} />
+          ) : null}
+        </>
+      )}
     </>
   );
 }

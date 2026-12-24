@@ -222,7 +222,7 @@ export function AgentTraces() {
                   current?.folder_id === workflow.folder_id ? workflow : current,
                 )
               }
-              onWorkflowDeleted={(folderId) =>
+              onWorkflowDeleting={(folderId) =>
                 setCreatedWorkflow((current) =>
                   current?.folder_id === folderId ? null : current,
                 )
@@ -242,16 +242,16 @@ function TraceFolderRow({
   userId,
   setup,
   onWorkflowRenamed,
-  onWorkflowDeleted,
+  onWorkflowDeleting,
 }: {
   folder: TraceFolder;
   userId: string;
   setup: ReactNode;
   onWorkflowRenamed?: (workflow: TraceFolder) => void;
-  onWorkflowDeleted?: (folderId: string) => void;
+  onWorkflowDeleting?: (folderId: string) => void;
 }) {
   const deletion = useWorkflowDeletion(userId, folder.folder_id, () =>
-    onWorkflowDeleted?.(folder.folder_id),
+    onWorkflowDeleting?.(folder.folder_id),
   );
   const [setupOpen, setSetupOpen] = useState(false);
   const [runsShown, setRunsShown] = useState(false);

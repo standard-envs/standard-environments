@@ -393,6 +393,7 @@ async def share_trace_folder(
 ) -> None:
     """Idempotently grant a non-operator reader under folder and recipient locks."""
     await _owned_folder(session, principal, folder_id)
+    # Review note: 409 for an operator's email, not 422, is ADR-0038's decision 4.
     refusal = "workflows cannot be shared with their owner or operators"
     if email is not None:
         recipient = await resolve_share_account(
@@ -402,6 +403,7 @@ async def share_trace_folder(
             owner_label="workflow",
         )
         user_id = recipient.user_id
+    # Review note: never both; the body, `TraceFolderShareWrite`, takes exactly one.
     if user_id is None:
         raise ValueError("share_trace_folder needs user_id or email")
     if user_id == principal.user_id:

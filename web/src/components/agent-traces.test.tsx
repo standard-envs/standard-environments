@@ -1159,6 +1159,38 @@ it("closes the created workflow's setup panel when that workflow is deleted from
   expect(screen.queryByRole("region", { name: "Workflow setup" })).toBeNull();
 });
 
+it("puts a new workflow's setup away when its delete starts, keeps its one-time key, and opens Setup again after a refusal", async () => {
+  const request = held<void>();
+  const secret = "ge-sk-abc123def456.supersecretvalue";
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(FOLDER);
+  vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(
+    createdKey(secret, { workflowId: FOLDER.folder_id, label: FOLDER.name }),
+  );
+  vi.spyOn(tracesApi, "deleteTraceFolder").mockReturnValue(request.promise);
+
+  renderSection();
+  fireEvent.click(await screen.findByRole("button", { name: "Create workflow" }));
+  fireEvent.change(screen.getByLabelText("Workflow name"), { target: { value: FOLDER.name } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await findKeyNotice(FOLDER.name);
+  expect(screen.getByRole("region", { name: "Workflow setup" })).toBeVisible();
+  const row = await screen.findByRole("listitem", { name: FOLDER.name });
+  fireEvent.click(within(row).getByRole("button", { name: `Actions for ${FOLDER.name}` }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  expect(await within(row).findByText("Deleting…")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Workflow setup" })).toBeNull();
+  expect(screen.getByText(secret)).toBeVisible();
+  await act(async () => { request.reject(new DatasetRequestError("Trace not found", 404)); });
+  expect(await within(row).findByRole("alert")).toHaveTextContent("Trace not found");
+  fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
+  expect(within(row).getByRole("region", { name: "Workflow setup" })).toBeVisible();
+  expect(screen.getByText(secret)).toBeVisible();
+});
+
 it("shares a workflow by email, lists recipients and removes one", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
@@ -1322,6 +1354,28 @@ it("hides an owned workflow's body, stops its reads and removes its row at once 
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "Refactors" })).toBeNull());
   expect(readDetail.mock.calls.length).toBe(detailReads);
   expect(readFolders.mock.calls.length).toBe(listReads);
+});
+
+it("puts an open rename form away while a delete runs, so nothing can be saved to it", async () => {
+  const request = held<void>();
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  vi.spyOn(tracesApi, "deleteTraceFolder").mockReturnValue(request.promise);
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+  expect(within(row).getByLabelText("Workflow name")).toBeVisible();
+  fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  expect(await within(row).findByRole("status")).toHaveTextContent("Deleting…");
+  expect(within(row).queryByLabelText("Workflow name")).toBeNull();
+  await act(async () => { request.resolve(undefined); });
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Refactors" })).toBeNull());
 });
 
 it("restores the row and shows the server refusal when delete fails", async () => {

@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for dataset-client, datasetJson, requestNoContent, requestErrorDetail, DatasetRequestError and trace folder. The only mentions are in run-outcome-classification.md, of the file's direct abortable fetch and of requestErrorDetail, neither of which changed. The notes were not re-read."
   details: "datasetJson in web/src/data/dataset-client.ts also accepts PATCH and DELETE."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1244-workflow-manage"
+  at: "2026-12-24T00:54:21.619969Z"
+  kind: reread
+  status: pass
+  method: "Read the Actions menu passage against useWorkflowDeletion and WorkflowManage in workflow-manage.tsx and the key notice, created setup panel and TraceFolderRow in agent-traces.tsx. The rest of the note was not re-read."
+  details: "Starting a delete puts away every panel of the workflow; the new key's notice stays; a refusal lets Setup open again."
