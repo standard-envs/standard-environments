@@ -533,7 +533,7 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
       const lists = await boundedMap(exported, async (c) => {
         const query = boardTrials(userId, c, computedAt);
         const report = await client.fetchQuery(query);
-        // The revision the dashboard keys this live report by, so both read one trace load.
+        // Review finding (read the revision later) does not hold: it would file this report's traces under a newer list.
         return { id: boardRowId(c), report, revision: client.getQueryState(query.queryKey)?.dataUpdatedAt };
       });
       const reports: MetricsReport[] = [];

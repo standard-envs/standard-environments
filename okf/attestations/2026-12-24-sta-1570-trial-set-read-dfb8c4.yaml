@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched all five for export, trace-metrics, observability/trials, loadRunTraces and MAX_SNAPSHOT and read the matching lines; none says how many requests an export sends or in what order. The notes were not re-read."
   details: "benchmark-analyze.tsx changes only the order in which Export sends its requests (STA-1570)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1570-trial-set-read"
+  at: "2026-12-24T18:42:50.139840Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Export passage under Analyze after rewording its request limit, against ExportControl, boundedMap and loadRunTraces. The rest of the note was not re-read."
+  details: "The limit is worded as the export's own requests, since the page's other reads are not counted (STA-1570)."

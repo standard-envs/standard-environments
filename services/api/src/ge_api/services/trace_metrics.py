@@ -151,6 +151,9 @@ def check_projection_limits(document: dict[str, Any]) -> None:
                 bounded_key(str(key))
     try:
         # In one step: the piece-by-piece encoder held the event loop (2026-12-24).
+        # Review finding (an oversized document is encoded whole) costs little: a saved
+        # row is at most 1 MiB, and only the read that extracts a trace can meet a
+        # larger one, in the extraction's thread (20 MiB: 117 ms instead of 23).
         size = len(json.dumps(document, ensure_ascii=False).encode())
     except UnicodeEncodeError as error:
         raise TraceProjectionLimitExceeded("projection_limit") from error

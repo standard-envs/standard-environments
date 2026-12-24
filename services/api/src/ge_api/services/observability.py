@@ -805,6 +805,8 @@ async def indexed_snapshot(
         asked = [trial for trial in trials if trial.trial_id in target]
         snapshot["sample_order"] = await _sample_order(session, asked)
     # In one step: the piece-by-piece encoder held the event loop (2026-12-24).
+    # Review findings do not hold: `_admit_snapshot` refused larger source rows before
+    # any was loaded, and Postgres stores no lone surrogate for `encode` to fail on.
     encoded = json.dumps(snapshot, default=str, ensure_ascii=False).encode()
     if len(encoded) > MAX_SNAPSHOT_BYTES:
         _reject_oversized_snapshot()

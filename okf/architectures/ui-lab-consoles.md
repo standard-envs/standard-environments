@@ -733,8 +733,8 @@ run group keeps one colour for its place on the board, so the lineup changes wei
 never colour.
 
 Export downloads the lineup's run groups as one zip of CSV files (`ExportControl`), built from
-the trials the stored board counts for each group. An export never has more than four requests
-open, lists and trace reads together: on 2026-12-24 one export sent 17 lists and 60 trace reads at
+the trials the stored board counts for each group. An export keeps at most four requests of its
+own open, lists and trace reads together: on 2026-12-24 one export sent 17 lists and 60 trace reads at
 once and took every connection of the API. The groups' lists load first, four at a time
 (`boundedMap`), and each group reads its trials through one `POST /observability/trials`, which
 refuses the whole set when any trial is not visible to the reader and answers 413 past 50,000

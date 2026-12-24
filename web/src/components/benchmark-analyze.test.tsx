@@ -497,6 +497,42 @@ it("never has more than four requests open in an export, its lists and trace rea
   expect(read.map((url) => url.split("/").at(-2)).sort()).toEqual(names.flatMap(trialsOf));
   // Every group is in the file once, in the lineup's order.
   expect(vi.mocked(buildExport).mock.lastCall![0].map((report) => report.executions.map((e) => e.trial_id))).toEqual(names.map(trialsOf));
+  click.mockRestore();
+});
+
+it("shares the lists still running when an export that failed is pressed again, so four stay the most", async () => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  holdRevoke();
+  const names = ["a", "b", "c", "d", "e", "f"], [stored] = BOARD_READ.board.configurations;
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: names.map((name) => (
+    { ...stored, key: `key-${name}`, id: `${stored.id}-${name}`, model: `model-${name}`, identity: `model-${name}`, trial_ids: [`${name}-1`], trial_runs: {} })) } } as never);
+  const list = vi.mocked(fetchTrialSetObservability).getMockImplementation()!;
+  onTestFinished(() => { vi.mocked(fetchTrialSetObservability).mockImplementation(list); });
+  let open = 0, most = 0, release = () => {};
+  const held = new Promise<void>((done) => { release = done; }), asked: string[] = [];
+  vi.mocked(fetchTrialSetObservability).mockImplementation(async (id, trialIds, signal) => {
+    const name = trialIds[0].split("-")[0], again = asked.includes(name);
+    asked.push(name); most = Math.max(most, ++open);
+    try {
+      if (name === "b" && !again) throw new Error("list refused");
+      await held;
+      return await list(id, trialIds, signal);
+    } finally { open--; }
+  });
+  window.history.replaceState(null, "", `/?view=analyze${names.map((name) => `&lineup=${encodeURIComponent(`row:${stored.id}-${name}`)}`).join("")}`);
+  mount("dataset");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Export CSV (6)" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("list refused");
+  await user.click(screen.getByRole("button", { name: "Export CSV (6)" }));
+  await waitFor(() => expect(asked).toEqual(["a", "b", "c", "d", "b"]));
+  release();
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+
+  expect(most).toBe(4);
+  expect(asked).toEqual(["a", "b", "c", "d", "b", "e", "f"]);
+  click.mockRestore();
 });
 
 it("says why an export failed and lets the user try again", async () => {
