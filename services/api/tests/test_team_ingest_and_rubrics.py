@@ -1065,6 +1065,16 @@ def test_a_self_hosted_seats_record_states_its_build() -> None:
     assert chosen["agent_options"]["seats"]["lead"]["reasoning"] == "off"
 
 
+def test_a_self_hosted_model_with_nothing_set_is_still_scored() -> None:
+    """A launch freezes a model with no sampling as null, not as an empty object."""
+    document, _ = _team_setup(_self_hosted_seat(sampling=None, load_settings={}))
+    assert document["agent_options"]["seats"]["lead"] == {
+        "cli": "codex",
+        "model": "self-hosted/unsloth/Qwen2.5-7B",
+        "model_quantization": "Q8_0",
+    }
+
+
 @pytest.mark.parametrize(
     "facts, same_round",
     [

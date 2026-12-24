@@ -253,7 +253,7 @@ def self_hosted_setup(binding: Mapping[str, Any] | None) -> dict[str, Any]:
     if facts is None:
         return {}
     # The window is left out: it splits no ordinary round either.
-    sampling = dict(facts["sampling"])
+    sampling = dict(facts["sampling"] or {})
     setup = {
         "reasoning": sampling.pop(REASONING, None),
         "model_quantization": facts["quantization"],

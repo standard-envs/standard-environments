@@ -153,8 +153,7 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
     raced this feature) is charged conservatively at `min(trial_count,
     parallel_slots)` rather than zero (finding 2). A row with no slot at all
     -- `terminal_status` set (ingestion retry), or a GCP Batch quota-wait
-    with no Batch job yet -- is charged zero (finding 4). A team is charged
-    `_team_lanes`, as its stamp counts trials.
+    with no Batch job yet -- is charged zero (finding 4).
     """
     rows = (
         await session.execute(
@@ -194,6 +193,9 @@ async def _used_lanes_by_endpoint(session: AsyncSession) -> dict[UUID, int]:
         if terminal_status is not None or _is_quota_waiting(external_ref):
             continue
         if seat:
+            # Review finding shown invalid: no judge is charged beside a team's agents.
+            # A launch refuses a team's self-hosted judge (`_team_judge`), and a
+            # regrade has a judge and no agents.
             teams[job_id, endpoint_id, parallel_slots] += 1
             continue
         if (job_id, endpoint_id, alias) in counted:

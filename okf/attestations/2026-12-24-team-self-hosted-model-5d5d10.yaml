@@ -68,3 +68,10 @@
   status: pass
   method: "Read the changed sentence against TeamSeatPicker, which hands the vault's endpoints to AgentSelector, and walked the seat picker on a worktree server: codex's route list named both connected stand-in servers, and named neither while they were disconnected. The rest of the note was not re-read."
   details: "A team seat's picker offers each connected self-hosted server as a route (STA-1072)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-self-hosted-model"
+  at: "2026-12-24T05:21:29.917474Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against studio_admission_for_tick's two_models refusal; a scratch run with two models on one stand-in Studio server failed the team before it started. The rest of the note was not re-read."
+  details: "A team that needs two models on one Unsloth Studio server fails, as any job does (STA-1072)."

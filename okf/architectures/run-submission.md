@@ -3178,8 +3178,9 @@ server's `parallel_slots`, while the job is RUNNING (`_team_lanes`). A team
 short of lanes on one server stays PENDING and reserves nothing on its other
 servers. The free lanes of the server it is short on go to no newer job. Jobs
 on servers no team waits for are admitted as before. A team that waits for a
-model to load reserves nothing. The wait reason goes to the worker's log, as
-for every job, and no page shows it.
+model to load reserves nothing. A team that needs two models on one Unsloth
+Studio server fails, as any job does. The wait reason goes to the worker's log,
+as for every job, and no page shows it.
 
 A self-hosted submission freezes the model's stated reasoning on its route
 beside `model_quantization`: `_platform_gateway_intent` copies
