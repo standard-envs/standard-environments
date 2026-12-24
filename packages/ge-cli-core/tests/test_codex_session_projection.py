@@ -164,8 +164,8 @@ def test_names_the_model_and_version() -> None:
 
 
 def test_a_later_turn_names_the_session_only_from_its_prompt() -> None:
-    """`done` cuts at the next prompt, so the ended read holds that turn's record and
-    what a session-start hook added under it, as a resumed Codex 0.179.0 writes them."""
+    """`done` cuts at the next prompt, so the ended run's read holds that turn's record
+    and the text a session-start hook added, as a resumed Codex 0.179.0 writes them."""
     log = Log().meta()
     log.add("turn_context", model="model-a").message("user", "one")
     log.message("assistant", "reply").usage(1, 1, "model-a").close()
