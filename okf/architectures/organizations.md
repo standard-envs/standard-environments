@@ -466,7 +466,7 @@ manages organizations publishes `organization_invitations` and declares its own 
 list, so an open tab asks for a new token and Zero runs its queries again
 (`okf/architectures/zero-display-sync.md`).
 
-## Settings › Organizations (step 3, STA-65)
+## Settings: Organizations (step 3, STA-65)
 
 Since STA-1061 (slice 1.4), the web app has no Organizations Settings page, member or
 invitation hooks, or `useZeroOrganizationDetail` / `useZeroOrganizationInvitations`
