@@ -24,6 +24,7 @@ import { cn, formatRelative } from "@/lib/utils";
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
 import { tasksSectionHref } from "../../tasks-sections";
 import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
+import { RoundLine } from "./eval-round";
 
 const STAGE_WORDS: Readonly<Record<string, string>> = {
   evidence: "Evidence", map: "Map", plan: "Plan", create: "Create", gates: "Gates", repair: "Repair", result: "Result",
@@ -34,7 +35,7 @@ const STATE_COLORS: Readonly<Record<string, string>> = { running: "text-accent",
 
 const TASK_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
   gated: ["Gated", "ok"],
-  held: ["Held", "warn"],
+  held: ["Held for you", "warn"],
   not_gated: ["Not gated", "err"],
   no_gate: ["No gate yet", "neutral"],
   setup_draft: ["Needs setup", "warn"],
@@ -218,7 +219,7 @@ function Detail({ data }: { data: EvalDetail }) {
       ) : null}
       {record.status === "done" && record.mapOnly ? <p className="text-[12.5px] text-muted">Workflow mapped. No tasks.</p> : null}
       {record.stages.length > 0 ? <Stages stages={record.stages} /> : null}
-      {blocks.map((block) => <Task key={block.task?.id ?? block.name} block={block} />)}
+      {blocks.map((block) => <Task key={block.task?.id ?? block.name} block={block} team={record.type === "mac"} />)}
       {record.attempts.length > 0 ? <NotKept attempts={record.attempts} /> : null}
       {isGoing(record) && blocks.length === 0 ? <p className="text-[12.5px] text-muted">No task written yet.</p> : null}
     </>
@@ -243,7 +244,7 @@ function Stages({ stages }: { stages: readonly EvalStage[] }) {
 }
 
 /** One task, how it stands, and its gate rounds. */
-function Task({ block }: { block: TaskBlock }) {
+function Task({ block, team }: { block: TaskBlock; team: boolean }) {
   const { task } = block;
   const missing = task?.status === "setup_draft" ? task.missing : null;
   const [words, tone] = task ? (TASK_WORDS[task.status] ?? [plain(task.status), "neutral" as const]) : [null, undefined];
@@ -260,11 +261,12 @@ function Task({ block }: { block: TaskBlock }) {
       <ul className="space-y-0.5 text-[12px]">
         {block.rounds.map((round, at) => (
           // A round with no number has nothing else to be told apart by.
-          <li key={`${at} ${round.number}`}>
-            <span>{round.number === null ? "A round" : `Round ${round.number}${of}`}</span>{" "}
-            <span className="font-mono text-[11px] text-muted">{plain(round.status)}</span>
-            {round.reason !== null ? <>{" "}<span className="break-words text-muted">{round.reason}</span></> : null}
-          </li>
+          <RoundLine
+            key={`${at} ${round.number}`}
+            round={round}
+            label={round.number === null ? "A round" : `Round ${round.number}${of}`}
+            team={team}
+          />
         ))}
         {block.running !== null ? (
           <li>

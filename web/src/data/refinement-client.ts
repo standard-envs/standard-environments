@@ -710,12 +710,31 @@ const evalTaskSchema = z.object({
   reason: noteSchema,
   setup: z.object({ missing: z.number() }).nullable(),
 });
+const trialSchema = z.object({
+  agent: z.string(),
+  status: z.string(),
+  scores: z.array(z.object({ dimension: z.string(), value: z.number() })),
+  /** An exit is a number, "not_started", or null for an agent still running at the end. */
+  seats: z.array(z.object({ seat: z.string(), exit: z.union([z.number(), z.string()]).nullable(), trajectory: z.boolean() })),
+  seconds: z.number().nullable(),
+  cost: z.number().nullable(),
+});
+const reviewSchema = z.array(z.object({ id: z.string(), outcome: z.string().nullable() }));
 const gateSchema = z.object({
   task: z.string().nullable(),
   task_id: z.string().nullable(),
   number: z.number().nullable(),
   status: z.string(),
   reason: noteSchema,
+  trials: z.array(trialSchema),
+  checks: z.object({
+    lint: z.object({ status: z.string(), count: z.number(), rules: z.array(z.string()) }),
+    check: reviewSchema,
+    analyze: reviewSchema,
+    report: z.array(z.object({ check: z.string(), result: z.string() })),
+  }),
+  advisories: z.array(z.object({ summary: z.string() })),
+  refinement: z.object({ mapped: z.number(), partial: z.number(), excluded: z.number(), invalid: z.number() }).nullable(),
 });
 const oneEvalSchema = z.object({
   evals: z.array(evalSchema).length(1),
@@ -758,6 +777,12 @@ export interface EvalTask {
   readonly missing: number | null;
 }
 
+/** A trial of a gate round: a control's or the team's. One that never ran has no record. */
+export type RoundTrial = z.infer<typeof trialSchema>;
+
+/** What a gate round's own checks came to. */
+export type RoundChecks = z.infer<typeof gateSchema>["checks"];
+
 /** One gate round of a task. */
 export interface EvalRound {
   readonly task: string | null;
@@ -765,6 +790,14 @@ export interface EvalRound {
   readonly number: number | null;
   readonly status: string;
   readonly reason: string | null;
+  /** The fixed code of `reason`. */
+  readonly code: string | null;
+  readonly trials: readonly RoundTrial[];
+  readonly checks: RoundChecks;
+  /** What the gate noted to look at. */
+  readonly notes: readonly string[];
+  /** How the task covers the approved refinement points, where the round saved that. */
+  readonly coverage: z.infer<typeof gateSchema>["refinement"];
 }
 
 /** One eval with its tasks and gate rounds. */
@@ -813,6 +846,11 @@ function evalDetailOf(payload: unknown): EvalDetail {
       number: gate.number,
       status: gate.status,
       reason: gate.reason?.summary ?? null,
+      code: gate.reason?.code ?? null,
+      trials: gate.trials,
+      checks: gate.checks,
+      notes: gate.advisories.map((each) => each.summary),
+      coverage: gate.refinement,
     })),
   };
 }
