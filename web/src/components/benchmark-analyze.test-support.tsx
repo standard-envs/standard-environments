@@ -18,7 +18,9 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: u
   // Each board's replicated parts by board id, read when the status says the board is replicated.
   boards: new Map<string, unknown>(),
   // A published selection's replicated grant, and whether each shared read was enabled.
-  shared: undefined as unknown, sharedReads: [] as boolean[], datasetRounds: new Map<string, ReturnType<typeof useZeroDatasetRounds>>(), listeners: new Set<() => void>(),
+  shared: undefined as unknown, sharedReads: [] as boolean[],
+  // Set, the params the router answers with, as while its transition has not drawn a newer address.
+  heldSearch: undefined as string | undefined, datasetRounds: new Map<string, ReturnType<typeof useZeroDatasetRounds>>(), listeners: new Set<() => void>(),
   datasetRoundsEnabled: new Set<string>(), membersCalls: 0, personNamesIds: [] as string[][],
   /** Replace a board's replicated parts, as zero-cache would after a refresh. */
   publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); },
@@ -67,7 +69,7 @@ export const RECORDED_RUN_GROUPS = [
   "46615ee6-4808-40a9-8ff0-38cb590ce8f1",
 ];
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(syncedState.heldSearch ?? window.location.search), useRouter: () => ({ replace: (url: string) => window.history.replaceState(null, "", url) }) }));
 vi.mock("@/components/analyze-control", () => ({ AnalyzeControl: ({ launchable, target, onView, onPick, onLaunched }: { launchable?: boolean; target: unknown; onView?: () => void; onPick?: (id: string) => void; onLaunched?: () => void }) => <><span data-launchable={String(launchable)} data-target={JSON.stringify(target)}>Analyze control</span>{onView ? <button onClick={onView}>View analysis</button> : null}{onPick ? <button onClick={() => onPick("55555555-5555-4555-8555-555555555555")}>Pick older</button> : null}{onLaunched ? <button onClick={() => onLaunched()}>Launched</button> : null}</> }));
 export const CANCELLED = "44444444-4444-4444-8444-444444444444";
 /** Slot counts as `RunGroupRead.progress` reports them; only the fields the Analyze tab reads. */
@@ -160,6 +162,7 @@ beforeEach(() => {
   synced.boards.clear();
   synced.shared = undefined;
   synced.sharedReads = [];
+  synced.heldSearch = undefined;
   synced.datasetRounds.clear();
   synced.datasetRoundsEnabled.clear();
   synced.membersCalls = 0;

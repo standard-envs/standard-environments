@@ -3328,6 +3328,10 @@ the lineup, Export and the Task QA handoff alike; they read nothing. The board c
 whole rows, so a run an older Metrics picker saved (`row:<id>/run:<group>`) counts as
 its row there: the lineup, Export and the Task QA handoff all take the row, and the next
 lineup change saves the row in its place. SE Analyze keeps run-level picks as they are.
+A click on the board or on SE Analyze's run table builds on the ids the address names (`standing`
+in `benchmark-analyze.tsx`), since the address is written before the page redraws, and on the drawn
+selection while the address names none; whether a chip, mark, name or box adds or removes follows
+what is drawn, so clicking it twice before the redraw adds or removes once (STA-1541).
 A custom board's lineup is the URL's `compare` field, which the Task QA handoff reads. A
 public board's lineup is its own `lineup` field, since SE Analyze there picks runs and
 rounds in `compare`, so the two tabs keep separate selections. An old public Metrics link

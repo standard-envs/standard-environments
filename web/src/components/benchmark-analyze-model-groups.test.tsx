@@ -425,6 +425,18 @@ it("hands Task QA the top model group with graded attempts when the page's first
   expect(handoff().evidence_digest).toBe(digestOf([groupPage.items[1]]));
 });
 
+it("keeps both removes clicked before the model board redraws", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&model_lineup=group:${EARLY}&model_lineup=group:${LATE}`);
+  withSetup();
+  serveModelBoard();
+  mount("custom");
+  await expectBothLineup();
+  const removes = within(screen.getByRole("region", { name: "Lineup" })).getAllByRole("button", { name: /^Remove / });
+  synced.heldSearch = window.location.search;
+  act(() => { removes.forEach((remove) => { fireEvent.click(remove); }); });
+  expect(new URLSearchParams(window.location.search).getAll("model_lineup")).toEqual([""]);
+});
+
 /** Serve a stored model board whose rows the setup's two saved groups name, as `modelPage` does. */
 function serveModelBoard() {
   // The board names its rows by the saved groups' names, which the page maps to their ids.

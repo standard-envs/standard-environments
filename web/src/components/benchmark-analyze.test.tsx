@@ -1,6 +1,6 @@
 import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, OWNED_GROUPS_PATH, PUBLIC_GROUP_MODELS, RECORDED_RUN_GROUPS, SECOND, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
@@ -1784,4 +1784,142 @@ it("resolves the default at once on a group with more rows than one page", async
   mount("custom");
   await waitFor(() => expect(savedHandoff()?.candidate_ids).toEqual([XHIGH_ROW]));
   expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
+});
+
+/** Hold the router's params as they are, as between a click's write and the page's redraw. */
+const holdRouter = () => { synced.heldSearch = window.location.search; };
+/** The ids *field* names in the address. */
+const addressed = (field: string) => new URLSearchParams(window.location.search).getAll(field).filter(Boolean);
+/** Click *elements* in order with no redraw of a newer address between them. */
+const clickBeforeRedraw = (...elements: HTMLElement[]) => { holdRouter(); act(() => { elements.forEach((element) => { fireEvent.click(element); }); }); };
+/** The stored board's name for the recorded row at *effort*. */
+const groupName = (effort: "xhigh" | "low") => labelFor({ model: groupPage.items.find((row) => row.configuration.reasoning_effort === effort)!.configuration.model_name, effort });
+/** The lineup chip's × for the row at *effort*, once the board draws it. */
+const chip = (effort: "xhigh" | "low") => screen.findByRole("button", { name: `Remove ${groupName(effort)}` });
+/** The picker's box for the row at *effort*. */
+const box = (effort: "xhigh" | "low") => screen.getByRole("checkbox", { name: groupName(effort) });
+/** Open the board's picker. */
+const openPicker = async () => { await userEvent.setup().click(await screen.findByRole("button", { name: "+ Add run group" })); };
+
+it.each([["custom", "compare"], ["dataset", "lineup"]] as const)("keeps both removes clicked before the %s board redraws", async (kind, field) => {
+  window.history.replaceState(null, "", `/?view=analyze&${field}=${XHIGH_ROW}&${field}=${LOW_ROW}`);
+  mount(kind);
+  clickBeforeRedraw(await chip("xhigh"), await chip("low"));
+  expect(addressed(field)).toEqual([]);
+});
+
+it.each([["custom", "compare"], ["dataset", "lineup"]] as const)("keeps both picker adds clicked before the %s board redraws", async (kind, field) => {
+  window.history.replaceState(null, "", `/?view=analyze&${field}=`);
+  mount(kind);
+  await openPicker();
+  clickBeforeRedraw(box("xhigh"), box("low"));
+  expect(addressed(field)).toEqual([XHIGH_ROW, LOW_ROW]);
+});
+
+it.each([["custom", "compare"], ["dataset", "lineup"]] as const)("keeps a remove and an add clicked before the %s board redraws", async (kind, field) => {
+  window.history.replaceState(null, "", `/?view=analyze&${field}=${XHIGH_ROW}`);
+  mount(kind);
+  await openPicker();
+  clickBeforeRedraw(await chip("xhigh"), box("low"));
+  expect(addressed(field)).toEqual([LOW_ROW]);
+});
+
+it("lists a group once when its undrawn box is clicked twice", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&compare=");
+  mount("custom");
+  await openPicker();
+  clickBeforeRedraw(box("low"), box("low"));
+  expect(addressed("compare")).toEqual([LOW_ROW]);
+});
+
+it("leaves a group out when its × is clicked twice before a redraw", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${LOW_ROW}`);
+  mount("custom");
+  const remove = await chip("xhigh");
+  clickBeforeRedraw(remove, remove);
+  expect(addressed("compare")).toEqual([LOW_ROW]);
+});
+
+it("builds the first click on the drawn default lineup and the next on what it wrote", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  clickBeforeRedraw(await chip("xhigh"), await chip("low"));
+  expect(new URLSearchParams(window.location.search).getAll("compare")).toEqual([""]);
+});
+
+it("keeps a saved run pick as its row when another group is clicked", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}/run:${FIRST}`);
+  mount("custom");
+  await openPicker();
+  clickBeforeRedraw(box("low"));
+  expect(addressed("compare")).toEqual([XHIGH_ROW, LOW_ROW]);
+});
+
+it("lets a lineup set from outside between two clicks win", async () => {
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${LOW_ROW}`);
+  mount("custom");
+  const [first, second] = [await chip("xhigh"), await chip("low")];
+  clickBeforeRedraw(first);
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${LOW_ROW}`);
+  act(() => { fireEvent.click(second); });
+  expect(addressed("compare")).toEqual([XHIGH_ROW]);
+});
+
+const THIRD = "33333333-3333-4333-8333-333333333333";
+
+/** Serve SE Analyze's run table as two rounds of one batch, `FIRST` and `SECOND`, and `THIRD` in a row of its own. */
+function serveBatch() {
+  const original = vi.mocked(fetchRunGroups).getMockImplementation()!;
+  vi.mocked(fetchRunGroups).mockImplementation(async (...args) => {
+    const page = await original(...args);
+    const [one, two] = page.items;
+    return { ...page, total: 3, items: [one, { ...two, children: one.children }, { ...two, groupId: THIRD }] };
+  });
+  onTestFinished(() => { vi.mocked(fetchRunGroups).mockImplementation(original); });
+}
+
+/** Open SE Analyze's run table on a public dataset with *ids* ticked, the first as baseline. */
+async function openRuns(ids: string[]) {
+  serveBatch();
+  window.history.replaceState(null, "", `/?view=analyze&${ids.map((id) => `compare=${id}`).join("&")}&baseline=${ids[0]}`);
+  mount();
+  await openAnalyze();
+  await screen.findByRole("checkbox", { name: /^Select all 2 rounds/ });
+}
+
+/** The run table's box for one round. */
+const round = (id: string) => screen.getByRole("checkbox", { name: new RegExp(`\\(${id}\\)$`) });
+/** The run table's box for the whole batch. */
+const batch = () => screen.getByRole("checkbox", { name: /^Select all 2 rounds/ });
+
+it("keeps a run cleared and a batch ticked before the run table redraws", async () => {
+  await openRuns([THIRD]);
+  clickBeforeRedraw(round(THIRD), batch());
+  expect(addressed("compare")).toEqual([FIRST, SECOND]);
+});
+
+it("keeps a batch cleared and a run cleared before the run table redraws", async () => {
+  await openRuns([FIRST, SECOND, THIRD]);
+  clickBeforeRedraw(batch(), round(THIRD));
+  expect(addressed("compare")).toEqual([]);
+});
+
+it("lists a run once when its undrawn box is clicked twice", async () => {
+  await openRuns([THIRD]);
+  clickBeforeRedraw(round(FIRST), round(FIRST));
+  expect(addressed("compare")).toEqual([THIRD, FIRST]);
+});
+
+it("keeps a baseline chosen just before a run is cleared", async () => {
+  await openRuns([FIRST, SECOND, THIRD]);
+  clickBeforeRedraw(screen.getByRole("radio", { name: new RegExp(`\\(${THIRD}\\)$`) }), round(SECOND));
+  expect(addressed("compare")).toEqual([FIRST, THIRD]);
+  expect(addressed("baseline")).toEqual([THIRD]);
+});
+
+it("keeps a run ticked just before a baseline is chosen", async () => {
+  await openRuns([FIRST, THIRD]);
+  clickBeforeRedraw(round(SECOND), screen.getByRole("radio", { name: new RegExp(`\\(${THIRD}\\)$`) }));
+  expect(addressed("compare")).toEqual([FIRST, THIRD, SECOND]);
+  expect(addressed("baseline")).toEqual([THIRD]);
 });
