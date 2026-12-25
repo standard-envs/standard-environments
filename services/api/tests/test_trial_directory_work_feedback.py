@@ -463,10 +463,16 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
     if refusal == "member-size":
         monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBER_BYTES", 4)
     if operation == "list":
-        assert [row.name for row in artifacts.list_artifacts(resolved)] == [
+        rows = artifacts.list_artifacts(resolved)
+        assert [row.name for row in rows if row.downloadable] == [
             "artifacts/safe0.txt",
             "artifacts/safe1.txt",
         ]
+        # A file too large to serve is named, never served; an unsafe local one is not.
+        unsafe = refusal == "retained-view" and not shipped
+        assert sorted(row.name for row in rows if not row.downloadable) == (
+            [] if unsafe else [f"artifacts/refused/{index}.txt" for index in range(3)]
+        )
     else:
         assert artifacts.read_artifact(resolved, "artifacts/safe0.txt").text == "safe"
         assert artifacts.read_artifact(resolved, "artifacts/safe1.txt").text == "safe"

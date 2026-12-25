@@ -1020,7 +1020,10 @@ is named, because a secret inside one is invisible to a scrubber reading its byt
 joined that rule on 2026-10-31, on every page and lane that lists run files. The classify and
 scrub code lives in `ge_cli_core.file_scrub`, shared with a plugin run's staging. A path is
 served verbatim, so a name the scrubber would change is never listed at all. A declared output archive stays
-reachable member by member through the Outputs catalog, which scrubs each member.
+reachable member by member through the Outputs catalog, which scrubs each member. That catalog
+names what it will not serve and marks it `downloadable: false`, never reading it: a declared
+file or a member over `MAX_OUTPUT_MEMBER_BYTES`, a member named as a container, and, by its own
+name alone, an archive over `MAX_OUTPUT_ARCHIVE_BYTES`, over another scan limit or unreadable.
 
 ### Listed from the manifest (452)
 

@@ -734,17 +734,13 @@ it("workbench hides grading retry while the source job is still running, shows i
   ).toBeInTheDocument();
 });
 
-it("workbench names the empty state for an archive whose members were all capped away (round 3 finding 2)", async () => {
+it("workbench names the empty state for an archive with no member to list (round 3 finding 2)", async () => {
   const user = userEvent.setup();
   await renderActiveWorkbench({
     fetchImpl: async (input) => {
       const url = String(input);
       if (url.endsWith("/artifacts")) {
-        // Real wire shape when every member exceeds MAX_OUTPUT_MEMBER_BYTES:
-        // services/api/tests/test_trial_artifacts_api.py::
-        // test_output_archive_and_member_caps_are_enforced asserts
-        // `archive["members"] == []`; services/api/src/ge_api/services/
-        // trial_artifacts.py::_archive_members is what drops them.
+        // An archive holding only folders or unsafe names lists no member.
         return Response.json([archiveRow([])]);
       }
       return Response.json(RETRY_STATE_UNAVAILABLE);

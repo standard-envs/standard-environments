@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 
-import { readable } from "@/components/run-folder";
+import { NotServed, readable } from "@/components/run-folder";
 import { Markdown } from "@/components/ui/markdown";
 import {
   fetchTrialOutput,
@@ -61,10 +61,11 @@ function outputKey(archive: string | null, member: string): string {
 
 function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] {
   const items = (rows ?? []).flatMap<SelectedOutput>((row) => {
-    if (row.kind === "output-archive") {
+    // An archive the server will not read has no members, so it stands as itself.
+    if (row.kind === "output-archive" && row.downloadable !== false) {
       return (row.members ?? []).map((member) => ({ archive: row.name, member }));
     }
-    if (row.kind === "output-file") {
+    if (row.kind === "output-archive" || row.kind === "output-file") {
       return [
         {
           archive: null,
@@ -72,6 +73,7 @@ function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] 
             name: row.name,
             mediaType: row.mediaType,
             sizeBytes: row.sizeBytes,
+            downloadable: row.downloadable,
           },
         },
       ];
@@ -85,6 +87,16 @@ function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] 
     if (leftAnswer !== rightAnswer) return leftAnswer ? -1 : 1;
     return left.member.name.localeCompare(right.member.name);
   });
+}
+
+/** Whether the list names any output, served or not. */
+export function listsOutputs(rows: readonly TrialTrace[] | undefined): boolean {
+  return outputItems(rows).length > 0;
+}
+
+/** Whether an output's text can be shown inline: served, and of a readable type. */
+function opensInline(member: TrialOutputMember): boolean {
+  return member.downloadable !== false && readableOutput(member.mediaType);
 }
 
 export function resolveOutputHref(
@@ -217,7 +229,7 @@ export function TrialOutputs({
       const target = window.location.hash.slice(1);
       const linked = items.find(
         ({ archive, member }) =>
-          readableOutput(member.mediaType) &&
+          opensInline(member) &&
           anchors.get(outputKey(archive, member.name)) === target,
       );
       if (linked) {
@@ -272,7 +284,7 @@ export function TrialOutputs({
       {visibleItems.map(({ archive, member }) => {
           const selected = open?.archive === archive && open.member.name === member.name;
           const markdown = member.mediaType === "text/markdown";
-          const opens = readableOutput(member.mediaType);
+          const opens = opensInline(member);
           return (
             <div
               id={anchors.get(outputKey(archive, member.name))}
@@ -301,11 +313,15 @@ export function TrialOutputs({
                     {member.name}
                   </span>
                 )}
-                <OutputDownload
-                  trialId={trialId}
-                  archive={archive}
-                  member={member.name}
-                />
+                {member.downloadable === false ? (
+                  <NotServed />
+                ) : (
+                  <OutputDownload
+                    trialId={trialId}
+                    archive={archive}
+                    member={member.name}
+                  />
+                )}
               </div>
               {selected ? (
                 <div className="mx-3 mb-2.5 max-h-[60vh] overflow-auto border-l border-border bg-panel px-3 py-2.5">

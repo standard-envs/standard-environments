@@ -182,6 +182,8 @@ class TrialArtifactMemberRead(BaseModel):
     name: str
     media_type: str
     size_bytes: int
+    #: False for a member listed but never served: over the cap, or compressed.
+    downloadable: bool = True
 
 
 class TrialArtifactRead(BaseModel):
@@ -202,6 +204,9 @@ class TrialArtifactRead(BaseModel):
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
     members: tuple[TrialArtifactMemberRead, ...] = ()
+    #: False for an output listed but never served: a file over its cap, or an
+    #: archive the scan refuses, which then names no members.
+    downloadable: bool = True
 
 
 class TrialArtifactContent(TrialArtifactRead):
@@ -1141,8 +1146,11 @@ def _output_declaration(record: object) -> tuple[str, str] | None:
     return kind, destination
 
 
-def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
-    """The output files and archives the trial's manifest records."""
+def _output_catalog(
+    resolved: ResolvedTrialArtifacts, refused: list[tuple[_Entry, int]] | None = None
+) -> list[_Entry]:
+    """The output files and archives the trial's manifest records and can be opened;
+    *refused* collects the recorded ones too large to open, each with its size."""
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
@@ -1215,11 +1223,22 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             if found is None or (
                 entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
             ):
+                if refused is not None and (size := _recorded_size(entry)) is not None:
+                    refused.append((entry, size))
                 continue
             entries.append(entry)
             if len(entries) >= MAX_OUTPUT_MEMBERS:
                 return entries
     return entries
+
+
+def _recorded_size(entry: _Entry) -> int | None:
+    """A file's size, also one the stored view will not open; None when absent."""
+    if entry.tree is None:
+        found = _stat_entry(entry)
+        return None if found is None else found[0]
+    stored = entry.tree.entries.get(entry.stored_path)
+    return None if stored is None or stored.digest is None else stored.size or 0
 
 
 def _is_tar_archive(name: str) -> bool:
@@ -1237,8 +1256,8 @@ def _media_type(name: str, kind: str) -> str:
 def _scan_archive(
     entry: _Entry, wanted: str | None = None
 ) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
-    """One streamed pass over a retained archive: its listable members under
-    today's caps, plus *wanted*'s bytes when it is one; None when refused."""
+    """One streamed pass over a retained archive: its safely named members, plus
+    *wanted*'s bytes when it is one that can be served; None when refused."""
     opened = _open_entry(entry)
     if opened is None:
         return None
@@ -1287,20 +1306,21 @@ def _archive_pass(
             if expanded > MAX_OUTPUT_EXPANDED_BYTES or member.name in names:
                 return None
             names.add(member.name)
-            if (
-                member.size > MAX_OUTPUT_MEMBER_BYTES
-                or not _safe_member_name(member.name)
-                or _is_nested_archive(member.name)
-            ):
+            if not _safe_member_name(member.name):
                 continue
+            servable = (
+                member.size <= MAX_OUTPUT_MEMBER_BYTES
+                and not _is_nested_archive(member.name)
+            )
             members.append(
                 TrialArtifactMemberRead(
                     name=member.name,
                     media_type=_media_type(member.name, "output-member"),
                     size_bytes=member.size,
+                    downloadable=servable,
                 )
             )
-            if member.name == wanted:
+            if servable and member.name == wanted:
                 extracted = archive.extractfile(member)
                 if extracted is None:
                     return None
@@ -1595,7 +1615,8 @@ def list_artifacts(
         )
     if not outputs:
         return rows
-    for entry in _output_catalog(resolved):
+    refused: list[tuple[_Entry, int]] = []
+    for entry in _output_catalog(resolved, refused):
         found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None or (
             entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
@@ -1603,12 +1624,13 @@ def list_artifacts(
             continue
         size, modified_at = found
         members: tuple[TrialArtifactMemberRead, ...] = ()
+        discovered = None
         if entry.kind == "output-archive":
             discovered = _archive_members(entry)
-            if discovered is None:
-                continue
             members = tuple(
-                member for member in discovered if _unmasked(resolved, member.name)
+                member
+                for member in discovered or ()
+                if _unmasked(resolved, member.name)
             )
         rows.append(
             TrialArtifactRead(
@@ -1619,8 +1641,21 @@ def list_artifacts(
                 modified_at=modified_at,
                 truncated=(entry.kind == "output-file" and size > MAX_ARTIFACT_BYTES),
                 members=members,
+                downloadable=entry.kind != "output-archive" or discovered is not None,
             )
         )
+    rows.extend(
+        TrialArtifactRead(
+            name=entry.name,
+            kind=entry.kind,
+            media_type=_media_type(entry.name, entry.kind),
+            size_bytes=size,
+            truncated=False,
+            downloadable=False,
+        )
+        for entry, size in refused
+        if _unmasked(resolved, entry.name)
+    )
     return rows
 
 

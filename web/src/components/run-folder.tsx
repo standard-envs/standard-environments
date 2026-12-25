@@ -218,6 +218,18 @@ export function FilePreview({
   );
 }
 
+/** What a listed file the server never serves shows in place of its download. */
+export function NotServed() {
+  return (
+    <span
+      title="This file cannot be scrubbed for publication, so it is not served."
+      className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
+    >
+      not served
+    </span>
+  );
+}
+
 /** One file row: previewable names open, unservable ones say why not. */
 export function FileRow({
   trialId,
@@ -266,12 +278,7 @@ export function FileRow({
             fetchFile={() => fetchTrialFileDownload(trialId, file.path, phase)}
           />
         ) : (
-          <span
-            title="This file cannot be scrubbed for publication, so it is not served."
-            className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
-          >
-            not served
-          </span>
+          <NotServed />
         )}
       </div>
       {open ? (
