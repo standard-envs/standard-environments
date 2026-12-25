@@ -3,5 +3,5 @@
   at: "2026-12-25T02:22:37.598423Z"
   kind: reread
   status: pass
-  method: "Reread repo-sources.md lines 160-199 and wrote the new se sandbox rm paragraph from cli/src/ge_cli/_sandbox.py: rm (1137-1178) and _confirm_delete (1124-1135), checking the question texts, the exit 2 refusal, the body sent only with --discard, --json and the delete-requested line against those lines and the real run recorded on RM-DISCARD. Server side: private abf91e7 ge_hosted/features/sandboxes/api.py:134-139 and 448-500. The rest of the note was not read."
+  method: "Reread repo-sources.md lines 160-199 and wrote the new se sandbox rm paragraph from cli/src/ge_cli/_sandbox.py: rm (1137-1178) and _confirm_delete (1124-1135), checking the question texts, the exit 2 refusal, the body sent only with --discard, --json and the delete-requested line against those lines and the real run recorded on RM-DISCARD. Server side: the private repository's delete route, its request model and handler, read at a pinned commit (not named here). The rest of the note was not read."
   details: "Added the se sandbox rm paragraph; the note had none. It names the question with and without --discard, --force and -f, the exit 2 refusal, the discard body, --json and the delete-requested line."
