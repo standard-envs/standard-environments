@@ -14,6 +14,7 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.db.base import PG_DIGEST_REGEX
+from ge_api.services import run_list_rows
 from ge_api.testing import API_ROOT
 
 _MIGRATION = (
@@ -518,6 +519,16 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
         (name, table) for name, table, kind in dropped_checks if kind == "check"
     } == {(name, table) for name, table, _, _ in created_checks}
     assert set(dropped_cols) == {(table, col.name) for table, col, _ in added_cols}
+
+
+def test_the_efforts_migration_installs_the_ask_the_run_list_registers() -> None:
+    """Its frozen trigger text is what the registry's own entry builds."""
+    table, seeds, columns = next(
+        ask for ask in run_list_rows.ASK_TABLES if ask[0] == "trial_team_members"
+    )
+    module = _load_migration(_EFFORTS_MIGRATION)
+    built = run_list_rows.ask_sql(table, run_list_rows.ask_key(table), seeds, columns)
+    assert (module.FUNCTION, *module.TRIGGERS) == built
 
 
 def test_the_binding_migration_matches_the_orm_and_scans_without_a_lock(

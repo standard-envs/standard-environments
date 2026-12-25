@@ -4718,7 +4718,8 @@ with JIT off like every ask function), so a projection that changes an outcome r
 run's row.
 The `trial_team_members` ask (2026-12-25, STA-1591) names the run of a team's agent whose
 planned harness, planned effort or effort it ran at (`observed_reasoning`) changes. Its
-migration (`c4a7e19d35f2`) adds that column empty and asks for nothing.
+migration (`c4a7e19d35f2`) installs the ask's triggers and that empty column, and asks for no
+run already stored.
 Version 8 asks again at worker start so completed receipt replays also show their measured
 cost in stored run rows on Docker, GKE and GCP Batch. REST uses the live calculation until
 the new shape is built. Zero receives the corrected rows as the worker commits them.
