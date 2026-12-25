@@ -1,0 +1,19 @@
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1601-launcher-log-reads"
+  at: "2026-12-25T16:53:00.079408Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against the live-log.tsx diff and web/src/lib/follow-end.ts: its run-end row says an open tab keeps the reader's place, which the change keeps (a reader who scrolled up is not moved; one still following is put back on the newest line). No other sentence speaks of scrolling."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1601-launcher-log-reads"
+  at: "2026-12-25T16:53:08.076453Z"
+  kind: reread
+  status: pass
+  method: "Read section 4's Turns and following bullet and its Live log and Logs sentences about following against web/src/lib/follow-end.ts and the diffs of live-log.tsx, job-logs.tsx and modules/transcript-viewer/module.tsx. The rest of the note was not re-read."
+  details: "STA-1601: states the one follow rule of the transcript, the Live log and the Logs tab, and which of them go back to the end on a box size change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1601-launcher-log-reads"
+  at: "2026-12-25T16:53:10.375538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/components/job-logs.tsx. Searched the note for job-logs, Logs tab, Execution logs, scroll, follow and newest, and read the workbench tabs paragraph: it says when Logs is selected, not how its box scrolls. The rest of the note was not read."
