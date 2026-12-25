@@ -1581,6 +1581,69 @@ def test_sandboxes_guide_sizes_are_the_reader_sizes_with_their_disks():
         assert section is not None and str(section.disk_gb) == disk
 
 
+def _sandboxes_command_lines() -> list[str]:
+    """Guide lines that start a `se sandbox` command, in code or inline code."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    lines: list[str] = []
+    for block in walk_blocks(guide["blocks"]):
+        if block["type"] == "codeBlock":
+            lines += _text(block).splitlines()
+        elif isinstance(block.get("content"), list):
+            lines += [
+                i.get("text", "")
+                for i in block["content"]
+                if i.get("styles", {}).get("code")
+            ]
+    return [line for line in lines if line.removeprefix("$ ").startswith("se sandbox")]
+
+
+def _misplaced_flags(line: str) -> list[str]:
+    """Flags a `se sandbox` line gives to a command that does not register them."""
+    words = line.removeprefix("$ ").split()[2:]
+    node = _se_sandbox_group()
+    command = None
+    flags: list[str] = []
+    for word in words:
+        if word == "--":
+            break
+        if command is None and word in node.commands:
+            found = node.commands[word]
+            if isinstance(found, TyperGroup):
+                node = found
+            else:
+                command = found
+        elif word.startswith("--"):
+            flags.append(word)
+    if command is None:
+        return flags
+    names = {"--help"}
+    for param in command.params:
+        names.update(param.opts, getattr(param, "secondary_opts", []))
+    return [flag for flag in flags if flag not in names]
+
+
+def test_each_flag_on_a_se_sandbox_line_belongs_to_the_command_on_that_line():
+    """Each `--flag` on a `se sandbox` line is an option of that line's command."""
+    lines = _sandboxes_command_lines()
+    assert lines
+    assert {
+        line: _misplaced_flags(line) for line in lines if _misplaced_flags(line)
+    } == {}
+
+
+def test_misplaced_flag_check_catches_a_flag_under_a_command_that_lacks_it():
+    """`--download` after `ls` is caught; `--discard` after `rm` passes."""
+    assert _misplaced_flags("se sandbox ls --download") == ["--download"]
+    assert _misplaced_flags("$ se sandbox rm NAME --discard") == []
+
+
+def test_first_launch_names_the_finish_setting_that_can_end_a_sandbox_early():
+    """The first-launch lifetime sentence names the finish setting and its section."""
+    text = _inline(_block("sandboxes", "sandboxes-create-p")["content"])
+    assert "finish setting" in text
+    assert "When time runs out below" in text
+
+
 def test_sandboxes_guide_names_no_price_machine_type_region_or_private_name():
     """The guide shows no price, machine type, region, private name or ticket id."""
     assert not re.search(
