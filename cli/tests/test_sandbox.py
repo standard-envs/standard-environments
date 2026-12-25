@@ -3037,6 +3037,14 @@ def test_run_detach_of_a_stopped_name_starts_it_without_a_shell(
     assert server.starts == [f"/sandboxes/{SANDBOX}/start"]
     assert f"ssh {SANDBOX}.sandbox" in res.stdout
 
+    server.rows = [server.ready()]
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert opened == []
+    assert server.starts == [f"/sandboxes/{SANDBOX}/start"]
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    assert "Starting" not in res.stdout
+
 
 def test_run_detach_json_of_a_stopped_name_prints_the_row(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
