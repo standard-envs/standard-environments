@@ -101,6 +101,9 @@ def login_texts(secret: str) -> list[str]:
     cleaned = without_stray_whitespace(secret)
     held = env_quoted(cleaned)
     escaped = cleaned if cleaned in held else held[1:-1]
+    # Review finding (a login too short once cleaned is never masked) shown invalid: a
+    # save cleans it (`CredentialSecret`) and then refuses it as too short, API key and
+    # API proxy alike, so only one saved before 2026-11-08 could be.
     return [
         text
         for text in dict.fromkeys((cleaned, escaped))

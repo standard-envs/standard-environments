@@ -414,7 +414,8 @@ removed login and a revoked or expired one raise `TaskSecretMissing` naming the 
 login its key or token, and an admin key or a sign-in kept as a file (`sign_in_is_file`)
 nothing. Each value is cleaned as a save cleans it (`without_stray_whitespace`), since a key
 saved before 2026-11-08 can end in a line break. A break the cleaning leaves, inside a JSON
-secret, is refused by the name it was picked for, since `.env` holds one line a name.
+secret, and a NUL are refused by the name they were picked for: `.env` holds one line a name,
+and a shell drops a NUL.
 
 A log can so show a login in another text than the saved one: cleaned, or escaped when its
 `.env` line does not hold it as it is (`env_quoted`: an apostrophe beside `\`, `"`, `$` or a

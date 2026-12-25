@@ -212,3 +212,10 @@
   status: pass
   method: "Read the sentence on what masks a launcher's output against login_texts, current_secrets and run_phase's live publication. The rest of the ADR was not re-read."
   details: "Says a login is masked as saved and as .env holds it (STA-1585)."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T03:22:22.781977Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh logins section's sentence on a refused break and NUL against resolve_start_env, and sourced a line with a NUL in sh and bash. The rest of the note was not re-read."
+  details: "A saved login that holds a NUL is refused by name, as one with a line break is (STA-1585)."

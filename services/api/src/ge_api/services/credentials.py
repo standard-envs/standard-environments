@@ -2969,6 +2969,8 @@ async def resolve_start_env(
             if entry.part == "address":
                 values[name] = proxy_address(credential)
             elif credential.kind is CredentialKind.API_PROXY:
+                # Review finding (no masker knows a private proxy's signed key) shown
+                # invalid: the machine masks it by its text, the server by its shape.
                 values[name] = proxy_key(credential, secret, use)
             else:
                 # Review finding (a raw login reaches the package's own script) shown
@@ -2977,9 +2979,9 @@ async def resolve_start_env(
                 values[name] = secret
             # As a save cleans it: a key saved before 2026-11-08 can end in a break.
             values[name] = without_stray_whitespace(values[name])
-            if any(mark in values[name] for mark in "\r\n"):
+            if any(mark in values[name] for mark in "\r\n\0"):
                 raise CredentialUnusable(
-                    f"credential {credential.label!r} holds a line break"
+                    f"credential {credential.label!r} holds a line break or a NUL"
                 )
         except (CredentialNotFound, CredentialForbidden) as exc:
             raise TaskSecretMissing(

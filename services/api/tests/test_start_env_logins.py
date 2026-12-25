@@ -18,6 +18,7 @@ from ge_api.services.credentials import (
     resolve_start_env,
 )
 from ge_api.services.job_logs import scrubber_for_materials
+from ge_cli_core.scrubber import scrub
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.start_env import start_env_text
@@ -125,6 +126,8 @@ async def test_a_private_proxy_gives_our_address_and_a_key_for_this_run(
         "models": [],
         "generation": "run-1",
     }
+    # No vault holds this key, so its shape alone must mask it in a stored log.
+    assert scrub(f"PROXY_KEY={values['PROXY_KEY']}") == "PROXY_KEY=[redacted:oauth-jwt]"
 
 
 @pytest.mark.anyio
@@ -226,14 +229,15 @@ async def test_a_login_env_holds_as_it_is_adds_no_masker_text(
 
 
 @pytest.mark.anyio
-async def test_a_login_with_a_line_break_inside_is_refused_by_name(
-    store: LocalFileSecretStore,
+@pytest.mark.parametrize("stored", ['{"made-up":\n"old-key"}\n', "made-up\0old-key"])
+async def test_a_login_no_env_line_can_hold_is_refused_by_name(
+    store: LocalFileSecretStore, stored: str
 ) -> None:
-    """A save keeps the breaks inside a JSON secret, and one would split its `.env`
-    line."""
-    row = await _saved(store, OPENAI, API_KEY, '{"made-up":\n"old-key"}\n')
+    """A save keeps a break inside a JSON secret, which would split its `.env` line,
+    and a NUL, which a shell drops."""
+    row = await _saved(store, OPENAI, API_KEY, stored)
 
-    with pytest.raises(TaskSecretMissing, match="^KEY: .* holds a line break"):
+    with pytest.raises(TaskSecretMissing, match="^KEY: .* holds a line break or a NUL"):
         await resolve_start_env(
             Vault(row).session, store, user_id="owner", env={"KEY": _pick(row)}, use=RUN
         )
