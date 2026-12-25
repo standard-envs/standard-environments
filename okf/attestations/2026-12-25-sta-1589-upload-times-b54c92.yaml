@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-times"
+  at: "2026-12-25T15:44:47.216628Z"
+  kind: reread
+  status: pass
+  method: "Read the two new paragraphs against cli_run_import._submission, task_history.import_history (the moments at its end), trial_policy.authoritative_trial (later submitted_at), public_benchmarks._public_run (ran_at, elapsed_seconds), the job_submissions trigger text of migration 20261224_public_analyze_rebuild_waits.py and migration 20261225_uploaded_runs_submitted.py. The rest of the note was not read again."
+  details: "An import is submitted at the moment it is imported; the runs of one upload keep the order they ran (STA-1589)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1589-upload-times"
+  at: "2026-12-25T15:44:48.849035Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences of Imported attempts against runFromWire in web/src/data/runs-client.ts, the date and version cells of completed-runs-table.tsx and run_version in services/imported_runs.py. The rest of the note was not read again."
+  details: "The graded-runs table shows an import's task_version as sent, and a dash under Date ran when it recorded no start (STA-1589)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1589-upload-times"
+  at: "2026-12-25T15:44:50.407483Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence, in lines 4724-4731, against ASK in migration 20261225_uploaded_runs_submitted.py. The rest of the note was not read."
+  details: "The migration asks once for the list row of each run uploaded with a task (STA-1589)."
