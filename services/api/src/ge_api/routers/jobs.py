@@ -810,4 +810,7 @@ async def get_job_logs(
         )
 
     # A read owns a storage client and a thread, so a cancelled request drains it.
+    # Review note (2026-12-25): a bound on reads at once was asked for twice. The old
+    # one had no recorded incident (Code rules 12, 14) and would refuse a third open
+    # live log; what stays unbounded is named in TM-15.
     return await await_without_cancelling(asyncio.create_task(read()))
