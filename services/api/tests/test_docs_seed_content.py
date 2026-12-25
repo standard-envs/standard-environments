@@ -8,6 +8,9 @@ import tomllib
 from pathlib import Path
 from typing import get_args
 
+from typer.core import TyperGroup
+from typer.main import get_command
+
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
@@ -28,7 +31,7 @@ from ge_api.services.run_visibility import AUDIENCES
 from ge_cli._entry import main as se_entry
 from ge_cli._push import publishable_files
 from ge_cli.main import app as se_app
-from ge_cli_core.sandbox_manifest import read_sandbox
+from ge_cli_core.sandbox_manifest import SandboxSection, read_sandbox
 from ge_cli_core.secret_scan import ARCHIVE_SUFFIXES, MAX_TASK_TOML_BYTES
 from ge_cli_core.task_layout import (
     MAX_BUNDLE_BYTES,
@@ -1509,3 +1512,55 @@ def test_the_start_sh_request_in_the_import_guide_is_one_submit_accepts():
     request = JobSubmitRequest.model_validate(body)
     assert request.start_sh is not None and request.start_sh.args == []
     assert request.sandbox is not None and request.sandbox.provider == "gcpbatch"
+
+
+def _sandboxes_guide_text() -> str:
+    """Every block of the sandboxes guide as plain text, one line per block."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    return "\n".join(_text(block) for block in walk_blocks(guide["blocks"]))
+
+
+def test_sandboxes_guide_toml_example_parses_with_the_real_reader():
+    """The guide's [sandbox] example is a table the CLI's own reader accepts."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    [example] = [
+        block
+        for block in walk_blocks(guide["blocks"])
+        if block["type"] == "codeBlock" and block["props"].get("language") == "toml"
+    ]
+    assert read_sandbox(_text(example).encode()) is not None
+
+
+def test_every_se_sandbox_command_the_sandboxes_guide_shows_is_registered():
+    """Each `se sandbox <command>` the guide shows is one the CLI registers.
+    Prose counts too, so no sentence may put a word after `se sandbox`."""
+    shown = set(re.findall(r"\bse sandbox ([a-z]+)", _sandboxes_guide_text()))
+    root = get_command(se_app)
+    assert isinstance(root, TyperGroup)
+    sandbox = root.commands["sandbox"]
+    assert isinstance(sandbox, TyperGroup)
+    assert shown and shown <= set(sandbox.commands)
+
+
+def test_sandboxes_guide_sizes_are_the_reader_sizes_with_their_disks():
+    """The size table lists each size the reader accepts, with that size's disk."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    [table] = [b for b in walk_blocks(guide["blocks"]) if b["type"] == "table"]
+    rows = [
+        [_inline(cell["content"]) for cell in row["cells"]]
+        for row in table["content"]["rows"][1:]
+    ]
+    sizes = get_args(SandboxSection.model_fields["size"].annotation)
+    assert [row[0] for row in rows] == list(sizes)
+    for name, *_, disk in rows:
+        section = read_sandbox(f'[sandbox]\nname = "x"\nsize = "{name}"'.encode())
+        assert section is not None and str(section.disk_gb) == disk
+
+
+def test_sandboxes_guide_names_no_price_machine_type_region_or_private_name():
+    """The guide shows no price, machine type, region, private name or ticket id."""
+    assert not re.search(
+        r"\$\s?\d|\b[a-z]\d-[a-z]+-\d|\b(?:us|europe|asia)-[a-z]+\d|"
+        r"standard-environments-cloud|ge_hosted|\.hosted|\bSTA-\d",
+        _sandboxes_guide_text(),
+    )

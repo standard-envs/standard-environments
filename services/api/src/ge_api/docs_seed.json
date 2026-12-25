@@ -27,5 +27,6 @@
   "docs_seed/settings-organizations.json",
   "docs_seed/settings-plugins.json",
   "docs_seed/settings-admin.json",
-  "docs_seed/cli.json"
+  "docs_seed/cli.json",
+  "docs_seed/sandboxes.json"
 ]
