@@ -88,6 +88,7 @@ it("keeps what was picked on either side when the option is switched", async () 
   await act(async () => respond(Response.json(OFFER)));
   await switchOption();
   await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
+  await userEvent.type(screen.getByLabelText("Add a name"), "HALF_TYP");
 
   await switchOption();
   expect(screen.getByLabelText("Seat model")).toBeVisible();
@@ -96,6 +97,7 @@ it("keeps what was picked on either side when the option is switched", async () 
   await switchOption();
   expect(screen.getByLabelText("JUDGE value")).toBeVisible();
   expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
+  expect(screen.getByLabelText("Add a name")).toHaveValue("HALF_TYP");
 });
 
 it("sends each filled name as a saved login or a plain value, and leaves out the empty ones", async () => {

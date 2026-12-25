@@ -15,8 +15,8 @@ type Launch = {
 };
 /** What one name holds while it is edited: a login's option value, or typed text. */
 type Pick = { login?: string; value?: string };
-/** The names form while it is edited: what each name holds, and the names added by hand. */
-type Names = { picks: Record<string, Pick>; added: string[] };
+/** The names form while it is edited: what each name holds, the names added by hand, and the one being typed. */
+type Names = { picks: Record<string, Pick>; added: string[]; draft: string };
 /** What a team's own panel fills: the agents changed, the judge's names, the names the form leaves to it, and why it cannot start. */
 type Panel = { seats?: Choices["seats"]; env: StartEnv; names: ReadonlySet<string>; refusal: string | null };
 /** A start.sh run being set up: what it can take, and the form that starts it. */
@@ -39,7 +39,7 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
   });
   useLiveSubjects([own && Boolean(offer.data) && liveSubject.credentials(devUserId)], key);
   // Held here, so switching the option loses nothing picked or typed.
-  const [names, setNames] = useState<Names>({ picks: {}, added: [] });
+  const [names, setNames] = useState<Names>({ picks: {}, added: [], draft: "" });
   const options = on ? offer.data : undefined;
   return <>
     {offer.data ? <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text">
@@ -56,11 +56,11 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
 }
 
 /** One row per name of the package's `.env` the panel does not fill; a name left empty is not written. */
-function StartEnvForm({ offer, names: { picks, added }, onNames, panel, start, disabled, refusal: blocked }: {
+function StartEnvForm({ offer, names, onNames, panel, start, disabled, refusal: blocked }: {
   offer: StartEnvOptions; names: Names; onNames: (names: Names) => void; panel?: Panel;
 } & Launch) {
   const note = useId();
-  const [draft, setDraft] = useState("");
+  const { picks, added, draft } = names;
   const declared = offer.names.filter(({ name }) => !panel?.names.has(name) && !added.includes(name));
   const live = [...declared.filter((row) => !row.optional).map((row) => row.name), ...added];
   const optional = declared.filter((row) => row.optional).map((row) => row.name);
@@ -71,7 +71,7 @@ function StartEnvForm({ offer, names: { picks, added }, onNames, panel, start, d
 
   /** Keep what one name holds. */
   function edit(name: string, pick: Pick) {
-    onNames({ picks: { ...picks, [name]: pick }, added });
+    onNames({ ...names, picks: { ...picks, [name]: pick } });
   }
 
   /** Start the run with every name that holds something and the panel's picks, which win. */
@@ -124,8 +124,8 @@ function StartEnvForm({ offer, names: { picks, added }, onNames, panel, start, d
       </details>}
       <div className="flex gap-2">
         <input aria-label="Add a name" placeholder="ANOTHER_NAME" className="input min-w-0 flex-1 font-mono"
-          value={draft} onChange={(event) => setDraft(event.target.value.trim())} />
-        <Button type="button" disabled={!canAdd} onClick={() => { onNames({ picks, added: [...added, draft] }); setDraft(""); }}>Add</Button>
+          value={draft} onChange={(event) => onNames({ ...names, draft: event.target.value.trim() })} />
+        <Button type="button" disabled={!canAdd} onClick={() => onNames({ picks, added: [...added, draft], draft: "" })}>Add</Button>
       </div>
       {refusal && <p role="status" className="text-warn">{refusal}</p>}
       <Button type="button" variant="primary" disabled={disabled || Boolean(panel?.refusal)} onClick={run}>▸ Run start.sh</Button>

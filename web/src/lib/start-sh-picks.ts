@@ -25,8 +25,8 @@ export function startShRow(row: AgentRosterEntry): AgentRosterEntry {
     ...row, gatewayModels: undefined, selfHostedModels: undefined, modelRoutes: undefined,
     routing: { ...routing, gatewaySmokeProven: false },
     launchOptions: launchOptions?.filter((option) => option.name === EFFORT_OPTION),
-    // Its models stay a list to pick from, on the package's own login.
-    modelCatalog: modelCatalog.state === "gateway_proven" ? { ...modelCatalog, state: "credential_derived" } : modelCatalog,
+    // Our gateway's own list says nothing of what the package's login serves.
+    modelCatalog: modelCatalog.state === "gateway_proven" ? { state: "unknown", choices: [] } : modelCatalog,
   };
 }
 

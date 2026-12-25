@@ -1583,6 +1583,7 @@ export function AgentSelector({
                       ?? ownerKeysProviders[0] ?? OWNER_KEYS_PROVIDER)}`
                   : routeChoices.some((c) => c.id === target.credentialId)
                     ? (target.credentialId ?? "credential")
+                    // Review finding (a ternary here) declined, PR 4762: one more step of this chain.
                     : unpickedLogin !== undefined && !target.credentialId
                       ? "unpicked"
                       : "credential";

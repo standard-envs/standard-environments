@@ -93,11 +93,13 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const picks = useMemo(() => harnessPicks(shown).filter((pick) => !offer || pick.credentialId), [offer, shown]);
   // Review #4173: a failed read leaves the workflow unknown. Retry keeps the
   // same selection. A verified non-team response restores ordinary submission.
-  // A start.sh run needs none of this read, so its names stay when the read fails.
   if (!initial.data) return <>
     <div className="p-3 text-xs text-muted">
       {initial.isError ? <Button type="button" onClick={() => void initial.refetch()}>Retry team setup</Button> : "Reading team workflows…"}
     </div>
+    {/* A start.sh run needs none of this read, so its names stay when it fails. Review finding (show
+        them while it loads too) declined, PR 4762: the panel fills some of these names, so their
+        rows would show and then vanish, and a start before that would carry no picks. */}
     {initial.isError && startSh?.form()}
   </>;
   const plans = initial.data.tasks;

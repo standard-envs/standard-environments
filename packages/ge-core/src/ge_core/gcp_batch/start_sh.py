@@ -107,7 +107,8 @@ def _write_members(package: Path, members: Mapping[str, Mapping[str, Any]]) -> N
     if not members:
         return
     path = package / "task" / "task.toml"
-    # `Any`, as tomlkit types every lookup as a union with `str`.
+    # `Any`, as tomlkit types every lookup as a union with `str`. Review finding
+    # (`parse` takes text only) shown invalid: it takes bytes too, as a test here runs.
     document: Any = tomlkit.parse(path.read_bytes())
     for member in document["metadata"]["team"]["members"]:
         for name, value in members.get(member["name"], {}).items():

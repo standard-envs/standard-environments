@@ -110,11 +110,13 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   API runs a stored version's launcher only.
 - **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
   an agent nobody changed shows the package's CLI, model and effort, and Task default as its login. A changed one keeps
-  Task default until a login is picked, and names an effort only once one is picked. A harness or judge picked before the
+  Task default until a login is picked, also when several fit and an ordinary card would ask for one, and names an effort
+  only once one is picked. A harness or judge picked before the
   option went on keeps the login shown beside it, also one the ordinary panel filled in by itself. A harness the viewer
   has no login for is unavailable, as in an ordinary launch. The panel hides what the launcher could not use:
-  - every launch option but effort, and every route our own gateway serves (`startShRow`). An agent put on such a route
-    before the option went on shows Task default;
+  - every launch option but effort, and every route our own gateway serves (`startShRow`), so a harness whose only model
+    list is that gateway's, such as pi for the owner, offers no model. An agent put on such a route before the option
+    went on shows Task default;
   - for an agent, each login `GET /tasks/{id}/start-env` does not list for its CLI (`agent_logins`);
   - each judge only our gateway serves (`graderCanCall`): one that needs no saved login, or whose route prefix holds
     a `/`, as the gateway's own do;

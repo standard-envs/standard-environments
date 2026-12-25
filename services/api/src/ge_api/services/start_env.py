@@ -78,6 +78,9 @@ def agent_login_env(
     saved = {"credential": str(credential_id)}
     address = None if mode in ("proxy", "byok") else provider_address(provider)
     sent = {"proxy": "bearer", "login": "oauth"}.get(mode, "provider")
+    # Review findings answered in PR 4762, neither with a new refusal (Code rule 14):
+    # two agents whose names end up as one get one login, as the guide says, and a key
+    # with no address, which the page never offers, stops the run by name.
     prefix = "TEAM_SEAT_" + re.sub("[^A-Z0-9]", "_", agent.upper())
     return {
         f"{prefix}_URL": {"value": address} if address else saved | {"part": "address"},

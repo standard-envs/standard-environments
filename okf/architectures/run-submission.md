@@ -6094,11 +6094,12 @@ added the version and names no machine, so it takes the defaults above; no other
 does. The Import from GitHub guide describes the page and the request.
 
 `start_sh_picks` turns the `team_lineup` of such a request into the `start_sh` the job keeps.
-Each agent picked with a harness and a model gets an entry in `start_sh.members`
+Each agent picked with a harness gets an entry in `start_sh.members`
 with the roster fields that differ from the package's, a dropped one as null
-(`_launcher_member`). On its own CLI it keeps its command, and its effort when none was
-picked. When the package ends the model's name with the effort and the command has no other
-place for one, a picked effort takes that place in the name. On another CLI it is named by
+(`_launcher_member`). On its own CLI it keeps its command, and its model and its effort when
+none was picked. When the package ends the model's name with the effort and the command has no
+other place for one, a picked effort takes that place in the name, and a model picked with no
+effort replaces the whole name, so the old effort goes with it. On another CLI it is named by
 the program that starts, without the old command, image and Dockerfile. Each agent picked with a saved login is admitted as in any team launch, so a
 login that does not serve its model is a 409 before a machine starts, and gets the entries of
 `agent_login_env` in `start_sh.env`. An agent with no login picked runs on the launcher's own,

@@ -57,7 +57,7 @@ const CODEX: AgentRosterEntry = {
     { name: "web_search", kind: "bool", choices: ["true", "false"], source: "cli_flag" },
   ],
 };
-const roster = selectorRoster([CODEX]);
+let roster = selectorRoster([CODEX]);
 /** One judge row of the catalog. */
 function judge(id: string, more: object = {}) {
   return { id, label: `Judge ${id}`, state: "live", credentialProvider: id, credentialKinds: ["api_key"], credentialRequired: true,
@@ -82,14 +82,15 @@ vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
 
 const member = { name: "lead", cli: "codex", model: "gpt-5", start: "now", role: "lead", reasoning: "high",
   model_in_command: true, reasoning_in_command: true };
+const PLAN = { members: [member, { ...member, name: "worker", cli: "claude", model: "opus", role: "worker" }],
+  lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
 const start = vi.fn();
 beforeEach(() => {
   installFakeEventSource();
+  roster = selectorRoster([CODEX]);
   start.mockReset().mockResolvedValue(undefined);
-  const plan = { members: [member, { ...member, name: "worker", cli: "claude", model: "opus", role: "worker" }],
-    lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
   vi.stubGlobal("fetch", vi.fn(async (url: string) =>
-    Response.json(url.endsWith("/start-env") ? OFFER : { tasks: { [TASK]: plan }, trials: "1" })));
+    Response.json(url.endsWith("/start-env") ? OFFER : { tasks: { [TASK]: PLAN }, trials: "1" })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -160,6 +161,41 @@ it("keeps a picked agent on the package's login until one is picked for it", asy
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex route" }), "Task default");
   expect((await run()).teamSeats.lead).not.toHaveProperty("credentialId");
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Task default");
+});
+
+it("starts an agent that several logins fit and none was picked for, on the package's login", async () => {
+  const [signIn, key] = CODEX.credentialChoices!;
+  roster = selectorRoster([{ ...CODEX, credentialChoiceRequired: true, satisfyingCredentialId: undefined,
+    satisfyingCredentialSource: undefined, credentialChoices: [{ ...signIn!, credentialId: TOKEN }, key!] }]);
+  const both = OFFER.agent_logins.map((login) => ({ ...login, clis: ["codex"] }));
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(
+    String(url).endsWith("/start-env") ? { ...OFFER, agent_logins: both } : { tasks: { [TASK]: PLAN }, trials: "1" }));
+  await show();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  // An ordinary run has no login of its own, so it asks for one.
+  expect(await screen.findByRole("combobox", { name: "codex route" })).toHaveDisplayValue("choose a credential…");
+  expect(await screen.findByText("Choose a credential for codex.")).toBeVisible();
+
+  await toggle();
+  expect(screen.getByRole("combobox", { name: "codex route" })).toHaveDisplayValue("Task default");
+  expect(options("codex route")).toEqual(["Task default", expect.stringContaining("work key"), expect.stringContaining("claude token")]);
+  await waitFor(() => expect(screen.queryByText("Choose a credential for codex.")).toBeNull());
+  expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeEnabled();
+  expect((await run()).teamSeats).toEqual({ lead: { harness: "codex" } });
+});
+
+it("offers no model of a harness whose only list is our gateway's", async () => {
+  const list = { ...CODEX.gatewayModels! };
+  roster = selectorRoster([{ ...openRouterAgent("pi"), credentialProvider: undefined, credentialKinds: [], satisfyingCredentialId: undefined,
+    satisfyingCredentialSource: undefined, modelCatalog: list, gatewayModels: list }]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "pi");
+  expect(await screen.findByRole("combobox", { name: "pi route" })).toHaveDisplayValue("Task default");
+  expect(screen.queryByRole("combobox", { name: "pi model" })).toBeNull();
+  expect((await run()).teamSeats).toEqual({ lead: { harness: "pi" } });
 });
 
 it("claims no effort for a picked agent whose effort was left to the package", async () => {
