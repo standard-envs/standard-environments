@@ -193,7 +193,7 @@ export function Workbench({
     }),
     [run.job?.environment, run.job?.lastError],
   );
-  const { resources, actions, isLoading, error, transcriptRead, recordedTrial, liveStream } = useWorkspace(
+  const { resources, actions, isLoading, error, transcriptRead, recordedTrial } = useWorkspace(
     taskId,
     activeTrial,
     intents,
@@ -622,7 +622,7 @@ export function Workbench({
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               key={`${run.job?.id}:${runHasError}`}
-              initialTabId={runHasError ? "wb-logs" : task.liveLog && !sourceJobTerminal ? "wb-live-log" : undefined}
+              initialTabId={runHasError ? "wb-logs" : task.liveLog && !(sourceJobTerminal && retainedTrial) ? "wb-live-log" : undefined}
               layout={workbenchLayout}
               slot="run"
               resources={resources}
@@ -635,7 +635,6 @@ export function Workbench({
                       key={activeTrial}
                       trialId={activeTrial}
                       devUserId={identity.userId}
-                      live={liveStream}
                       running={!sourceJobTerminal}
                       cancel={cancelRun}
                     />
@@ -665,15 +664,18 @@ export function Workbench({
               capabilities={capabilities}
               className="min-h-0 flex-1"
               missingResourceFallback={(missing) => (
-                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} />
+                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} jobError={run.job?.lastError} />
               )}
               toolbar={
                 <div ref={gradingToolbar} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:max-w-full">
-                  <EntityChip
-                    kind="agent"
-                    value={resources.transcript?.agent ?? "unknown agent"}
-                  />
-                  {resources.transcript?.model === null ? null : (
+                  {/* Only a stored trial names the agent and model of a run whose stream is its log. */}
+                  {task.liveLog && !retainedTrial ? null : (
+                    <EntityChip
+                      kind="agent"
+                      value={resources.transcript?.agent ?? "unknown agent"}
+                    />
+                  )}
+                  {task.liveLog && !retainedTrial || resources.transcript?.model === null ? null : (
                     <EntityChip
                       kind="model"
                       value={resources.transcript?.model ?? "unknown model"}
@@ -965,8 +967,10 @@ function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?:
 }
 
 /** Show an ingestion state or the retained trial's own verifier verdict. */
-export function RunDataPending({ missing, trialId, userId, transcriptRead }: {
+export function RunDataPending({ missing, trialId, userId, transcriptRead, jobError }: {
   missing: readonly string[]; trialId?: string; userId?: string; transcriptRead?: TranscriptReadState;
+  /** Why the job failed, which a transcript shows when there is one. */
+  jobError?: string;
 }) {
   if (missing.includes("transcript") && transcriptRead && (transcriptRead.isPending || transcriptRead.error)) return <TranscriptReadStatus state={transcriptRead} />;
   if (missing.includes("grade") && trialId) {
@@ -983,6 +987,7 @@ export function RunDataPending({ missing, trialId, userId, transcriptRead }: {
         Harbor has started this run, but this panel&apos;s retained data is not
         available yet.
       </p>
+      {jobError && missing.includes("transcript") ? <p role="alert" className="mt-3 text-[12px] text-err">{jobError}</p> : null}
     </div>
   );
 }

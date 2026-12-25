@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:22:57.708325Z"
+  kind: reread
+  status: pass
+  method: "Read the new row on when the page loads the log, the row on a task with one agent and the row after it against useWorkspace (streamsTranscript), useLiveTranscript, LiveLog, ModuleHost (extra?.content) and workbench.tsx (initialTabId). The rest of the note was not re-read."
+  details: "STA-1587: the live log streams only while its tab is open."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:22:59.306722Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log tab bullet against LiveLog, useWorkspace (streamsTranscript), RunDataPending, ModuleHost and workbench.tsx (initialTabId and the two chips). The rest of the note was not re-read."
+  details: "STA-1587: the live log streams only while its tab is open."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:23:43.516053Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on a trial watched by its live reference, the one after it, the Logs tab sentence and the replayed-stream sentence against useWorkspace, withRecordedVersion and workbench.tsx (activeTrial, runHasError). The rest of the note was not re-read."
+  details: "STA-1587: the live log streams only while its tab is open."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:23:45.114295Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the Workbench guide's Live log section against workbench.json. The rest of the note was not re-read."
+  details: "STA-1587: the live log streams only while its tab is open."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:23:46.708272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because hooks.ts changed. Searched for useWorkspace, live, stream and transcript, and read the matching lines on live runs, the page shell and fetchTracePreview: none says when the page opens a live stream. The rest was not read."
+  details: "STA-1587: the live log streams only while its tab is open."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:23:48.401473Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because hooks.ts changed. Searched for useWorkspace, live, stream and transcript: the one match on the live transcript is about its cost label, which did not change. The rest was not read."
+  details: "STA-1587: the live log streams only while its tab is open."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:27:22.929311Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log tab bullet's sentence on Transcript before a trial is stored against RunDataPending and its caller in workbench.tsx. The rest of the note was not re-read."
+  details: "STA-1587: Transcript shows the job's error when no trial is stored."

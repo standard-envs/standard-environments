@@ -3,7 +3,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { useLiveTranscript, type LiveTranscriptResult } from "@/data/hooks";
+import { useLiveTranscript } from "@/data/hooks";
 import { redactSecrets } from "@/lib/atif";
 import { cn } from "@/lib/utils";
 
@@ -46,19 +46,16 @@ const LogBlock = memo(function LogBlock({ text }: { text: string }) {
 });
 
 /**
- * The log a task names with `live_log`, as its run writes it (ADR-0097). *live* is the
- * page's own stream of a run that has not ended; an ended run replays the same address.
+ * The log a task names with `live_log`, as its run writes it (ADR-0097). It streams only
+ * while mounted, from the first line each time; an ended run replays the same address.
  */
-export function LiveLog({ trialId, devUserId, live, running, cancel }: {
+export function LiveLog({ trialId, devUserId, running, cancel }: {
   trialId: string;
   devUserId: string;
-  live?: LiveTranscriptResult;
   running: boolean;
   cancel: ReactNode;
 }) {
-  const onPage = live !== undefined && (live.isPending || live.steps !== undefined);
-  const replay = useLiveTranscript(trialId, devUserId, !onPage);
-  const { steps, error, isPending, transcript } = onPage ? live : replay;
+  const { steps, error, isPending, transcript } = useLiveTranscript(trialId, devUserId);
   const [only, setOnly] = useState<string | null>(null);
   // The request a stream opens on and the grader's output are not the log's.
   const entries = useMemo(

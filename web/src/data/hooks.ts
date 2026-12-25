@@ -1755,8 +1755,6 @@ export interface Workspace {
   transcriptRead?: TranscriptReadState;
   /** The selected trial's successful detail for the current viewer. */
   recordedTrial?: Pick<Awaited<ReturnType<typeof api.fetchApiTrial>>, "trial_id" | "redacted">;
-  /** The page's own stream of the selected trial, open until its run ends. */
-  liveStream?: LiveTranscriptResult;
   isLoading: boolean;
   error: Error | null;
   resources: ResourceEnvelope;
@@ -1972,7 +1970,10 @@ export function useWorkspace(
     ...trialDetailQuery(trialId ?? "", devUserId ?? ""),
     enabled: Boolean(trialId && devUserId && api.isApiTrialId(trialId)),
   });
-  const liveTranscript = useLiveTranscript(trialId, devUserId, liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at);
+  // A task that names a log streams it: its tab reads that stream while open (ADR-0097), so the page waits for the task.
+  const streamsTranscript = !taskId || Boolean(taskData && !taskData.liveLog);
+  const liveTranscript = useLiveTranscript(trialId, devUserId,
+    streamsTranscript && (liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at));
   // A live reference has no recorded row until its terminal event names the ingested trial.
   const recordedTrialId = liveReference ? liveTranscript.recordedTrialId : trialId;
   const transcriptKey = queryKeys.transcript(recordedTrialId ?? "", devUserId);
@@ -2260,7 +2261,6 @@ export function useWorkspace(
   const taskQueries = authoringMode ? [authoring] : liveWorkspace ? [previewWorkspace] : [task, criteria];
   return {
     transcriptRead,
-    liveStream: liveTranscript,
     recordedTrial: recordedDetail.isSuccess ? recordedDetail.data : undefined,
     isLoading: taskQueries.some((query) => query.isPending && query.fetchStatus !== "idle") || taskReauthorizing && !previewWorkspace.error,
     error: (authoringMode ? authoring.error : liveWorkspace ? previewWorkspace.error : task.error) as Error | null,
