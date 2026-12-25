@@ -193,6 +193,12 @@ run "with_both_levels_there_is_one_policy_for_each" {
     )
     error_message = "Each level has its own policy, level and channel."
   }
+
+  # What refers to the grant waits on it, and no assertion can read a run's dependencies.
+  assert {
+    condition     = !strcontains(file("${path.module}/alarms.tf"), "google_pubsub_topic_iam_member.monitoring_publishes_sandbox_events")
+    error_message = "A grant that fails must not hold back the email alarm."
+  }
 }
 
 # A secret pasted with its line break, or one that is only blanks.

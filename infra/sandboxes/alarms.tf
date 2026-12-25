@@ -1,5 +1,5 @@
 # Acts when one sandbox VM has sent out too much, as Google measures it outside the VM (ADR-0090).
-# The alarm level emails a person, and the stop level tells the sandbox worker.
+# The alarm level emails a person, and the stop level publishes a message for the sandbox worker.
 
 locals {
   # Deploy passes an unset secret as "". A pasted one may end in a line break, which tonumber refuses.
@@ -19,7 +19,7 @@ locals {
       user_labels  = null
       repeated_to  = []
     }
-    # The worker tells this message by its label and matches the VM's id, so the grouping keeps it.
+    # The worker is to know this message by its label and match the VM's id, which the grouping keeps.
     stop = {
       display_name = "Sandbox VM to stop for what it sends out"
       channels     = google_monitoring_notification_channel.sandbox_stop[*].id
@@ -40,7 +40,7 @@ resource "google_monitoring_notification_channel" "sandbox_alerts" {
   depends_on = [google_project_service.apis]
 }
 
-# The stop message goes on the topic the worker already reads for VM events (events.tf).
+# The stop message goes on the VM events topic (events.tf): no second topic or subscription.
 resource "google_monitoring_notification_channel" "sandbox_stop" {
   count        = contains(local.egress_levels, "stop") ? 1 : 0
   display_name = "Sandbox worker"
@@ -124,5 +124,6 @@ resource "google_monitoring_alert_policy" "sandbox_egress" {
       mime_type = "text/markdown"
     }
   }
-  depends_on = [google_project_service.apis, google_pubsub_topic_iam_member.monitoring_publishes_sandbox_events]
+  # Not on the grant: one that fails would hold back the alarm too, and an open stop is sent again.
+  depends_on = [google_project_service.apis]
 }
