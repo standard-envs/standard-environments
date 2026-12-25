@@ -1146,7 +1146,7 @@ def rm(
         typer.Option(
             "--force",
             "-f",
-            help="Delete without asking. Its files are saved first.",
+            help="Delete without asking. Its files are saved first unless --discard.",
         ),
     ] = False,
     discard: Annotated[
@@ -1160,7 +1160,7 @@ def rm(
         bool, typer.Option("--json", help="Emit JSON instead of text.")
     ] = False,
 ) -> None:
-    """Delete a sandbox. Its files are saved first."""
+    """Delete a sandbox. Its files are saved first unless --discard."""
     with _errors():
         if not force and not _is_tty():
             how = "without saving" if discard else "(its files are saved first)"

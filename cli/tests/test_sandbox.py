@@ -531,8 +531,10 @@ def test_rm_help_and_force_option_say_files_are_saved_first() -> None:
     assert isinstance(sandbox, TyperGroup)
     command = sandbox.commands["rm"]
     force = next(p for p in command.params if p.name == "force")
-    assert "Its files are saved first." in (command.help or "")
-    assert "Its files are saved first." in str(getattr(force, "help", ""))
+    assert "Its files are saved first unless --discard." in (command.help or "")
+    assert "Its files are saved first unless --discard." in str(
+        getattr(force, "help", "")
+    )
 
 
 def _serve_box(posts: list[bytes]) -> Any:
