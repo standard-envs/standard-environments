@@ -106,7 +106,7 @@ it("reads the messages from the hub's own folders when the listing was cut befor
   expect(fetchTrialFiles).toHaveBeenCalledWith("t1", "trial-x/agent/hub", "agent");
 });
 
-it("shows no messages panel for a team that saved none, as in the task's own terminals", async () => {
+it("shows no messages panel for a team that saved none", async () => {
   renderTeam(LOGS);
 
   await screen.findByRole("group", { name: "agent7 logs" });
