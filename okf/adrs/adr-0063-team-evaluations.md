@@ -144,3 +144,6 @@ shipped in place while keeping `run_groups.planned_trials_exact`,
 which do not publish these tables) untouched. Hosted ingest/projection wiring, private runtime
 distribution, provider routing, Batch launch and comparison
 UI are separate acceptance steps on STA-1070. A preview does not allocate compute.
+`trial_team_members.observed_reasoning` (2026-12-25, STA-1591) is for the effort an agent ran at,
+apart from `planned_reasoning`, so a run that differs from its plan keeps both. Its migration ships
+alone and leaves it empty.

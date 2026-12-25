@@ -14,6 +14,7 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.db.base import PG_DIGEST_REGEX
+from ge_api.services import run_list_rows
 from ge_api.testing import API_ROOT
 
 _MIGRATION = (
@@ -31,6 +32,7 @@ _GRADE_STATUSES = frozenset({"complete", "incomplete", "withheld", "errored"})
 #: Added to a table of `_MIGRATION` by its own later migration (STA-1073).
 _BINDING_MIGRATION = _MIGRATION.with_name("20261222_job_seat_binding.py")
 _OWNER_PAID_MIGRATION = _MIGRATION.with_name("20261223_owner_paid_team_seats.py")
+_EFFORTS_MIGRATION = _MIGRATION.with_name("20261225_team_member_efforts.py")
 _BINDING_CHECK = "ck_job_seat_credentials_binding_is_object"
 
 
@@ -234,6 +236,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
         "observed_cli",
         "observed_model",
         "observed_version",
+        "observed_reasoning",
         "lifecycle_status",
         "assigned",
         "assignment_count",
@@ -408,6 +411,15 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
         ),
     )
     _load_migration(_OWNER_PAID_MIGRATION).upgrade()
+    # The effort an agent ran at came later still (STA-1591).
+    with monkeypatch.context() as later_op:
+        later_op.setattr(alembic.op, "execute", lambda _statement: None)
+        later_op.setattr(
+            alembic.op,
+            "add_column",
+            lambda table, col: scratch.tables[table].append_column(col),
+        )
+        _load_migration(_EFFORTS_MIGRATION).upgrade()
     assert created_tables == [
         "run_group_team_target_seats",
         "job_team_lineups",
@@ -507,6 +519,16 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
         (name, table) for name, table, kind in dropped_checks if kind == "check"
     } == {(name, table) for name, table, _, _ in created_checks}
     assert set(dropped_cols) == {(table, col.name) for table, col, _ in added_cols}
+
+
+def test_the_efforts_migration_installs_the_ask_the_run_list_registers() -> None:
+    """Its frozen trigger text is what the registry's own entry builds."""
+    table, seeds, columns = next(
+        ask for ask in run_list_rows.ASK_TABLES if ask[0] == "trial_team_members"
+    )
+    module = _load_migration(_EFFORTS_MIGRATION)
+    built = run_list_rows.ask_sql(table, run_list_rows.ask_key(table), seeds, columns)
+    assert (module.FUNCTION, *module.TRIGGERS) == built
 
 
 def test_the_binding_migration_matches_the_orm_and_scans_without_a_lock(

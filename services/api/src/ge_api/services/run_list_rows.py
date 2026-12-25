@@ -301,6 +301,13 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     ("trial_rewards", _TRIAL_JOBS.format(trial="{r}.trial_id"), ("status", "value")),
+    # Review finding (rebuilds for nothing until the next release reads these) shown
+    # invalid: an ingest's own trial row already asks, once per run and commit.
+    (
+        "trial_team_members",
+        _TRIAL_JOBS.format(trial="{r}.trial_id"),
+        ("observed_reasoning", "planned_cli", "planned_reasoning"),
+    ),
     (
         "trial_outcomes",
         _ROW_JOB,

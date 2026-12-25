@@ -520,6 +520,7 @@ class TrialTeamMember(Base):
     observed_cli: Mapped[str | None] = mapped_column(sa.Text)
     observed_model: Mapped[str | None] = mapped_column(sa.Text)
     observed_version: Mapped[str | None] = mapped_column(sa.Text)
+    observed_reasoning: Mapped[str | None] = mapped_column(sa.Text)
     lifecycle_status: Mapped[str] = mapped_column(sa.Text, nullable=False)
     assigned: Mapped[bool | None] = mapped_column(sa.Boolean)
     assignment_count: Mapped[int | None] = mapped_column(sa.Integer)
