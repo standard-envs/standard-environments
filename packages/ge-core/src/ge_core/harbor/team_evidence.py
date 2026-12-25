@@ -16,7 +16,7 @@ from ge_cli_core.harbor.safe_read import (
     open_confined_bytes,
 )
 from ge_cli_core.task_layout import STEPS_DIR, is_step_name
-from ge_cli_core.team import SEAT_PATH
+from ge_cli_core.team import SEAT_PATH, used_reasoning, workflow
 from ge_core.harbor.harness_releases import bare_version
 from ge_core.harbor.trajectory_metrics import metric_number, trajectory_metrics
 from ge_core.task_tree import ManifestPath, TaskPath
@@ -62,6 +62,7 @@ class TeamMemberEvidence:
     observed_cli: str | None = None
     observed_model: str | None = None
     observed_version: str | None = None
+    observed_reasoning: str | None = None
     lifecycle_status: LifecycleStatus = "unknown"
     assigned: bool | None = None
     assignment_count: int | None = None
@@ -106,6 +107,35 @@ class TeamEvidence:
 def _text(*values: object) -> str | None:
     """Return the first stripped non-empty string among *values*, else None."""
     return next((s for v in values if isinstance(v, str) and (s := v.strip())), None)
+
+
+def _effort(seat: Mapping[str, Any]) -> str | None:
+    """The effort a seat's own record names, under any key a harness writes it."""
+    return _text(*map(seat.get, ("reasoning", "effort", "reasoning_effort")))
+
+
+def planned_roster(
+    task: bytes, picks: Mapping[str, Mapping[str, Any]] | None = None
+) -> dict[str, PlannedSeatSpec]:
+    """Each agent a version's `task.toml` starts, with the fields a launch's *picks*
+    changed; empty when the file names no roster."""
+    try:
+        members = workflow(task).get("members")
+    except ValueError:
+        return {}
+    plan: dict[str, PlannedSeatSpec] = {}
+    for authored in members if isinstance(members, list) else ():
+        name = _text(authored.get("name")) if isinstance(authored, dict) else None
+        if name is None:
+            continue
+        member = {**authored, **(picks or {}).get(name, {})}
+        cli, model = _text(member.get("cli")), _text(member.get("model"))
+        if cli is None:
+            continue
+        effort = _text(used_reasoning({**member, "cli": cli, "model": model}))
+        model = model and model.replace("{reasoning}", effort or "")
+        plan[name] = PlannedSeatSpec(_text(member.get("role")), cli, model, effort)
+    return plan
 
 
 def _count(v: object) -> int | None:
@@ -287,6 +317,7 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
         return None
     doc, raw = loaded
     agent = doc.get("agent") if isinstance(doc.get("agent"), Mapping) else {}
+    extra = agent.get("extra")
     final = doc.get("final_metrics")
     steps = doc.get("steps")
     n_steps = _int32(final.get("total_steps")) if isinstance(final, Mapping) else None
@@ -299,6 +330,7 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
         "cli": _text(agent.get("name")),
         "model": _text(agent.get("model_name")),
         "ver": _text(agent.get("version")),
+        "effort": _effort(extra) if isinstance(extra, Mapping) else None,
         "steps": n_steps,
         "in": _count(m.get("total_prompt_tokens")),
         "cache": _count(m.get("total_cached_tokens")),
@@ -386,6 +418,7 @@ def _merge_member(rows: Sequence[TeamMemberEvidence]) -> TeamMemberEvidence:
         last("observed_cli"),
         last("observed_model"),
         last("observed_version"),
+        last("observed_reasoning"),
         min((row.lifecycle_status for row in rows), key=_WORST_FIRST.index),
         True if True in assigned else None if None in assigned else False,
         _int32(_total(rows, "assignment_count")),
@@ -546,6 +579,7 @@ def _parse_agent_folder(
                 _text(tf.get("cli"), life.get("cli"), res.get("cli")),
                 _text(tf.get("model"), life.get("model"), res.get("model")),
                 obs_ver,
+                tf.get("effort") or _effort(life) or _effort(res),
                 status,
                 assigned,
                 cnt,

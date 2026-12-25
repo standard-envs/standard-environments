@@ -237,8 +237,14 @@ from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.scrubber import scrub_structure
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
+from ge_core.bundle import (
+    DIGEST_FILES,
+    open_bundle,
+    read_bundle_files,
+    task_reference_digest,
+)
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -315,6 +321,7 @@ from ge_core.harbor.team_evidence import (
     TeamUsageSummary,
     merge_team_member_evidence,
     parse_team_evidence,
+    planned_roster,
 )
 from ge_core.harbor.trajectory_metrics import (
     METRIC_FIELDS,
@@ -934,6 +941,44 @@ async def _task_trees(
             continue
         trees[digest] = tree.root
     return trees
+
+
+async def stored_roster(
+    storage: ObjectStorage,
+    archive_digest: str | None,
+    picks: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, PlannedSeatSpec]:
+    """The agents a stored version's `task.toml` starts, with a launch's *picks*; empty
+    when it cannot be read."""
+    if archive_digest is None:
+        return {}
+    try:
+        files = await read_bundle_files(storage, archive_digest, ("task.toml",))
+    except (OSError, ValueError, LayerManifestError) as exc:
+        logger.warning("task %s unreadable for its roster: %s", archive_digest, exc)
+        return {}
+    return planned_roster(files.get("task.toml", b""), picks)
+
+
+async def _job_roster(
+    session: AsyncSession, job_id: UUID, storage: ObjectStorage
+) -> dict[str, PlannedSeatSpec]:
+    """The agents a job with no seat rows was started with: those of the one version it
+    names, or of the run it grades, as its launch picked them."""
+    job = await session.get(JobSubmission, job_id)
+    if job is not None and job.source_agent_job_id is not None:
+        job = await session.get(JobSubmission, job.source_agent_job_id)
+    if job is None:
+        return {}
+    config = job.harbor_job_config
+    paths = [
+        task.get("path") if isinstance(task, Mapping) else None
+        for task in config.get("tasks") or []
+    ]
+    if len(paths) != 1 or not isinstance(paths[0], str):
+        return {}
+    picks = (config.get(START_SH_KEY) or {}).get("members")
+    return await stored_roster(storage, task_reference_digest(paths[0]), picks)
 
 
 async def _configured_task_digests(
@@ -1574,6 +1619,12 @@ async def ingest_job_result(
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
     effective_source = _credential_source(credential_source)
+    # Read before the lock below, which no storage read may hold.
+    job_roster = (
+        await _job_roster(session, job_id, task_storage)
+        if task_storage is not None and _any_team_trial(trial_candidates)
+        else {}
+    )
 
     # Serialize the compare-and-write boundary even for the first relational
     # ingest, when no Job/Trial row exists yet to lock. Worker leases prevent
@@ -1921,6 +1972,7 @@ async def ingest_job_result(
                     _judge_isolation_unproven=judge_isolation_unproven,
                     _judge_model_exposed=judge_model_exposed,
                     _job_team_seats=job_team_seats,
+                    _job_roster=job_roster,
                     _team_operator=team_operator,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
@@ -2287,6 +2339,7 @@ async def ingest_trial_result(
     _judge_isolation_unproven: bool | None = None,
     _judge_model_exposed: bool | object = _JUDGE_MODEL_EXPOSURE_UNSET,
     _job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET,
+    _job_roster: Mapping[str, PlannedSeatSpec] | None = None,
     _team_operator: TeamClasses | None = None,
 ) -> tuple[int, bool]:
     """Write TrialResult; return (reward count, cost recorded).
@@ -3105,7 +3158,9 @@ async def ingest_trial_result(
         else None
     )
     planned_team_seats = (
-        _planned_team_seats(team_seat_rows) if harness == TEAM_HARNESS else {}
+        _planned_team_seats(team_seat_rows) or _job_roster or {}
+        if harness == TEAM_HARNESS
+        else {}
     )
     evaluated = (
         evaluate_configuration(
@@ -4057,6 +4112,9 @@ def _scrub_team_member_rows(
                 "observed_model": _scrub_optional_text(member.observed_model, scrub),
                 "observed_version": _scrub_optional_text(
                     member.observed_version, scrub
+                ),
+                "observed_reasoning": _scrub_optional_text(
+                    member.observed_reasoning, scrub
                 ),
                 "lifecycle_status": member.lifecycle_status,
                 "assigned": member.assigned,

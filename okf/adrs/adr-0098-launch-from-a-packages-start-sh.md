@@ -86,6 +86,13 @@ that file, and the stored version never changes. The judge needs no field: the p
 it to `start_sh.env`. An agent nobody changed keeps the package's CLI, model, effort and
 login.
 
+Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
+its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
+`task.toml` with `start_sh.members` laid on top, so each agent's role, harness, model and effort
+are stored as they started. A grading takes the plan of the run it grades. A job that names no one
+stored version, or whose version cannot be read, gets no plan and shows none. Those agents
+still give the run no leaderboard configuration, which needs the frozen rows.
+
 The names a login is written under are the same for every package. The Import from GitHub
 guide lists them for package authors. A launcher that does not read a name ignores that pick.
 
