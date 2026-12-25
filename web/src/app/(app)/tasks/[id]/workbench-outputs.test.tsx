@@ -1203,3 +1203,127 @@ it.each([["succeeded", "Transcript"], ["failed", "Logs"]] as const)(
     expect(within(log).queryByRole("button", { name: "Cancel" })).toBeNull();
   },
 );
+
+/** Answer a run's trace list and each prepared transcript with one message that names its agent; `asked` records both. */
+function tracesFetch(names: readonly string[], options: { detail?: Record<string, unknown>; refused?: string } = {}) {
+  const asked: string[] = [];
+  /** Serve the listing, the transcripts and the trial's detail as the API does. */
+  const fetchImpl = async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://test");
+    if (url.pathname.endsWith("/artifacts")) {
+      asked.push("list");
+      return Response.json(names.map((name) => ({
+        name, kind: "agent-trajectory", media_type: "application/json", size_bytes: 4136, modified_at: null, truncated: false,
+      })));
+    }
+    const path = url.searchParams.get("artifact_path") ?? "";
+    if (url.pathname.endsWith("/display/chunks")) {
+      const step = { step_id: 1, source: "agent", message: `Said in ${path}` };
+      return Response.json({
+        state: "ready", revision: "r1", next_offset: null,
+        chunks: [{ chunk_index: 0, step_index: 0, part_index: 0, part_count: 1, content: JSON.stringify(step) }],
+      });
+    }
+    if (url.pathname.endsWith("/display")) {
+      asked.push(path);
+      if (path === options.refused) return new Response(null, { status: 500 });
+      const empty = path === "agent/trajectory.json" && !names.includes(path);
+      return Response.json(empty
+        ? { state: "unavailable", revision: null, metadata: null, chunk_count: 0, total_bytes: 0, reason: "trajectory_absent_or_refused" }
+        : {
+            state: "ready", revision: "r1", chunk_count: 1, total_bytes: 90, reason: null,
+            metadata: { schema_version: "ATIF-v1.7", agent: { name: "claude-code", model_name: "claude-opus-5-5" }, step_count: 1 },
+          });
+    }
+    if (url.pathname.includes("/artifacts/")) return new Response(null, { status: 404 });
+    return Response.json({ ...RETRY_STATE_UNAVAILABLE, ...options.detail });
+  };
+  return { asked, fetchImpl };
+}
+
+const TEAM_TRACES = ["agent/agent10/trajectory.json", "agent/agent2/trajectory.json", "agent/orchestrator/trajectory.json"];
+const TEAM = { agent_name: "team-harness", model_name: null };
+/** The names on the buttons that choose an agent, in their order. */
+const agentButtons = () => within(screen.getByRole("group", { name: "Show the transcript of" }))
+  .getAllByRole("button").map((button) => button.textContent);
+
+it("shows a team run's lead first and reads another agent's transcript only when it is chosen", async () => {
+  const user = userEvent.setup();
+  const { asked, fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
+  await renderActiveWorkbench({ transcript: { agent: "team-harness", model: null }, fetchImpl });
+
+  expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+  expect(agentButtons()).toEqual(["orchestrator", "agent2", "agent10"]);
+  expect(screen.getByRole("button", { name: "orchestrator" })).toHaveAttribute("aria-pressed", "true");
+  expect(asked.filter((path) => TEAM_TRACES.includes(path))).toEqual(["agent/orchestrator/trajectory.json"]);
+
+  await user.click(screen.getByRole("button", { name: "agent2" }));
+  expect(await screen.findByText("Said in agent/agent2/trajectory.json")).toBeVisible();
+  expect(screen.queryByText("Said in agent/orchestrator/trajectory.json")).toBeNull();
+  expect(screen.getByRole("button", { name: "agent2" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "orchestrator" })).toHaveAttribute("aria-pressed", "false");
+  expect(asked).not.toContain("agent/agent10/trajectory.json");
+});
+
+it("reads no agent's transcript of a team run while another tab is open", async () => {
+  const user = userEvent.setup();
+  const { asked, fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
+  await renderActiveWorkbench({ job: { status: "failed" }, transcript: { agent: "team-harness", model: null }, fetchImpl });
+
+  expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() => expect(asked).toContain("agent/trajectory.json"));
+  expect(asked.filter((path) => path !== "agent/trajectory.json")).toEqual([]);
+
+  await user.click(screen.getByRole("tab", { name: "Transcript" }));
+  expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+});
+
+it("shows the agents of a trial that stored team rows whatever its agent is called", async () => {
+  const { fetchImpl } = tracesFetch(TEAM_TRACES, {
+    detail: { agent_name: "some-launcher", team_members: [{ seat_name: "orchestrator", lifecycle_status: "completed" }] },
+  });
+  await renderActiveWorkbench({ transcript: { agent: "some-launcher" }, fetchImpl });
+
+  expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+});
+
+it("shows one agent's failed read in its place and keeps the other agents readable", async () => {
+  const user = userEvent.setup();
+  const { fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM, refused: "agent/agent2/trajectory.json" });
+  await renderActiveWorkbench({ transcript: { agent: "team-harness", model: null }, fetchImpl });
+
+  await user.click(await screen.findByRole("button", { name: "agent2" }));
+  expect(await screen.findByRole("button", { name: "Retry transcript" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "agent10" }));
+  expect(await screen.findByText("Said in agent/agent10/trajectory.json")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry transcript" })).toBeNull();
+});
+
+it("says why a team run's transcripts could not be listed and lists them on Retry", async () => {
+  const user = userEvent.setup();
+  const { fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
+  let refuse = true;
+  await renderActiveWorkbench({
+    transcript: { agent: "team-harness", model: null },
+    fetchImpl: async (input) => refuse && String(input).endsWith("/artifacts")
+      ? new Response(null, { status: 503 })
+      : fetchImpl(input),
+  });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Trial traces request failed with HTTP 503");
+  refuse = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+});
+
+it.each([
+  ["single-agent", ["agent/trajectory.json"]],
+  ["multi-step", ["agent/trajectory.json", "steps/plan/agent/trajectory.json", "steps/solve/agent/trajectory.json"]],
+])("shows a %s run's one transcript with no agents to choose from", async (_kind, names) => {
+  const { asked, fetchImpl } = tracesFetch(names);
+  await renderActiveWorkbench({ fetchImpl });
+
+  expect(await screen.findByText("Said in agent/trajectory.json")).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Show the transcript of" })).toBeNull();
+  expect(asked).toEqual(["agent/trajectory.json"]);
+});

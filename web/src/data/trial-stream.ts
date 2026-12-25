@@ -720,6 +720,11 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
   };
 }
 
+/** The cache key of a trial's trace list, one entry for every part of a page that reads it. */
+export function tracesQueryKey(trialId: string | undefined, devUserId: string) {
+  return ["trial", trialId, "traces", devUserId] as const;
+}
+
 /** Every trace this trial produced. Empty when the run left nothing on disk. */
 export async function fetchTrialTraces(
   trialId: string,

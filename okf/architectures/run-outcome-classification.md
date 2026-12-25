@@ -260,7 +260,8 @@ trajectory. Outputs lists every retained file and archive member the agent's
 run left behind, previewing Markdown inline — the trial page's own component
 (`TrialOutputs`), shared rather than duplicated, so a workbench reader sees the
 same collected answer a reviewer sees on the trial page. Readers mount only
-while their tab is selected. The private folder applies the selected trial's
+while their tab is selected. For a team run, Transcript has a button for each agent and reads only the
+chosen one's transcript ([UI Lab and Workbench Console Architecture](ui-lab-consoles.md)). The private folder applies the selected trial's
 authorization independently of the retained artifact listing, as described in
 [UI Lab and Workbench Console Architecture](ui-lab-consoles.md). A
 grading-retry control sits in the run toolbar beside the agent and model

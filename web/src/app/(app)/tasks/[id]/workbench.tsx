@@ -13,6 +13,7 @@ import { TranscriptReadStatus } from "@/components/transcript-read-status";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { TaskTomlPanel } from "@/components/task-toml-panel";
+import { TeamTranscripts } from "@/components/team-transcripts";
 import { JobLogs } from "@/components/job-logs";
 import { LiveLog } from "@/components/live-log";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
@@ -57,7 +58,7 @@ import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
-import { fetchTrialTraces } from "@/data/trial-stream";
+import { fetchTrialTraces, tracesQueryKey } from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import type { RunLaunchRequest } from "@/data/run-setup";
@@ -66,6 +67,7 @@ import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
+import { TEAM_HARNESS } from "@/lib/team-run";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
@@ -74,11 +76,6 @@ export function showAuthorRunStatus(
   status: AuthorRunStatus | null | undefined,
 ): status is Exclude<AuthorRunStatus, "not_applicable"> {
   return status != null && status !== "not_applicable";
-}
-
-/** Shared with the terminal-status refetch below: one key, one cache entry. */
-function tracesQueryKey(trialId: string | undefined, devUserId: string) {
-  return ["trial", trialId, "traces", devUserId] as const;
 }
 
 /** This task's address with *query*, keeping `?toml=1` and `?view=` when the address has them. */
@@ -207,6 +204,9 @@ export function Workbench({
     transcriptContext,
   );
   const canReadRunFolder = recordedTrial?.redacted === false && recordedTrial.trial_id === retainedTrial;
+  // An upload's regrade keeps no team rows (ADR-0076), so a team is also known by its harness.
+  const isTeamTrial = resources.transcript?.agent === TEAM_HARNESS ||
+    recordedTrial?.trial_id === retainedTrial && Boolean(recordedTrial?.team_members.length);
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
@@ -660,6 +660,17 @@ export function Workbench({
                     terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} /></div>,
                 },
               ] : []}
+              below={retainedTrial && isTeamTrial ? {
+                "wb-transcript": (
+                  <TeamTranscripts
+                    key={retainedTrial}
+                    trialId={retainedTrial}
+                    devUserId={identity.userId}
+                    runStatus={resources.transcript?.status}
+                    capabilities={capabilities}
+                  />
+                ),
+              } : undefined}
               actions={actions}
               capabilities={capabilities}
               className="min-h-0 flex-1"

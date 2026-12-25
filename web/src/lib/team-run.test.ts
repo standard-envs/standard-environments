@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { modelOrFallback, readRunEnding, readTeamMessages } from "@/lib/team-run";
+import { modelOrFallback, readRunEnding, readTeamMessages, seatTraces } from "@/lib/team-run";
 
 /** A trial's or one step's result with *team* as the harness records it. */
 const record = (ended: string, seats: object) => ({ agent_result: { metadata: { team: { ended, seats } } } });
@@ -63,4 +63,28 @@ describe("readTeamMessages", () => {
   it("skips a file and a row it cannot read", () => {
     expect(readTeamMessages(["not json", JSON.stringify([null, { n: 3 }, sent(4, "kept")])]).map(({ text }) => text)).toEqual(["kept"]);
   });
+});
+
+/** The labels a trial's trace names give, in their order. */
+const labels = (names: readonly string[]) => seatTraces(names.map((name) => ({ name }))).map((trace) => trace.label);
+
+it("lists a team's transcripts with the unnumbered names first, then in number order", () => {
+  expect(labels([
+    "agent/agent1/trajectory.json", "agent/agent10/trajectory.json", "agent/agent2/trajectory.json",
+    "agent/orchestrator/trajectory.json",
+  ])).toEqual(["orchestrator", "agent1", "agent2", "agent10"]);
+});
+
+it("keeps the agents of each step together and names the step", () => {
+  expect(labels([
+    "steps/solve/agent/agent1/trajectory.json", "steps/plan/agent/agent1/trajectory.json",
+    "steps/solve/agent/lead/trajectory.json", "steps/plan/agent/lead/trajectory.json",
+  ])).toEqual(["plan · lead", "plan · agent1", "solve · lead", "solve · agent1"]);
+});
+
+it("takes no other file for an agent's transcript", () => {
+  expect(labels([
+    "agent/trajectory.json", "agent/root-trajectory.json", "steps/solve/agent/trajectory.json", "harbor.log",
+    "agent/agent1/log.txt", "artifacts/agent/agent1/trajectory.json", "agent/agent1/nested/trajectory.json",
+  ])).toEqual([]);
 });

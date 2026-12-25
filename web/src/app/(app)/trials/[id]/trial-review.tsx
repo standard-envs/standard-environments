@@ -61,6 +61,7 @@ import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { retainedCostLabel } from "@/lib/retained-metrics";
+import { seatOfTrace } from "@/lib/team-run";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
@@ -78,11 +79,6 @@ const TRAJECTORY = "agent/trajectory.json";
 /** The seat trace an imported roster names: `agent/<seat>/trajectory.json`. */
 function seatTrace(seat: string): string {
   return `agent/${seat}/trajectory.json`;
-}
-
-/** Whether `name` is the seat's trace, of the whole trial or of one of its steps. */
-function isSeatTrace(name: string, seat: string): boolean {
-  return name.replace(/^steps\/[^/]+\//, "") === seatTrace(seat);
 }
 
 /** Points an import recorded, shown only when both numbers exist. */
@@ -362,7 +358,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 )}
                 missingSeats={traces.isSuccess
                   ? Object.keys(detail.data?.imported?.seats ?? {}).filter(
-                      (seat) => !traces.data.some((row) => isSeatTrace(row.name, seat)),
+                      (seat) => !traces.data.some((row) => seatOfTrace(row.name)?.seat === seat),
                     )
                   : []}
                 isPending={traces.isPending}

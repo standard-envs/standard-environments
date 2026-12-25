@@ -432,3 +432,12 @@ it("does not mount log readers before the Logs tab is selected", async () => {
   await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
   expect(screen.getByText("retained stdout")).toBeInTheDocument();
 });
+
+it("puts the host's own content under a module only while that module's tab is open", async () => {
+  render(<ModuleHost layout={workbenchLayout} slot="run" resources={resources}
+    actions={{}} capabilities={CAPS.admin} below={{ "wb-transcript": <p>the transcript of each agent</p> }}
+    additionalTabs={[{ id: "wb-logs", title: "Logs", content: <pre>retained stdout</pre> }]} />);
+  expect(screen.getByRole("tabpanel", { name: "Transcript" })).toHaveTextContent("the transcript of each agent");
+  await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
+  expect(screen.queryByText("the transcript of each agent")).not.toBeInTheDocument();
+});
