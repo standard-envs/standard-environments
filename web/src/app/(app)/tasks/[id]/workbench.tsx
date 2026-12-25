@@ -193,7 +193,7 @@ export function Workbench({
     }),
     [run.job?.environment, run.job?.lastError],
   );
-  const { resources, actions, isLoading, error, transcriptRead, recordedTrial, liveStream } = useWorkspace(
+  const { resources, actions, isLoading, error, transcriptRead, recordedTrial } = useWorkspace(
     taskId,
     activeTrial,
     intents,
@@ -622,7 +622,7 @@ export function Workbench({
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               key={`${run.job?.id}:${runHasError}`}
-              initialTabId={runHasError ? "wb-logs" : task.liveLog && !sourceJobTerminal ? "wb-live-log" : undefined}
+              initialTabId={runHasError ? "wb-logs" : task.liveLog && !(sourceJobTerminal && retainedTrial) ? "wb-live-log" : undefined}
               layout={workbenchLayout}
               slot="run"
               resources={resources}
@@ -635,7 +635,6 @@ export function Workbench({
                       key={activeTrial}
                       trialId={activeTrial}
                       devUserId={identity.userId}
-                      live={liveStream}
                       running={!sourceJobTerminal}
                       cancel={cancelRun}
                     />
@@ -669,11 +668,14 @@ export function Workbench({
               )}
               toolbar={
                 <div ref={gradingToolbar} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:max-w-full">
-                  <EntityChip
-                    kind="agent"
-                    value={resources.transcript?.agent ?? "unknown agent"}
-                  />
-                  {resources.transcript?.model === null ? null : (
+                  {/* Only a stored trial names the agent and model of a run whose stream is its log. */}
+                  {task.liveLog && !retainedTrial ? null : (
+                    <EntityChip
+                      kind="agent"
+                      value={resources.transcript?.agent ?? "unknown agent"}
+                    />
+                  )}
+                  {task.liveLog && !retainedTrial || resources.transcript?.model === null ? null : (
                     <EntityChip
                       kind="model"
                       value={resources.transcript?.model ?? "unknown model"}

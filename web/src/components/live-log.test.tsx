@@ -29,6 +29,19 @@ const shown = () => screen.getByTestId("live-log-text").textContent;
 const filters = () => within(screen.getByRole("group", { name: "Show lines from" })).getAllByRole("button")
   .map((button) => `${button.textContent}${button.getAttribute("aria-pressed") === "true" ? "*" : ""}`);
 const props = { trialId: LIVE, devUserId: "dev", running: true, cancel: null };
+/** Stream *steps* and stay open, as a running run does; the answer sends more of them. */
+function streaming(...steps: AtifStep[]) {
+  let send: ((event: TrialStreamEvent) => void | Promise<void>) | undefined;
+  const more = async (...next: AtifStep[]) => {
+    for (const data of next) await send!({ type: "step", id: data.step_id, data });
+  };
+  const stream = vi.spyOn(trialStream, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+    send = onEvent;
+    await more(...steps);
+    return new Promise(() => undefined);
+  });
+  return { stream, more };
+}
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -63,32 +76,34 @@ it("reads one long line of times and no spaces at once", () => {
   expect(logEntries(line)).toEqual([{ head: "", source: null, rest: line }]);
 }, 1000);
 
-it("shows only the log's own text, whole, however the updates cut it", () => {
+it("shows only the log's own text, whole, however the updates cut it", async () => {
   const steps = [step(1, "Say hello.", "user"), step(2, LOG.slice(0, 57)), step(3, LOG.slice(57)), step(4, "Verifier started.", "system")];
-  const stream = vi.spyOn(trialStream, "streamTrial");
-  render(<LiveLog {...props} live={{ steps, error: null, isPending: false }} />);
+  const { stream } = streaming(...steps);
+  render(<LiveLog {...props} />);
 
-  expect(shown()).toBe(
+  await waitFor(() => expect(shown()).toBe(
     "10:00:01  planner  says  Start with the parser.\n    It fails on an empty file." +
     "10:00:02  builder  runs  make test\n\n    2 passed" +
     "--:--:--  planner  says  Good.",
-  );
+  ));
   expect(filters()).toEqual(["All*", "planner", "builder"]);
-  expect(stream, "the page's own stream is read, not a second one").not.toHaveBeenCalled();
+  expect(stream.mock.calls.map(([reference]) => reference)).toEqual([LIVE]);
 });
 
-it("masks text shaped like a credential, as the transcript does, also across two updates", () => {
+it("masks text shaped like a credential, as the transcript does, also across two updates", async () => {
   const line = `10:00:03  builder  runs  curl -H "Authorization: Bearer ${"f".repeat(40)}"\n`;
-  render(<LiveLog {...props} live={{ steps: [step(1, line.slice(0, 70)), step(2, line.slice(70))], error: null, isPending: false }} />);
+  streaming(step(1, line.slice(0, 70)), step(2, line.slice(70)));
+  render(<LiveLog {...props} />);
 
-  expect(shown()).toBe('10:00:03  builder  runs  curl -H "Authorization: «redacted:bearer»"');
+  await waitFor(() => expect(shown()).toBe('10:00:03  builder  runs  curl -H "Authorization: «redacted:bearer»"'));
 });
 
 it("keeps one source's entries with the lines below them, and goes back to all", async () => {
   const user = userEvent.setup();
-  render(<LiveLog {...props} live={{ steps: [step(1, LOG)], error: null, isPending: false }} />);
+  streaming(step(1, LOG));
+  render(<LiveLog {...props} />);
 
-  await user.click(screen.getByRole("button", { name: "builder" }));
+  await user.click(await screen.findByRole("button", { name: "builder" }));
   expect(shown()).toBe("10:00:02  builder  runs  make test\n\n    2 passed");
   expect(filters()).toEqual(["All", "planner", "builder*"]);
 
@@ -108,7 +123,7 @@ it("replays an ended run's log, and its final trajectory does not replace it", a
       },
     } as TrialStreamEvent);
   });
-  render(<LiveLog {...props} trialId={TRIAL} running={false} live={{ error: null, isPending: false }} />);
+  render(<LiveLog {...props} trialId={TRIAL} running={false} />);
 
   await waitFor(() => expect(shown()).toContain("Start with the parser."));
   expect(shown()).not.toContain("the final transcript");
@@ -117,12 +132,13 @@ it("replays an ended run's log, and its final trajectory does not replace it", a
 });
 
 it.each([
-  [{ live: { error: null, isPending: true }, running: true }, "Loading the log…"],
-  [{ live: { steps: [], error: null, isPending: false }, running: true }, "Waiting for the first lines."],
-  [{ live: { steps: [step(1, "Say hello.", "user")], error: null, isPending: false }, running: false }, "This run streamed no log."],
-])("says why there is no line yet", (state, text) => {
-  render(<LiveLog {...props} {...state} />);
-  expect(screen.getByRole("status")).toHaveTextContent(text);
+  [[], true, "Loading the log…"],
+  [[step(1, "Say hello.", "user")], true, "Waiting for the first lines."],
+  [[step(1, "Say hello.", "user")], false, "This run streamed no log."],
+] as const)("says why there is no line yet", async (steps, running, text) => {
+  streaming(...steps);
+  render(<LiveLog {...props} running={running} />);
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
   expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -145,23 +161,25 @@ it("says that the stream paused, and that a log could not be read", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the live log: Trial stream request failed with HTTP 404");
 });
 
-it("follows the newest line until the reader scrolls up, and opens an ended log at its start", () => {
+it("follows the newest line until the reader scrolls up, and opens an ended log at its start", async () => {
   const size = { scrollHeight: 1000, clientHeight: 200 };
   for (const [name, value] of Object.entries(size)) {
     vi.spyOn(HTMLElement.prototype, name as "scrollHeight", "get").mockReturnValue(value);
   }
-  const at = (steps: AtifStep[]) => ({ steps, error: null, isPending: false });
-  const { rerender, unmount } = render(<LiveLog {...props} live={at([step(1, LOG)])} />);
+  const { more } = streaming(step(1, LOG));
+  const { unmount } = render(<LiveLog {...props} />);
   const box = screen.getByTestId("live-log-text");
+  await waitFor(() => expect(shown()).toContain("Good."));
   expect(box.scrollTop).toBe(1000);
 
   box.scrollTop = 300;
   act(() => { box.dispatchEvent(new Event("scroll", { bubbles: true })); });
-  rerender(<LiveLog {...props} live={at([step(1, LOG), step(2, "10:00:09  board  task  closed\n")])} />);
-  expect(shown()).toContain("closed");
+  await act(() => more(step(2, "10:00:09  board  task  closed\n")));
+  await waitFor(() => expect(shown()).toContain("closed"));
   expect(box.scrollTop).toBe(300);
   unmount();
 
-  render(<LiveLog {...props} running={false} live={at([step(1, LOG)])} />);
+  render(<LiveLog {...props} running={false} />);
+  await waitFor(() => expect(shown()).toContain("Good."));
   expect(screen.getByTestId("live-log-text").scrollTop).toBe(0);
 });
