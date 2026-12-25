@@ -2,6 +2,13 @@
   by: "claude/sta-1211-sandbox-guide"
   at: "2026-12-25T01:18:30.033298Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the paragraph added at the end of this note and checked each fact in it against cli/src/ge_cli/_sandbox.py and packages/ge-cli-core sandbox_manifest.py on this branch, and against private main 0bb2c89 (ge_hosted/features/sandboxes: api.py, launch.py, workflow.py, outputs.py, sizes.py, access.py, activities.py); the rest of the note was not reread."
-  details: "Added the Agent Control Plane guide paragraph (sandboxes guide, position 10)."
+  details: "Added the Agent Control Plane guide paragraph (sandboxes guide, position 10).\nRetraction: Retracted: the earlier stamp said every fact in the added paragraph was checked, but the Update and publish sentence was not checked against any code. The sentence is removed.\nNarrowed after the checker's note 127."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1211-sandbox-guide"
+  at: "2026-12-25T01:29:01.862175Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph added at the end of this note. Checked the command and option names it lists (create, run, inspect, ls, ttl, rm, ssh, exec, files, secret, network, privileged) against the se sandbox help text and cli/src/ge_cli/_sandbox.py, and the manifest fields against packages/ge-cli-core sandbox_manifest.py. Read import_guides (services/api/src/ge_api/services/docs_seed.py:225-265) for the Import sentence. Not checked: the in-app editor's Update and publish flow, which the paragraph no longer describes. The expiry and save sentence rests on the private main reads made earlier (sizes.py, launch.py, api.py) and was not reread here. The rest of the note was not reread."
+  details: "Narrowed after the checker's note 127: removed the Update and publish sentence; added exec, files, secret, network."

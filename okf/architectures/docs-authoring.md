@@ -716,8 +716,8 @@ discovery, duplicate handling, version labels and the private trial links.
 
 The Agent Control Plane guide (`sandboxes`, `docs_seed/sandboxes.json`, position 10) covers
 what a sandbox is, its sizes, the `se sandbox` create, run, inspect, ls, ttl, rm, ssh,
-secret and privileged options, and its expiry and save behavior, as the CLI and the sandbox
+exec, files, secret, network and privileged options, and its expiry and save behavior, as the CLI and the sandbox
 routes do today. It names no price, machine type, region, private repository or ticket,
 and leaves out stop, resume, attach, on_timeout, triggers, schedules, MCP servers and the
-launch sentence, which the CLI does not offer yet. Import makes it a private draft, and
-Update and publish publishes it.
+launch sentence, which the CLI does not offer yet. Import adds it as a private draft
+(`import_guides` in services/api/src/ge_api/services/docs_seed.py).
