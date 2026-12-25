@@ -1,0 +1,77 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:52:44.111642Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data's CLI workflow connection section, ADR-0079 decision 4 and ADR-0030's release dates against connect, _workflow_named, _verify_workflow, api_url, list_trace_folders and both pyproject versions, and connected by name to the live site with a workflow key. The rest of the three notes was not re-read."
+  details: "se workflow connect takes a workflow's name or ID; both distributions are 0.2.4 in source."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:52:44.111642Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data's CLI workflow connection section, ADR-0079 decision 4 and ADR-0030's release dates against connect, _workflow_named, _verify_workflow, api_url, list_trace_folders and both pyproject versions, and connected by name to the live site with a workflow key. The rest of the three notes was not re-read."
+  details: "se workflow connect takes a workflow's name or ID; both distributions are 0.2.4 in source."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:52:44.111642Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data's CLI workflow connection section, ADR-0079 decision 4 and ADR-0030's release dates against connect, _workflow_named, _verify_workflow, api_url, list_trace_folders and both pyproject versions, and connected by name to the live site with a workflow key. The rest of the three notes was not re-read."
+  details: "se workflow connect takes a workflow's name or ID; both distributions are 0.2.4 in source."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/workflow-by-name"
+  at: "2026-12-25T04:53:10.636964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.3 to 0.2.4; searched each note for either name. Not re-read."
+  details: "No third-party pin moves."

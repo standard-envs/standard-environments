@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -91,21 +92,27 @@ def _private_write(path: Path, content: str) -> None:
         handle.write(content)
 
 
-def _workflow_endpoint(workflow_id: str, *, key_stdin: bool) -> tuple[str, str, str]:
-    """Separate the private verification URL from the address shown to the user, and
-    return the environment's key when it is the one to connect with."""
+def _workflow_endpoint(workflow: str, *, key_stdin: bool) -> tuple[str, str]:
+    """Return the checked API address to connect *workflow* at, and the environment's
+    key when it is the one to connect with."""
     key, address = state.environment_pair()
     if key and not (key_stdin and address):
-        state.check_environment(address, workflow_id)
-        return state.workflow_url(address, workflow_id), address.rstrip("/"), key
+        state.check_environment(address, workflow)
+        state.workflow_url(address, workflow)
+        return address.rstrip("/"), key
     try:
         login = _push.load_login()
     except _push.PushRefused as exc:
         raise _push.PushRefused(
             f"Sign in first with `{COMMAND} auth --url https://<site>/api/ge`."
         ) from exc
-    state.check_environment(login.url, workflow_id)
-    return state.workflow_url(login.url, workflow_id), login.url.rstrip("/"), ""
+    state.check_environment(login.url, workflow)
+    state.workflow_url(login.url, workflow)
+    return login.url.rstrip("/"), ""
+
+
+class _OtherWorkflowsKey(_push.PushRefused):
+    """The key does not open the workflow it was tried on."""
 
 
 def _display_name(name: str) -> str:
@@ -113,8 +120,16 @@ def _display_name(name: str) -> str:
     return "".join(ch if ch.isprintable() else " " for ch in name.strip())
 
 
-def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
-    """Verify the address, key and workflow with the server and return its name."""
+def _not_our_api(address: str) -> _push.PushRefused:
+    """The refusal for an answer no Standard Environments API gives."""
+    return _push.PushRefused(
+        f"{address} is not a Standard Environments API, or the server is too old "
+        "to verify workflow connections."
+    )
+
+
+def _ask(url: str, address: str, key: str) -> object:
+    """Return the server's JSON answer to *key*, or say what is wrong with either."""
     try:
         with _push.client() as client:
             response = client.get(url, headers=state.workflow_headers(key))
@@ -130,31 +145,56 @@ def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
     if status == 403:
         # Review #4437: "Settings > API keys" is the page. Its form sends no
         # workflow ID; only a direct API call can set one.
-        raise _push.PushRefused(
+        raise _OtherWorkflowsKey(
             "The workflow is missing or the key does not match it. Check the "
-            "workflow ID and create a new key for that workflow. A key made under "
-            "Settings > API keys belongs to no workflow."
+            "workflow's name or ID and create a new key for that workflow. A key "
+            "made under Settings > API keys belongs to no workflow."
         )
-    not_our_api = (
-        f"{address} is not a Standard Environments API, or the server is too old "
-        "to verify workflow connections."
-    )
     if status in (404, 405) or 300 <= status < 400:
-        raise _push.PushRefused(not_our_api)
+        raise _not_our_api(address)
     if status != 200:
         raise _push.PushRefused(
             f"{address} failed to verify this workflow (HTTP {status})."
         )
     try:
-        payload = response.json()
+        return response.json()
     except ValueError as exc:
-        raise _push.PushRefused(not_our_api) from exc
+        raise _not_our_api(address) from exc
+
+
+def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
+    """Verify the address, key and workflow with the server and return its name."""
+    payload = _ask(url, address, key)
     if not isinstance(payload, dict) or payload.get("workflow_id") != workflow_id:
-        raise _push.PushRefused(not_our_api)
+        raise _not_our_api(address)
     name = payload.get("name")
     if not isinstance(name, str) or not name.strip():
-        raise _push.PushRefused(not_our_api)
+        raise _not_our_api(address)
     return _display_name(name.replace(key, "[redacted]"))
+
+
+def _workflow_named(name: str, base_url: str, address: str, key: str) -> str:
+    """Return the ID of the workflow called *name* that *key* opens."""
+    folders = _ask(state.api_url(base_url, "trace-folders"), address, key)
+    if not isinstance(folders, list):
+        raise _not_our_api(address)
+    try:
+        # The API trims a name when it is saved, so the two compare as they are.
+        found = [str(UUID(f["folder_id"])) for f in folders if f["name"] == name]
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise _not_our_api(address) from exc
+    if not found:
+        raise _push.PushRefused(
+            f'No workflow named "{_display_name(name)}" is open to this key. Copy '
+            "the name from the Workflows page."
+        )
+    # A workflow shared with the key's owner can have the same name as their own.
+    for workflow_id in found[:-1]:
+        with suppress(_OtherWorkflowsKey):
+            url = state.workflow_url(base_url, workflow_id)
+            _verify_workflow(url, address, workflow_id, key)
+            return workflow_id
+    return found[-1]
 
 
 def _replace_settings(path: Path, content: str) -> None:
@@ -212,7 +252,10 @@ def _checked_settings(
 
 @app.command()
 def connect(
-    workflow_id: str,
+    workflow: Annotated[
+        str,
+        typer.Argument(help="The workflow's name, quoted if it has spaces, or its ID."),
+    ],
     key_stdin: bool = typer.Option(
         False, "--key-stdin", help="Read the key from stdin."
     ),
@@ -237,11 +280,10 @@ def connect(
         ),
     ] = None,
 ) -> None:
-    """Connect this project using a workflow ID and an SE key."""
-    try:
-        workflow_id = str(UUID(workflow_id))
-    except ValueError as exc:
-        raise typer.BadParameter("give a workflow UUID") from exc
+    """Connect this project to a workflow, by name or ID, with its SE key."""
+    workflow = workflow.strip()
+    if not workflow:
+        raise typer.BadParameter("give the workflow's name or ID")
     if lane is not None:
         try:
             lane = clean_lane(lane)
@@ -256,7 +298,7 @@ def connect(
             f"--cli {unknown[0]}: choose from {', '.join(allowed)}"
         )
     try:
-        url, base_url, given = _workflow_endpoint(workflow_id, key_stdin=key_stdin)
+        base_url, given = _workflow_endpoint(workflow, key_stdin=key_stdin)
         address = state.display_address(base_url)
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
@@ -271,6 +313,11 @@ def connect(
     project = state.project_root(Path.cwd())
     path = project / ".se" / "workflow.json"
     try:
+        try:
+            workflow_id = str(UUID(workflow))
+        except ValueError:
+            workflow_id = _workflow_named(workflow, base_url, address, key)
+        url = state.workflow_url(base_url, workflow_id)
         # Read every settings file before changing anything.
         installers = [name for name in chosen if name in _INSTALLERS]
         for name in installers:

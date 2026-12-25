@@ -117,15 +117,18 @@ derives each child's depth from its parent when writing lanes.
 
 ## CLI workflow connection
 
-`se workflow connect <workflow-id>` (STA-1243) reads the address saved by
-`se auth` before prompting for the key. After the local link checks it calls
-`GET /workflows/{workflow_id}` with the workflow key. It shares the URL and
+`se workflow connect <workflow>` (STA-1243) reads the address saved by
+`se auth` before prompting for the key. `<workflow>` is a name or an ID. A name is
+looked up in `GET /trace-folders` with the workflow key, and only the ID is saved, so a
+rename breaks no connection. That list also holds workflows shared with the key's owner,
+so of several with one name the CLI takes the one the key opens. After the local link
+checks it calls `GET /workflows/{workflow_id}` with the same key. It shares the URL and
 bearer header helpers in `_workflow_state` with `done` and the uploader.
 A 200 must include the matching ID and a nonblank name. An invalid reply,
 a redirect, 404 or 405 indicates an incompatible or outdated API. The CLI
 distinguishes a missing login, an unreachable address, a rejected key (401)
 and a missing workflow or mismatched key (403). The 403 message tells the
-user to check the workflow ID and create a new key for that workflow,
+user to check the workflow's name or ID and create a new key for that workflow,
 since a key is shown once and cannot be copied again. A key made under
 Settings > API keys belongs to no workflow. Other HTTP errors include the
 status code. These failures exit 1 without changing the project, key

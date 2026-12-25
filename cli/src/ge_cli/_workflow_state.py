@@ -514,8 +514,8 @@ def display_address(base_url: object) -> str:
     return parts._replace(netloc=parts.netloc.rpartition("@")[2]).geturl()
 
 
-def workflow_url(base_url: object, workflow_id: str) -> str:
-    """Validate *base_url* and return the workflow endpoint URL."""
+def api_url(base_url: object, route: str) -> str:
+    """Validate *base_url* and return the URL of *route* on it."""
     from ge_cli import _push
 
     address = _workflow_base_url(base_url)
@@ -526,7 +526,12 @@ def workflow_url(base_url: object, workflow_id: str) -> str:
         raise _push.PushRefused(message) from exc
     except ValueError as exc:
         raise _push.PushRefused(_INVALID_ADDRESS) from exc
-    return f"{address}/workflows/{workflow_id}"
+    return f"{address}/{route}"
+
+
+def workflow_url(base_url: object, workflow_id: str) -> str:
+    """Validate *base_url* and return the workflow endpoint URL."""
+    return api_url(base_url, f"workflows/{workflow_id}")
 
 
 def workflow_headers(key: str) -> dict[str, str]:

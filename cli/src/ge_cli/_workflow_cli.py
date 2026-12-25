@@ -105,7 +105,7 @@ class AcceptedHook:
 
 def _file_hooks_state(row: WorkflowCli) -> tuple[bool, str]:
     """Whether *row*'s hook file holds what `connect --cli` would write."""
-    connect = f"{COMMAND} workflow connect <workflow-id> --cli {row.name}"
+    connect = f"{COMMAND} workflow connect <workflow> --cli {row.name}"
     assert row.add_hooks is not None
     try:
         path, content = row.add_hooks()
