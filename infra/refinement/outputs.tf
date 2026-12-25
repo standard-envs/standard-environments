@@ -14,6 +14,11 @@ output "deploy" {
     # The connection name, for the proxy beside the service and the updates job.
     database_instance = "${var.project_id}:${var.region}:${var.cloud_sql_instance}"
     updates_job       = google_cloud_run_v2_job.updates.name
+    job_keys_secret   = google_secret_manager_secret.job_keys.secret_id
+    push_account      = google_service_account.this["push"].email
+    # Where the app's own Batch machines run, made by infra/gcpbatch. Only us-east1's subnet has no region in its name.
+    job_network = "projects/${var.project_id}/global/networks/ge-batch-vpc"
+    job_subnet  = "projects/${var.project_id}/regions/${var.region}/subnetworks/ge-batch-subnet"
   }
 }
 

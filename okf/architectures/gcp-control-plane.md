@@ -326,20 +326,27 @@ accounts, database, bucket, image repository and job events they use. A private 
 and releases the image, so Terraform ignores both templates and the service's traffic. The
 [root's README](../../infra/refinement/README.md) lists who may do what.
 
-Only the API's account, the worker's account and the job-event push account are granted calls to
-the service; the deployer can call it too, through its release role. A project editor can still get round the lists on the service, its images and its
-topic, and Google's default compute account is one until STA-1424 settles that. So the service
-also checks the app's signed claim, and that a job event came from the push account.
+Only the API's account, the worker's account, the job-event push account and the jobs' account are
+granted calls to the service; the deployer can call it too, through its release role. A project editor can still get round the lists on the service, its images and its
+topic, and Google's default compute account is one. So the service
+also checks the app's signed claim, that a job event came from the push account, and which job a
+job's VM belongs to.
 
-Of these accounts, only the service reaches the bucket and signs in to the database. All its
-jobs run as one account and work on files an agent wrote, so that account may read the images,
-report to Batch and write logs, and nothing else: with more, one job could read every other
-job's data. How a job gets its own run's files and rows is not built yet.
+Of these accounts, only the service reaches the bucket, reads the secret `ge-refinement-job-keys` and
+has a user in the database. All its jobs run as one account and work on files an agent wrote: with
+more, one job could read every other job's data. So that account may read the images, report to Batch,
+write logs, call the service and open the way to `ge-dev-pg` alone, where it has no user. A job's
+VM asks the service for its own run's access and gets a database login on its owner's rows, a storage
+token for its run's folder, which lasts an hour at most, and a key for the app's internal routes.
+The service closes the login, and ends its sessions, when it hears that the job ended. If it never hears of
+it, the login can sign in for as long as the job could have run, and a session that is open goes on
+([README](../../infra/refinement/README.md)).
 
 The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
 2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before
-(the sum of each database's highest hour). Nothing caps the service's share, so count
-connections before many jobs run at once.
+(the sum of each database's highest hour). A job on 4 processors held at most 4 at once, one for each
+processor (counted on 2026-12-23 on a local server). Nothing caps the service's share, or what one
+job's login may open. Count again before 25 jobs run at once.
 
 ## Billing export dataset (2026-10-04)
 

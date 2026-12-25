@@ -1,10 +1,11 @@
--- Stops unless the roles and grants are exactly what grant_refinement.sql makes or, before its first
--- change, a new database with none of its roles and no t2s_shared. It runs before and after that script.
+-- Stops unless the roles and grants are exactly what grant_refinement.sql makes. Before its first change they may
+-- also be what its version without jobs made, or a new database with none of its roles and no t2s_shared.
 DO $$
 DECLARE
   after boolean := current_setting('t2s.changed', true) IS NOT DISTINCT FROM 'yes';
   made boolean := after OR EXISTS (SELECT FROM pg_roles WHERE rolname IN ('t2s_maker', 't2s_logins'))
                         OR to_regnamespace('t2s_shared') IS NOT NULL;
+  jobs boolean := after OR to_regrole('t2s_jobs') IS NOT NULL;
   difference text;
 BEGIN
   WITH
@@ -16,9 +17,16 @@ BEGIN
   ),
   -- A person's name alone passes nothing: Postgres itself records t2s_maker as the role's creator.
   person(name) AS (SELECT rolname FROM pg_roles WHERE rolname ~ '^t2s_[0-9a-f]{32}$'),
+  -- One job's login, and the person whose rows it may work on. A closed one has no person.
+  job(name, person) AS (
+    SELECT rolname, CASE WHEN rolcanlogin THEN coalesce((SELECT min(name) FROM person JOIN pg_auth_members
+        ON roleid = to_regrole(name || '_rows') WHERE member = pg_roles.oid), 'nobody') END
+      FROM pg_roles WHERE jobs AND rolname ~ '^t2s_job_[0-9a-f]{32}$'
+  ),
   ours(oid, name) AS (
     SELECT oid, rolname FROM pg_roles
-     WHERE rolname IN ('t2s_maker', 't2s_logins', current_setting('t2s.service')) OR rolname IN (SELECT name FROM person)
+     WHERE rolname IN ('t2s_maker', 't2s_logins', 't2s_jobs', current_setting('t2s.service'))
+        OR rolname IN (SELECT name FROM person UNION ALL SELECT name || '_rows' FROM person UNION ALL SELECT name FROM job)
   ),
   -- Whatever a person's schema holds or the person owns, of any kind, and each column by itself.
   theirs(class, id, sub, person) AS (
@@ -133,6 +141,21 @@ BEGIN
       'function make_owner belongs to t2s_maker, runs as its owner, search_path=pg_catalog, pg_temp, createrole_self_grant=',
       'function make_owner: EXECUTE to t2s_maker, by t2s_maker',
       'function make_owner: EXECUTE to t2s_logins, by t2s_maker']) WHERE made
+    UNION ALL SELECT unnest(ARRAY[
+      'role t2s_jobs may: inherit',
+      'cloudsqlsuperuser is in t2s_jobs: admin, by the first superuser',
+      't2s_maker is in t2s_jobs: admin, by cloudsqlsuperuser',
+      'the database: CONNECT to t2s_jobs, by cloudsqlsuperuser']) WHERE jobs
+    UNION ALL SELECT format(f, name, args, config) FROM (VALUES
+        ('drop_owner', 'pg_catalog.text', ', createrole_self_grant=, lock_timeout=0'),
+        ('open_job', 'pg_catalog.text,pg_catalog.text,pg_catalog.text,timestamp with time zone', ', createrole_self_grant='),
+        ('shut_job', 'pg_catalog.text', ', lock_timeout=0'),
+        ('drop_job', 'pg_catalog.text', ', lock_timeout=0')) x(name, args, config), unnest(ARRAY[
+      't2s_logins has a right on function t2s_shared.%1$s(%2$s)',
+      't2s_shared holds function t2s_shared.%1$s(%2$s)',
+      'function %1$s belongs to t2s_maker, runs as its owner, search_path=pg_catalog, pg_temp%3$s',
+      'function %1$s: EXECUTE to t2s_maker, by t2s_maker',
+      'function %1$s: EXECUTE to t2s_logins, by t2s_maker']) f WHERE jobs
     UNION ALL SELECT format(f, name) FROM person, unnest(ARRAY[
       'role %1$s may: inherit',
       't2s_maker is in %1$s: admin, by the first superuser',
@@ -141,6 +164,31 @@ BEGIN
       'schema %1$s belongs to %1$s',
       'schema %1$s: CREATE to %1$s, by %1$s',
       'schema %1$s: USAGE to %1$s, by %1$s']) f WHERE made
+    -- What a person's jobs work as: the rows of every table and view the person has or makes later.
+    UNION ALL SELECT format(f, name) FROM person, unnest(ARRAY[
+      'role %1$s_rows may: inherit',
+      't2s_maker is in %1$s_rows: admin, by the first superuser',
+      'schema %1$s: USAGE to %1$s_rows, by %1$s',
+      '%1$s_rows has a right on schema %1$s',
+      '%1$s_rows has a right on default acl for role %1$s in schema %1$s on tables',
+      'new objects (r) of %1$s start with {%1$s_rows=arwdm/%1$s}']) f WHERE jobs
+    UNION ALL SELECT format(f, i.type, i.identity, person) FROM theirs JOIN pg_class c ON c.oid = id,
+        pg_identify_object(class, id, 0) i, unnest(ARRAY[
+      '%1$s %2$s: SELECT to %3$s_rows',
+      '%1$s %2$s: INSERT to %3$s_rows',
+      '%1$s %2$s: UPDATE to %3$s_rows',
+      '%1$s %2$s: DELETE to %3$s_rows',
+      '%1$s %2$s: MAINTAIN to %3$s_rows',
+      '%3$s_rows has a right on %1$s %2$s']) f
+     WHERE jobs AND class = 'pg_class'::regclass AND sub = 0 AND relkind IN ('r', 'p', 'v', 'm', 'f')
+    -- A closed login may do nothing: format() writes a NULL as an empty text.
+    UNION ALL SELECT format('role %s may: %s', name, CASE WHEN person IS NOT NULL THEN 'log in' END) FROM job
+    UNION ALL SELECT format(f, name) FROM job, unnest(ARRAY[
+      't2s_maker is in %1$s: admin, by the first superuser',
+      't2s_maker is in %1$s: inherit, by t2s_maker']) f
+    UNION ALL SELECT format(f, name, person) FROM job, unnest(ARRAY[
+      '%1$s is in %2$s_rows: set, by t2s_maker',
+      '%1$s is in t2s_jobs: inherit, by t2s_maker']) f WHERE person IS NOT NULL
   )
   SELECT string_agg(E'\n  ' || line, '' ORDER BY line) INTO difference FROM (
     SELECT 'not expected: ' || line AS line FROM (SELECT line FROM actual EXCEPT ALL SELECT line FROM expected) a

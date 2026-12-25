@@ -1,0 +1,91 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T05:43:44.066009Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section against infra/refinement/main.tf, outputs.tf, grant_refinement.sql and README.md, and its new connection count against a local server's log. The rest was not re-read."
+  details: "The jobs' account may call the service and reach the database server; each job gets access of its own. Adds one job's connection count."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T05:43:45.844996Z"
+  kind: reread
+  status: pass
+  method: "Read Decision points 5 to 8, Alternatives and Consequences against infra/refinement/main.tf and grant_refinement.sql. The rest was not re-read."
+  details: "Says how a job gets access of its own although all jobs share one account."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T05:43:47.518946Z"
+  kind: reread
+  status: pass
+  method: "Read only the TB6 row against infra/refinement/main.tf, grant_refinement.sql and README.md. The rest was not re-read."
+  details: "TB6 names what a refinement job gets, when it ends, and what a hijacked one can still do."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T05:44:27.190778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for connection, Cloud SQL, Cloud Run, Batch and control plane, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: this starts no job and adds no metered run, and the refinement jobs' connections are counted in gcp-control-plane.md."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T05:44:27.190778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for connection, Cloud SQL, Cloud Run, Batch and control plane, and read the matching lines; not otherwise re-read."
+  details: "Named because gcp-control-plane.md changed. No text change: this starts no job and adds no metered run, and the refinement jobs' connections are counted in gcp-control-plane.md."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:37:48.245848Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section's paragraphs on who may call the service, on the jobs' account and on connections against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "Says that nothing closes a job's login at the job's end yet, and how long it can sign in until then."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:37:50.027899Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql, and rows TM-40 and STA-1381 for a contradiction. The rest was not re-read."
+  details: "TB6 says that nothing closes a job's login at the job's end yet, and how long it can sign in until then."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:52:45.315047Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section's paragraphs on the jobs' account and on connections against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "The jobs' account opens the way to ge-dev-pg alone, and nothing caps what one job's login may open there."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T13:52:45.315226Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/main.tf, README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "TB6 names one more thing a hijacked job can do: use up the database server's connections."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T16:13:14.142697Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "TB6: a hijacked job goes on as long as it has a session, and can also fill the database server's table of locks."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-23T16:13:16.040948Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section's paragraph on the jobs' account against infra/refinement/README.md and the login functions in grant_refinement.sql. The rest was not re-read."
+  details: "Says that a session that is open goes on after its login's end."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-24T23:05:58.535667Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section against infra/refinement/main.tf, README.md, the login functions in grant_refinement.sql and the service's code that calls them when a job ends, and the project's editor role in Google. The rest was not re-read."
+  details: "The service closes a job's login when it hears that the job ended; before, the note said nothing did. No longer says that the default compute account's editor role is about to go."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1438-job-login"
+  at: "2026-12-24T23:05:59.787642Z"
+  kind: reread
+  status: pass
+  method: "Read the TB6 row against infra/refinement/README.md, the login functions in grant_refinement.sql and the service's code that calls them when a job ends. The rest was not re-read."
+  details: "TB6: the service closes a job's login when it hears that the job ended; before, the row said nothing did."

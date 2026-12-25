@@ -18,7 +18,7 @@ locals {
   worker_member = "serviceAccount:ge-batch-worker@${var.project_id}.iam.gserviceaccount.com"
 
   # A project role reaches all of its kind, so no files, images or secrets here; batch.jobsEditor has no
-  # narrower form (ADR-0086). All jobs share one account: with files or rows, each could read them all.
+  # narrower form (ADR-0086).
   project_roles = {
     service = ["roles/batch.jobsEditor", "roles/cloudsql.client", "roles/cloudsql.instanceUser"]
     job     = ["roles/batch.agentReporter", "roles/logging.logWriter"]
@@ -36,6 +36,18 @@ resource "google_project_iam_member" "roles" {
   project  = var.project_id
   role     = each.value.role
   member   = local.members[each.value.key]
+}
+
+# The proxy on a job's VM needs this to reach the database server, where the account has no user. The project has
+# other servers, and a job works on files an agent wrote, so it reaches this one only.
+resource "google_project_iam_member" "job_reaches_the_database_server" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = local.members["job"]
+  condition {
+    title      = "${var.cloud_sql_instance} only"
+    expression = "resource.name == \"projects/${var.project_id}/instances/${var.cloud_sql_instance}\" && resource.service == \"sqladmin.googleapis.com\""
+  }
 }
 
 resource "google_service_account_iam_member" "service_starts_jobs_as" {
@@ -84,13 +96,13 @@ resource "google_cloud_run_v2_job" "updates" {
   }
 }
 
-# The full list for this role: one added by hand is removed on the next release. The deployer can
-# call the service too, since run.developer includes run.routes.invoke.
+# The full list for this role: one added by hand is removed on the next release. A job asks for its own run's
+# access. The deployer can call the service too, since run.developer includes run.routes.invoke.
 resource "google_cloud_run_v2_service_iam_binding" "callers" {
   name     = google_cloud_run_v2_service.refinement.name
   location = var.region
   role     = "roles/run.invoker"
-  members  = [local.api_member, local.worker_member, local.members["push"]]
+  members  = [local.api_member, local.worker_member, local.members["push"], local.members["job"]]
 }
 
 resource "google_storage_bucket" "files" {
@@ -129,6 +141,22 @@ resource "google_storage_bucket_iam_policy" "files" {
   })
 }
 
+# Every job's key for the app and password for the database are worked out from this and the job's id.
+# Terraform makes the secret; a person adds its versions (README.md), so no value enters state.
+resource "google_secret_manager_secret" "job_keys" {
+  secret_id = "${local.name}-job-keys"
+  replication {
+    auto {}
+  }
+}
+
+# The full list for this role: with the secret, a job could work out every other job's password.
+resource "google_secret_manager_secret_iam_binding" "job_keys" {
+  secret_id = google_secret_manager_secret.job_keys.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  members   = [local.members["service"]]
+}
+
 resource "google_artifact_registry_repository" "images" {
   location      = var.region
   repository_id = local.name
@@ -136,7 +164,7 @@ resource "google_artifact_registry_repository" "images" {
 }
 
 # The service's account is no reader: Cloud Run's own agent pulls its image, and starting a job only names one.
-# The app's project-wide reader roles reach this repository until STA-1424, before its first image is pushed.
+# The app's project-wide reader roles reach this repository too.
 resource "google_artifact_registry_repository_iam_binding" "images" {
   for_each = {
     "roles/artifactregistry.reader" = local.members["job"]
