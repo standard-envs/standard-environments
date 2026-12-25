@@ -613,7 +613,10 @@ private proxy's key opens, which logins are not listed, where the `.env` goes, t
 and what a regrade does. "Pick its agents and judge" follows: what the team panel's
 picks change in the run's `task.toml`, when an agent needs an effort and Run start.sh
 waits for it, the names a picked login and judge are written
-under, which this guide alone lists, and what is not offered. The `start_sh` request of
+under, which this guide alone lists, and what is not offered. "What a team's script reads and
+leaves" (STA-1590) lists the files the page reads of such a run, which are those of any team run, and
+what it shows without the optional ones. A change to what `parse_team_evidence` reads updates it, and
+`test_docs_seed_content.py` runs its two example files through that reader. The `start_sh` request of
 `POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
 hold, and what may stand beside it. A change to `read_start_env`, `login_parts`,
 `start_env_text`, `StartShLaunchRequest`, the checks beside it, `_start_sh_machine`,

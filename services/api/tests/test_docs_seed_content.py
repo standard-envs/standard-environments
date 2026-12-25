@@ -48,6 +48,7 @@ from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.harbor.reviewed_hosts import REVIEWED_HOSTS
 from ge_core.harbor.team_contract import FrozenSeat
+from ge_core.harbor.team_evidence import parse_team_evidence
 from ge_core.lanes import LANES
 from ge_core.live.native_tail import MAX_SOURCE_BYTES
 from ge_core.live.task_log import task_live_log
@@ -1510,3 +1511,22 @@ def test_the_start_sh_request_in_the_import_guide_is_one_submit_accepts():
     request = JobSubmitRequest.model_validate(body)
     assert request.start_sh is not None and request.start_sh.args == []
     assert request.sandbox is not None and request.sandbox.provider == "gcpbatch"
+
+
+def test_the_team_files_in_the_import_guide_are_ones_the_site_reads(tmp_path):
+    """The guide's two example files, read as a trial's, name every optional fact."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "import-from-github")
+    hub = tmp_path / "agent" / "hub"
+    hub.mkdir(parents=True)
+    for block in walk_blocks(guide["blocks"]):
+        for name in ("lifecycle", "messages"):
+            if block["id"] == f"import-from-github-start-sh-leaves-{name}":
+                (hub / f"{name}.json").write_text(block["content"][0]["text"])
+    assert [
+        (m.seat_name, m.role, m.observed_reasoning, m.lifecycle_status)
+        + (m.assignment_count,)
+        for m in parse_team_evidence(tmp_path).members
+    ] == [
+        ("dev", "writer", "low", "completed", 2),
+        ("lead", "lead", "high", "completed", 1),
+    ]
