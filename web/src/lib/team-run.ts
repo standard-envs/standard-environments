@@ -49,17 +49,17 @@ export function readRunEnding(payload: unknown): RunEnding {
 
 /** One message the team's hub saved. */
 export interface TeamMessage {
-  readonly n: number;
+  readonly n: number | null;
   readonly utc: string;
   readonly from: string;
   readonly to: string;
   readonly text: string;
 }
 
-/** The hub's `messages.json` files in step order, each message once by its number as ingest counts it. */
+/** The hub's `messages.json` files in step order: a numbered message once, one with no number as ingest counts it. */
 export function readTeamMessages(files: readonly string[]): TeamMessage[] {
-  const messages = new Map<number, TeamMessage>();
-  for (const file of files) {
+  const messages = new Map<number | string, TeamMessage>();
+  for (const [index, file] of files.entries()) {
     let parsed: unknown;
     try {
       parsed = JSON.parse(file);
@@ -67,12 +67,14 @@ export function readTeamMessages(files: readonly string[]): TeamMessage[] {
       continue;
     }
     const items = Array.isArray(parsed) ? parsed : asRecord(parsed).messages;
-    for (const item of Array.isArray(items) ? items : []) {
+    for (const [position, item] of (Array.isArray(items) ? items : []).entries()) {
       const { n, utc, from, to, text } = asRecord(item);
-      if (typeof n !== "number" || typeof text !== "string") continue;
+      if (typeof text !== "string") continue;
+      const number = typeof n === "number" ? n : null;
       const recipients = Array.isArray(to) ? to.filter((name) => typeof name === "string").join(", ") : "";
-      messages.set(n, { n, utc: asText(utc) ?? "", from: asText(from) ?? "", to: recipients, text });
+      messages.set(number ?? `${index}.${position}`, { n: number, utc: asText(utc) ?? "", from: asText(from) ?? "", to: recipients, text });
     }
   }
-  return [...messages.values()].sort((a, b) => a.n - b.n);
+  const last = Number.MAX_SAFE_INTEGER;
+  return [...messages.values()].sort((a, b) => (a.n ?? last) - (b.n ?? last));
 }

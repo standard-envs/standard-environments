@@ -10,7 +10,8 @@ import { readTeamMessages } from "@/lib/team-run";
 
 type TeamMember = Awaited<ReturnType<typeof fetchApiTrial>>["team_members"][number];
 
-/** A run-folder path's label as one of *seat*'s logs, else null; its transcript is listed under Traces. */
+/** A run-folder path's label as one of *seat*'s logs, else null; its transcript is listed under Traces.
+ *  Only the folder's own files: the folders below it hold the CLI's session stores. */
 function seatLog(path: string, seat: string): string | null {
   const [name, folder, agent, step, steps] = path.split("/").reverse();
   if (folder !== seat || agent !== "agent" || name === "trajectory.json") return null;
@@ -27,6 +28,7 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
   canReadFolder: boolean;
   phase?: RunFolderPhase;
 }) {
+  // Every team run asks, errored seat or not: Messages finds the hub's files in this listing.
   const listing = useQuery({
     queryKey: runFolderQueryKey(trialId, devUserId, null, phase),
     queryFn: () => fetchAllTrialFiles(trialId, phase),
@@ -98,8 +100,8 @@ function TeamMessages({ trialId, devUserId, phase, paths }: {
         <FilePreview key={path} trialId={trialId} devUserId={devUserId} path={path} phase={phase} />
       )) : (
         <ol className="px-3 pb-3 text-xs">
-          {messages.map((message) => (
-            <li key={message.n} className="border-t border-border-soft py-1.5">
+          {messages.map((message, index) => (
+            <li key={message.n ?? `unnumbered-${index}`} className="border-t border-border-soft py-1.5">
               <p className="font-mono text-muted">
                 <time dateTime={message.utc} title={message.utc}>{message.utc.slice(11, 19)}</time>
                 {` ${message.from} → ${message.to}`}

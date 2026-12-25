@@ -86,3 +86,10 @@
   status: pass
   method: "Read the clause added about a cut listing against trial-team.tsx's truncated line. The rest of this note was not re-read."
   details: "STA-1568: the team section says when the file listing was cut."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T00:36:16.071774Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Messages sentence against web/src/lib/team-run.ts readTeamMessages. The rest of this note was not re-read."
+  details: "STA-1568 review: a message with no number is listed, as ingest counts it."

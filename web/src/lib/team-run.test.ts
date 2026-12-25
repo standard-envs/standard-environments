@@ -44,6 +44,11 @@ describe("readRunEnding", () => {
 describe("readTeamMessages", () => {
   const sent = (n: number, text: string) => ({ n, from: "orchestrator", to: ["agent1", "agent2"], utc: "2026-12-24T15:15:56.912098Z", text });
 
+  it("keeps a message with no number, after the numbered ones, as ingest counts it", () => {
+    const messages = readTeamMessages([JSON.stringify([{ ...sent(2, "unnumbered"), n: undefined }, sent(1, "ping")])]);
+    expect(messages.map(({ n, text }) => [n, text])).toEqual([[1, "ping"], [null, "unnumbered"]]);
+  });
+
   it("lists each message once when a later step's file repeats the earlier ones", () => {
     const messages = readTeamMessages([JSON.stringify([sent(1, "ping")]), JSON.stringify({ messages: [sent(1, "ping"), sent(2, "pong")] })]);
     expect(messages.map(({ text }) => text)).toEqual(["ping", "pong"]);
