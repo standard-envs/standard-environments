@@ -182,12 +182,12 @@ async def test_the_shared_reader_reads_a_start_sh_runs_judge(env, expected):
 async def test_a_job_with_judge_rows_reads_as_before():
     """An ordinary run's rows are read as they are, a value no list admits included."""
     session = _session(
-        (JOB, "REWARDKIT_JUDGE", "codex"), (JOB, "REWARDKIT_MODEL", "retired-model")
+        (JOB, "REWARDKIT_JUDGE", "codex"), (JOB, "REWARDKIT_MODEL", "old/model")
     )
 
     found = await jobs.judge_selectors_for_jobs(session, [JOB])
 
-    assert (found[JOB].backend, found[JOB].model) == ("codex", "retired-model")
+    assert (found[JOB].backend, found[JOB].model) == ("codex", "old/model")
     assert session.execute.await_count == 1
 
 
