@@ -512,8 +512,9 @@ async def test_an_api_key_stays_in_the_app_and_a_role_gets_one_key(app: App) -> 
     ]
 
 
+@pytest.mark.parametrize("ended", ["finished", "out of time"])
 async def test_a_role_on_a_private_proxy_gets_a_grant_that_ends_with_its_job(
-    app: App, monkeypatch: pytest.MonkeyPatch
+    app: App, monkeypatch: pytest.MonkeyPatch, ended: str
 ) -> None:
     """The CLI calls the app's relay with a grant for this job and its one model; the
     proxy's own key stays in the app."""
@@ -528,11 +529,25 @@ async def test_a_role_on_a_private_proxy_gets_a_grant_that_ends_with_its_job(
     session = cast(AsyncSession, app.store)
     allowed = await cli_proxy._authorize_grant(session, proxy, SAVED_KEY, grant)
     assert allowed.models == {"gpt-6-luna"}
-    await app.finish()
+    if ended == "finished":
+        await app.finish()
+    else:
+        app.job().admitted_at -= JOB_ACCESS
     app.store.expire_all()
     with pytest.raises(HTTPException) as refused:
         await cli_proxy._authorize_grant(session, proxy, SAVED_KEY, grant)
     assert refused.value.status_code == 403
+
+
+async def test_a_private_proxy_is_refused_where_the_app_has_no_address(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job hears a code it knows, and not a bare 500."""
+    for name in ("GE_WORKER_TASK_QA_API_URL", "GE_API_WEB_ORIGIN"):
+        monkeypatch.delenv(name, raising=False)
+    await _proxy(app, proxy_url="https://p.ts.net", tailnet_id=uuid4())
+    await app.admit()
+    assert _code(await app.access()) == (409, "credential_unusable")
 
 
 async def test_a_role_on_a_public_proxy_calls_it_itself(app: App) -> None:
