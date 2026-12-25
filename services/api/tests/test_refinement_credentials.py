@@ -288,7 +288,6 @@ async def test_what_no_job_could_run_on_is_not_saved(page: Page) -> None:
         page.save(
             "Another provider's", CredentialProvider.OPENROUTER, CredentialKind.API_KEY
         ),
-        page.save("A proxy", kind=CredentialKind.API_PROXY, proxy_models=["m"]),
     ]
     answers = [await page.choose(credential) for credential in refused]
     assert {answer.status_code for answer in answers} == {409}

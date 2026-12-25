@@ -37,6 +37,7 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
 )
+from ge_core.models.credential import CredentialShapeRejected
 from ge_core.pinned_clis import PinnedCli, pinned_cli, plugin_harnesses_for
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.run_plugins import refinement_role
@@ -84,10 +85,6 @@ _WHY = {
     "choice_removed": "the sign-in or key chosen for this role was removed",
     "choice_unusable": (
         "the sign-in or key chosen for this role has expired or cannot run its CLI"
-    ),
-    "proxy_not_offered": (
-        "the saved credential is an API proxy, whose own key a job would hold; "
-        "save an API key or a sign-in"
     ),
     "route_not_offered": "the saved credential cannot run this CLI here",
     "gateway_required": "saved API keys need the gateway, which is off here",
@@ -137,7 +134,7 @@ def role_refusals(role: str) -> Iterator[None]:
         code = "model_unavailable"
     except CredentialSelectionAmbiguous:
         code = "credential_ambiguous"
-    except CredentialUnusable:
+    except (CredentialUnusable, CredentialShapeRejected):
         code = "credential_unusable"
     except PluginRunUnavailable:
         code = "gateway_unavailable"

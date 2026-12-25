@@ -166,10 +166,7 @@ def _problem(credential: UserCredential | None, cli: str) -> Problem | None:
     """Why a choice of *credential* cannot run *cli* now; None when it can."""
     if credential is None or credential.revoked_at is not None:
         return "choice_removed"
-    if (
-        credential.kind is CredentialKind.API_PROXY
-        or credential_health(credential) not in RUNNABLE_HEALTH
-    ):
+    if credential_health(credential) not in RUNNABLE_HEALTH:
         return "choice_unusable"
     try:
         check_pick_credential(cli, credential)
@@ -189,8 +186,6 @@ async def _credential_for(
         credential = chosen.get(CredentialRole.AGENT)
         if credential is None:
             raise role_refused("no_credential", role)
-        if credential.kind is CredentialKind.API_PROXY:
-            raise role_refused("proxy_not_offered", role)
         check_pick_credential(cli, credential)
         return credential.credential_id
 

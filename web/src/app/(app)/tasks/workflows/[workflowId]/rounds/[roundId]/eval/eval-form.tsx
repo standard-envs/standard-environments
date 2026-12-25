@@ -39,7 +39,7 @@ const MAP = "Map the workflow";
 /** What the form says when a start had no answer, by what its button is called. */
 const unconfirmed = (maps: boolean) => `We couldn't confirm the start. Press ${maps ? MAP : "Start"} again: it won't start a second eval.`;
 const JUDGE_HELP =
-  "The judge runs in the grader's container. If a task's check runs the agent's code, that code can read the judge's login. A key ends with the eval; a sign-in stays valid.";
+  "The judge runs in the grader's container. If a task's check runs the agent's code, that code can read the judge's login. A key ends with the eval; a sign-in or a public proxy's key stays valid.";
 /** The gates that are each a run of the review role. */
 const REVIEWED = ["check", "analyze"];
 /** What only a task has: a map reads the team and writes none. */

@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0092: The app admits refinement jobs and gives each one its GitHub token and model access"
-description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and for the steps of the one run it reads, the team database saved for its lane or workflow, and one model key or sign-in for each role."
+description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository and for the steps of the one run it reads, the team database saved for its lane or workflow, and one model key, proxy or sign-in for each role."
 resource: "services/api/src/ge_api/services/refinement_jobs.py"
 tags:
   - adr
@@ -9,7 +9,7 @@ tags:
   - authorization
   - repo-sources
 status: stable
-timestamp: "2026-12-23"
+timestamp: "2026-12-24"
 sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
   - "services/api/src/ge_api/services/refinement_roles.py"
@@ -185,7 +185,7 @@ another: every job's machine runs as the same Google account.
    keys and no data of the app's, so keeping them in memory does not go against the rule
    that a stored row owns its data.
 10. **A job gets model access for the roles it was admitted with, and no other.** A role is
-    a name with one agent CLI and one model. For each, admission takes the key or sign-in the
+    a name with one agent CLI and one model. For each, admission takes the credential the
     workflow's owner chose (decision 16), or else picks one of theirs by the rule a launch
     uses when it names none. It checks that it serves the model, and stores the choice. If
     none fits, or more than one does and none is the default, the job is refused before a
@@ -207,7 +207,11 @@ another: every job's machine runs as the same Google account.
       the job's access.
     - A sign-in is handed over as its CLI reads it: a variable, or a file in the home folder.
       One the app can renew is renewed first when it would end before the job may.
-    - A saved API proxy is refused, because the job would hold the proxy's own key.
+    - A saved CLI proxy is handed over as other plugins get it (12-24, before that it was
+      refused): a public one as its own address and key, a private one as the address of
+      the app's relay and a grant for this job and the role's one model
+      ([ADR-0040](adr-0040-cli-api-proxy.md)). The relay takes the grant until the job ends
+      or its 16 days are over. The service cannot tell which kind a role runs on.
     - A disconnected repository ends model access, as it ends GitHub tokens: the job can no
       longer deliver its work.
     - A deleted workflow does not: the job may finish what it runs, but it cannot push.
@@ -336,8 +340,8 @@ another: every job's machine runs as the same Google account.
     (`packages/ge-core/src/ge_core/metering/payer.py`).
 
 16. **The owner's saved choice comes first, and is never replaced silently.** The owner of a
-    workflow may choose one of their saved sign-ins or keys for a role and CLI. The first of
-    these that exists decides:
+    workflow may choose one of their saved sign-ins, keys or CLI proxies for a role and CLI. The
+    first of these that exists decides:
 
     | Order | The choice for | Who saves it |
     | -- | -- | -- |

@@ -42,7 +42,7 @@ function noticeOf(choice: CredentialChoice | undefined, offered: CliCredentials,
     const why = choice.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
     return `This one ${why}. The next refinement won't start until you choose another.`;
   }
-  // With none listed there is nothing to choose, whatever the route says of the default (a CLI API proxy is not listed).
+  // With none listed there is nothing to choose, whatever the route says of the default.
   if (!offered.credentials.length) return `No sign-in or key for ${cliName}. Add one in Settings.`;
   switch (offered.default_problem) {
     case null:
@@ -54,7 +54,7 @@ function noticeOf(choice: CredentialChoice | undefined, offered: CliCredentials,
   }
 }
 
-/** Which of the owner's sign-ins and keys the planner and the builder run on, under the agent they run. */
+/** Which of the owner's sign-ins, keys and CLI API proxies the planner and the builder run on, under the agent they run. */
 export function WorkflowCredentialField({ agent, place }: { agent: RefinementSetting; place: SettingPlace }) {
   const { workflowId, userId, lane, owned } = place;
   // The service's format makes an agent's value an object, never null.
@@ -83,7 +83,7 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
     <div role="group" aria-label={LABEL} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
       <div className="flex items-center gap-1.5 self-start text-[12px] text-muted">
         <span>{LABEL}</span>
-        <FieldHelp label={LABEL} what="Which of your saved sign-ins or keys the planner and the builder run on." />
+        <FieldHelp label={LABEL} what="Which of your saved sign-ins, keys or CLI API proxies the planner and the builder run on." />
       </div>
       <div className="min-w-0 space-y-2">
         {credentials.isError ? (
@@ -114,7 +114,7 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
   );
 }
 
-/** One role's select: what it falls back to, each usable sign-in and key, and a saved one that can't be used. */
+/** One role's select: what it falls back to, each usable credential, and a saved one that can't be used. */
 function RoleSelect({ role, label, offered, cliName, choices, place }: {
   role: string;
   label: string;

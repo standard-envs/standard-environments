@@ -10,6 +10,7 @@ import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
@@ -29,6 +30,7 @@ from ge_api.db.tables import (
     JobEnv,
     JobSeatCredential,
     JobSubmission,
+    RefinementJob,
     TaskQaSession,
     UserCredential,
 )
@@ -43,6 +45,7 @@ from ge_api.services.api_proxy import (
     validate_team_proxy_binding,
     validate_team_proxy_use,
 )
+from ge_api.services.refinement_jobs import access_ends
 from ge_api.services.tailnets import peer_transport, tailnet_key
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
@@ -282,6 +285,13 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
             Analysis, identifier, populate_existing=True, options=[raiseload("*")]
         )
         return bool(analysis and analysis.status == AnalysisStatus.QUEUED)
+    if use.kind == "refinement":
+        refining = await session.get(RefinementJob, identifier, populate_existing=True)
+        return bool(
+            refining
+            and refining.ended_at is None
+            and access_ends(refining) > datetime.now(UTC)
+        )
     return False
 
 
