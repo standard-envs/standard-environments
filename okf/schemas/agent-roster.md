@@ -698,9 +698,8 @@ default, the roster no longer hides the native path. Each item carries:
   the credential-path settings list) when the read loads it: the preferred choice and
   each `credential=` the read names (see Lazy Picker Reads). Lists repeated across items compact through
   `shared_models` like every other catalog. A choice's `provider` can differ
-  from the item's `credential_provider`: on a trial read grok-build's primary route is the
-  caller's OpenRouter key, and an xAI credential arrives only as a choice, unless the
-  preferred xAI one is a sign-in (STA-1482, below). The
+  from the item's `credential_provider`: on a trial read grok-build's primary route is its own
+  usable xAI sign-in or proxy (below), and otherwise the caller's OpenRouter key. The
   launcher lists such a choice beside the primary route's credentials, and
   picking it switches the target's provider, kinds and model list to that choice.
   A model row keeps the provider's native `provider_model_id` separate from
@@ -728,13 +727,13 @@ default, the roster no longer hides the native path. Each item carries:
   (junie, goose, grok-build and the others that take OpenRouter models): each usable key is
   offered and none is picked. Until 2026-12-23 (STA-1471) such a row asked for a pick and
   offered no key.
-- Since 2026-12-23 (STA-1482), when a sign-in of the agent's own provider is marked default,
-  a trial read picks that sign-in over saved OpenRouter keys. An unmarked only sign-in is
-  picked where no OpenRouter key is usable; beside a usable key the row is as before. Where
-  the sign-in is picked, the keys are choices beside it, and the default or only key carries
-  `preferred`, so a row can carry one `preferred` choice per provider. That key and each key
-  a read names carry the routed model list. A CLI API proxy is not a sign-in here, and
-  plugin reads are unchanged.
+- Since 2026-12-24, on a trial read any usable sign-in, key or CLI API proxy of the agent's own
+  provider leads saved OpenRouter keys, marked default or not, and several with none marked ask
+  (`credential_choice_required`). The keys stay choices beside it, the default or only key
+  carries `preferred` (so a row can carry one `preferred` choice per provider), and that key and
+  each key a read names carry the routed model list. With no usable credential of its own the
+  keys lead. From 2026-12-23 (STA-1482) only a sign-in moved ahead of a key, and only when marked
+  default or when no key was usable. A plugin read lists no OpenRouter key here, as before.
 
 - Every launch surface honours the pick: the run launcher's route picker, the
   task and draft workbench (model discovery lists choice catalogs and offers a
@@ -987,6 +986,14 @@ The per-agent endpoint refreshes once for an admitted missing release, then vali
 ## Platform routes are the owner's (2026-09-25)
 
 `list_agent_roster(..., owner_keys_routes=False)` (`platform_funded_routes` until #1581) omits the `platform` model route (the owner's keys; the wire value stays `platform` this release) and does not mark a harness gateway-proven through it. The web reads a route as the caller's own key when it carries a `credential_id` (`isByokRoute`), so `funding_route` stays on the wire but no reader depends on it. A harness left with no route reads "This harness runs only on the owner's own key." (since 2026-11-14, #1581; it read "...on the platform key, which is the owner's.")
+
+Since 2026-12-24 the retained gateway proof of a CLI with its own provider no longer makes it
+`available` to every caller: it takes the owner, or a runnable API key of the caller's own that the
+gateway can call (`routable_keys`; on a plugin read, a key a save admits). A full row needs a
+route for such a key: a key whose list was read and holds no model has none, while one whose list
+cannot be read keeps its route, which says why. So a
+member with no credential reads codex, claude-code and grok-build as unavailable, with the reason its own
+credential path gives, instead of a card whose launch the server refuses.
 
 A non-owner outside `local` also gets `gateway_models: null`: the launcher offers that catalog before any `byo_api_key` route, so leaving it in would default the pick to the owner's key.
 

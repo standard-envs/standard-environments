@@ -422,6 +422,16 @@ export function firstSelectableNativeModel(
   return agent.modelCatalog.choices[0];
 }
 
+/** The model a card starts on from the native list: a sign-in's or key's first, and none from a
+ *  proxy's list or the owner's, which are sorted by letter, so the person picks (2026-12-24). */
+export function defaultNativeModel(agent: AgentRosterEntry): string | undefined {
+  const proxied = agent.credentialChoices?.some(
+    (choice) => choice.credentialId === agent.satisfyingCredentialId && choice.kind === "api_proxy",
+  );
+  if (proxied || agent.modelCatalog.state === "gateway_proven") return undefined;
+  return firstSelectableNativeModel(agent);
+}
+
 /** True when the agent's native list offers `providerModelId` as available. */
 export function agentOffersNativeModel(
   agent: AgentRosterEntry,
@@ -676,6 +686,8 @@ export function agentUsesOrderedRoute(
       target?.gateway,
       target?.credentialId,
     ) ||
+    // A card with no model yet may still be joined: its route and model are picked next.
+    (!target?.providerModelId && onKey && gatewayModelId(onKey) && !keysBesideSignIn(onKey)) ||
     (seen?.credentialProvider === "openrouter" && seen.modelCatalog.models),
   );
 }
@@ -711,8 +723,8 @@ export function agentUsesGatewayRoute(
   const model = gatewayModelId(agent);
   if (!agent || !model) return false;
   if (providerModelId !== undefined) return gateway === "litellm" && providerModelId === model;
-  // STA-1482: beside a sign-in's saved keys, a card with no model stays on its pick unless marked for the gateway.
-  return gateway === "litellm" || !keysBesideSignIn(agent);
+  // A card with no model is the gateway's only when the person picked that route (2026-12-24).
+  return gateway === "litellm";
 }
 
 /** True when the row's own pick is a sign-in and saved OpenRouter keys sit beside it (STA-1482). It reads

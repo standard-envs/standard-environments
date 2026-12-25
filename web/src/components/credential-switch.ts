@@ -13,7 +13,7 @@ import {
   agentOffersNativeModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
-  firstSelectableNativeModel,
+  defaultNativeModel,
   isByokRoute,
   nativeListIsWhole,
 } from "@/lib/harness-routing";
@@ -120,7 +120,7 @@ export function targetForCredential(
     : catalogMatchesCredential
       ? keepForRefusal
         ? target.providerModelId
-        : firstSelectableNativeModel(agent)
+        : defaultNativeModel(agent)
       : undefined;
   const next: RunTargetSelection = {
     harness: agent.name,

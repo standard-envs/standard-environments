@@ -1143,7 +1143,7 @@ describe("a named OpenRouter model beside a default sign-in (STA-1482)", () => {
     expect(needsKeyPick(row, target)).toBe(false);
   });
 
-  it("routes and orders two keys with no default as main does, beside a sign-in that is not marked", () => {
+  it("leaves a card with no model off the gateway until picked, and still lets another join it", () => {
     // The server's row for it: the keys lead and ask for a pick, and the only sign-in still reads preferred.
     const row = agent({
       name: "grok-build",
@@ -1159,7 +1159,7 @@ describe("a named OpenRouter model beside a default sign-in (STA-1482)", () => {
       ],
     });
 
-    expect(agentUsesGatewayRoute(row)).toBe(true);
+    expect(agentUsesGatewayRoute(row)).toBe(false);
     expect(agentUsesOrderedRoute(row)).toBe(true);
   });
 });

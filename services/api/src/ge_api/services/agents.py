@@ -52,7 +52,7 @@ from ge_api.services.model_catalogs import (
     surface_catalogs,
     user_listed_catalog,
 )
-from ge_api.services.own_key_catalogs import own_key_catalogs
+from ge_api.services.own_key_catalogs import own_key_catalogs, routable_keys
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
@@ -595,6 +595,12 @@ async def list_agent_roster(
         else []
     )
 
+    trial_keys = (
+        routable_keys(catalogs.providers, credentials)
+        if cheaperinference_byok_enabled
+        else []
+    )
+
     rows: list[AgentRosterRead] = []
     registry_rows = harness_registry.by_name()
     evidence_error = harness_registry.error
@@ -618,14 +624,10 @@ async def list_agent_roster(
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
         runnable_selected = preferred_credential(runnable)
-        # STA-1482: a sign-in marked default leads saved OpenRouter keys: its token
-        # goes into the trial's machine, so the person chooses that. With no usable
-        # key it is the pick unmarked. Of the harnesses with a sign-in, only
-        # grok-build routes OpenRouter models.
-        own_sign_in = (
-            runnable_selected is not None
-            and runnable_selected.kind is CredentialKind.OAUTH_SUBSCRIPTION
-            and (runnable_selected.is_default or not openrouter_runnable)
+        # 2026-12-24: the maker's own sign-in, key or proxy leads saved OpenRouter keys,
+        # marked or not; several unmarked ask. Only grok-build takes both.
+        own_credential = bool(runnable) and (
+            provider is not CredentialProvider.OPENROUTER
         )
         # Other providers are available by explicit choice only.
         if definition.error is None and (
@@ -836,7 +838,7 @@ async def list_agent_roster(
         elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
-        elif compatible_models and not own_sign_in:
+        elif compatible_models and not own_credential:
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
             model_catalog = _live_catalog(openrouter_catalog, compatible_models)
@@ -858,7 +860,7 @@ async def list_agent_roster(
                     "OpenRouter model metadata is stale and remains visible only; "
                     "refresh it before selection."
                 )
-        elif openrouter_path and openrouter_candidates and not own_sign_in:
+        elif openrouter_path and openrouter_candidates and not own_credential:
             provider = CredentialProvider.OPENROUTER
             if openrouter_catalog is not None:
                 model_catalog = _live_catalog(openrouter_catalog, [])
@@ -944,19 +946,6 @@ async def list_agent_roster(
                 harness_version=harness_version,
             )
             model_choices = list(model_catalog.choices)
-            if own_sign_in and openrouter_path:
-                # The keys stay choices; the default or only one is marked, as the
-                # sign-in is. `preferred` is per provider; readers filter by provider.
-                listed = credential_ids | {
-                    key.credential_id for key in (openrouter_selected,) if key
-                }
-                credential_choices += _openrouter_key_choices(
-                    definition,
-                    openrouter_runnable,
-                    public_openrouter,
-                    preferred=openrouter_selected,
-                    listed=listed if include_models else frozenset(),
-                )
         elif runnable:
             # Several usable credentials and no default: the agent is runnable,
             # the caller picks the credential; nothing is selected for them.
@@ -972,10 +961,37 @@ async def list_agent_roster(
                 f"Add a usable {provider.value} {kinds} credential to run this agent."
             )
 
+        if definition.error is None and own_credential and openrouter_path:
+            # The keys stay choices; the default or only one is marked, as the maker's
+            # own is. `preferred` is per provider; readers filter by provider.
+            listed = credential_ids | {
+                key.credential_id for key in (openrouter_selected,) if key
+            }
+            credential_choices += _openrouter_key_choices(
+                definition,
+                openrouter_runnable,
+                public_openrouter,
+                preferred=openrouter_selected,
+                listed=listed if include_models else frozenset(),
+            )
+
+        # The platform's key is the owner's: anyone else reaches the gateway only on a
+        # key of their own, and a full row only with a route for one (2026-12-24).
+        own_route = any(route.credential_id for route in model_routes)
+        caller_keys = (
+            plugin_keys
+            if plugin_picks
+            else [
+                key
+                for key, _row in trial_keys
+                if key.provider is not native_key_provider(definition)
+            ]
+        )
         if (
             definition.error is None
             and alternate_gateway_proof
             and platform_gateway_available
+            and (owner_keys_routes or (own_route if include_models else caller_keys))
         ):
             state = AgentAvailability.AVAILABLE
             reason = None

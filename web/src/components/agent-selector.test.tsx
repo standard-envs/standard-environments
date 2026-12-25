@@ -1677,13 +1677,7 @@ describe("AgentSelector", () => {
       screen.getByRole("combobox", { name: "Harness" }),
       "goose",
     );
-    expect(onTargetsChange).toHaveBeenLastCalledWith([
-      expect.objectContaining({
-        harness: "goose",
-        providerModelId: canary,
-        gateway: "litellm",
-      }),
-    ]);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([{ harness: "goose" }]);
   });
 
   it("does not carry a live-only pick onto the platform route (Codex P1, PR 413 r12; regression guard, the reported path was not reachable)", async () => {
@@ -3537,6 +3531,15 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       },
     ],
   };
+  /** A fresh native list of `ids`, as a proxy or a sign-in sends it. */
+  function modelCatalogOf(...ids: string[]) {
+    return {
+      state: "credential_derived" as const,
+      choices: ids,
+      freshness: "fresh" as const,
+      models: ids.map((id) => model(id)),
+    };
+  }
   const vault: Credential[] = [
     {
       id: SUB_ID,
@@ -3611,6 +3614,87 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
         name: "openai_api_key — OpenAI API key",
       }),
     ).toBeVisible();
+  });
+
+  /** Picks `row` in the Harness menu of an empty picker and returns the card it makes. */
+  async function cardFor(row: AgentRosterEntry, keys: readonly Credential[] = vault, endpoints?: ModelEndpoint[]) {
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        {...selectorRoster([row])}
+        targets={[]}
+        onTargetsChange={onTargetsChange}
+        credentials={keys}
+        endpoints={endpoints}
+      />,
+    );
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), row.name);
+    return onTargetsChange.mock.lastCall?.[0];
+  }
+
+  it("starts a CLI that asks on nothing, not on the owner's key", async () => {
+    expect(await cardFor(codex)).toEqual([{ harness: "codex" }]);
+  });
+
+  /** The owner with nothing of codex's maker saved: only own-key routes and the owner's key. */
+  const keyless: AgentRosterEntry = { ...codex, credentialChoiceRequired: false, credentialChoices: [] };
+  const oneKey = codex.modelRoutes![0];
+  const twoKeys = [oneKey, { ...oneKey, credentialId: KEY_ID, credentialLabel: "second key" }];
+
+  it("opens on the only own key, or the one marked default, and asks between two", async () => {
+    const onKey = (credentialId: string) => [
+      expect.objectContaining({ gateway: "litellm", credentialId }),
+    ];
+    expect(await cardFor(keyless)).toEqual(onKey(CHEAPER_ID));
+    cleanup();
+    expect(await cardFor({ ...keyless, modelRoutes: twoKeys })).toEqual([{ harness: "codex" }]);
+    cleanup();
+    const marked = [{ ...vault[1], id: KEY_ID, isDefault: true }];
+    expect(await cardFor({ ...keyless, modelRoutes: twoKeys }, marked)).toEqual(onKey(KEY_ID));
+  });
+
+  it("takes the only server once the server list is read, and none before", async () => {
+    const ALIAS = "sh-0123abcd-qwen";
+    const serverOnly: AgentRosterEntry = {
+      ...keyless,
+      modelRoutes: [],
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [ALIAS],
+        models: [{ ...modelCatalogOf(ALIAS).models![0]!, providerModelId: ALIAS }],
+      },
+    };
+    const box = { id: "box", label: "box", models: [{ gatewayAlias: ALIAS }] } as unknown as ModelEndpoint;
+    expect(await cardFor(serverOnly)).toEqual([{ harness: "codex" }]);
+    cleanup();
+    expect(await cardFor(serverOnly, vault, [box])).toEqual([
+      expect.objectContaining({ providerModelId: ALIAS }),
+    ]);
+  });
+
+  it("puts a proxy's card on the proxy with no model picked from its sorted list", async () => {
+    const listed = modelCatalogOf("codex-auto-review", "gpt-6-astra");
+    const proxied: AgentRosterEntry = {
+      ...keyless,
+      modelRoutes: [],
+      satisfyingCredentialId: SUB_ID,
+      satisfyingCredentialSource: "byo_api_key",
+      credentialChoices: [
+        {
+          credentialId: SUB_ID,
+          kind: "api_proxy",
+          source: "byo_api_key",
+          label: "Proxy",
+          preferred: true,
+          modelCatalog: listed,
+        },
+      ],
+      modelCatalog: listed,
+    };
+    expect(await cardFor(proxied)).toEqual([
+      { harness: "codex", credentialId: SUB_ID, credentialSource: "byo_api_key" },
+    ]);
   });
 
   it("offers both credentials and asks for a pick instead of hiding the native route", () => {
@@ -4134,9 +4218,7 @@ describe("Studio load form (studio-load layer 2)", () => {
     ).toEqual([expect.stringContaining(viaOwnerKeys)]);
 
     await user.selectOptions(route, "owner_keys:cheaperinference");
-    expect(onTargetsChange).toHaveBeenLastCalledWith([
-      { harness: "goose", providerModelId: viaCheaper, gateway: "litellm" },
-    ]);
+    expect(onTargetsChange).toHaveBeenLastCalledWith([{ harness: "goose", gateway: "litellm" }]);
     await user.selectOptions(route, `self-hosted:endpoint:${studioEndpoint(null).id}`);
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { harness: "goose", providerModelId: ALIAS, gateway: "litellm" },
@@ -4249,8 +4331,26 @@ describe("Studio load form (studio-load layer 2)", () => {
       "owner_keys:cheaperinference",
     );
     expect(onTargetsChange).toHaveBeenLastCalledWith([
-      { harness: "aider", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" },
-      { harness: "goose", providerModelId: "cheaperinference/gpt-4.1-nano", gateway: "litellm" },
+      { harness: "aider", gateway: "litellm" },
+      { harness: "goose", gateway: "litellm" },
+    ]);
+  });
+
+  it("moves a card with no route onto the model its peer already has on that provider (2026-12-24)", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const picked = "cheaperinference/gpt-4.1-nano";
+    render(
+      <AgentSelector
+        {...selectorRoster([twoProviderAgent("aider"), twoProviderAgent("goose")])}
+        targets={[{ harness: "aider" }, { harness: "goose", providerModelId: picked, gateway: "litellm" }]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "aider route" }), "owner_keys:cheaperinference");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: picked, gateway: "litellm" },
+      { harness: "goose", providerModelId: picked, gateway: "litellm" },
     ]);
   });
 
@@ -4650,8 +4750,9 @@ describe("AgentSelector gateway-only harnesses (Codex, PR 421 r1)", () => {
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
 
+    // Its own key stays on the card; the owner's list is there to pick, never taken for the person.
     expect(onTargetsChange).toHaveBeenCalledWith([
-      { harness: "aider", providerModelId: "vendor/free", gateway: "litellm" },
+      { harness: "aider", credentialId: CREDENTIAL_ID, credentialSource: "byo_api_key" },
     ]);
   });
 });

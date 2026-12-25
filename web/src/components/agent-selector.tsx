@@ -33,6 +33,7 @@ import {
   selfHostedCatalogFresh,
   agentForCredential,
   credentialChoicesCap,
+  defaultNativeModel,
   firstSelectableNativeModel,
   byokRouteLabel,
   isByokRoute,
@@ -146,6 +147,37 @@ function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   return firstSelectableRoute(agent)?.providerModelId;
 }
 
+/** What a fresh card starts on by itself, never the owner's key: its own sign-in or key, else the
+ *  one own-key route or server there is, else the key marked default. A card that asks has none. */
+function defaultRoute(
+  agent: AgentRosterEntry,
+  credentials?: readonly Credential[],
+  endpoints?: readonly ModelEndpoint[],
+): ReturnType<typeof firstSelectableRoute> {
+  if (agent.credentialChoiceRequired) return undefined;
+  const native = defaultNativeModel(agent);
+  if (native) return { providerModelId: native };
+  if (agent.satisfyingCredentialId) return undefined;
+  const keys = (agent.modelRoutes ?? []).filter(
+    (route) => isByokRoute(route) && !byokRouteRefusal(route),
+  );
+  const served = firstSelfHostedModel(agent);
+  const servers = served ? uniqueSelfHostedSources(agent, endpoints).length : 0;
+  // Review finding declined (PR 4760): a CLI picked before the sign-ins are read asks, which is safe.
+  // Only a person's pick makes an empty card; no page adds one of its own, so none is filled later.
+  const marked = keys.filter((route) =>
+    credentials?.some((credential) => credential.id === route.credentialId && credential.isDefault),
+  );
+  // Until the server list is read its servers cannot be counted, so nothing is the only one.
+  const only = (!served || endpoints !== undefined) && keys.length + servers === 1;
+  const route = marked.length === 1 ? marked[0] : only ? keys[0] : undefined;
+  if (!route) return only && served ? { providerModelId: served } : undefined;
+  const id = route.catalog.models
+    ? route.catalog.models.find((model) => model.available)?.harborModelName
+    : route.catalog.choices[0];
+  return id ? { providerModelId: id, gateway: "litellm", credentialId: route.credentialId } : undefined;
+}
+
 /** A card with no model takes a fresh stored list's default, another release's included (PR 2688 r4);
  *  a pick the list lacks is kept for runTargetRefusal to name (T14b). */
 function targetsOnListedModels(
@@ -176,13 +208,17 @@ function targetFor(
   gateway?: "litellm",
   credentialId?: string,
   pickVersionFirst = false,
+  credentials?: readonly Credential[],
+  endpoints?: readonly ModelEndpoint[],
 ): RunTargetSelection | null {
   if (agent.state !== "available") return null;
   const preferred =
     preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId);
-  const fallback = preferred ? undefined : firstSelectableRoute(agent);
+  const fallback = preferred ? undefined : defaultRoute(agent, credentials, endpoints);
   const providerModelId = preferred ? preferredModel : fallback?.providerModelId;
-  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst && !keysBesideSignIn(agent)) return null;
+  // A list with models and no default still makes a card, with no model on it.
+  if (agent.modelCatalog.models && !providerModelId && !pickVersionFirst && !keysBesideSignIn(agent) &&
+    !firstSelectableModel(agent)) return null;
   gateway = gateway ?? fallback?.gateway;
   credentialId = credentialId ?? fallback?.credentialId;
   const gatewayRouted = agentUsesGatewayRoute(
@@ -774,6 +810,8 @@ export function AgentSelector({
   const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
     {},
   );
+  // The owner's provider last picked: a card with no model yet does not name it.
+  const [ownerSource, setOwnerSource] = useState<string>();
   const atCap = maxTargets !== undefined && targets.length >= maxTargets;
   // `dropdown` is for a single pick: its one caller, `plugins.tsx`, passes `maxTargets={1}`.
   const picksInDropdown = dropdown && !targetLocked;
@@ -1264,6 +1302,8 @@ export function AgentSelector({
       joiningGateway ? "litellm" : undefined,
       joiningGateway ? selected?.credentialId : undefined,
       pickHarnessVersions && needsExactRelease(agent),
+      credentials,
+      endpoints,
     );
     if (!target) return;
     const replaced = maxTargets === 1 && atLimit ? current[0] : undefined;
@@ -1491,17 +1531,23 @@ export function AgentSelector({
           const currentUsable = currentRow
             ? currentRow.available
             : target.providerModelId === gatewayModel;
+          const ownerKeysRows = (provider: string) =>
+            (agent.gatewayModels?.models ?? []).filter(
+              (model) => (model.provider ?? OWNER_KEYS_PROVIDER) === provider,
+            );
+          // The owner's list is sorted by letter, so no row of it is picked; the smoke model
+          // stands only where there is no list.
           const ownerKeysPickFor = (provider: string): string | undefined =>
             (targetProvider === provider && currentUsable ? target.providerModelId : undefined) ??
-            (agent.gatewayModels?.models ?? []).find(
-              (model) =>
-                (model.provider ?? OWNER_KEYS_PROVIDER) === provider && model.available,
-            )?.providerModelId ??
-            (provider === OWNER_KEYS_PROVIDER ? gatewayModel : undefined);
+            // Else the one a peer already has from that list: it was picked, and the cards share it.
+            targets.find((item) => item.gateway === "litellm" && ownerKeysRows(provider).some(
+              (model) => model.available && model.providerModelId === item.providerModelId))?.providerModelId ??
+            (provider === OWNER_KEYS_PROVIDER && ownerKeysRows(provider).length === 0 ? gatewayModel : undefined);
           // Every ordered target moves to that model, so a peer that cannot run
           // it disables the entry (Codex P1/P2, PR 413 r3).
           const ownerKeysRefusalFor = (provider: string): string | undefined => {
-            const pick = ownerKeysPickFor(provider);
+            const pick = ownerKeysPickFor(provider) ??
+              ownerKeysRows(provider).find((model) => model.available)?.providerModelId;
             if (!pick) return "no selectable model";
             const blocked = targets.find((item, itemIndex) => {
               if (itemIndex === index) return false;
@@ -1518,7 +1564,8 @@ export function AgentSelector({
               : selfHostedListed
                 ? `self-hosted:${selfHostedSource(endpoints, target.providerModelId).key}`
                 : target.gateway === "litellm"
-                  ? `owner_keys:${targetProvider ?? ownerKeysProviders[0] ?? OWNER_KEYS_PROVIDER}`
+                  ? `owner_keys:${targetProvider ?? (ownerKeysProviders.find((each) => each === ownerSource)
+                      ?? ownerKeysProviders[0] ?? OWNER_KEYS_PROVIDER)}`
                   : routeChoices.some((c) => c.id === target.credentialId)
                     ? (target.credentialId ?? "credential")
                     : "credential";
@@ -1702,6 +1749,8 @@ export function AgentSelector({
               return [{ value: `self-hosted:${sourceEntry.key}`, label: sourceEntry.label, name: sourceEntry.label, refusal }];
             }),
           ];
+          const holdsNoRoute = routeValue === "credential" && routeOptions.length > 0 &&
+            !routeOptions.some((option) => option.value === routeValue);
           // A plugin pick takes only the caller's own key or sign-in, and this route is neither.
           const needsOwnRoute = ownRoutesOnly && !routeValue.startsWith("byok:") &&
             routeValue !== target.credentialId && routeValue !== "credential";
@@ -1738,6 +1787,7 @@ export function AgentSelector({
             if (ownerKeysPick && ownerKeysRefusalFor(ownerKeysPick)) {
               return;
             }
+            if (ownerKeysPick) setOwnerSource(ownerKeysPick);
             const ownerKeysNext = ownerKeysPick
               ? ownerKeysPickFor(ownerKeysPick)
               : undefined;
@@ -1769,6 +1819,10 @@ export function AgentSelector({
                   agent,
                   undefined,
                   undefined,
+                  undefined,
+                  false,
+                  credentials,
+                  endpoints,
                 ) ?? item;
               }),
             );
@@ -1792,7 +1846,7 @@ export function AgentSelector({
             if (routeValue === "credential" && (choiceMissing || currentCredentialGone)) return "choose a credential";
             const route = routeOptions.find((option) => option.value === routeValue);
             if (route) return `${route.name}${route.refusal ? ` (${route.refusal})` : ""}`;
-            return routeChoices.length > 0 ? "choose a credential" : "no credential";
+            return routeOptions.length > 0 ? "choose a credential" : "no credential";
           };
           /** What the drop-down's button says about the card: its picks, or what it lacks. */
           const pickSummary = () => {
@@ -1908,7 +1962,7 @@ export function AgentSelector({
                     Credential / route
                   </span>
                 )}
-                {sourceCount > 1 ||
+                {sourceCount > 1 || holdsNoRoute ||
                 ((offersNativeRoute || byokRoutes.length > 0) &&
                   (gatewayModel ||
                     selfHostedTarget ||
@@ -1940,7 +1994,7 @@ export function AgentSelector({
                               choose your API key or sign-in…
                             </option>
                           ) : null}
-                          {routeChoices.length > 0 && (currentCredentialGone || choiceMissing) ? (
+                          {holdsNoRoute || (routeChoices.length > 0 && (currentCredentialGone || choiceMissing)) ? (
                             <option value="credential" disabled>
                               choose a credential…
                             </option>

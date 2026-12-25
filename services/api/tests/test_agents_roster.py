@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import builtins
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,6 +29,7 @@ from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.credential import (
     CredentialHealth,
@@ -1538,39 +1540,13 @@ async def test_a_default_sign_in_wins_over_saved_openrouter_keys(
             4,
             False,
         ),
-        (
-            [
-                _xai_sign_in(is_default=False),
-                _openrouter_key(
-                    2,
-                    label="other_sign_in",
-                    provider=CredentialProvider.XAI,
-                    kind=CredentialKind.OAUTH_SUBSCRIPTION,
-                ),
-            ],
-            [_openrouter_key(4)],
-            4,
-            False,
-        ),
-        (
-            [_xai_sign_in(kind=CredentialKind.API_PROXY, label="xai_proxy")],
-            [_openrouter_key(4)],
-            4,
-            False,
-        ),
     ],
-    ids=[
-        "no sign-in, one key",
-        "no sign-in, two keys",
-        "a revoked sign-in",
-        "two sign-ins, no default",
-        "a default CLI proxy is no sign-in",
-    ],
+    ids=["no sign-in, one key", "no sign-in, two keys", "a revoked sign-in"],
 )
-async def test_without_a_preferred_sign_in_the_openrouter_keys_still_lead(
+async def test_with_no_xai_credential_to_run_on_the_openrouter_keys_lead(
     monkeypatch, sign_ins, keys, picked, asks
 ) -> None:
-    """STA-1482: only a sign-in the app would pick may move the row off the keys."""
+    """STA-1482: a revoked sign-in does not move the row off the saved keys."""
 
     def health(credential):
         """Revoked rows are not runnable."""
@@ -1593,34 +1569,101 @@ async def test_without_a_preferred_sign_in_the_openrouter_keys_still_lead(
     assert row.credential_choice_required is asks
 
 
+_PROXY = {"kind": CredentialKind.API_PROXY, "label": "xai_proxy"}
+
+
 @pytest.mark.parametrize(
-    ("keys", "picked", "asks", "listed_keys"),
+    ("own", "picked", "asks"),
     [
-        ([_openrouter_key(4)], 4, False, []),
-        ([_openrouter_key(4), _openrouter_key(5)], None, True, ["key_5", "key_4"]),
-        ([_openrouter_key(4, is_default=True), _openrouter_key(5)], 4, False, []),
+        ([_xai_sign_in(is_default=False)], 1, False),
+        ([_xai_sign_in(is_default=False, **_PROXY)], 1, False),
+        ([_xai_sign_in(**_PROXY)], 1, False),
+        (
+            [_xai_sign_in(is_default=False), _xai_sign_in(is_default=False, **_PROXY)],
+            None,
+            True,
+        ),
     ],
-    ids=["one key", "two keys", "two keys, one default"],
+    ids=[
+        "an unmarked sign-in",
+        "an unmarked proxy",
+        "a default proxy",
+        "two, neither marked",
+    ],
 )
-async def test_an_unmarked_sign_in_leaves_the_saved_keys_the_pick(
-    monkeypatch, keys, picked, asks, listed_keys
+async def test_an_xai_sign_in_or_proxy_comes_before_the_openrouter_keys(
+    monkeypatch, own, picked, asks
 ) -> None:
-    """STA-1482: an upload is never marked default, and a sign-in's token goes into
-    the trial's machine, so only "Make default" puts it ahead of a key."""
+    """2026-12-24: grok-build runs on its own maker's credential first, unmarked
+    or not, and asks between two of them; a saved key stays a choice."""
+    own = [
+        SimpleNamespace(**{**vars(credential), "credential_id": UUID(int=n)})
+        for n, credential in enumerate(own, start=1)
+    ]
+
     row = await _roster_row(
-        monkeypatch,
-        "grok-build",
-        [_xai_sign_in(is_default=False), *keys],
-        include_models=False,
+        monkeypatch, "grok-build", [*own, _openrouter_key(4)], include_models=False
     )
 
-    assert row.credential_provider is CredentialProvider.OPENROUTER
+    assert row.credential_provider is CredentialProvider.XAI
     assert row.satisfying_credential_id == (UUID(int=picked) if picked else None)
     assert row.credential_choice_required is asks
-    assert [(c.label, c.preferred) for c in row.credential_choices] == [
-        ("xai_sign_in", True),
-        *[(label, False) for label in listed_keys],
-    ]
+    assert "key_4" in [choice.label for choice in row.credential_choices]
+
+
+async def test_a_member_gets_a_gateway_cli_only_with_a_key_it_can_run_on(
+    monkeypatch,
+) -> None:
+    """2026-12-24: a member with no credential saw codex open and Launch on, and
+    the server then refused; the owner's key still opens it for the owner."""
+    from ge_core.models.agent_roster import AgentAvailability
+    from ge_core.ports.model_gateway import CatalogFreshness
+
+    monkeypatch.setattr(
+        HarnessRegistryView,
+        "retained_platform_litellm_model",
+        lambda *_: "cheaperinference/proven",
+    )
+
+    async def codex(keys, *, owner: bool, full: bool = False):
+        """codex's verdict row for a caller holding `keys`."""
+        row = await _roster_row(
+            monkeypatch,
+            "codex",
+            keys,
+            owner_keys_routes=owner,
+            platform_gateway_available=True,
+            cheaperinference_byok_enabled=True,
+            include_models=full,
+        )
+        return row.state
+
+    assert await codex([], owner=False) is AgentAvailability.UNAVAILABLE
+    assert await codex([_openrouter_key(4)], owner=False) is AgentAvailability.AVAILABLE
+    assert await codex([], owner=True) is AgentAvailability.AVAILABLE
+
+    # A key whose list was read and holds no model opens nothing (local review).
+    async def lists_nothing(session, catalogs, credentials, credential_ids):
+        """The one saved key, with a fresh list of no models."""
+        return [(credentials[0], _listed_catalog(CredentialProvider.OPENROUTER, 0))]
+
+    monkeypatch.setattr(agents_service, "own_key_catalogs", lists_nothing)
+    assert (
+        await codex([_openrouter_key(4)], owner=False, full=True)
+        is AgentAvailability.UNAVAILABLE
+    )
+
+    async def list_unread(session, catalogs, credentials, credential_ids):
+        """The same key, its list unreadable: the route stays, to say why."""
+        listed = _listed_catalog(CredentialProvider.OPENROUTER, 0)
+        down = replace(listed, freshness=CatalogFreshness.UNAVAILABLE)
+        return [(credentials[0], down)]
+
+    monkeypatch.setattr(agents_service, "own_key_catalogs", list_unread)
+    assert (
+        await codex([_openrouter_key(4)], owner=False, full=True)
+        is AgentAvailability.AVAILABLE
+    )
 
 
 async def test_the_only_sign_in_is_the_pick_where_no_key_is_usable(monkeypatch) -> None:

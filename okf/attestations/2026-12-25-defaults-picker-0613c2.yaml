@@ -1,0 +1,70 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:38.236251Z"
+  kind: reread
+  status: pass
+  method: "Read lines 200-212, the Credential Choices section, lines 800-812 and the Platform routes section against list_agent_roster, routable_keys and test_agents_roster.py, and read every made-up account's codex, claude-code and grok-build rows from the branch's API on a scratch database. The rest of the note was not read."
+  details: "grok-build's own xAI sign-in or proxy leads saved OpenRouter keys; a CLI with a maker is unavailable to a member with no credential."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:40.148873Z"
+  kind: reread
+  status: pass
+  method: "Read lines 625-690 and checked the new paragraph against defaultRoute, defaultNativeModel and runTargetRefusal and against Run setup on a scratch database (asking, one sign-in, proxy, two keys, the owner's key). The self-hosted part of the sentence was checked in the code only. The rest of the note was not read."
+  details: "What a card starts on by itself."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:42.069777Z"
+  kind: reread
+  status: pass
+  method: "Read the grok-build sign-in passage (lines 1056-1072) against list_agent_roster and the scratch-database roster reads. The rest of the note was not read."
+  details: "An xAI sign-in or proxy leads saved OpenRouter keys, marked default or not."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:44.182178Z"
+  kind: reread
+  status: pass
+  method: "Read lines 520-530 against the Run setup guide blocks run-setup-agent-defaults and run-setup-agent-grok-sign-in. The rest of the note was not read."
+  details: "The guide says what a card starts on by itself."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:46.445988Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the note lists run-submission.md, which gained a paragraph on what a launch card starts on. Searched the note for card starts, preselect, choose a credential and marked default and found no statement about it; the note was not re-read."
+  details: "No text change: the note does not describe the picker's defaults."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:51.087067Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the note lists run-submission.md, which gained a paragraph on what a launch card starts on. Searched the note for card starts, preselect, choose a credential and marked default and found no statement about it; the note was not re-read."
+  details: "No text change: the note does not describe the picker's defaults."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:56.334324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the note lists run-submission.md, which gained a paragraph on what a launch card starts on. Searched the note for card starts, preselect, choose a credential and marked default and found no statement about it; the note was not re-read."
+  details: "No text change: the note does not describe the picker's defaults."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:09:59.520222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the note lists run-submission.md, which gained a paragraph on what a launch card starts on. Searched the note for card starts, preselect, choose a credential and marked default and found no statement about it; the note was not re-read."
+  details: "No text change: the note does not describe the picker's defaults."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:10:01.437818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the note lists run-submission.md, which gained a paragraph on what a launch card starts on. Searched the note for card starts, preselect, choose a credential and marked default and found no statement about it; the note was not re-read."
+  details: "No text change: the note does not describe the picker's defaults."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:31:10.192395Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Platform routes section after its last edit (lines 986-998) against routable_keys, the own_route condition in list_agent_roster and test_agents_roster.py's member test. The rest of the note was not read this time."
+  details: "A full row needs a route for the member's key; an unreadable list keeps the route."

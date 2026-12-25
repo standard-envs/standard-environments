@@ -336,6 +336,21 @@ describe("runTargetRefusal", () => {
     ).toBe("The selected model is no longer in the server roster.");
   });
 
+  it("asks for what a card that picked nothing by itself still needs (2026-12-24)", () => {
+    const unpicked = agent({ satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined });
+    expect(runTargetRefusal([unpicked], [{ harness: "aider" }])).toBe("Choose a credential for aider.");
+    expect(runTargetRefusal([unpicked], [{ harness: "aider", gateway: "litellm" }])).toBe(
+      "Pick a model to start the run.",
+    );
+    // A proxy's card: the levels are its model's, so the model is asked for first.
+    const levelled = agent({
+      launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["low"], required: true, source: "agent_option" }],
+    } as Partial<AgentRosterEntry>);
+    expect(runTargetRefusal([levelled], [{ harness: "aider", credentialId: "cred-1" }])).toBe(
+      "Pick a model to start the run.",
+    );
+  });
+
   it("does not refuse a live-fresh pick despite a stale embedded catalog (PR 236, Greptile P1)", () => {
     const roster = [
       agent({
