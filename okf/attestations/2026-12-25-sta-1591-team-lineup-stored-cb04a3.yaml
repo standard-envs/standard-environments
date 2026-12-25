@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:52.999727Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on the trial page's seats, observed_reasoning and a team's reasoning against team_levels, seatEffortLabel, SeatRuntime and the ingest label in results.py. The rest of the note was not read."
+  details: "A team's reasoning is its agents' own."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:54.608148Z"
+  kind: reread
+  status: pass
+  method: "Read the decision and the paragraphs on picks against _job_roster, stored_roster, planned_roster and start_sh.members, and tried a picked run on a scratch database. The rest of the note was not read."
+  details: "Where a start.sh run's stored plan comes from."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:56.214798Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort and the team evidence section's first paragraph against effective_effort.py, evaluation_config.has_own_effort, runs.py and team_evidence.py. The rest of the note was not read."
+  details: "A team's levels, harnesses with no effort of their own, and where observed_reasoning comes from."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:57.784485Z"
+  kind: reread
+  status: pass
+  method: "Read the Team table paragraph against trial-team-members.tsx. The rest of the note was not read."
+  details: "The effort a seat's row shows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:59.387027Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the trial guide's team paragraphs against read-a-trial.json, runs.json and benchmarks.json. The rest of the note was not read."
+  details: "Three guide paragraphs on a team's reasoning."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:31:01.010981Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for effort, observed and team; its one passage on record_observed_efforts names what this change leaves as it was. The rest was not re-read."
+  details: "Named only because effective_effort.py changed."
+- note: "okf/architectures/run-submission.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:34:28.918948Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on SHAPE and CALCULATION_VERSION and the trial_team_members ask against run_list_rows.py. The rest of the note was not read."
+  details: "Version 11 of the stored run rows."
