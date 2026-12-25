@@ -176,3 +176,31 @@
   status: pass
   method: "Read the paragraph on ProxyUse.team_seat and ProxyUse.team_judge against _scan_top_level_model in cli_proxy.py. The rest of the note was not re-read."
   details: "This PR adds only a comment to cli_proxy.py, on a review finding shown invalid. What the route checks is unchanged."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T05:56:05.367097Z"
+  kind: reread
+  status: pass
+  method: "Read each line of this note that names provider_support.py against this PR's one change there, a new provider_address function that no row, route or proof uses. The evidence behind the note was not re-read or rerun."
+  details: "No text changed. The rebase onto main gave that commit a later date than the note's last check."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T05:56:05.367097Z"
+  kind: reread
+  status: pass
+  method: "Read each line of this note that names provider_support.py against this PR's one change there, a new provider_address function that no row, route or proof uses. The evidence behind the note was not re-read or rerun."
+  details: "No text changed. The rebase onto main gave that commit a later date than the note's last check."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T05:56:06.918431Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on start_sh_picks against _launcher_member and start_sh_picks in team_submission.py. The rest of the note was not re-read."
+  details: "Says that a harness alone is a pick, that a model left unpicked is kept too, and that a model picked with no effort replaces a name that ends in the effort."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T05:56:08.459719Z"
+  kind: reread
+  status: pass
+  method: "Read the two bullets on a package's start.sh against startShRow in lib/start-sh-picks.ts, unpickedLogin in agent-selector.tsx, picks in team-planner.tsx and the form's state in start-sh-setup.tsx. The rest of the note was not re-read."
+  details: "Says that an agent several logins fit keeps Task default, and that a harness whose only list is our gateway's offers no model."
