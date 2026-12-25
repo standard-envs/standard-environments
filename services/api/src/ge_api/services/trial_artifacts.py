@@ -1223,6 +1223,8 @@ def _output_catalog(
             if found is None or (
                 entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
             ):
+                # Review finding shown invalid: each refused file is over a byte cap of
+                # 32 MiB or more, so disk bounds their number; no cap (Code rule 12).
                 if refused is not None and (size := _recorded_size(entry)) is not None:
                     refused.append((entry, size))
                 continue
