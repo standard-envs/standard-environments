@@ -535,6 +535,103 @@ def test_rm_help_and_force_option_say_files_are_saved_first() -> None:
     assert "Its files are saved first." in str(getattr(force, "help", ""))
 
 
+def _serve_box(posts: list[bytes]) -> Any:
+    """Serve one running `box` and record the body of each delete POST."""
+    row = _sandbox_row(sandbox_id=FIRST, name="box", state="running")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the live list and the delete POST."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandboxes":
+            return httpx.Response(200, json=[row])
+        if path == f"/sandboxes/{FIRST}/delete" and request.method == "POST":
+            posts.append(request.content)
+            return httpx.Response(202, json=row)
+        raise AssertionError(path)
+
+    return handler
+
+
+def test_rm_discard_with_force_posts_discard_true_without_asking(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--discard --force` asks nothing and posts `{"discard": true}`, tty or not."""
+    from ge_cli import _sandbox
+
+    posts: list[bytes] = []
+    _mock_http(monkeypatch, _serve_box(posts))
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: False)
+    res_notty = CliRunner().invoke(
+        app, ["sandbox", "rm", "box", "--discard", "--force"]
+    )
+    assert res_notty.exit_code == 0, res_notty.output
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    res_tty = CliRunner().invoke(app, ["sandbox", "rm", "box", "--discard", "--force"])
+    assert res_tty.exit_code == 0, res_tty.output
+    assert "without saving?" not in res_tty.output
+    assert [json.loads(body) for body in posts] == [{"discard": True}] * 2
+
+
+def test_rm_discard_asks_once_and_posts_only_on_yes(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--discard` names what is lost, and sends nothing unless the answer is yes."""
+    from ge_cli import _sandbox
+
+    posts: list[bytes] = []
+    _mock_http(monkeypatch, _serve_box(posts))
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
+    args = ["sandbox", "rm", "box", "--discard"]
+
+    res_no = CliRunner().invoke(app, args, input="n\n")
+    assert res_no.exit_code == 1
+    assert res_no.output.count("[y/N]") == 1
+    assert (
+        "Delete box without saving? Its files, its unpushed commits and its save "
+        "paths are lost. [y/N]" in res_no.output
+    )
+    assert posts == []
+
+    res_enter = CliRunner().invoke(app, args, input="\n")
+    assert res_enter.exit_code == 1
+    assert posts == []
+
+    res_yes = CliRunner().invoke(app, args, input="y\n")
+    assert res_yes.exit_code == 0, res_yes.output
+    assert [json.loads(body) for body in posts] == [{"discard": True}]
+
+
+def test_rm_discard_without_force_or_terminal_refuses_and_names_force(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--discard` with no terminal and no `--force` deletes nothing and exits 2."""
+    from ge_cli import _sandbox
+
+    posts: list[bytes] = []
+    _mock_http(monkeypatch, _serve_box(posts))
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: False)
+    res = CliRunner().invoke(app, ["sandbox", "rm", "box", "--discard"])
+    assert res.exit_code == 2
+    assert "--force" in res.output
+    assert "without saving" in res.output
+    assert posts == []
+
+
+def test_rm_force_and_short_f_send_no_discard(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plain `--force` and `-f` post an empty body, so the service saves first."""
+    from ge_cli import _sandbox
+
+    posts: list[bytes] = []
+    _mock_http(monkeypatch, _serve_box(posts))
+    monkeypatch.setattr(_sandbox, "_is_tty", lambda: False)
+    for flag in ("--force", "-f"):
+        res = CliRunner().invoke(app, ["sandbox", "rm", "box", flag])
+        assert res.exit_code == 0, res.output
+    assert posts == [b"", b""]
+
+
 def test_rm_duplicate_names_lists_ids(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1121,10 +1121,14 @@ def _prompt_value(name: str) -> str:
     return getpass.getpass(f"Value for {_cell(name)}: ")
 
 
-def _confirm_delete(name: str) -> bool:
+def _confirm_delete(name: str, discard: bool = False) -> bool:
     """Prompt on stderr for deletion without touching stdout, defaulting to No."""
-    # Review note: the service tries to save files before a delete unless the
-    # request says discard; this command sends no body, so the wording holds.
+    # Without --discard this command sends no body, so the service saves files first.
+    if discard:
+        return _confirm(
+            f"Delete {_cell(name)} without saving? Its files, its unpushed commits "
+            "and its save paths are lost."
+        )
     return _confirm(f"Delete {_cell(name)}? Its files are saved first.")
 
 
@@ -1145,6 +1149,13 @@ def rm(
             help="Delete without asking. Its files are saved first.",
         ),
     ] = False,
+    discard: Annotated[
+        bool,
+        typer.Option(
+            "--discard",
+            help="Delete without saving the files. Asks first, unless --force.",
+        ),
+    ] = False,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON instead of text.")
     ] = False,
@@ -1152,20 +1163,21 @@ def rm(
     """Delete a sandbox. Its files are saved first."""
     with _errors():
         if not force and not _is_tty():
+            how = "without saving" if discard else "(its files are saved first)"
             raise _push.PushRefused(
-                "cannot confirm without a terminal; pass --force to delete "
-                "(its files are saved first)"
+                f"cannot confirm without a terminal; pass --force to delete {how}"
             )
         login = _push.load_login()
         with _push.client() as http:
             row = find(name, login=login, client=http)
-            if not force and not _confirm_delete(row["name"]):
+            if not force and not _confirm_delete(row["name"], discard=discard):
                 raise typer.Exit(1)
             answered = request(
                 "POST",
                 f"/sandboxes/{row['sandbox_id']}/delete",
                 login=login,
                 client=http,
+                json={"discard": True} if discard else None,
             )
     if as_json:
         typer.echo(json.dumps(answered, indent=2))
