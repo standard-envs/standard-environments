@@ -2971,9 +2971,10 @@ async def resolve_start_env(
                 values[name] = proxy_key(credential, secret, use)
             else:
                 values[name] = secret
-            if len(values[name].splitlines()) > 1:
+            # Even a trailing break splits the `.env` line, as in `PlainValue`.
+            if any(mark in values[name] for mark in "\r\n"):
                 raise CredentialUnusable(
-                    f"credential {credential.label!r} spans more than one line"
+                    f"credential {credential.label!r} holds a line break"
                 )
         except (CredentialNotFound, CredentialForbidden) as exc:
             raise TaskSecretMissing(

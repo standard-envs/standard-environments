@@ -120,7 +120,7 @@ describe("workbench run actions", () => {
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
     await waitFor(() => expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeEnabled());
     await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
-    expect(screen.queryByText("Set up a run")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Set up a run" })).toBeNull();
     expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
     await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
     const run = screen.getByRole("button", { name: "▸ Run start.sh" });

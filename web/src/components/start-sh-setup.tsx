@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { Activity, type ReactNode, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { RunLaunchRequest } from "@/data/run-setup";
@@ -31,18 +31,17 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
     queryKey: key, queryFn: ({ signal }) => fetchStartEnv(taskId, signal), enabled: own, retry: false,
   });
   useLiveSubjects([own && Boolean(offer.data) && liveSubject.credentials(devUserId)], key);
-  if (!offer.data) return <>
-    {offer.isError && <p role="alert" className="p-3 text-xs text-err">
-      {offer.error.message} <Button type="button" size="sm" onClick={() => void offer.refetch()}>Retry</Button>
-    </p>}
-    {children}
-  </>;
+  const shown = on && Boolean(offer.data);
   return <>
-    <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text">
+    {offer.data ? <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text">
       <input type="checkbox" checked={on} onChange={(event) => onToggle(event.target.checked)} />
       Run the package&apos;s start.sh
-    </label>
-    {on ? <StartEnvForm offer={offer.data} {...launch} /> : children}
+    </label> : offer.isError && <p role="alert" className="p-3 text-xs text-err">
+      {offer.error.message} <Button type="button" size="sm" onClick={() => void offer.refetch()}>Retry</Button>
+    </p>}
+    {/* The hidden side keeps its state, so a switch loses nothing picked or typed. */}
+    {offer.data && <Activity mode={shown ? "visible" : "hidden"}><StartEnvForm offer={offer.data} {...launch} /></Activity>}
+    <Activity mode={shown ? "hidden" : "visible"}>{children}</Activity>
   </>;
 }
 

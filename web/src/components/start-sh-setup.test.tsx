@@ -44,6 +44,7 @@ function show(contributor = "me", disabled = false) {
     return <StartShSetup taskId={TASK} contributorId={contributor} devUserId="me" on={on} onToggle={setOn}
       start={start} disabled={disabled} refusal={disabled ? "This run cannot start." : null}>
       <p>Agent and judge</p>
+      <input aria-label="Seat model" />
     </StartShSetup>;
   }
   const { client, Wrapper } = liveWrapper();
@@ -51,8 +52,8 @@ function show(contributor = "me", disabled = false) {
   return client;
 }
 
-/** Turn the option on once the page knows the version has a start.sh. */
-async function turnOn() {
+/** Switch the option, once the page knows the version has a start.sh. */
+async function switchOption() {
   await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
 }
 
@@ -61,12 +62,12 @@ it("is off by default and swaps the agent and judge pickers for the package's na
   const option = await screen.findByRole("checkbox", { name: "Run the package's start.sh" });
   expect(option).not.toBeChecked();
   expect(screen.getByText("Agent and judge")).toBeVisible();
-  expect(screen.queryByLabelText("PROXY value")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "PROXY value" })).toBeNull();
 
   await userEvent.click(option);
 
-  expect(screen.queryByText("Agent and judge")).toBeNull();
-  expect(screen.getByLabelText("PROXY value")).toHaveAccessibleDescription(
+  expect(screen.getByText("Agent and judge")).not.toBeVisible();
+  expect(screen.getByRole("textbox", { name: "PROXY value" })).toHaveAccessibleDescription(
     "Saved with the run and visible to anyone who can open it. Pick a saved login for a key.",
   );
   const folded = screen.getByText("Optional names (1)").closest("details")!;
@@ -74,9 +75,27 @@ it("is off by default and swaps the agent and judge pickers for the package's na
   expect(within(folded).getByLabelText("SEAT value")).toBeInTheDocument();
 });
 
+it("keeps what was picked on either side when the option is switched", async () => {
+  let respond = (_: Response) => {};
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { respond = resolve; })));
+  show();
+  await userEvent.type(screen.getByLabelText("Seat model"), "ordinary");
+  await act(async () => respond(Response.json(OFFER)));
+  await switchOption();
+  await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
+
+  await switchOption();
+  expect(screen.getByLabelText("Seat model")).toBeVisible();
+  expect(screen.getByLabelText("Seat model")).toHaveValue("ordinary");
+
+  await switchOption();
+  expect(screen.getByLabelText("JUDGE value")).toBeVisible();
+  expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
+});
+
 it("sends each filled name as a saved login or a plain value, and leaves out the empty ones", async () => {
   show();
-  await turnOn();
+  await switchOption();
   await userEvent.selectOptions(screen.getByLabelText("PROXY login"), "box · address");
   await userEvent.selectOptions(screen.getByLabelText("PROXY_KEY login"), "box · key");
   await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
@@ -100,7 +119,7 @@ it("sends each filled name as a saved login or a plain value, and leaves out the
 it("runs with nothing filled in", async () => {
   answer.body = { names: [], logins: [] };
   show();
-  await turnOn();
+  await switchOption();
   await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
   expect(start).toHaveBeenCalledExactlyOnceWith({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
 });
@@ -123,7 +142,7 @@ it("shows only the ordinary setup for a version with no start.sh", async () => {
 
 it("offers a login saved after the page opened, and drops one that was removed", async () => {
   show();
-  await turnOn();
+  await switchOption();
   await userEvent.selectOptions(screen.getByLabelText("PROXY login"), "box · address");
   act(markReady);
   answer.body = { ...OFFER, logins: [{ credential_id: KEY, label: "new", part: "key" }] };
@@ -136,7 +155,7 @@ it("offers a login saved after the page opened, and drops one that was removed",
 
 it("cannot start while the page cannot start a run", async () => {
   show("me", true);
-  await turnOn();
+  await switchOption();
   expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeDisabled();
   expect(screen.getByText("This run cannot start.")).toBeVisible();
 });

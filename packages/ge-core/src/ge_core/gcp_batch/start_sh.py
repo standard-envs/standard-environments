@@ -91,10 +91,10 @@ def _write_env(package: Path, text: str) -> None:
     if text:
         path = package / ".env"
         path.touch(mode=0o600)
-        # `touch` keeps the mode of a `.env` the version already holds.
-        # Review finding (it writes through a stored `.env` that is a link) shown
-        # invalid: an upload and the layered store both refuse a link, and only the
-        # person who added the version may launch it.
+        # `touch` keeps the mode of a `.env` the version already holds. Review findings
+        # (that file's other names are lost, or it is a link) shown invalid: an import
+        # and `se push` drop `.env`, the run's names replace a hand-uploaded one on
+        # purpose, and an upload and the layered store both refuse a link.
         path.chmod(0o600)
         path.write_text(text, encoding="utf-8")
 

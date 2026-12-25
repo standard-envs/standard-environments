@@ -412,7 +412,8 @@ values, never a secret. The worker's `resolve_start_env` reads each id through
 removed login and a revoked or expired one raise `TaskSecretMissing` naming the line.
 `login_parts` says what a login can fill: an API proxy its address and its key, another
 login its key or token, and an admin key or a sign-in kept as a file (`sign_in_is_file`)
-nothing. A value of more than one line is refused too, since `.env` holds one line a name.
+nothing. A value that holds a line break, a trailing one too, is refused by its name, since
+`.env` holds one line a name; a key saved before pastes were cleaned can end in one.
 
 A public proxy gives its saved address and key. A proxy on a private network gives the
 platform's `/api/cli-proxy/<credential id>` and a key signed for this job

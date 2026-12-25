@@ -100,7 +100,7 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   agent, judge and lane pickers with one row per `.env` name (a saved login or a typed value, the commented names folded,
   and an added name), and the header's Run is disabled so it cannot start an agent beside it. Its own Run sends
   `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names. A refused start keeps the form and what was
-  filled in. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the API runs a
+  filled in. The side not shown is hidden with React's `Activity`, so a switch loses nothing picked or typed on either. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the API runs a
   stored version's launcher only.
 - The retained-run toolbar wraps its grading actions within the run pane, including Recheck readiness.
   The workbench places the shared grading control's judge picker in a scrollable panel

@@ -135,3 +135,17 @@
   status: pass
   method: "After joining PR 4739: read the start.sh launch subsection of run-submission and the start.sh sentences of docs-authoring against StartShSetup and its callers, JobSubmitRequest's start_sh checks, StartShLaunchRequest, resolve_start_env, _resolve_sandbox's start_sh lines and _start_sh_machine, and the joined guide section. The rest of each note was not re-read."
   details: "One guide section covers the task page and the POST /jobs request, env included; no sentence says that no page offers the launch (STA-1585)."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T00:57:34.547645Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence of each note against resolve_start_env's line-break check, CredentialSecret's cleaning (added 2026-11-08) and StartShSetup, with test_start_env_logins.py and start-sh-setup.test.tsx. The rest of each note was not re-read."
+  details: "A login with any line break is refused by name; switching the start.sh option keeps what was picked on both sides (STA-1585)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T00:57:34.547645Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence of each note against resolve_start_env's line-break check, CredentialSecret's cleaning (added 2026-11-08) and StartShSetup, with test_start_env_logins.py and start-sh-setup.test.tsx. The rest of each note was not re-read."
+  details: "A login with any line break is refused by name; switching the start.sh option keeps what was picked on both sides (STA-1585)."

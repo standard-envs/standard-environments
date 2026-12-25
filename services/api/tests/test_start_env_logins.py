@@ -157,3 +157,18 @@ async def test_a_login_the_run_cannot_use_is_named(
 
     assert "made-up-secret-value" not in str(refused.value)
     assert vault.stored[row.credential_id]["last_used_at"] is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("secret", ["made-up-old-key\n", "made-up\r\nold-key"])
+async def test_a_login_with_a_line_break_is_refused_by_name(
+    store: LocalFileSecretStore, secret: str
+) -> None:
+    """A key saved before pastes were cleaned can end in a line break, which would split
+    its `.env` line."""
+    row = await _saved(store, OPENAI, API_KEY, secret)
+
+    with pytest.raises(TaskSecretMissing, match="^KEY: .* holds a line break"):
+        await resolve_start_env(
+            Vault(row).session, store, user_id="owner", env={"KEY": _pick(row)}, use=RUN
+        )
