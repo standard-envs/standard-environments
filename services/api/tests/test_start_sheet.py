@@ -567,7 +567,7 @@ async def test_a_token_the_environment_names_reaches_compose_and_the_grader(
 ) -> None:
     """A no-default `[environment.env]` name puts the token in Harbor's own process."""
     toml = (
-        '[environment.env]\nHF_TOKEN = "${HF_TOKEN}"\n'
+        '[environment.env]\nHUB_LOGIN = "${HF_TOKEN}"\n'
         '[verifier.environment.env]\nHF_TOKEN = "${HF_TOKEN}"\n'
     )
     catalog.saved["author"] = [_token()]
