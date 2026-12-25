@@ -7050,8 +7050,8 @@ class JobService:
             self._services.secrets,
             user_id=job.submitted_by,
             env=start_env,
-            # No model named: the launcher picks its own from those the proxy serves.
-            use=ProxyUse("job", str(job.job_id), (), job.workflow_run_id),
+            # A kind of its own: the launcher may pick any model that the proxy serves.
+            use=ProxyUse("start_sh", str(job.job_id), (), job.workflow_run_id),
         )
         return values | picked, used | picked_ids
 

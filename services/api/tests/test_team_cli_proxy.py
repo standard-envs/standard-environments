@@ -878,7 +878,7 @@ async def test_team_relay_native_gemini_refuses_bad_urls_query_keys_and_cross_su
         )
     assert exc.value.status_code == 403
 
-    # Ordinary ProxyUse.job cannot reach /v1beta/models/...
+    # An ordinary grant reaches /v1beta/models/... for its own model alone.
     ordinary_token = api_proxy.proxy_key(
         cred,
         "gemini-proxy-key",
@@ -893,7 +893,7 @@ async def test_team_relay_native_gemini_refuses_bad_urls_query_keys_and_cross_su
             session,
             services,
             cred.credential_id,
-            "gemini-3.8-flash:generateContent",
+            "gemini-other:generateContent",
         )
     assert exc.value.status_code == 403
     peer.assert_not_called()

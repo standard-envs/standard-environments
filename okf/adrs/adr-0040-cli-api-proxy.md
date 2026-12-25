@@ -146,9 +146,11 @@ verifies the HTTP path matches the signed protocol: `/v1/messages` and
 `generateContent`, `streamGenerateContent`, and `countTokens` (`gemini`,
 authenticating upstream with `x-goog-api-key` and allowing only the `alt` query
 parameter). Ordinary single-agent, chat, analysis, and review callers keep
-their existing proxy scope and direct-public behavior. A refinement job's grant
-for a private proxy also works on the Gemini path, for the role's one model only,
-because an eval's Antigravity judge calls that path and names its model there.
+their existing proxy scope and direct-public behavior. Since 2026-12-24 their keys for
+a private proxy also work on the native Gemini path
+([below](#the-key-of-a-startsh-run-and-geminis-own-path-2026-12-24-sta-1585)). So does
+a refinement job's grant for a private proxy, for the role's one model only, because an
+eval's Antigravity judge calls that path and names its model there.
 
 ## A model name sent without its level (2026-12-24, STA-1563)
 
@@ -166,3 +168,28 @@ not come down to one model is refused. A public proxy key of an ordinary run ski
 Each 403 of `/cli-proxy` itself is logged at INFO as `cli proxy refused: check=...`, with what
 is known by then of the credential, operation, launch, seat and issued models. A key is never
 in it, nor the model name the caller sent, as a key can stand in its place.
+
+## The key of a start.sh run, and Gemini's own path (2026-12-24, STA-1585)
+
+A package's `start.sh` ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)) starts a
+team itself and picks each seat's model. A saved proxy login lists the models of one
+provider. A private proxy's key therefore opened one provider's models for such a run, and
+no native Gemini call, which `/cli-proxy` took from team and refinement grants alone.
+
+The worker now signs that key with a kind of its own, `ProxyUse("start_sh", ...)`. Each
+call must carry a signature made for this saved proxy, and its job must be `RUNNING`, be
+launched with `start_sh`, have the same `workflow_run_id` and no `cancel_requested_at`. A
+call with a body is checked again after the upload. The body names one plain model
+(letters, digits, `.`, `_`, `:` and `-`, in parts joined by `/`), or the Gemini path does,
+and that name goes to the proxy as sent. The key opens any model that this one proxy
+serves until the run ends. That is no more than a public proxy login gives the same
+launcher, which then holds the proxy's own key. A key signed as `job` with no model still opens the login's saved list.
+
+`GET /v1/models` is passed on for this kind and answers 403 for every other, because the
+list names models that their keys do not open. A CLI may ask for it when it starts.
+
+The native Gemini path takes every kind of private key, each for the models it already
+opens. Nothing technical had kept it to those two: the path, the `alt` query and the
+`x-goog-api-key` header are checked and passed on in the same way. An ordinary Antigravity
+run keeps calling `/v1/chat/completions`, where its gateway channel points it.
+`gemini-cli` takes no proxy login.

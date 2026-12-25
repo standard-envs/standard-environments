@@ -427,7 +427,8 @@ mask, and `run_phase` on the machine, for the live steps and the log tail it pub
 
 A public proxy gives its saved address and key. A proxy on a private network gives the
 platform's `/api/cli-proxy/<credential id>` and a key signed for this job
-(`ProxyUse("job", ...)`) with no model named, which works while the job runs. Resolved
+(`ProxyUse("start_sh", ...)`), which opens any model that proxy serves while the job runs
+([ADR-0040](../adrs/adr-0040-cli-api-proxy.md#the-key-of-a-startsh-run-and-geminis-own-path-2026-12-24-sta-1585)). Resolved
 values join `task_secrets`, so they travel, are masked and are fenced against a late
 revoke as the saved token above is. A plain value stays out of `task_secrets`: masking
 a word such as `claude-code` would blank it everywhere in the run's logs. No agent or

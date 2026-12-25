@@ -236,6 +236,10 @@ the explicit native Gemini route
 (`generateContent`, `streamGenerateContent`, `countTokens`, forwarding
 `x-goog-api-key` and allowing only the `alt` query parameter). Ordinary
 non-team callers keep their existing direct-public and private-tailnet behavior.
+On a private network their keys also work on that Gemini route, for the models they
+already open. The key of a package's own `start.sh` run (`kind="start_sh"`) opens any
+model the proxy serves while the run is running, and `GET /v1/models`, which no other key
+may call ([ADR-0040](../adrs/adr-0040-cli-api-proxy.md#the-key-of-a-startsh-run-and-geminis-own-path-2026-12-24-sta-1585)).
 
 ## Two addresses, one gateway
 

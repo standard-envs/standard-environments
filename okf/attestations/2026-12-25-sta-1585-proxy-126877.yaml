@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T00:25:14.579497Z"
+  kind: reread
+  status: pass
+  method: "Read the new section and the changed sentence against _authorize_grant, _active, _check_model, _scan_top_level_model, cli_models, cli_gemini and _parse_gemini_action in routers/cli_proxy.py, proxy_signing_key and discover_proxy in services/api_proxy.py, and the antigravity-cli and gemini-cli rows of provider_support.py. test_start_sh_proxy_key.py covers each refusal. The rest of the note was not re-read."
+  details: "Adds the start.sh key, the model list and the Gemini path for every private key."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T00:25:16.940158Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against JobService._task_secrets, the start_sh branch of cli_proxy._authorize_grant and proxy_key, which returns a public proxy's own key. The rest of the note was not re-read."
+  details: "Says what a private proxy's key opens for such a run."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T00:25:19.565163Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against cli_proxy._authorize_grant, cli_models and _active. The rest of the note was not re-read."
+  details: "Adds the start.sh key, the model list and the Gemini route for ordinary private keys."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T00:25:21.666356Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against JobService._task_secrets, resolve_start_env and cli_proxy._authorize_grant. The rest of the note was not re-read."
+  details: "The key of a start.sh run is signed as start_sh and opens any model of its proxy."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T00:25:24.332106Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences of the saved-logins row and of Private CLI proxies against cli_proxy._authorize_grant and _active, and proxy_key in services/api_proxy.py. The rest of the note was not re-read."
+  details: "Says what a start.sh run's private proxy key opens, and what an ordinary run's opens."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T00:25:26.765336Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against import-from-github.json and settings-credentials.json at this change. The rest of the note was not re-read."
+  details: "Names the sentences on a private proxy's key in two guides."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T00:34:16.469504Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence on a model's name against _plain_model and _scan_top_level_model in routers/cli_proxy.py; test_start_sh_proxy_key.py sends a name with its vendor. The rest of the note was not re-read."
+  details: "A model's name may hold its vendor's in front."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T01:13:23.849949Z"
+  kind: reread
+  status: pass
+  method: "Read the joined paragraph against the start.sh section of import-from-github.json and the CLI proxy section of settings-credentials.json after the rebase. The rest of the note was not re-read."
+  details: "Joins the names of the start.sh section with what a private proxy's key opens."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T03:57:01.194374Z"
+  kind: reread
+  status: pass
+  method: "Read the private-key sentences and the start.sh key section after joining them with main's refinement grant, against _authorize_grant in routers/cli_proxy.py and role_access in services/refinement_access.py. The rest of the note was not re-read."
+  details: "Says the native Gemini path also takes a refinement job's grant, for the role's one model."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T03:57:02.796929Z"
+  kind: reread
+  status: pass
+  method: "Read the joined start.sh paragraph against the CLI proxy section of settings-credentials.json after the rebase on main. The rest of the note was not re-read."
+  details: "Keeps main's sentence on the Tasks guide beside the one on the Credentials guide."

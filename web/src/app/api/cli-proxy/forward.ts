@@ -54,7 +54,7 @@ export async function forwardCliProxyRequest(
   url.search = search;
   try {
     const init: RequestInit & { duplex: "half" } = {
-      method: "POST",
+      method: request.method,
       body: request.body,
       headers,
       duplex: "half",

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { closeEventStreamsForShutdown, resetEventStreamShutdownForTest } from "@/lib/api-transport";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 afterEach(() => {
   resetEventStreamShutdownForTest();
@@ -22,6 +22,7 @@ it("streams only the CLI request to the fixed API route", async () => {
     }, body: "event",
   }));
   const [url, init] = send.mock.calls[0];
+  expect(init.method).toBe("POST");
   expect(String(url)).toBe("http://127.0.0.1:8001/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1/messages?beta=true");
   const headers = new Headers(init.headers);
   expect(headers.has("x-ge-signature")).toBe(false);
@@ -31,6 +32,22 @@ it("streams only the CLI request to the fixed API route", async () => {
   expect(headers.has("cookie")).toBe(false);
   expect(response.headers.has("set-cookie")).toBe(false);
   expect(await response.text()).toBe("event");
+});
+
+it("asks the API for the model list with GET, and for nothing else", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const send = vi.fn<(url: URL, init: RequestInit) => Promise<Response>>(async () => Response.json({ data: [] }));
+  vi.stubGlobal("fetch", send);
+  const base = "https://app.example/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1";
+  const headers = { "authorization": "Bearer private" };
+  const listed = await GET(new Request(`${base}/models?client_version=1.2.3`, { headers }));
+  expect(await listed.json()).toEqual({ data: [] });
+  const [url, init] = send.mock.calls[0];
+  expect(String(url)).toBe("http://127.0.0.1:8001/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1/models?client_version=1.2.3");
+  expect([init.method, init.body]).toEqual(["GET", null]);
+  expect(new Headers(init.headers).get("authorization")).toBe("Bearer private");
+  expect((await GET(new Request(`${base}/messages`, { headers }))).status).toBe(404);
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it("errors an open non-SSE cli-proxy response stream on shutdown and cancels upstream", async () => {
