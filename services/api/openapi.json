@@ -60165,7 +60165,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Make a credential the default for its provider path",
+        "summary": "Make a credential the default for its provider",
         "tags": [
           "settings"
         ]

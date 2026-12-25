@@ -253,21 +253,23 @@ async def test_read_credential_enforces_owner(case):
     session.get.assert_awaited_once_with(UserCredential, key_id)
 
 
-async def test_set_default_only_changes_live_owned_path(monkeypatch):
-    """The locked, ordered read excludes other owners, paths, and revoked keys."""
+async def test_set_default_leaves_one_mark_per_provider(monkeypatch):
+    """Marking a key takes the mark from the owner's live key, sign-in and proxy of its
+    provider, and from no other owner's, provider's or revoked row."""
     chosen = stored_key(secret_ref="chosen", user_id="alice")
-    old = stored_key(secret_ref="old", user_id="alice", is_default=True)
+    marked = [
+        stored_key(kind=kind, secret_ref=kind.value, user_id="alice", is_default=True)
+        for kind in (
+            CredentialKind.API_KEY,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            CredentialKind.API_PROXY,
+        )
+    ]
     decoys = [
         stored_key(secret_ref="other-user", user_id="bob", is_default=True),
         stored_key(
             CredentialProvider.ANTHROPIC,
             secret_ref="provider",
-            user_id="alice",
-            is_default=True,
-        ),
-        stored_key(
-            kind=CredentialKind.ADMIN_KEY,
-            secret_ref="kind",
             user_id="alice",
             is_default=True,
         ),
@@ -278,7 +280,7 @@ async def test_set_default_only_changes_live_owned_path(monkeypatch):
             revoked_at=datetime(2026, 1, 1, tzinfo=UTC),
         ),
     ]
-    rows = [chosen, old, *decoys]
+    rows = [chosen, *marked, *decoys]
     states = []
 
     async def scalars(statement):
@@ -312,8 +314,8 @@ async def test_set_default_only_changes_live_owned_path(monkeypatch):
         session, credential_id=chosen.credential_id, user_id="alice"
     )
     assert states == [
-        [False, False, True, True, True, True],
-        [True, False, True, True, True, True],
+        [False, False, False, False, True, True, True],
+        [True, False, False, False, True, True, True],
     ]
     assert session.scalars.await_count == 1
 

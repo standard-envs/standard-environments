@@ -70,7 +70,9 @@ The main VM's environment template, `infra/main-vm/env.example`, sets
 `GE_SECRETS__BACKEND=kms`; this note did not read the deployed secret.
 
 Credential rows hold owner, provider, kind, health, role/default metadata, and an
-opaque secret reference. The `SecretStore` factory implements two backends.
+opaque secret reference. An owner has at most one live default per provider, whatever
+its kind (`uq_user_credentials_live_default`): `set_default_credential` takes the mark
+from the owner's other sign-ins, keys and proxies of that provider. The `SecretStore` factory implements two backends.
 `FILE` uses `LocalFileSecretStore`: owner-only directories (0700), secret files
 (0600), atomic replacement, and serialized writes/deletes, a plaintext store
 protected by filesystem permissions. `KMS` uses `KmsSecretStore`
@@ -355,7 +357,7 @@ submission route (exact targets and gateway routes included, through
 `_named_judge_credential` in `services/jobs.py`). In the judge role it also
 refuses a credential no judge row takes (`serves_judge`) with "cannot judge this
 run": Cursor, Meta and xAI always, Google beside a named judge selector only.
-Making one the default of its path is allowed: that route checks ownership and
+Making one the default is allowed: that route checks ownership and
 health only.
 
 The token is checked when it is saved and when its secret is replaced. The live

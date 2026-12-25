@@ -344,7 +344,7 @@
     {"method":"GET","path":"/settings/credentials/{credential_id}","tag":"settings","summary":"Read one of your own credentials","kind":"page-read","files":["src/data/api-keys-client.ts"]},
     {"method":"PATCH","path":"/settings/credentials/{credential_id}","tag":"settings","summary":"Rename one of your own credentials or replace its secret","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"DELETE","path":"/settings/credentials/{credential_id}","tag":"settings","summary":"Revoke a credential","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
-    {"method":"PUT","path":"/settings/credentials/{credential_id}/default","tag":"settings","summary":"Make a credential the default for its provider path","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
+    {"method":"PUT","path":"/settings/credentials/{credential_id}/default","tag":"settings","summary":"Make a credential the default for its provider","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"GET","path":"/settings/credentials/{credential_id}/models","tag":"settings","summary":"List one of your own credentials' priced account catalog","kind":"page-read","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"POST","path":"/settings/credentials/{credential_id}/models/refresh","tag":"settings","summary":"List again each model list one of your own sign-ins belongs to","kind":"write","files":["src/data/api-keys-client.ts","src/data/client.ts"]},
     {"method":"GET","path":"/settings/endpoints","tag":"settings","summary":"List your endpoints","kind":"page-read","files":["src/data/api-keys-client.ts","src/data/client.ts"]},

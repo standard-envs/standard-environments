@@ -715,7 +715,7 @@ async def create_user_credential(
 @router.put(
     "/credentials/{credential_id}/default",
     response_model=UserCredentialRead,
-    summary="Make a credential the default for its provider path",
+    summary="Make a credential the default for its provider",
 )
 async def default_user_credential(
     principal: CurrentUser, session: DbSession, credential_id: UUID

@@ -90,10 +90,9 @@ class UserCredential(Base):
             postgresql_where=sa.text("revoked_at IS NULL"),
         ),
         sa.Index(
-            "uq_user_credentials_live_default_path",
+            "uq_user_credentials_live_default",
             "user_id",
             "provider",
-            "kind",
             unique=True,
             postgresql_where=sa.text("is_default IS TRUE AND revoked_at IS NULL"),
         ),
