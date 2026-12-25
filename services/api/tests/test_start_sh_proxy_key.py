@@ -316,12 +316,23 @@ async def test_another_model_in_the_url_is_refused_before_the_prompt_is_read(
     assert not reached
 
 
+@pytest.mark.parametrize("holder", ["ordinary-run", "team-seat"])
 async def test_only_a_start_sh_run_lists_the_models(
-    reached: list[httpx.Request],
+    reached: list[httpx.Request], holder: str
 ) -> None:
-    """The proxy's list names models an ordinary run's key does not open."""
+    """The proxy's list names models that no other key opens."""
     login, job = _login(), _job()
     key = _key(login, job, "job", ("gpt-6-luna",))
+    if holder == "team-seat":
+        seat = {
+            "provider": "openai",
+            "kind": "api_proxy",
+            "route": "proxy",
+            "protocol": "responses",
+            "harness": "codex",
+            "model": "gpt-6-luna",
+        }
+        key = proxy_key(login, SECRET, ProxyUse.team_seat(job, "lead", seat))  # type: ignore[arg-type]
     answer = await _send(login, job, key, "v1/models", method="GET")
     assert answer.status_code == 403
     assert not reached
