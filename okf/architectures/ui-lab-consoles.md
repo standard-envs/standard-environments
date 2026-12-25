@@ -192,8 +192,8 @@ table is absent when that list is empty: before the trial's results are stored, 
 regrade, and for stored results that name no seats. `lifecycle_status` shows as the API sends it.
 The API sends `startup_error` only to a viewer who passes `viewer_owns`. `assignment_count` is
 headed "Messages received", because team-harness reports no count of assignments and ingest counts
-the direct messages addressed to the seat. `seatCostLabel` marks a cost with unpriced calls
-`recorded · partial`, and shows a dash when the priced part is zero or unknown. Any other null
+the direct messages addressed to the seat. `seatCostLabel` shows a dash for a cost with unpriced
+calls beside it, whatever the priced part is, since that is not the seat's cost (STA-1592). A null
 value also shows a dash. A trial with steps keeps one row per seat, merged as
 [run outcomes](run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
 says, and Traces lists `steps/<step>/agent/<seat>/trajectory.json` once per step and seat.

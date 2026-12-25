@@ -105,10 +105,9 @@ export function leaderboardRetainedCostLabel(cost: number | null, metrics?: Reta
   return formatRetainedCost(cost, metrics, missing, true);
 }
 
-/** Label one team seat's cost as the run totals do: partial when some calls had no price, unknown when that leaves nothing. */
+/** Label one team seat's cost, unknown when some of its calls had no price: their sum is not the seat's cost. */
 export function seatCostLabel(cost: number | null, unpricedCalls: number | null): string {
-  if (cost === null || (cost === 0 && unpricedCalls)) return "—";
-  return `${formatRecordedCost(cost)}${unpricedCalls ? " recorded · partial" : ""}`;
+  return cost === null || unpricedCalls ? "—" : formatRecordedCost(cost);
 }
 
 /** Show a known token subtotal, marked partial, when a complete total is absent. */

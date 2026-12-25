@@ -3268,9 +3268,9 @@ async def ingest_trial_result(
     known_tokens: tuple[int | None, ...] = (None, None, None)
     if harness == TEAM_HARNESS:
         earlier = {k: getattr(previous_trial, k, None) for k in _KNOWN_AMOUNTS}
-        read = _known_tokens(evidence.retained_metrics, earlier)
         (n_input, n_cache, n_output), known_tokens = _team_tokens(
-            [(n_input, n_cache, n_output), read],
+            [(n_input, n_cache, n_output), _known_tokens(evidence.retained_metrics)],
+            _known_tokens(earlier),
             evidence.atif_final_metrics or {},
             hub,
             trial_gateway,
@@ -3875,29 +3875,42 @@ def _known_tokens(*reads: Mapping[str, Any] | None) -> tuple[int | None, ...]:
 
 def _team_tokens(
     amounts: list[tuple[int | None, ...]],
+    earlier: tuple[int | None, ...],
     traces: Mapping[str, Any],
     hub: TeamUsageSummary,
     gateway: GatewayUsage | None,
 ) -> tuple[tuple[int | None, ...], tuple[int | None, ...]]:
     """A team trial's input, cached and output tokens: the totals of the first source
     that counted every seat, never below the *amounts* known, and the most of each."""
-    hub_counts = (hub.n_input_tokens, hub.n_cache_tokens, hub.n_output_tokens)
-    # A source with no count above 0 counted nothing, so its 0 is no known amount.
-    known = tuple(
-        max((v for v in vs if v is not None), default=None)
-        for vs in zip((None,) * 3, *filter(any, (*amounts, hub_counts)), strict=True)
-    )
-    whole: list[tuple[int | None, ...]] = [hub_counts] if hub.counts_tokens else []
+
+    def most(*counts: tuple[int | None, ...]) -> tuple[int | None, ...]:
+        """The most of each count. A source with no count above 0 counted nothing, so
+        its 0 is no known amount."""
+        return tuple(
+            max((v for v in vs if v is not None), default=None)
+            for vs in zip((None,) * 3, *filter(any, counts), strict=True)
+        )
+
+    seats = (hub.n_input_tokens, hub.n_cache_tokens, hub.n_output_tokens)
+    read = most(*amounts, seats)
+    known = most(read, earlier)
+    whole: list[tuple[tuple[int | None, ...], tuple[int | None, ...]]] = []
+    if hub.counts_tokens:
+        # Only the seats' own counts, when this read has all, may lower *earlier* ones.
+        cached = hub.n_cache_tokens if hub.counts_cached else None
+        whole.append(((hub.n_input_tokens, cached, hub.n_output_tokens), read))
     if not hub.untraced_seats:
         # `complete_metrics` made these, so a count one trace lacks is None here.
-        whole.append(tuple(atif_count(traces, total) for total, _ in METRIC_FIELDS[:3]))
+        totals = tuple(atif_count(traces, total) for total, _ in METRIC_FIELDS[:3])
+        whole.append((totals, known))
     if gateway is not None and gateway.requests:
-        whole.append((gateway.prompt_tokens, None, gateway.completion_tokens))
-    for totals in whole:
+        totals = (gateway.prompt_tokens, None, gateway.completion_tokens)
+        whole.append((totals, known))
+    for totals, floor in whole:
         if totals != (None, None, None) and all(
-            v is None or v >= (k or 0) for v, k in zip(totals, known, strict=True)
+            v is None or v >= (k or 0) for v, k in zip(totals, floor, strict=True)
         ):
-            return totals, known
+            return totals, floor
     return (None, None, None), known
 
 

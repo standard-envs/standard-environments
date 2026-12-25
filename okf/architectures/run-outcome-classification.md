@@ -3059,10 +3059,16 @@ neither of those states, a CLI other than `script`, and `assigned` not false. No
 says `not_started` or `not_installed` and that is stored as `"unknown"` counts there, though `_worked` rules
 it out. Two seats do not count there though they may have worked: one that failed to start in one of several
 steps, stored as `"startup_failed"` for the whole trial, and one with no trace, steps or counted calls that
-the hub's message log never names, stored with `assigned` false. Per-seat usage prefers `usage.json`
-(Harbor input sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when
-all requests are unpriced on 64-bit counts and `usd` is 0/null; 32-bit bounds for `sa.Integer` fields),
-falling back per token metric to ATIF trajectories. `retained_agent_metadata._team_seat_directories` reads `result.json` bounded to
+the hub's message log never names, stored with `assigned` false. A seat's input, cached and output tokens
+come from one source (`_seat_tokens`, STA-1592): its own trace when that has input and output, as an ordinary
+trial's do, or else its entry in `usage.json`. An input or output of 0 there is no count, because the hub logs
+0 for a call that reported no usage, and a trace whose counts are all 0 yields to an entry that has both. Its
+cost is the trace's, a token-price estimate included and stored with no mark, or else the hub's when it priced
+every call (`_seat_cost`). Without either, `cost_usd` is null and `unpriced_requests` keeps the hub's number of
+calls it had no price for; that number is null beside a trace's cost. `usage.json` is read with Harbor's input
+sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when all requests are
+unpriced on 64-bit counts and `usd` is 0/null; and 32-bit bounds for `sa.Integer` fields.
+`retained_agent_metadata._team_seat_directories` reads `result.json` bounded to
 `MAX_INGEST_JSON_BYTES` (`_team_result_seats`), keeping expected seats declaring `trajectory` in
 `result.json` plus present/symlinked `agent/<seat>` traces so missing or linked traces never present
 partial coverage as complete, and `retained_job_metrics.harbor_inventory_matches` counts declared
@@ -3167,21 +3173,27 @@ clears stale rows on authoritative empty evidence, and preserves stored `TrialTe
 metadata-only replays when rows already exist.
 A `team-harness` trial's input, cached and output tokens are stored together, from the first source
 that counted every seat (`_team_tokens`, STA-1077), because Harbor's sum leaves out seats whose CLI it
-does not count. The order is: the hub's totals when `TeamUsageSummary.counts_tokens` holds (its count
-names a seat, and every seat that worked or left a trace, each with input and output tokens); the
-traces' totals when `untraced_seats` is 0; the gateway's when it metered the run, which has no cached
-count. A source with a total below an amount already known is passed over. When none is left, all three
-columns are null and `_ge_retained_metrics.known_*` keeps the largest of the hub's, the traces' and the
-recorded amount (the gateway's where Harbor recorded none), and of what an earlier read of the trial
-stored there, so the trial page reads `X · partial`. Hub or recorded counts with none above 0 are left
-out, because that source counted nothing; a 0 beside a count of the same source is kept and reads
+does not count. The order is: the seats' own tokens added up when `TeamUsageSummary.counts_tokens` holds
+(at least one seat worked, had calls or tokens in the hub's count or left a trace, and each that did has
+input and output tokens); the traces' totals when `untraced_seats` is 0; the gateway's when it metered the run, which
+has no cached count. So the total is the sum of the seat rows (STA-1592), and it leaves out the hub's calls
+that are in no trace, for each seat whose tokens come from its trace. Where a counted seat has no cached
+count, the cached column is null and the others' sum stays known (`counts_cached`). A source with a total below an amount
+already known is passed over. For the seats' sum that is what this read knows, so a read that counted every
+seat replaces a larger total stored before; for the other two it is also what an earlier read of the trial
+stored. When none is left, all three columns are null and `_ge_retained_metrics.known_*` keeps the largest of
+the seats' sum, the traces' and the recorded amount (the gateway's where Harbor recorded none), and of what an
+earlier read stored there, so the trial page reads `X · partial`. A seats' sum or recorded counts with none
+above 0 are left out, because that source counted nothing; a 0 beside a count of the same source is kept and reads
 `0 · partial`. A count with no total covers one trace fewer than
 expected at most (`with_known_trial_tokens`), because leaderboards and public run labels read full
 coverage as a total. `_project_team_run` stores the sum of the trials'
 totals on the job when it read every trial and each has one, and no total otherwise.
 `backfill_cost_metrics` leaves a team trial's tokens as ingest stored them.
-Two limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the
-seat's whole input or output is 0, and a replay that carries only `result.json` marks a whole count as partial.
+Three limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the
+whole input or output of a seat counted from there is 0; a replay that carries only `result.json` marks a whole
+count as partial; and a trace that ends early, because its seat was cut off, counts as it stands, as an
+ordinary trial's does.
 
 A `team-harness` trial's Harbor cost adds up only the seats that report one to Harbor, and the hub's
 total skips calls it has no price for, so neither is the trial's cost by itself (STA-1077).
@@ -3216,8 +3228,8 @@ which `result.json` still names when the trial's files are withheld, and any sto
 now known. The known amount becomes the largest of the stored one and
 what the replay reads, except for a self-hosted agent or a stored copy of a token-price estimate. A
 regrade of a team trial follows the same rule on every lane.
-`task_history.read_attempt` hands ingest no hub usage, so a history import's Harbor cost for a team
-trial is a known amount too.
+`task_history.read_attempt` hands ingest the hub's usage and no summary of the traces, so a history import of
+a team trial has a cost only when the hub's count covers the trial, and a known amount otherwise.
 
 `_project_team_run` settles a run's cost, for a job whose config names the team harness (`runs_team`, which leaves out a launch from a package's own `start.sh`) or
 whose ingest read a team trial. It compares the gateway's reading (left out when a grader's copy or no

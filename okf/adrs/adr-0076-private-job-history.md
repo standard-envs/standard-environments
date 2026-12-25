@@ -5,7 +5,7 @@ description: "Attach private Harbor output to the owner's task family through or
 resource: "services/api/src/ge_api/services/task_history.py"
 tags: [adr, harbor, evaluations, storage]
 status: stable
-timestamp: "2026-12-23"
+timestamp: "2026-12-25"
 sources:
   - "services/api/src/ge_api/services/task_history.py"
   - "services/api/src/ge_api/services/history_score.py"
@@ -46,7 +46,9 @@ seat trajectories, with hosted ingest's parser and read bound, for its seat rows
 steps the same files of each step (2026-12-24, STA-1073). The import's own usage adds up each step's
 `usage.json`, and leaves out a figure that one of them lacks. `result.json`
 alone names the seats when those files hold no team evidence. Importing the same files again fills
-the stored seat rows the same way without emptying a value and changes no total, grade or status. A
+the stored seat rows the same way and changes no total, grade or status. It replaces a seat's tokens, cost
+and number of unpriced calls together when the files hold any of them (2026-12-25,
+[STA-1592](https://linear.app/standard-environments/issue/STA-1592)), and empties no other value. A
 deleted run's seats are left alone, and a regrade reads none of these files.
 
 List an import beside the owner's hosted runs (2026-12-22,

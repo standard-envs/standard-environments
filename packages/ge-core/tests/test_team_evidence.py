@@ -296,11 +296,12 @@ def test_parse_team_evidence_distinguishes_completed_unassigned_and_startup_fail
     assert orch.trajectory_path == "agent/orchestrator/trajectory.json"
     assert orch.trace_digest == f"sha256:{hashlib.sha256(traj_orch).hexdigest()}"
     assert orch.n_steps == 11
-    assert orch.n_input_tokens == 20 + 185726 + 32633
-    assert orch.n_cache_tokens == 185726
-    assert orch.n_output_tokens == 1733
-    assert orch.cost_usd == 0.332949
-    assert orch.unpriced_requests == 0
+    # Its own trace, whatever the hub counted for it.
+    assert orch.n_input_tokens == 62256
+    assert orch.n_cache_tokens == 52751
+    assert orch.n_output_tokens == 421
+    assert orch.cost_usd == 0.0949862
+    assert orch.unpriced_requests is None
 
     a1 = by_seat["agent1"]
     assert a1.lifecycle_status == "completed"
@@ -309,7 +310,7 @@ def test_parse_team_evidence_distinguishes_completed_unassigned_and_startup_fail
     assert a1.n_input_tokens == 62256
     assert a1.n_cache_tokens == 52751
     assert a1.n_output_tokens == 421
-    assert a1.cost_usd == 0.094986
+    assert a1.cost_usd == 0.0949862
     assert a1.trace_digest == f"sha256:{hashlib.sha256(traj_a1).hexdigest()}"
 
     # agent8 stopped cleanly (`exit: None, stop_checked: True`), 7/8 unpriced.
@@ -317,7 +318,7 @@ def test_parse_team_evidence_distinguishes_completed_unassigned_and_startup_fail
     assert a8.lifecycle_status == "completed"
     assert a8.assigned is True
     assert a8.assignment_count == 1
-    assert a8.cost_usd == 0.0
+    assert a8.cost_usd is None
     assert a8.unpriced_requests == 7
     assert a8.trace_digest == f"sha256:{hashlib.sha256(traj_a8).hexdigest()}"
 
@@ -348,9 +349,10 @@ def test_parse_team_evidence_distinguishes_completed_unassigned_and_startup_fail
 
     # Total usage summary from usage.json uses Harbor input semantics.
     assert parsed.usage is not None
-    assert parsed.usage.n_input_tokens == 26334 + 313229 + 42132
-    assert parsed.usage.n_cache_tokens == 313229
-    assert parsed.usage.n_output_tokens == 3726
+    # Three traces, and the hub's count for the seat that left none.
+    assert parsed.usage.n_input_tokens == 62256 + 62256 + 101060 + (1068 + 11520)
+    assert parsed.usage.n_cache_tokens == 52751 + 52751 + 74752 + 11520
+    assert parsed.usage.n_output_tokens == 421 + 421 + 1572 + 261
     assert parsed.usage.cost_usd == 0.427935
     assert parsed.usage.unpriced_requests == 10
 
@@ -402,7 +404,11 @@ def test_parse_team_evidence_falls_back_to_trajectory_metrics_without_usage_json
     assert m.n_cache_tokens == 500
     assert m.n_output_tokens == 200
     assert m.cost_usd == 0.05
-    assert parsed.usage is None
+    usage = parsed.usage
+    assert usage is not None
+    assert (usage.n_input_tokens, usage.n_cache_tokens) == (1500, 500)
+    assert (usage.n_output_tokens, usage.counts_tokens) == (200, True)
+    assert (usage.cost_usd, usage.covers_trial) == (None, False)
 
 
 def test_merge_team_member_evidence_adds_unassigned_planned_seats() -> None:
@@ -546,8 +552,7 @@ def test_parse_team_evidence_bounds_int32_rejects_bad_tokens_and_handles_not_fet
                 "tokens": {"input": -5, "cache_read": 1000, "output": 50},
             },
             "agents": {
-                # Partial usage.json (no tokens block) must preserve ATIF token fallback
-                # while keeping all-unpriced cost_usd=None.
+                # A hub entry with no tokens and no price leaves the trace's figures.
                 "agent1": {"requests": 3, "unpriced": 3, "usd": 0},
                 # Invalid input token field must produce n_input_tokens=None, not 1000.
                 "agent2": {
@@ -568,14 +573,15 @@ def test_parse_team_evidence_bounds_int32_rejects_bad_tokens_and_handles_not_fet
     assert parsed.usage is not None
     assert parsed.usage.requests is None
     assert parsed.usage.unpriced_requests is None
-    assert parsed.usage.n_input_tokens is None
+    # agent2's input is unreadable, so the sum is agent1's alone and not the team's.
+    assert parsed.usage.n_input_tokens == 9000
+    assert parsed.usage.counts_tokens is False
 
-    # Partial usage.json falls back per token metric to ATIF, keeps unpriced cost None.
     assert by_seat["agent1"].n_input_tokens == 9000
     assert by_seat["agent1"].n_cache_tokens == 2000
     assert by_seat["agent1"].n_output_tokens == 300
-    assert by_seat["agent1"].cost_usd is None
-    assert by_seat["agent1"].unpriced_requests == 3
+    assert by_seat["agent1"].cost_usd == 0.11
+    assert by_seat["agent1"].unpriced_requests is None
 
     # Invalid present token component produces None rather than silently undercounting.
     assert by_seat["agent2"].n_input_tokens is None
@@ -834,6 +840,165 @@ def test_the_hubs_tokens_are_whole_only_when_each_seat_that_worked_has_some(
     usage = parse_team_evidence(tmp_path, None).usage
     assert usage is not None
     assert (usage.counts_tokens, usage.covers_trial) == (whole, False)
+
+
+def _hub_entry(
+    *counts: int, usd: float = 0.0, unpriced: int = 0, requests: int = 3
+) -> dict[str, Any]:
+    """One `usage.json` entry of *counts*: new input, cached input and output tokens."""
+    tokens = dict(zip(("input", "cache_read", "output"), counts, strict=True))
+    return {"requests": requests, "usd": usd, "unpriced": unpriced, "tokens": tokens}
+
+
+def _seat_trace(
+    *counts: int | None, cost: float | None = None, estimate: bool = False
+) -> dict[str, Any]:
+    """A seat's trajectory of *counts* (input, cached, output), as Harbor seals it."""
+    names = ("total_prompt_tokens", "total_cached_tokens", "total_completion_tokens")
+    final: dict[str, Any] = {"total_steps": 1, "total_cost_usd": cost}
+    final |= {k: v for k, v in zip(names, counts, strict=True) if v is not None}
+    if estimate:
+        final["extra"] = {"cost_source": "litellm_estimate"}
+    return {
+        "agent": {"name": "claude-code", "version": "1", "model_name": "m"},
+        "steps": [{"step_id": 1, "source": "agent", "message": "ok"}],
+        "final_metrics": final,
+    }
+
+
+@pytest.mark.parametrize(
+    ("trace", "hub", "expected"),
+    [
+        (
+            _seat_trace(100, 60, 9, cost=0.16, estimate=True),
+            _hub_entry(50, 60, 12, usd=0.0015, unpriced=2),
+            (100, 60, 9, 0.16, None),
+        ),
+        (
+            _seat_trace(100, 60, 9, cost=0.16),
+            _hub_entry(50, 60, 12, usd=0.2),
+            (100, 60, 9, 0.16, None),
+        ),
+        (
+            _seat_trace(100, 60, 9),
+            _hub_entry(50, 60, 12, usd=0.0015, unpriced=2),
+            (100, 60, 9, None, 2),
+        ),
+        (
+            _seat_trace(100, 60, 9),
+            _hub_entry(50, 60, 12, usd=0.2),
+            (100, 60, 9, 0.2, 0),
+        ),
+        (
+            _seat_trace(None, None, None),
+            _hub_entry(50, 60, 12, usd=0.0015, unpriced=2),
+            (110, 60, 12, None, 2),
+        ),
+        (
+            _seat_trace(None, None, None),
+            _hub_entry(50, 60, 12, usd=0.2),
+            (110, 60, 12, 0.2, 0),
+        ),
+        (
+            _seat_trace(100, None, None),
+            _hub_entry(50, 60, 12, usd=0.2),
+            (110, 60, 12, 0.2, 0),
+        ),
+        (
+            _seat_trace(0, 0, 0),
+            _hub_entry(50, 60, 12, usd=0.2),
+            (110, 60, 12, 0.2, 0),
+        ),
+        (_seat_trace(0, 0, 0), None, (0, 0, 0, None, None)),
+        (
+            None,
+            _hub_entry(0, 0, 0, unpriced=2),
+            (None, None, None, None, 2),
+        ),
+        (_seat_trace(None, None, None), None, (None,) * 5),
+    ],
+    ids=[
+        "estimated-trace-over-part-of-the-calls",
+        "trace-over-a-fully-priced-hub",
+        "trace-without-a-cost",
+        "trace-without-a-cost-and-a-fully-priced-hub",
+        "hub-alone-partly-priced",
+        "hub-alone-fully-priced",
+        "trace-without-output",
+        "trace-that-counted-nothing",
+        "zeros-and-no-hub",
+        "hub-calls-without-usage",
+        "neither",
+    ],
+)
+def test_a_seats_figures_are_its_own_traces_and_the_hubs_only_without_them(
+    tmp_path: Path,
+    trace: dict[str, Any] | None,
+    hub: dict[str, Any] | None,
+    expected: tuple[float | None, ...],
+) -> None:
+    """Tokens come from one source, and a sum of only the priced calls is no cost."""
+    agent = tmp_path / "agent"
+    if trace:
+        _write_json(agent / "agent1" / "trajectory.json", trace)
+    if hub:
+        _write_json(
+            agent / "hub" / "usage.json", {"total": hub, "agents": {"agent1": hub}}
+        )
+    [seat] = parse_team_evidence(tmp_path, None).members
+    assert (
+        seat.n_input_tokens,
+        seat.n_cache_tokens,
+        seat.n_output_tokens,
+        seat.cost_usd,
+        seat.unpriced_requests,
+    ) == expected
+
+
+@pytest.mark.parametrize(
+    ("dev", "tokens", "whole"),
+    [
+        (_seat_trace(200, 50, 20), (310, 110, 32), (True, True)),
+        (_seat_trace(None, None, None), (110, 60, 12), (False, False)),
+        (_seat_trace(200, None, 20), (310, 60, 32), (True, False)),
+    ],
+    ids=["every-seat-counted", "one-seat-uncounted", "no-cached-count"],
+)
+def test_a_teams_tokens_are_its_seats_added_up(
+    tmp_path: Path,
+    dev: dict[str, Any],
+    tokens: tuple[int, ...],
+    whole: tuple[bool, bool],
+) -> None:
+    """The lead has the hub's count alone and dev a trace alone. The hub's own total,
+    which holds calls that no seat's row has, is not the team's."""
+    agent = tmp_path / "agent"
+    _write_json(agent / "lead" / "trajectory.json", _seat_trace(None, None, None))
+    _write_json(agent / "dev" / "trajectory.json", dev)
+    hub = {
+        "total": _hub_entry(5000, 60, 900),
+        "agents": {"lead": _hub_entry(50, 60, 12)},
+    }
+    _write_json(agent / "hub" / "usage.json", hub)
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (
+        usage.n_input_tokens,
+        usage.n_cache_tokens,
+        usage.n_output_tokens,
+    ) == tokens
+    assert (usage.counts_tokens, usage.counts_cached) == whole
+
+
+def test_a_trace_no_one_can_read_leaves_the_teams_tokens_short(tmp_path: Path) -> None:
+    """No row names the seat of a broken trace that nothing else records."""
+    agent = tmp_path / "agent"
+    _write_json(agent / "lead" / "trajectory.json", _seat_trace(100, 60, 9))
+    (agent / "dev").mkdir()
+    (agent / "dev" / "trajectory.json").write_text("{cut off")
+    usage = parse_team_evidence(tmp_path, None).usage
+    assert usage is not None
+    assert (usage.n_input_tokens, usage.counts_tokens) == (100, False)
 
 
 @pytest.mark.parametrize("caller", ["(unknown)", None], ids=["refused", "nobody"])

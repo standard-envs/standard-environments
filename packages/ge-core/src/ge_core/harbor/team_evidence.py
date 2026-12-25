@@ -78,7 +78,8 @@ class TeamMemberEvidence:
 
 @dataclass(frozen=True, slots=True)
 class TeamUsageSummary:
-    """Trial-wide usage parsed from `agent/hub/usage.json` under Harbor semantics."""
+    """Trial-wide usage: the seats' own tokens added up, and the hub's cost and calls,
+    under Harbor semantics."""
 
     n_input_tokens: int | None = None
     n_cache_tokens: int | None = None
@@ -88,8 +89,10 @@ class TeamUsageSummary:
     requests: int | None = None
     #: The hub priced every call, and no seat that worked is outside its count.
     covers_trial: bool = False
-    #: Every seat that worked is in the hub's count, each with input and output.
+    #: Every seat that worked has a count of its own, with input and output.
     counts_tokens: bool = False
+    #: Each of those counts also says how much of the input was cached.
+    counts_cached: bool = False
     #: Seats that worked but neither left nor declared a trace.
     untraced_seats: int = 0
 
@@ -294,7 +297,8 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
         _int32(len(steps)) if n_steps is None and isinstance(steps, list) else n_steps
     )
     m = trajectory_metrics(doc)
-    raw_usd = metric_number(m.get("total_cost_usd"))
+    # An estimate counts as the seat's cost: pages show one as they do a recorded cost.
+    raw_usd = metric_number(m.get("total_cost_usd", m.get("estimated_cost_usd")))
     return {
         "cli": _text(agent.get("name")),
         "model": _text(agent.get("model_name")),
@@ -306,6 +310,45 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
         "usd": float(raw_usd) if raw_usd is not None else None,
         "digest": f"sha256:{hashlib.sha256(raw).hexdigest()}",
     }
+
+
+def _seat_tokens(
+    trace: Mapping[str, Any], hub: TeamUsageSummary
+) -> tuple[int | None, int | None, int | None]:
+    """A seat's input, cached and output tokens from one source: its own trace, as for
+    an ordinary trial, or the hub where the trace lacks them or counted nothing."""
+    own = (trace.get("in"), trace.get("cache"), trace.get("out"))
+    # The hub logs 0 for a call that reported no usage, so its 0 is no count.
+    n_in, n_out = hub.n_input_tokens or None, hub.n_output_tokens or None
+    counted = (n_in, hub.n_cache_tokens if n_in or n_out else None, n_out)
+    hub_whole = n_in is not None and n_out is not None
+    if None not in (own[0], own[2]) and (any(own) or not hub_whole):
+        return own
+    return counted if hub_whole or own == (None, None, None) else own
+
+
+def _seat_cost(
+    trace: Mapping[str, Any], hub: TeamUsageSummary
+) -> tuple[float | None, int | None]:
+    """A seat's cost and its calls without a price: its own trace's cost, else the hub's
+    when it priced every call, since a sum of some calls is not the seat's cost."""
+    if (usd := trace.get("usd")) is not None:
+        return usd, None
+    unpriced = hub.unpriced_requests
+    return (hub.cost_usd if unpriced == 0 else None), unpriced
+
+
+def _added_tokens(
+    rows: Sequence[TeamMemberEvidence | TeamUsageSummary],
+) -> tuple[int | None, int | None, int | None]:
+    """The input, cached and output tokens that *rows* know of, added up."""
+
+    def added(field: str) -> int | None:
+        """One count over all rows."""
+        known = [n for row in rows if (n := getattr(row, field)) is not None]
+        return _count(sum(known)) if known else None
+
+    return added("n_input_tokens"), added("n_cache_tokens"), added("n_output_tokens")
 
 
 def _seat_map(raw: object) -> dict[str, Mapping[str, Any]]:
@@ -410,20 +453,21 @@ def _merge_steps(steps: Sequence[TeamEvidence]) -> TeamEvidence:
     # Review finding shown invalid: no usage file repeats an earlier step's calls.
     # PlainTeam writes none; TeamAgent, which does, closes its hub after one step.
     usage = [step.usage or TeamUsageSummary() for step in steps]
+    # A step without usage had no seat that worked, so it has no tokens to miss.
+    worked = [step.usage for step in steps if step.usage]
     return TeamEvidence(
         members=tuple(_merge_member(seats[seat]) for seat in sorted(seats)),
         usage=TeamUsageSummary(
-            _count(_total(usage, "n_input_tokens")),
-            _count(_total(usage, "n_cache_tokens")),
-            _count(_total(usage, "n_output_tokens")),
+            *_added_tokens(worked),
             _total(usage, "cost_usd"),
             _int32(_total(usage, "unpriced_requests")),
             _int32(_total(usage, "requests")),
             covers_trial=all(part.covers_trial for part in usage),
-            counts_tokens=all(part.counts_tokens for part in usage),
+            counts_tokens=all(part.counts_tokens for part in worked),
+            counts_cached=all(part.counts_cached for part in worked),
             untraced_seats=sum(part.untraced_seats for part in usage),
         )
-        if any(step.usage for step in steps)
+        if worked
         else None,
         has_artifact_evidence=any(step.has_artifact_evidence for step in steps),
     )
@@ -511,8 +555,7 @@ def _parse_agent_folder(
         plan = planned.get(seat) or PlannedSeatSpec()
         life = life_seats.get(seat, {})
         res = res_seats.get(seat, {})
-        u = usage_map.get(seat)
-        us = u or TeamUsageSummary()
+        us = usage_map.get(seat) or TeamUsageSummary()
         t = traj_facts.get(seat)
         startup_err = _text(life.get("startup_error"), res.get("startup_error"))
         raw_asgn = life.get("assigned", res.get("assigned"))
@@ -534,6 +577,7 @@ def _parse_agent_folder(
             assigned = True if active else (False if msg_present else None)
         cnt = 0 if status == "unassigned" and cnt is None else cnt
         tf = t or {}
+        cost, unpriced = _seat_cost(tf, us)
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
         members.append(
@@ -552,11 +596,9 @@ def _parse_agent_folder(
                 startup_err,
                 f"{folder}/{seat}/trajectory.json" if t else None,
                 n_steps,
-                tf.get("in") if us.n_input_tokens is None else us.n_input_tokens,
-                tf.get("cache") if us.n_cache_tokens is None else us.n_cache_tokens,
-                tf.get("out") if us.n_output_tokens is None else us.n_output_tokens,
-                u.cost_usd if u else tf.get("usd"),
-                us.unpriced_requests,
+                *_seat_tokens(tf, us),
+                cost,
+                unpriced,
                 tf.get("digest"),
             )
         )
@@ -569,22 +611,35 @@ def _parse_agent_folder(
     }
     declared = {seat for seat, res in res_seats.items() if res.get("trajectory")}
     untraced = (called | worked) - trajs.keys() - declared
-    if total_usage is None and (called or untraced):
+    with_tokens = {
+        m.seat_name for m in members if m.n_input_tokens or m.n_output_tokens
+    }
+    counted = called | worked | trajs.keys() | with_tokens
+    if total_usage is None and counted:
         total_usage = TeamUsageSummary()
     if total_usage is not None:
         every_seat = bool(total_usage.requests and called) and (
             worked | trajs.keys() <= called
         )
+        rows = [member for member in members if member.seat_name in counted]
+        # A trace nothing could read may belong to a seat that has no row.
+        counts_tokens = 0 < len(rows) == len(counted) and all(
+            None not in (row.n_input_tokens, row.n_output_tokens) for row in rows
+        )
+        # Review finding shown invalid: the hub's total is no fallback without rows. It
+        # adds up the same file's `agents`, so it has no tokens where they have none.
+        n_in, n_cache, n_out = _added_tokens(rows)
         total_usage = replace(
             total_usage,
+            n_input_tokens=n_in,
+            n_cache_tokens=n_cache,
+            n_output_tokens=n_out,
             covers_trial=every_seat
             and total_usage.cost_usd is not None
             and total_usage.unpriced_requests == 0,
-            counts_tokens=every_seat
-            and all(
-                usage_map[seat].n_input_tokens and usage_map[seat].n_output_tokens
-                for seat in called
-            ),
+            counts_tokens=counts_tokens,
+            counts_cached=counts_tokens
+            and all(row.n_cache_tokens is not None for row in rows),
             untraced_seats=len(untraced),
         )
     has_artifact_evidence = bool(life_seats or usage_map or msg_present or traj_facts)

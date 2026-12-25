@@ -548,12 +548,12 @@ async function teamTable(): Promise<Record<string, Record<string, string>>> {
   }));
 }
 
-it("shows what each team seat ran, received and used, and no false zero cost", async () => {
+it("shows what each team seat ran, received and used, and no zero or partial sum as its cost", async () => {
   renderPage(TRIAL, undefined, { team_members: SEATS });
 
   const team = await teamTable();
   expect(team.agent8).toMatchObject({ State: "completed", Assigned: "yes", Steps: "7", Input: "101,060", Cached: "74,752", Output: "1,572", Cost: "—" });
-  expect(team.orchestrator).toMatchObject({ "Messages received": "10", Cost: "$0.33 recorded · partial" });
+  expect(team.orchestrator).toMatchObject({ "Messages received": "10", Cost: "—" });
   expect(team["agent2worker"]).toMatchObject({ "Harness and model": "claude-code · claude-sonnet-5-5 · xhigh", Cost: "$0.09" });
   expect(team.agent10.Cost).toBe("—");
   expect(Object.keys(team)).toEqual(["agent2worker", "agent8", "agent10", "later", "orchestrator", "spare", "stuck"]);

@@ -854,6 +854,41 @@ async def test_a_repeated_import_fills_seats_and_keeps_stored_values():
     session.execute.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    ("read", "expected"),
+    [
+        ({}, (900, 700, 30, 0.1, 7)),
+        (
+            {"n_input_tokens": 50, "n_output_tokens": 3, "cost_usd": 0.4},
+            (50, None, 3, 0.4, None),
+        ),
+        ({"n_input_tokens": 50, "unpriced_requests": 2}, (50, None, None, None, 2)),
+    ],
+    ids=["no-figures", "its-own-cost", "no-cost"],
+)
+async def test_a_repeated_import_replaces_a_seats_figures_together(read, expected):
+    """No partial cost or cached count of an older read stays beside the new figures,
+    and the rest of the row is still never emptied."""
+    from ge_api.services import task_history as history
+    from ge_core.harbor.team_evidence import TeamMemberEvidence
+
+    session, attempt, stored = _reimport(None)
+    stored.n_input_tokens, stored.n_cache_tokens = 900, 700
+    stored.n_output_tokens, stored.unpriced_requests = 30, 7
+    attempt.evidence = history.replace(
+        attempt.evidence, team_members=(TeamMemberEvidence("agent1", **read),)
+    )
+    assert await _import_again(session, attempt) == "reused"
+    assert (
+        stored.n_input_tokens,
+        stored.n_cache_tokens,
+        stored.n_output_tokens,
+        stored.cost_usd,
+        stored.unpriced_requests,
+    ) == expected
+    assert stored.n_steps == 4
+
+
 async def test_a_repeated_import_stays_reused_when_seat_names_cannot_be_stored():
     """Two names that redact to one leave the stored rows as they are."""
     from ge_api.services import task_history as history

@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1592-team-cost-tokens"
+  at: "2026-12-25T14:42:05.722850Z"
+  kind: reread
+  status: pass
+  method: "Read the per-seat usage sentences, the team token paragraph and the history-import cost sentence of 'Hosted team-harness evidence, rubric revisions, and withheld grades'. Checked them against _seat_tokens, _seat_cost, _added_tokens and the usage block of _parse_agent_folder in team_evidence.py, and _known_tokens, _team_tokens and their call in ingest_trial_result in results.py. The rest of the note was not re-read."
+  details: "A seat's tokens and cost come from its own trace first, and a team trial's tokens are its seats' added up (STA-1592)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1592-team-cost-tokens"
+  at: "2026-12-25T14:42:11.245891Z"
+  kind: reread
+  status: pass
+  method: "Read the Team table paragraph and checked it against seatCostLabel in retained-metrics.ts and its one caller, trial-team-members.tsx. The rest of the note was not re-read."
+  details: "A seat's cost with unpriced calls beside it shows a dash (STA-1592)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1592-team-cost-tokens"
+  at: "2026-12-25T14:42:13.159059Z"
+  kind: reread
+  status: pass
+  method: "Read the team import paragraph and checked its re-import sentences against _fill_team_seats and the reused branch of _project in task_history.py. The rest of the note was not re-read."
+  details: "Importing the same files again replaces a seat's tokens, cost and unpriced count together (STA-1592)."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1592-team-cost-tokens"
+  at: "2026-12-25T14:42:14.957106Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph on a seat's tokens and cost and checked it against _seat_tokens, _seat_cost and _parse_agent_folder in team_evidence.py and _team_tokens in results.py. The rest of the note was not re-read."
+  details: "States where a seat's tokens and cost come from (STA-1592)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1592-team-cost-tokens"
+  at: "2026-12-25T14:42:33.180508Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the trial guide's Team row and checked its sentence on an older import against read-a-trial-team-seat-figures in read-a-trial.json. The rest of the note was not re-read."
+  details: "An older import's seats can add up to more or fewer tokens than its header (STA-1592)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1592-team-cost-tokens"
+  at: "2026-12-25T14:49:59.219946Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again after the review fix. Checked it against _added_tokens, counts_tokens and counts_cached in team_evidence.py and _team_tokens in results.py. The rest of the note was not re-read."
+  details: "Where a counted seat has no cached count, the cached total is empty and the others' sum stays known (STA-1592)."
