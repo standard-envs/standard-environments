@@ -10,3 +10,7 @@ minimumReleaseAgeExclude:
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
+
+# STA-1177-4: xterm 6.0.0 takes Next's browser process shim for Node and loses Mac detection; upstream xterm.js e2f45b5f4; drop this entry, web/patches and images/web/Dockerfile's COPY web/patches line at the first release that has it.
+patchedDependencies:
+  '@xterm/xterm@6.0.0': patches/@xterm__xterm@6.0.0.patch

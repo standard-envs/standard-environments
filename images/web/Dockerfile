@@ -13,6 +13,7 @@ COPY --from=node /opt/node /usr/local
 
 WORKDIR /repo/web
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+COPY web/patches ./patches
 RUN corepack enable && pnpm install --frozen-lockfile
 COPY web ./
 COPY services/zero/src /repo/services/zero/src/

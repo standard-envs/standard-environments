@@ -73,9 +73,15 @@ def _scratch_project(scratch: Path, workspace: Path) -> tuple[Path, str]:
 
 
 def _reinstall_stale(project: Path, workspace: Path) -> str | None:
-    """Copy in *workspace*, install, mark node_modules stale and reinstall with no TTY;
-    the failure, or None once pnpm recreated the folder."""
-    shutil.copy(ROOT / workspace, project / "pnpm-workspace.yaml")
+    """Copy in *workspace* and its patches, allowing unused ones, then reinstall with
+    no TTY on stale node_modules; the failure, or None once pnpm recreates it."""
+    text = (ROOT / workspace).read_text()
+    if "patchedDependencies:" in text:
+        text += "\nallowUnusedPatches: true\n"
+    (project / "pnpm-workspace.yaml").write_text(text)
+    patches = ROOT / workspace.parent / "patches"
+    if patches.is_dir():
+        shutil.copytree(patches, project / "patches")
     # Review (pre-push), shown invalid: only the store is test temp; the pinned pnpm
     # lives in pnpm's own tool cache, which every real install of these roots fills.
     store = ["--store-dir", str(project.parent / "store")]
