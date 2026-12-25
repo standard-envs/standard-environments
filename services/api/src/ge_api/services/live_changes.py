@@ -118,12 +118,21 @@ LIVE_KINDS: dict[
     # A platform gateway listing changed: every roster and judge picker re-reads.
     "platform_models": "open",
     "activity": "owner",
+    # Collecting was turned on or off. It names no row, since the first time makes one.
+    "refinement_sessions": "owner",
 }
 
 
 async def notify_platform_model_pages(session: AsyncSession) -> None:
     """Queue `platform_models` on *session*; it goes out when the caller commits."""
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "platform_models")))
+
+
+async def notify_refinement_sessions(session: AsyncSession) -> None:
+    """Queue `refinement_sessions` on *session*; it goes out when the caller commits."""
+    await session.execute(
+        sa.select(sa.func.pg_notify(LIVE_CHANNEL, "refinement_sessions"))
+    )
 
 
 async def notify_leaderboard_pages(

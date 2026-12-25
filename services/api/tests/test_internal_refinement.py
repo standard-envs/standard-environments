@@ -696,7 +696,7 @@ async def test_no_job_works_on_the_collected_sessions_not_even_an_admins(
 ):
     """They are other people's. The account that asks is an admin's here, and the row is
     as the admins' switch makes it."""
-    monkeypatch.setattr(refinement_collected, "notify_trace_folder", AsyncMock())
+    monkeypatch.setattr(refinement_collected, "notify_refinement_sessions", AsyncMock())
     await refinement_collected.turn_collecting(store, on=True)
     (collected,) = [row for row in store.of(TraceFolder) if row.keeps_refinement]
     collected.folder_id = UUID(int=9)

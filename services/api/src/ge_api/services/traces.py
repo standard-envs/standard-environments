@@ -424,7 +424,8 @@ async def remove_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
     )
     await _remember_group_roots(session, groups)
     # Its own readers were told when it was closed. The runs collected of it go now, and
-    # an admin may have that page open.
+    # an admin may have that page open. Review (PR 4783), shown invalid: their files do
+    # not stay, `kept_session_run_deletion_ask` asks for each deleted run's folder.
     for kept_in in await session.scalars(
         sa.select(TraceRun.workflow_id)
         .where(TraceRun.source_workflow_id == folder_id)

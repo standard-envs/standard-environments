@@ -28,7 +28,7 @@ async def test_an_admin_alone_turns_collecting_on_and_downloads_a_run(
 ) -> None:
     """A run of a person's own workflow is not to be had here, whoever asks, and a dev
     is refused all of it."""
-    monkeypatch.setattr(refinement_collected, "notify_trace_folder", AsyncMock())
+    monkeypatch.setattr(refinement_collected, "notify_refinement_sessions", AsyncMock())
     folder = TraceFolder(folder_id=COLLECTED, keeps_refinement=True, collecting=False)
     rows = Store(
         folder,

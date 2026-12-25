@@ -19,7 +19,7 @@ export function RefinementSessions({ userId }: { userId: string }) {
   const key = refinementSessionsKey(userId);
   const kept = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchRefinementSessions(signal) });
   const workflowId = kept.data?.workflow_id ?? null;
-  useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
+  useLiveSubjects([liveSubject.refinementSessions], key);
   useMarkContent(queryView(kept, { keepsData: true }) === "content");
   const turn = useMutation({
     mutationFn: turnRefinementSessions,

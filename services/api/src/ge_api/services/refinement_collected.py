@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import TraceFolder, TraceRun
-from ge_api.services.live_changes import notify_trace_folder
+from ge_api.services.live_changes import notify_refinement_sessions
 from ge_api.services.trace_ingest import (
     RunSource,
     SentSession,
@@ -92,7 +92,7 @@ async def turn_collecting(session: AsyncSession, *, on: bool) -> TraceFolder | N
     if folder is not None:
         folder.collecting = on
         await session.flush()
-        await notify_trace_folder(session, folder.folder_id)
+        await notify_refinement_sessions(session)
     return folder
 
 
