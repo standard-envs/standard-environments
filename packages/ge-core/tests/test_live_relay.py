@@ -24,6 +24,7 @@ from ge_core.live_relay import (
     LiveRelayPush,
     LiveRelayReader,
     boundary_object_name,
+    job_notice,
     live_prefix,
     relay_notice,
     relay_subject,
@@ -972,7 +973,8 @@ async def test_every_name_the_writer_produces_maps_to_one_subject(
     tmp_path: Path,
 ) -> None:
     """The names a push really writes (two trials, a retried VM's boundary and
-    pointer, the job-level index and log) are the ones `relay_notice` accepts."""
+    pointer) are the ones `relay_notice` accepts; the job-level index and log name
+    the job's pages instead, each its own subject (START-SH-LIVELOG)."""
     first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
     for name in ("task__trial", "other__trial"):
         trial = _trial(first_out, name)
@@ -993,8 +995,13 @@ async def test_every_name_the_writer_produces_maps_to_one_subject(
         if "/task__trial/" in name or "/other__trial/" in name:
             trial = "task__trial" if "/task__trial/" in name else "other__trial"
             assert notice == (JOB_ID, trial), name
+            assert job_notice(name) is None, name
         else:  # trials.json and harbor.log.tail are job-level, not a trial's
             assert notice is None, name
+    assert {n: job_notice(n) for n in names if relayed[n] is None} == {
+        f"{live_prefix(JOB_ID, PHASE)}{TRIAL_INDEX_NAME}": f"job:{JOB_ID}",
+        f"{live_prefix(JOB_ID, PHASE)}{LOG_TAIL_NAME}": f"job_log:{JOB_ID}",
+    }
     kinds = {n.rsplit("/", 1)[-1] for n in names if relayed[n] is not None}
     assert {"meta.json", "restart.json", "00000001.jsonl"} <= kinds
     assert any(n.endswith(".restart.jsonl") for n in names), (
@@ -1012,8 +1019,12 @@ async def test_every_name_the_writer_produces_maps_to_one_subject(
         "jobs/not-a-uuid/agent/live/task__trial/meta.json",
         f"sha256/{'a' * 64}",
         f"jobs/{JOB_ID}/agent/manifest.json",
+        f"jobs/{JOB_ID}/grader/live/{LOG_TAIL_NAME}",
+        f"{prefix}task__trial/{LOG_TAIL_NAME}",
+        f"jobs/not-a-uuid/agent/live/{TRIAL_INDEX_NAME}",
     ):
         assert relay_notice(foreign) is None, foreign
+        assert job_notice(foreign) is None, foreign
 
 
 class _CreateOnlyStore(LocalNamedObjectStore):

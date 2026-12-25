@@ -320,8 +320,9 @@ the `harbor.log.tail` that `GET /jobs/{id}/logs` streams while a batch job runs.
 The tail is scrubbed on the VM before it is pushed. A Cloud Storage notification of the
 bucket's `jobs/` writes reaches the worker's event consumer (`batch_events.RELAY_EVENTS`,
 `GE_WORKER_RELAY_EVENTS_SUBSCRIPTION`), which reads only each message's `objectId` attribute,
-drops every object that is not a trial's live-relay object before any database work, and sends
-`live_relay:<job>:<trial>` on `ge_worker_queues` in the commit that precedes its ack. The same
+drops every object that is not a live-relay object before any database work, and in the commit that
+precedes its ack sends `live_relay:<job>:<trial>` on `ge_worker_queues` for a trial's object, or on
+`ge_live_changes` `job:<job>` for the job's `trials.json` and `job_log:<job>` for its `harbor.log.tail`. The same
 consumer reads gateway call-record notices (`batch_events.GATEWAY_CALL_EVENTS`,
 `GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`, 2026-11-10) and adds a `gateway_call_records` row
 from the notice's metadata and size for each eligible object (including optional `se_key_prefix`, `trace_id`,

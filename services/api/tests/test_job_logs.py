@@ -21,12 +21,10 @@ from ge_core.models.credential import CredentialKind
 
 
 @pytest.fixture(autouse=True)
-def isolated_log_admission(monkeypatch):
-    """A fresh log-read admission and no redaction materials for each test."""
-    from ge_api.routers import jobs
+def no_redaction_materials(monkeypatch):
+    """No captured redaction materials for each test."""
     from ge_api.services import job_logs
 
-    monkeypatch.setattr(jobs, "LOG_READS", job_logs.LogReadAdmission())
     monkeypatch.setattr(
         job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
     )
@@ -135,9 +133,9 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
     ) as client:
         response = await client.get(f"/jobs/{job_id}/logs")
         if status == 200:
-            throttled = await client.get(f"/jobs/{job_id}/logs")
-            assert throttled.status_code == 429
-            assert throttled.headers["Retry-After"] == "2"
+            again = await client.get(f"/jobs/{job_id}/logs")
+            assert again.status_code == 200
+            assert again.json() == response.json()
     assert response.status_code == status
     if status == 200:
         assert response.json()[0]["content"] == "AGY_MODEL_EFFORT is missing"
@@ -389,48 +387,89 @@ async def test_remote_log_uses_registered_opaque_scrubber(tmp_path):
     assert opaque not in log.content
 
 
+def _log_app(monkeypatch, read) -> FastAPI:
+    """The log route for one owner's job, with *read* in place of the log reader."""
+    from ge_api.routers import jobs
+
+    job = SimpleNamespace(submitted_by="owner", source_agent_job_id=None)
+    monkeypatch.setattr(jobs, "_readable_job", AsyncMock(return_value=job))
+    monkeypatch.setattr(
+        jobs, "credential_scrubber", AsyncMock(return_value=(scrub, "fingerprint"))
+    )
+    monkeypatch.setattr(jobs, "read_job_logs", read)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="owner", is_admin=False
+    )
+    app.dependency_overrides[get_session] = lambda: SimpleNamespace(
+        scalars=AsyncMock(return_value=[])
+    )
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=None, secrets=None, storage=None
+    )
+    return app
+
+
 @pytest.mark.anyio
-async def test_log_admission_rejects_parallel_reads_and_retains_cancelled_slot():
+async def test_a_moving_log_can_be_read_again_at_once_and_by_several_people(
+    monkeypatch,
+):
+    """START-SH-LIVELOG: a running log moves every second, so no read is refused for
+    coming soon after, or beside, another."""
     import asyncio
 
-    from ge_api.services.job_logs import LogReadAdmission, LogReadBusy
+    entered, release = [], asyncio.Event()
 
-    gate = LogReadAdmission()
-    entered, release = asyncio.Event(), asyncio.Event()
+    async def read(*_args, **_kwargs):
+        """Hold every read open until three run together."""
+        entered.append(None)
+        if len(entered) == 3:
+            release.set()
+        await asyncio.wait_for(release.wait(), 0.5)
+        return []
 
-    async def heavy():
-        entered.set()
-        await release.wait()
-
-    first = asyncio.create_task(gate.run("owner", heavy))
-    await entered.wait()
-    with pytest.raises(LogReadBusy):
-        await gate.run("owner", heavy)
-    second = asyncio.create_task(gate.run("admin", heavy))
-    await asyncio.sleep(0)
-    with pytest.raises(LogReadBusy):
-        await gate.run("third", heavy)
-    first.cancel()
-    await asyncio.sleep(0)
-    assert "owner" in gate.active
-    release.set()
-    with pytest.raises(asyncio.CancelledError):
-        await first
-    await second
-    assert not gate.active
-    with pytest.raises(LogReadBusy):
-        await gate.run("owner", heavy)
+    app = _log_app(monkeypatch, read)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        url = f"/jobs/{uuid4()}/logs"
+        together = await asyncio.gather(*(client.get(url) for _ in range(3)))
+        after = await client.get(url)
+    assert [r.status_code for r in (*together, after)] == [200] * 4
 
 
 @pytest.mark.anyio
-async def test_log_admission_principal_history_is_bounded():
-    from ge_api.services.job_logs import LogReadAdmission
+async def test_a_cancelled_log_request_lets_its_read_finish(monkeypatch):
+    """The read owns a storage client and a thread, so leaving the page must not end
+    it halfway."""
+    import asyncio
 
-    gate = LogReadAdmission()
-    for index in range(1025):
-        await gate.run(str(index), AsyncMock())
-    assert len(gate.started) == 1024
-    assert "0" not in gate.started
+    from ge_api.routers import jobs
+
+    entered, release, finished = asyncio.Event(), asyncio.Event(), []
+
+    async def read(*_args, **_kwargs):
+        """Read until released, then record the end."""
+        entered.set()
+        await asyncio.wait_for(release.wait(), 0.5)
+        finished.append(True)
+        return []
+
+    _log_app(monkeypatch, read)
+    services = SimpleNamespace(settings=None, secrets=None, storage=None)
+    session = SimpleNamespace(scalars=AsyncMock(return_value=[]))
+    request = asyncio.create_task(
+        jobs.get_job_logs(SimpleNamespace(user_id="owner"), session, services, uuid4())
+    )
+    await asyncio.wait_for(entered.wait(), 0.5)
+    request.cancel()
+    await asyncio.sleep(0)
+    assert not request.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(request, 0.5)
+    assert finished == [True]
 
 
 @pytest.mark.anyio
@@ -541,7 +580,6 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
     import json
 
     from ge_api.db.tables import JobSubmission
-    from ge_api.routers import jobs
     from ge_api.services import job_logs
     from ge_core.ports.secrets import SecretNotFound
 
@@ -583,7 +621,6 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
     monkeypatch.setattr(
         job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
     )
-    monkeypatch.setattr(jobs, "LOG_READS", job_logs.LogReadAdmission())
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(

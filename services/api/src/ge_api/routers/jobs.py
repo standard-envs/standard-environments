@@ -20,6 +20,7 @@ This is the opposite direction, and the two are deliberately not the same verb.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Callable
@@ -29,6 +30,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Response, status
 
+from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
@@ -74,9 +76,7 @@ from ge_api.services.harness_releases import (
     target_harnesses,
 )
 from ge_api.services.job_logs import (
-    LOG_READS,
     JobLogRead,
-    LogReadBusy,
     build_run_scrubber_for_job,
     credential_scrubber,
     read_job_logs,
@@ -772,7 +772,7 @@ async def get_job_logs(
     job = await _readable_job(session, principal, job_id)
 
     async def read() -> list[JobLogRead]:
-        """Every phase's log, read under the log-read admission."""
+        """Every phase's log."""
         phases = list(
             await session.scalars(
                 sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
@@ -807,11 +807,5 @@ async def get_job_logs(
             default_storage=services.storage,
         )
 
-    try:
-        return await LOG_READS.run(principal.user_id, read)
-    except LogReadBusy as exc:
-        raise HTTPException(
-            status_code=429,
-            detail="Log reads are busy; retry shortly",
-            headers={"Retry-After": "2"},
-        ) from exc
+    # A read owns a storage client and a thread, so a cancelled request drains it.
+    return await await_without_cancelling(asyncio.create_task(read()))

@@ -348,8 +348,13 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   records the lapse, its transaction sends `endpoints:<user>`. The Vault's Zero feed sees
   the liveness transition on its display row. A heartbeat that keeps a relay connected
   sends no notice and leaves the display row alone.
-- Job logs re-read when the job's status or stage changes, plus a Refresh logs button,
-  until the job-log live tail lands.
+- A running job's open log (`JobLogs`) re-reads on `job_log:<id>` and `job:<id>`, plus a
+  Refresh logs button. `job_log:` has no table behind it: the worker's event consumer sends it on
+  `ge_live_changes` when the bucket announces a write of the job's `harbor.log.tail`, and sends
+  `job:<id>` for a write of its `trials.json`, so a page learns of a live trial while it runs
+  (`live_relay.job_notice`). A notice during a read leads to one more read after it. A Docker
+  run's log is a file on the worker's disk whose writes announce nothing, so there only `job:<id>`
+  re-reads it.
 
 ## Database: triggers name subjects
 
@@ -634,6 +639,7 @@ writes send neither subject.
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
+| `job_log` | job id | the `job` read rule (`SAME_RULE`): the log of a run on GCP Batch was written |
 | `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
 | `run_group_verdicts` | run group id | the `run_group` read rule (`SAME_RULE`) for comparison verdict changes |
 | `run_group_retry` | run group id | the `run_group` read rule (`SAME_RULE`): a write that can change the group's retry state |

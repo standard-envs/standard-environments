@@ -1,7 +1,7 @@
 """Pub/Sub consumer for Batch, Cloud Run, relay-bucket and call-record events: a job or
 run event sets its row's `look_at` and wakes the workflow once; a relay-object notice
-announces its trial on the private queue channel; a call record's notice adds its index
-row. A message only says "look" or names one object, so a repeat is cheap."""
+announces its trial to open streams or its job to pages; a call record's notice adds its
+index row. A message only says "look" or names one object, so a repeat is cheap."""
 
 from __future__ import annotations
 
@@ -33,12 +33,12 @@ from ge_api.db.tables.gateway_routes import GatewayCallDeletion
 from ge_api.db.tables.identity import Identity
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.identity import tombstoned
-from ge_api.services.worker_wakes import QUEUE_CHANNEL
+from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL
 from ge_cli_core.scrubber import scrub
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as PLUGIN_JOB_PREFIX
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
-from ge_core.live_relay import relay_notice, relay_subject
+from ge_core.live_relay import job_notice, relay_notice, relay_subject
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import (
     JOBS,
@@ -205,15 +205,19 @@ def refinement_batch_job(message: Received) -> str | None:
     return batch_job if project and found and batch_job else None
 
 
-def relay_object_name(message: Received) -> tuple[UUID, str] | None:
-    """The job and trial a bucket notice's `objectId` attribute names when it is a
-    live-relay object; any other `jobs/` object is dropped without decoding `data`."""
-    return relay_notice(message.attributes.get("objectId", ""))
+def relay_object_name(message: Received) -> tuple[UUID, str] | str | None:
+    """The job and trial a bucket notice's `objectId` names, or the page subject of a
+    job's own live file; any other object is dropped without decoding `data`."""
+    name = message.attributes.get("objectId", "")
+    return relay_notice(name) or job_notice(name)
 
 
-def relay_announcement(name: tuple[UUID, str]) -> str:
-    """The queue-channel subject open streams of that trial wait on."""
-    return relay_subject(*name)
+def relay_announcement(name: tuple[UUID, str] | str) -> tuple[str, str]:
+    """The channel and subject that open streams of that trial, or the job's pages,
+    wait on."""
+    if isinstance(name, str):
+        return LIVE_CHANNEL, name
+    return QUEUE_CHANNEL, relay_subject(*name)
 
 
 @dataclass(frozen=True)
@@ -457,7 +461,7 @@ async def confirm_se_keys(session: AsyncSession, rows: list[dict[str, Any]]) -> 
 class Route:
     """How one subscription's messages find rows: what a message names, and the
     tables whose column holds that name, with the conditions that keep a row live.
-    *announce* turns a name into a subject sent on the queue channel in the same
+    *announce* turns a name into the channel and subject notified in the same
     commit; *store* writes rows of its own from the names in that commit;
     *skips_are_normal* silences the "not ours" log for a prefix shared with objects
     the route never parses."""
@@ -465,7 +469,7 @@ class Route:
     name: str
     parse: Callable[[Received], Any | None]
     columns: tuple[tuple[WakeTable, Any, tuple[Any, ...]], ...]
-    announce: Callable[[Any], str] | None = None
+    announce: Callable[[Any], tuple[str, str]] | None = None
     store: Callable[[AsyncSession, set[Any]], Awaitable[None]] | None = None
     #: Does all of the route's work itself, before the ack.
     settle: Callable[[set[Any]], Awaitable[None]] | None = None
@@ -615,9 +619,7 @@ class EventConsumer:
             if route.announce is not None:
                 for name in names:
                     await session.execute(
-                        sa.select(
-                            sa.func.pg_notify(QUEUE_CHANNEL, route.announce(name))
-                        )
+                        sa.select(sa.func.pg_notify(*route.announce(name)))
                     )
             for table, column, live in route.columns:
                 ids = list(
