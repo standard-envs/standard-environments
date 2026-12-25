@@ -189,7 +189,7 @@ stores every import `owner_only`.
 A `team-harness` trial also has a Team table above Traces (`TrialTeamMembers`), one row per
 stored `TrialDetail.team_members` seat, on every lane and for every reader of the trial. The
 table is absent when that list is empty: before the trial's results are stored, for an imported
-regrade, and for stored results that name no seats. `lifecycle_status` shows as the API sends it.
+regrade, and for stored results that name no seats of a job with no plan. `lifecycle_status` shows as the API sends it.
 The API sends `startup_error` only to a viewer who passes `viewer_owns`. A seat's effort is `observed_reasoning`,
 else `planned_reasoning`, and reads `high (planned xhigh)` when both are known and differ (STA-1591). `assignment_count` is
 headed "Messages received", because team-harness reports no count of assignments and ingest counts
