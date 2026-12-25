@@ -1,0 +1,28 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-25T06:26:57.907925Z"
+  kind: reread
+  status: pass
+  method: "Re-read the two sandbox-topic paragraphs and the settings paragraph against main_vm.tf's sandbox_metadata, compose.yaml, events.tf, build_events.tf and, for who reads events, the hosted worker's registration. The rest of the note was not re-read."
+  details: "SB-SETTINGS-2: the prod events and build log subscription names reach the main VM when sandbox_settings_enabled is on."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-25T06:26:59.601971Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section 'Sandbox settings from Terraform' against main_vm.tf, startup.sh, ge-release.sh, compose.yaml and the two subscriber grants in infra/sandboxes. The serviceUsageConsumer sentence rests on Google's quota-project page and is unproven until the switch is on. The rest of the runbook was not re-read."
+  details: "SB-SETTINGS-2: thirteen settings, the two subscriptions among them, and the grant to add if a pull is refused."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-25T06:27:01.426942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because both list gcp-control-plane.md as a source. Searched both with grep -n -i -E 'sandbox|GE_SANDBOX|sandbox_settings_enabled|remote_state|subscription': no match. Neither note was read through."
+  details: "SB-SETTINGS-2 changes the sandbox paragraphs of gcp-control-plane.md."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-25T06:27:01.426942Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because both list gcp-control-plane.md as a source. Searched both with grep -n -i -E 'sandbox|GE_SANDBOX|sandbox_settings_enabled|remote_state|subscription': no match. Neither note was read through."
+  details: "SB-SETTINGS-2 changes the sandbox paragraphs of gcp-control-plane.md."

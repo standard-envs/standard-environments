@@ -431,21 +431,22 @@ consumer that stopped.
 A topic for sandbox machines, `se-sandbox-events`, is declared in
 [`infra/sandboxes/events.tf`](../../infra/sandboxes/events.tf) (STA-1161, 2026-12-22) and exists once a
 release applies it. It is in the sandbox project, and the sandbox launcher account reads its
-per-deployment subscriptions. No worker reads them yet, so the metric and alert above do not cover it.
+per-deployment subscriptions. The production worker reads its own once `sandbox_settings_enabled`
+is on (below), and the metric and alert above do not cover it.
 
 A second one, `se-sandbox-build-logs`, is declared in
 [`infra/sandboxes/build_events.tf`](../../infra/sandboxes/build_events.tf) (STA-1189) for what a
 sandbox image build prints. A log sink passes it the serial port 1 lines of `se-sbx-build-` VMs that
-start with `se-build:`, and the launcher account may read its per-deployment subscriptions. Nothing
-passes those subscriptions to the main VM, so no deployed worker reads them yet.
+start with `se-build:`, and the launcher account may read its per-deployment subscriptions. The main
+VM gets the `prod` one's name (below) for the hosted reader that STA-1189 adds.
 
-Eleven other `infra/sandboxes` outputs reach the main VM's `api` and `worker` containers through
+Thirteen `infra/sandboxes` settings reach the main VM's `api` and `worker` containers through
 `data.terraform_remote_state.sandboxes`, main VM metadata (`ge-sandbox-*`), `/etc/ge/release.conf`,
 `/opt/ge/deploy.env` and `infra/main-vm/compose.yaml` (keys with no value, so unset or empty
-outputs stay absent). `sandbox_settings_enabled` defaults to `false` in
-`infra/control-plane/dev/variables.tf`, keeping remote state unread until switched on, and
-`GE_SANDBOX_EVENTS_SUBSCRIPTION` stays unset everywhere (`okf/runbooks/main-vm.md`, "Sandbox
-settings from Terraform").
+outputs stay absent). Two of them are the `prod` subscriptions above, to events and to build log
+lines. `sandbox_settings_enabled` defaults to `false` in
+`infra/control-plane/dev/variables.tf`, keeping remote state unread until switched on
+(`okf/runbooks/main-vm.md`, "Sandbox settings from Terraform").
 
 ## Plugin trigger subscriptions (2026-11-07)
 

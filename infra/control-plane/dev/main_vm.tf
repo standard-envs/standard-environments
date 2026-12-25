@@ -27,6 +27,10 @@ locals {
       ge-sandbox-gateway-domain   = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_domain, "")
       ge-sandbox-gateway-audience = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_audience, "")
       ge-sandbox-gateway-address  = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_internal_address, "")
+
+      # This deployment is `prod` in the sandboxes root's event_deployments.
+      ge-sandbox-events-subscription     = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_events_subscriptions["prod"], "")
+      ge-sandbox-build-logs-subscription = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_build_log_subscriptions["prod"], "")
     } : key => value if value != null && value != ""
   }
 }
