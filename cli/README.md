@@ -262,20 +262,22 @@ unsafe.
 
 ### Workflow tracing
 
-This section needs `standardenvs` 0.2.3 or later.
+This section needs `standardenvs` 0.2.4 or later.
 
 Sign in with `se auth --url https://<site>/api/ge`. In your project, run
-`se workflow connect <workflow-id>` and enter the workflow key at the prompt,
-or add `--key-stdin` to read it from standard input. Before saving, the CLI
-checks the key and workflow ID at the saved API address. On success it prints
+`se workflow connect "<workflow>"` and enter the workflow key at the prompt,
+or add `--key-stdin` to read it from standard input. `<workflow>` is the name on the
+Workflows page, spelled the same, or the workflow's ID. Before saving, the CLI
+finds the workflow and checks the key at the saved API address. On success it prints
 the workflow name, ID and address. The project file `.se/workflow.json`
-stores the ID. The key stays in your user configuration.
+stores the ID, so renaming the workflow later breaks nothing. The key stays in your
+user configuration.
 
 If you are signed out, the address is unreachable, the server is incompatible
 or too old, or the key check fails, the command exits 1 and leaves the
 previous connection unchanged. For a rejected key (401), check whether it
 expired or was revoked. For a missing workflow or mismatched key (403),
-check the workflow ID and create a new key for that workflow. A key made
+check the workflow's name or ID and create a new key for that workflow. A key made
 under Settings > API keys belongs to no workflow.
 
 Workflow tracing is not supported on Windows yet. `se workflow status`
@@ -289,7 +291,7 @@ If status shows `invalid API address`, sign in again with
 `se auth --url https://<site>/api/ge`.
 
 A lane is a group of runs inside a workflow. Name one with
-`se workflow connect <workflow-id> --lane <name>`. It saves the lane where it
+`se workflow connect <workflow> --lane <name>`. It saves the lane where it
 saves the ID, in the project file or, with
 `--all-projects`, in each named CLI's `standardenvs.json`; connecting again without
 `--lane` removes it there. `connect` refuses a name that is blank or not printable,
@@ -309,7 +311,7 @@ run takes. A plain terminal does not know which CLI's file to read, so where tho
 files name the lanes, add `--cli`.
 
 To trace every project in a CLI, run
-`se workflow connect <workflow-id> --cli claude-code --all-projects`.
+`se workflow connect <workflow> --cli claude-code --all-projects`.
 Choose `claude-code`, `codex`, `antigravity`, `pi` or `grok`. Repeat `--cli` for
 multiple CLIs. This sets a default without changing the current project's file
 or its off switch. Keep the Claude Code plugin installed. For other CLIs,
@@ -352,7 +354,7 @@ read it from the environment, as they can from a saved file. Make a key for that
 with an expiry, and revoke it under Settings > API keys when the machine is gone.
 
 Claude Code then needs only its plugin. For Codex, Antigravity, Pi and Grok, run
-`se workflow connect <workflow-id> --cli <cli>` once to add the hooks. With the key and
+`se workflow connect <workflow> --cli <cli>` once to add the hooks. With the key and
 address set it asks for no login and no key, checks the key at `SE_WORKFLOW_URL` and does
 not save it. With `--key-stdin` it uses your login's address and saves the key you give it.
 Start a terminal session with `codex --no-daemon` or `agy --no-server`, since hooks from
@@ -561,7 +563,7 @@ session of the same project on that machine that joins later, and
 
 #### Codex
 
-Run `se workflow connect <workflow-id> --cli codex` to connect the project and add nine
+Run `se workflow connect <workflow> --cli codex` to connect the project and add nine
 hooks to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). Your own hooks stay as
 they are and ours go after them. Without `--cli`, `connect` leaves your Codex settings
 alone. If only the hooks cannot be written, `connect` says so and the project stays
@@ -609,7 +611,7 @@ under `sessions` in that Codex folder.
 
 #### Antigravity
 
-Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks
+Run `se workflow connect <workflow> --cli antigravity` to add workflow hooks
 (`SessionStart`, `PostInvocation`, `PostToolUse` and `Stop`) to
 `~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
 Antigravity, then work in `agy`. The worker reads only the named transcript in the
@@ -639,7 +641,7 @@ installations. Anyone who can write to a project can change a package installed 
 
 #### Pi
 
-Run `se workflow connect <workflow-id> --cli pi` to connect the project and write
+Run `se workflow connect <workflow> --cli pi` to connect the project and write
 one extension to `~/.pi/agent/extensions/se-workflow.ts` (or
 `$PI_CODING_AGENT_DIR/extensions/se-workflow.ts`). Without `--cli`, `connect`
 leaves Pi alone, and other extensions and Pi's settings stay as they are. Pi
@@ -671,7 +673,7 @@ compaction are not counted.
 
 #### Grok
 
-Run `se workflow connect <workflow-id> --cli grok` to connect the project and add nine
+Run `se workflow connect <workflow> --cli grok` to connect the project and add nine
 hooks to `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`).
 Your other hook files under `hooks/` and any existing entries in `standardenvs.json`
 stay as they are. Without `--cli`, `connect` leaves your Grok settings alone. The

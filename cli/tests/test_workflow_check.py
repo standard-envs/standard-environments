@@ -243,7 +243,7 @@ def test_hooks_check_follows_the_hook_file(
     for name in ("PI_CODING_AGENT_DIR", "GROK_HOME"):
         monkeypatch.delenv(name, raising=False)
     row = WORKFLOW_CLIS[cli]
-    command = f"se workflow connect <workflow-id> --cli {cli}"
+    command = f"se workflow connect <workflow> --cli {cli}"
     missing = (False, f"not installed: run {command}")
     assert row.check_hooks(row) == missing
     path, content = row.add_hooks()

@@ -109,7 +109,10 @@ and trace-to-skill without slowing the single-process API.
    machine parses, masks, and builds ATIF steps; the single-process API never parses
    transcripts. The CLI group is `se workflow` (`connect`, `hook`, `done`, `status`,
    `off`), leaving `se trace` for gateway call records. Before saving a connection,
-   `se workflow connect` calls `GET /workflows/{workflow_id}` with the workflow key
+   `se workflow connect` takes the workflow's name or its ID (decided 2026-12-24, as people
+   know the name and the ID is only in the page's address). It looks a name up in
+   `GET /trace-folders` with the workflow key and saves the ID, so a renamed workflow stays
+   connected. It then calls `GET /workflows/{workflow_id}` with the workflow key
    at the address saved by `se auth`, or, when `SE_WORKFLOW_KEY` and `SE_WORKFLOW_URL`
    are set and `--key-stdin` is not given, with that key at that address, without a login
    and without saving the key. A failed check preserves the previous connection.
