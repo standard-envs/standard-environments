@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: the note lists run-submission.md, which gained a paragraph on what a launch card starts on. Searched the note for card starts, preselect, choose a credential and marked default and found no statement about it; the note was not re-read."
   details: "No text change: the note does not describe the picker's defaults."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent7/defaults-picker"
+  at: "2026-12-25T03:31:10.192395Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Platform routes section after its last edit (lines 986-998) against routable_keys, the own_route condition in list_agent_roster and test_agents_roster.py's member test. The rest of the note was not read this time."
+  details: "A full row needs a route for the member's key; an unreadable list keeps the route."

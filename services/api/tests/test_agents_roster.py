@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import builtins
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -1616,6 +1617,7 @@ async def test_a_member_gets_a_gateway_cli_only_with_a_key_it_can_run_on(
     """2026-12-24: a member with no credential saw codex open and Launch on, and
     the server then refused; the owner's key still opens it for the owner."""
     from ge_core.models.agent_roster import AgentAvailability
+    from ge_core.ports.model_gateway import CatalogFreshness
 
     monkeypatch.setattr(
         HarnessRegistryView,
@@ -1649,6 +1651,18 @@ async def test_a_member_gets_a_gateway_cli_only_with_a_key_it_can_run_on(
     assert (
         await codex([_openrouter_key(4)], owner=False, full=True)
         is AgentAvailability.UNAVAILABLE
+    )
+
+    async def list_unread(session, catalogs, credentials, credential_ids):
+        """The same key, its list unreadable: the route stays, to say why."""
+        listed = _listed_catalog(CredentialProvider.OPENROUTER, 0)
+        down = replace(listed, freshness=CatalogFreshness.UNAVAILABLE)
+        return [(credentials[0], down)]
+
+    monkeypatch.setattr(agents_service, "own_key_catalogs", list_unread)
+    assert (
+        await codex([_openrouter_key(4)], owner=False, full=True)
+        is AgentAvailability.AVAILABLE
     )
 
 
