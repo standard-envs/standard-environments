@@ -179,6 +179,12 @@ the worst case doubles the activity share. Connections pass Cloud SQL's 400 at f
 1,100 VMs, or at two in the worst case, and regional quotas bind at 2,665 VMs. Temporal, Cloud SQL's tier and Google's stock are not in this table: none has been
 measured, and each moves in steps rather than a line. The load test finds those steps.
 
+The column also leaves out the refinement service, whose database is on the same Cloud SQL server
+([ADR-0086](../adrs/adr-0086-refinement-service.md)). A request to it holds at most 3 connections
+(counted on a local Postgres, 2026-12-24). Once its deploy holds it to 4 instances of 8 requests,
+that makes at most 96, and 192 while a release changes over. Each running refinement job adds 1 at
+rest and a few more while it works (estimate: no real job was watched).
+
 ## Job activity cap
 
 `GE_WORKER_MAX_CONCURRENT_ACTIVITIES` is 100 in production (secret version 21, 2026-10-30), where

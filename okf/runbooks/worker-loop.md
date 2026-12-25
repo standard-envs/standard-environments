@@ -1771,8 +1771,8 @@ pending marks. See [compute usage metering](../architectures/compute-usage-meter
 
 The next step, `refinement_close`, does the same for refinement jobs
 ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): it asks Batch for each admitted job
-whose usage line is not closed, books it and ends the job's access. It runs where
-`usage_close_enabled` is set, and needs no message. With
+whose usage line is not closed (`refinement_jobs.booked_at` is empty), books it and ends the
+job's access. It runs where `usage_close_enabled` is set, and needs no message. With
 `GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION` set, the control worker also reads Batch's messages
 about these jobs and books each one at once, whatever `usage_close_enabled` says; empty, only
 the step does it. A job that could not be booked is logged as
