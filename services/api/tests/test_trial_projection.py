@@ -931,11 +931,14 @@ async def _listed(
     jobs: list[tuple[Any, ...]],
     running: tuple[UUID, ...] = (),
     history: tuple[UUID, ...] = (),
+    versions: dict[UUID, int] | None = None,
 ) -> tuple[list[Any], Any]:
-    """`GET /trials` over *trials*; *jobs* are its job read's rows."""
+    """`GET /trials` over *trials*; *jobs* are its job read's rows, an import's record
+    last where a row has one."""
+    jobs = [(*job, None)[:4] for job in jobs]
     for name, answer in (
         ("trial_reward_summaries", {}),
-        ("family_versions", {}),
+        ("family_versions", versions or {}),
         ("judge_selectors_for_jobs", {}),
         ("trial_preferences", {}),
         ("leaderboard_counted_trial_ids", set()),
@@ -969,6 +972,29 @@ async def test_the_list_says_each_rows_job_status_and_whether_an_analysis_runs(
     ]
     asked = session.scalars.await_args_list[1].args[0].compile()
     assert [RunStatus.PENDING, RunStatus.RUNNING] in asked.params.values()
+
+
+async def test_the_list_names_no_version_for_an_import_that_proved_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The list agrees with the run's own row: proven, unknown, then hosted here."""
+    task_id = uuid4()
+    trials = [_trial(task_id=task_id) for _ in range(3)]
+    records = [
+        _imported_job(trials[0]).imported_history,
+        _imported_job(trials[1], version=None).imported_history,
+        None,
+    ]
+    jobs = [
+        (trial.job_id, True, RunStatus.SUCCEEDED, record)
+        for trial, record in zip(trials, records, strict=True)
+    ]
+    items, session = await _listed(
+        monkeypatch, OWNER, trials, jobs, versions={task_id: 2}
+    )
+    assert [read.task_version for read in items] == [2, None, 2]
+    selected = session.execute.await_args_list[1].args[0].selected_columns
+    assert str(selected[3]) == "job_submissions.imported_history"
 
 
 async def test_the_list_judges_running_by_the_attempt_the_row_would_read(
@@ -1119,7 +1145,7 @@ async def test_the_list_sends_seventeen_statements_however_long_the_page(
         if "ORDER BY trials.started_at DESC" in sent[-1]:
             return _Result(trials)
         if "job_submissions.output_dir IS NOT NULL" in sent[-1]:
-            return _Result([(trial.job_id, True, None) for trial in trials])
+            return _Result([(trial.job_id, True, None, None) for trial in trials])
         return _Result(["auto"] if "current_setting" in sent[-1] else [])
 
     session = SimpleNamespace(

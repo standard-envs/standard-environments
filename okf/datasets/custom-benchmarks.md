@@ -2718,8 +2718,10 @@ tasks, Show all also opens rows whose counts are missing.
 `Run.imported` (`web/src/data/runs-client.ts`) turns on everything below, so a hosted,
 sequential or Code Review row renders as it did.
 
-- **Version:** the one that ran, or the first eight characters of the execution digest in the
-  task expansion when no version matches, or Version unknown when the import recorded no digest.
+- **Version:** the one whose files the run's own hashes match
+  ([ADR-0076](../adrs/adr-0076-private-job-history.md)), or the first eight characters of the
+  execution digest in the task expansion when no version matches, or Version unknown when the import
+  recorded no digest.
 - **Grade:** earned over available points, `—` without a complete grade, and `error` for a
   failed attempt, with a chip for a control, partial, regrade or ungraded attempt.
   A regrade's chip opens its original trial. In the Runs tab it takes the place of "grading retry".

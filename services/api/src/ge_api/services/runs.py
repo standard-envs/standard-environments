@@ -96,7 +96,7 @@ from ge_api.services.failure_evidence import (
     matching_failure_trial,
 )
 from ge_api.services.human_review_results import run_preferences
-from ge_api.services.imported_runs import imported_run_read
+from ge_api.services.imported_runs import imported_run_read, run_version
 from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -686,7 +686,9 @@ def run_public_read(row: RunRow) -> RunRead:
         task_id=job.task_id,
         task_org=row.task.org if row.task else None,
         task_name=row.task.name if row.task else None,
-        task_version=row.task.version if row.task else None,
+        task_version=run_version(
+            job.imported_history, row.task.version if row.task else None
+        ),
         task_title=row.task.title if row.task else None,
         task_visibility=row.task.visibility if row.task else None,
         dataset_id=row.dataset.dataset_id if row.dataset else None,
@@ -1013,7 +1015,7 @@ def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
 
 
 #: The job columns a run read can use; asks share this set. `imported_history` is loaded
-#: beside it: what a row shows of it never changes after the insert that asks.
+#: beside it: later only `task_history._fill_version` changes what shows, and it asks.
 RUN_JOB_COLUMNS = (
     JobSubmission.job_id,
     JobSubmission.kind,

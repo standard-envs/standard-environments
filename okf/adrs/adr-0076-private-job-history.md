@@ -5,9 +5,10 @@ description: "Attach private Harbor output to the owner's task family through or
 resource: "services/api/src/ge_api/services/task_history.py"
 tags: [adr, harbor, evaluations, storage]
 status: stable
-timestamp: "2026-12-23"
+timestamp: "2026-12-25"
 sources:
   - "services/api/src/ge_api/services/task_history.py"
+  - "services/api/src/ge_api/services/bundles.py"
   - "services/api/src/ge_api/services/history_score.py"
   - "services/api/src/ge_api/services/imported_runs.py"
   - "services/api/src/ge_api/services/trial_policy.py"
@@ -40,14 +41,33 @@ the source execution and omit copied agent usage from its grade. Where Harbor ma
 recorded rewards invalid, the import hands them to ingest, which withholds them and writes no reward
 row (2026-12-24, STA-1572).
 
+Find the version an import ran from the hashes Harbor wrote into its files (2026-12-25,
+[STA-1589](https://linear.app/standard-environments/issue/STA-1589)). A push adds our stamp to a
+package's stored `task.toml`, so a run of the owner's own folder records a digest that no stored
+version has. The importer first looks for the lock's task digest among the stored ones. If no version
+has it, `authored_hashes` hashes each version's task folder as the owner has it: without our stamps
+and the launcher's files, and with the `launcher_files` overrides back in the task. The importer
+compares the lock's digest with those. A run whose lock names no digest is compared by Harbor's
+`task_checksum` instead. A regrade takes the version of the run it regrades when that is known. Its own
+checksum is of the task that graded it, so the importer does not use it.
+
+When several versions match the digest, the importer names the one that also gives the checksum,
+since the checksum counts files the digest leaves out. Otherwise it names the first match in version
+order, which is the earlier of two versions that differ only in their launcher. A match proves which
+task files ran. Finding no match does not prove that the files were never pushed, so the version
+stays unknown. A launcher that writes into the task folder before Harbor starts can change both
+hashes, and a `__pycache__` folder changes the checksum but not the digest. The importer skips a
+version whose stored files it cannot read.
+
 A team run's import also reads the trial's `agent/hub` lifecycle, usage and message files and its
 seat trajectories, with hosted ingest's parser and read bound, for its seat rows and hub usage
 (2026-12-23, [STA-1077](https://linear.app/standard-environments/issue/STA-1077)), and in a task with
 steps the same files of each step (2026-12-24, STA-1073). The import's own usage adds up each step's
 `usage.json`, and leaves out a figure that one of them lacks. `result.json`
 alone names the seats when those files hold no team evidence. Importing the same files again fills
-the stored seat rows the same way without emptying a value and changes no total, grade or status. A
-deleted run's seats are left alone, and a regrade reads none of these files.
+the stored seat rows the same way without emptying a value. It also fills in a version the first
+import could not name, and files the run and its trial under it. It changes no recorded reward or
+status. A deleted run is left alone, and a regrade reads none of these seat files.
 
 List an import beside the owner's hosted runs (2026-12-22,
 [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). Two rules decide what is graded.
@@ -70,8 +90,9 @@ A history-only change keeps the task version. For an existing owner, family and
 source trial ID, a different trial subtree digest is a conflict. Keep the
 first record regardless of which transport supplied it. A regrade that
 disagrees with its source execution digest also conflicts. Only the owner can see raw evidence. A historical snapshot can
-show its awarded points without a verified execution version. Controls and
-unresolved versions stay out of comparisons. A control still counts as a graded trial in
+show its awarded points without a verified execution version. Controls,
+unresolved versions and attempts whose lock names no task digest stay out of
+comparisons. A control still counts as a graded trial in
 its owner's counts, as a hosted control does (decided 2026-12-22, STA-1077). A regraded original stays listed: its run
 row names its trial in `imported.trial_id` after the regrade empties `trial_ids`. Unit dimensions contribute one
 point each. A weighted rubric contributes the sum of earned criterion points.

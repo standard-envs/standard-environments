@@ -12,9 +12,11 @@ from typing import Any, BinaryIO
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Task, Trial, TrialTeamMember
+from ge_api.db.tables import JobSubmission, RunListAsk, Task, Trial, TrialTeamMember
+from ge_api.services.bundles import authored_hashes
 from ge_api.services.cli_run_import import (
     _one_trial_job_payload,
     _set_one_trial_stats,
@@ -387,6 +389,101 @@ async def _fill_team_seats(
                 setattr(seat, column, value)
 
 
+class _Versions:
+    """The stored versions of one owner's task, their files hashed once an import."""
+
+    def __init__(
+        self, session: AsyncSession, storage: ObjectStorage, task: Task
+    ) -> None:
+        """Read nothing until an attempt's lock names no stored version."""
+        self._session = session
+        self._storage = storage
+        self._family = sa.select(Task).where(
+            Task.org == task.org,
+            Task.name == task.name,
+            Task.contributor_id == task.contributor_id,
+        )
+        self._hashed: list[tuple[Task, str, str]] | None = None
+
+    async def executed(
+        self, attempt: Attempt, source: JobSubmission | None
+    ) -> Task | None:
+        """The version of the run *source* that *attempt* regrades, else the one stored
+        under its digest, else one whose files hash as its did. None proves nothing."""
+        if source and (source.imported_history or {}).get("version") is not None:
+            return await self._session.get(Task, source.task_id)
+        digest = attempt.provenance["executed"]
+        if digest and (
+            stored := await self._session.scalar(
+                self._family.where(Task.digest == digest)
+            )
+        ):
+            return stored
+        # A regrade's own checksum is of the task that graded it, not the one that ran.
+        regrade = attempt.provenance["parent"]
+        checksum = None if regrade else attempt.payload.get("task_checksum")
+        if not (digest or checksum):
+            return None
+        same = [
+            (version, folder)
+            for version, authored, folder in await self._hashes()
+            if (authored == digest if digest else folder == checksum)
+        ]
+        # The checksum counts files the digest leaves out, so it can tell two apart.
+        exact = (version for version, folder in same if folder == checksum)
+        return next(exact, same[0][0] if same else None)
+
+    async def _hashes(self) -> list[tuple[Task, str, str]]:
+        """Each version, first to last, with its owner's digest and checksum; one whose
+        stored files cannot be read is left out."""
+        if self._hashed is None:
+            self._hashed = []
+            for version in await self._session.scalars(
+                self._family.order_by(Task.version)
+            ):
+                if version.archive_digest is None:
+                    continue
+                try:
+                    hashes = await authored_hashes(
+                        self._storage, version.archive_digest
+                    )
+                except (ValueError, FileNotFoundError):
+                    continue
+                self._hashed.append((version, *hashes))
+        return self._hashed
+
+
+def _ran(meta: dict[str, Any], version: Task | None) -> dict[str, Any]:
+    """What an import stores of the version it ran. It is comparable only when it is a
+    complete graded run whose lock names the task it executed."""
+    return {
+        "version": version.version if version else None,
+        "comparable": bool(
+            version
+            and meta["executed"]
+            and not meta["control"]
+            and not meta["partial"]
+            and meta["earned"] is not None
+        ),
+    }
+
+
+async def _fill_version(
+    session: AsyncSession, job: JobSubmission, trial_id: UUID, ran: Task
+) -> None:
+    """File an older import under the version it *ran*, and ask for its list row, which
+    no trigger does when only the record changes."""
+    saved = job.imported_history or {}
+    job.imported_history = {**saved, **_ran(saved, ran)}
+    trial = await session.get_one(Trial, trial_id)
+    # Review finding shown invalid: the trigger that guards a trial's identity refuses a
+    # new `task_id` alone only beside `calibration_points` rows, which no code writes.
+    job.task_id = trial.task_id = ran.task_id
+    await session.execute(
+        insert(RunListAsk).values(job_id=job.job_id).on_conflict_do_nothing()
+    )
+
+
 async def _project(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -394,6 +491,7 @@ async def _project(
     task: Task,
     attempt: Attempt,
     revision: str | None,
+    versions: _Versions,
 ) -> str:
     """Reconcile one immutable execution or grade under the owning task lock."""
     meta = attempt.provenance
@@ -401,19 +499,25 @@ async def _project(
     trial_id = _identity(owner, task, meta["source"])
     job_id = uuid5(trial_id, "job")
     old = await session.get(JobSubmission, job_id)
+    parent = _identity(owner, task, meta["parent"]) if meta["parent"] else None
+    source = await session.get(JobSubmission, uuid5(parent, "job")) if parent else None
     if old:
         saved = old.imported_history or {}
         if old.submitted_by != owner or saved.get("fingerprint") != meta["fingerprint"]:
             return "conflicting"
         if revision and not saved.get("revision"):
             old.imported_history = {**saved, "revision": revision}
-        # Importing the same files again is how an older import gains its seats.
-        if old.purged_at is None and attempt.evidence.team_members:
-            await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
+        # Importing the same files again is how an older import gains its version and
+        # its seats.
+        if old.purged_at is None:
+            if saved.get("version") is None and (
+                version := await versions.executed(attempt, source)
+            ):
+                await _fill_version(session, old, trial_id, version)
+            if attempt.evidence.team_members:
+                await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
         return "reused"
-    parent = _identity(owner, task, meta["parent"]) if meta["parent"] else None
     if parent:
-        source = await session.get(JobSubmission, uuid5(parent, "job"))
         if (
             not source
             or not source.imported_history
@@ -423,18 +527,7 @@ async def _project(
             return "incomplete"
         if source.imported_history["executed"] != meta["executed"]:
             return "conflicting"
-    version = (
-        await session.scalar(
-            sa.select(Task).where(
-                Task.org == task.org,
-                Task.name == task.name,
-                Task.contributor_id == owner,
-                Task.digest == meta["executed"],
-            )
-        )
-        if meta["executed"]
-        else None
-    )
+    version = await versions.executed(attempt, source)
     target = version or task
     payload = attempt.payload
     payload.update(id=str(trial_id), task_name=f"{target.org}/{target.name}")
@@ -453,13 +546,7 @@ async def _project(
     submission.imported_history = {
         **meta,
         "revision": revision,
-        "version": version.version if version else None,
-        "comparable": bool(
-            version
-            and not meta["control"]
-            and not meta["partial"]
-            and meta["earned"] is not None
-        ),
+        **_ran(meta, version),
     }
     snapshot = await storage.put_bytes(attempt.manifest, content_type=CONTENT_TYPE)
     submission.output_dir = str(task_reference(snapshot.digest))
@@ -515,6 +602,7 @@ async def import_history(
     jobs = job_trials(e.path for e in entries if e.digest)
     locks = {e.path: e for e in entries if e.digest and e.path.endswith("/lock.json")}
     deferred: list[tuple[str, str]] = []
+    versions = _Versions(session, storage, task)
 
     async def process(job: str, name: str, *, defer_grades: bool) -> None:
         """Keep only paths until originals are saved. Read each result once."""
@@ -541,7 +629,7 @@ async def import_history(
         try:
             async with session.begin_nested():
                 outcome = await _project(
-                    session, storage, principal, task, attempt, revision
+                    session, storage, principal, task, attempt, revision, versions
                 )
             counts[outcome] += 1
         except ValueError:
