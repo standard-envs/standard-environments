@@ -522,7 +522,10 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
       && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "systemctl --no-block poweroff")
       && startswith(google_compute_instance_template.gateway["enabled"].name_prefix, "se-gateway-")
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-audience"] == "https://app.example.com"
+      && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-port"] == "8444"
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-ca-secret"] == "projects/app-test/secrets/ge-sandbox-proxy-ca"
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "proxy_port=\"$(metadata se-gateway-proxy-port)\"")
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "GE_SANDBOX_GATEWAY_PROXY_PORT=$${proxy_port:?missing se-gateway-proxy-port}")
       && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "proxy_ca_secret=\"$(metadata se-gateway-proxy-ca-secret)\"")
       && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "GE_SANDBOX_PROXY_CA_SECRET=$${proxy_ca_secret:?missing se-gateway-proxy-ca-secret}")
     )

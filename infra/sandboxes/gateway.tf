@@ -47,6 +47,7 @@ resource "google_compute_instance_template" "gateway" {
     se-gateway-audience        = var.gateway_audience
     se-gateway-outside-port    = tostring(local.gateway_outside_port)
     se-gateway-inside-port     = tostring(local.gateway_inside_port)
+    se-gateway-proxy-port      = tostring(local.gateway_proxy_port)
     se-gateway-proxy-ca-secret = google_secret_manager_secret.proxy_ca.id
     startup-script             = file("${path.module}/gateway-startup.sh")
   }

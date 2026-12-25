@@ -71,17 +71,26 @@ every builder's lines.
 ## Proxy certificate authority
 
 The gateway's `:8444` web proxy reads its certificate authority from the Secret Manager
-secret `ge-sandbox-proxy-ca` in the app project. The `proxy_ca_secret` output names it and
-the gateway template passes that name in `GE_SANDBOX_PROXY_CA_SECRET`; Terraform stores no
-version. The gateway refuses to start while the secret has no readable version, so the
-version comes before the gateway:
+secret `ge-sandbox-proxy-ca` in the app project. The `proxy_ca_secret` output names that
+secret without a version; the gateway appends `/versions/latest` itself. The gateway
+template passes the name in `GE_SANDBOX_PROXY_CA_SECRET`, and Terraform stores no version.
+The gateway's service account reads this one secret, so code on the internet-facing
+gateway can read the CA private key and mint certificates sandboxes trust; the grant
+covers that one secret only. The gateway refuses to start while the secret has no
+readable version, so the version comes before the gateway:
 
 1. Apply this root with `gateway_enabled = false`; the secret then exists with no version.
 2. Run the subshell below once with `<project_id>` replaced by the app project. It keeps
    the key in a private temporary directory, sends the key and certificate to Secret
-   Manager, prints nothing, and deletes the directory when the subshell exits.
+   Manager, prints nothing, and deletes the directory when the subshell exits. Run it
+   once: running it again adds another version and rotates the CA, so sandboxes that
+   already booted keep the old certificate and stop trusting the proxy.
 3. Set `gateway_enabled = true` and let Deploy apply. The first gateway machine's metadata
    names the secret, and its container starts with the proxy on port 8444.
+
+If a deployment already has `gateway_enabled = true` when this change is applied, the
+apply creates the secret and replaces the template; add version 1 before the next
+gateway rollout rolls a VM from that template, or the gateway refuses to start.
 
 ```sh
 (
