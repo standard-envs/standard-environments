@@ -153,14 +153,15 @@ def test_a_run_that_names_nothing_gets_no_env() -> None:
     "env",
     [
         {"NAME": {"value": "two\nlines"}},
+        {"NAME": {"value": "a\0b"}},
         {"BAD NAME": {"value": "x"}},
         {"NAME": {"value": "x", "credential": str(uuid4())}},
         {"NAME": {"credential": str(uuid4()), "part": "secret"}},
     ],
-    ids=["line-break", "name", "both-sources", "part"],
+    ids=["line-break", "nul", "name", "both-sources", "part"],
 )
 def test_an_entry_a_env_line_cannot_hold_is_refused(env: object) -> None:
-    """A line break, a name no shell reads, two sources and an unknown part all fail."""
+    """A line break, a NUL, a name no shell reads, two sources and an unknown part."""
     with pytest.raises(ValidationError):
         TypeAdapter(StartEnv).validate_python(env)
 

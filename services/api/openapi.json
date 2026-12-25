@@ -19974,10 +19974,10 @@
       },
       "PlainValue": {
         "additionalProperties": false,
-        "description": "A name filled with text stored with the run; an `.env` line holds no break.",
+        "description": "A name filled with text stored with the run: an `.env` line holds no break, and\nthe job row no NUL.",
         "properties": {
           "value": {
-            "pattern": "\\A[^\\r\\n]*\\z",
+            "pattern": "\\A[^\\x00\\r\\n]*\\z",
             "title": "Value",
             "type": "string"
           }

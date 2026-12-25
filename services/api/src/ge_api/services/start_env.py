@@ -38,7 +38,7 @@ async def read_start_env(
     session: AsyncSession, storage: ObjectStorage, principal: Principal, task_id: UUID
 ) -> TaskStartEnvRead:
     """What *principal* can fill in for this version's launcher; `TaskTreeNotFound` when
-    it has none or another person added it, `TaskTreeUnavailable` when it is damaged."""
+    it has none or another person added it, `TaskTreeUnavailable` when unreadable."""
     task = await session.scalar(
         sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
     )
@@ -61,9 +61,15 @@ async def read_start_env(
     try:
         with task_storage_reachable(storage):
             files = await read_bundle_files(storage, digest, (_START, *ENV_EXAMPLES))
-    except (FileNotFoundError, LegacyTarballBundle):
+    except LegacyTarballBundle:
+        # It is not read file by file, so its page shows no option and no error.
         files = {}
-    except (CorruptBundleObject, LayerManifestError, TooLarge) as exc:
+    except (
+        FileNotFoundError,
+        CorruptBundleObject,
+        LayerManifestError,
+        TooLarge,
+    ) as exc:
         raise TaskTreeUnavailable("task bundle is unavailable") from exc
     if _START not in files:
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")

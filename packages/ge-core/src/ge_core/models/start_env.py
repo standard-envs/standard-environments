@@ -60,11 +60,12 @@ class SavedLogin(BaseModel):
 
 
 class PlainValue(BaseModel):
-    """A name filled with text stored with the run; an `.env` line holds no break."""
+    """A name filled with text stored with the run: an `.env` line holds no break, and
+    the job row no NUL."""
 
     model_config = ConfigDict(extra="forbid")
 
-    value: Annotated[str, StringConstraints(pattern=r"\A[^\r\n]*\z")]
+    value: Annotated[str, StringConstraints(pattern=r"\A[^\x00\r\n]*\z")]
 
 
 StartEnv = dict[
@@ -100,5 +101,8 @@ def start_env_text(env: Mapping[str, Any] | None, secrets: Mapping[str, str]) ->
         value = entry["value"] if "value" in entry else secrets.get(name)
         if value is None:
             continue
+        # Review finding (the line needs `export`) shown invalid: `.env` holds
+        # NAME=value lines, as `.env.example` does, and a parser that splits at `=`
+        # takes `export` into the name. The package's launcher decides what it exports.
         lines.append(f"{name}={env_quoted(value)}\n")
     return "".join(lines)

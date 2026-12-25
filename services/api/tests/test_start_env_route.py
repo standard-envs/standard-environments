@@ -145,17 +145,24 @@ async def test_whoever_the_launch_would_refuse_is_told_nothing(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("damaged", ["file", "manifest", "layout", "size"])
+@pytest.mark.parametrize(
+    "damaged", ["file", "manifest", "layout", "size", "file-gone", "manifest-gone"]
+)
 async def test_a_bundle_that_cannot_be_read_is_a_conflict(
     bundle_storage: Any, monkeypatch: pytest.MonkeyPatch, damaged: str
 ) -> None:
-    """Bytes that no longer match and a manifest that does not decode answer 409, as the
-    tree and file routes do, and so does a file over its cap."""
+    """An object that is gone or no longer matches and a manifest that does not decode
+    answer 409, as the tree and file routes do, and so does a file over its cap."""
     task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
     if damaged == "layout":
         task.archive_digest = (await bundle_storage.put_bytes(b"{}")).digest
     elif damaged == "size":
         monkeypatch.setattr("ge_core.task_tree.SMALL_OBJECT_BYTES", 1)
+    elif damaged == "manifest-gone":
+        bundle_storage._path_for(task.archive_digest).unlink()
+    elif damaged == "file-gone":
+        start = await bundle_storage.put_bytes(b"#!/bin/sh\n")
+        bundle_storage._path_for(start.digest).unlink()
     else:
         read = bundle_storage.get_prefix
 
@@ -171,3 +178,17 @@ async def test_a_bundle_that_cannot_be_read_is_a_conflict(
         await _ask(PageSession(task), bundle_storage)
 
     assert refused.value.status_code == 409
+
+
+@pytest.mark.anyio
+async def test_a_version_stored_as_one_tarball_shows_no_option(
+    bundle_storage: Any,
+) -> None:
+    """A tarball is not read file by file, so its page gets a 404 and shows no error."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
+    task.archive_digest = (await bundle_storage.put_bytes(b"\x1f\x8bmade up")).digest
+
+    with pytest.raises(HTTPException) as refused:
+        await _ask(PageSession(task), bundle_storage)
+
+    assert refused.value.status_code == 404
