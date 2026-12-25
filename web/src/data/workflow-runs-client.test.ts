@@ -5,6 +5,7 @@ import { liveSubject } from "@/lib/live-events";
 
 import { apiUrl } from "./test-support";
 import {
+  fetchWorkflowLanes,
   fetchWorkflowRun,
   fetchWorkflowRuns,
   safeSourceUrl,
@@ -110,6 +111,26 @@ describe("workflow run client", () => {
     );
 
     await expect(fetchWorkflowRun(WORKFLOW_ID, RUN_ID)).rejects.toThrow();
+  });
+
+  it("reads each lane with its count and newest run", async () => {
+    const newest: Record<string, unknown> = { ...makeRun() };
+    delete newest.sessions;
+    const lanes = [{ name: "default", runs: 3, newest }];
+    const fetchMock = vi.fn(async () => Response.json({ lanes }, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchWorkflowLanes(WORKFLOW_ID)).resolves.toEqual(lanes);
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl(`/workflows/${WORKFLOW_ID}/lanes`), {
+      method: "GET",
+      signal: undefined,
+    });
+
+    fetchMock.mockResolvedValue(Response.json({ detail: "Workflow not found" }, { status: 404 }));
+    await expect(fetchWorkflowLanes(WORKFLOW_ID)).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 404,
+    });
   });
 
   it("allows only http and https source URLs", () => {
