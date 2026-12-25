@@ -26,13 +26,6 @@
   status: pass
   method: "Read the resolve_task_secrets paragraph's first sentence against task_secret_choice and resolve_task_secrets. The rest was not re-read."
   details: "Names task_secret_choice; which token is picked is unchanged."
-- note: "okf/architectures/task-qa.md"
-  by: "claude/sta-1574-launch-rules-shared"
-  at: "2026-12-25T22:34:11.743734Z"
-  kind: reread
-  status: pass
-  method: "Read the task_layout sentences against task_layout.feeds_verifier and its one caller, _profile._check_step_artifacts. The rest was not re-read."
-  details: "Names feeds_verifier."
 - note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
   by: "claude/sta-1574-launch-rules-shared"
   at: "2026-12-25T22:34:13.265122Z"
@@ -46,3 +39,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because test_team_plans.py gained one test, of the refusal that names unusable team fields. Read the body from its title to its end for a claim about that refusal and found none; the body was not checked against code."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:37:46.954702Z"
+  kind: reread
+  status: pass
+  method: "Read the bullets on the bundle constants and the first ge-cli-core slice against task_layout.py, which gains feeds_verifier, moved from ge_cli._profile, and still imports only the standard library. The rest was not re-read."
+  details: "No text change."
