@@ -919,6 +919,7 @@ jobs:
       TF_VAR_developers: ${{ secrets.TF_VAR_DEVELOPERS }}
       TF_VAR_batch_worker_token_creators: ${{ secrets.TF_VAR_BATCH_WORKER_TOKEN_CREATORS }}
       TF_VAR_launcher_token_creators: ${{ secrets.TF_VAR_LAUNCHER_TOKEN_CREATORS }}
+      TF_VAR_sandbox_egress_alarm_bytes: ${{ secrets.TF_VAR_SANDBOX_EGRESS_ALARM_BYTES }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -175,6 +175,13 @@ the same credit.
 with a known hourly price and a chosen expiry, so what it may spend is known when it starts. The hold covers sandboxes
 only: other work can still spend the balance first, and accepted work may still take it below zero.
 
+### Outbound alarm
+
+Google measures what each sandbox VM sends, outside the VM, and one alert policy in the sandbox
+project emails a person when a VM passes a level within 24 hours. It only alerts: a person decides
+what to suspend. The level is a deployment secret, so the repository does not tell a sender how
+much goes unnoticed. [`infra/sandboxes`](../../infra/sandboxes/README.md) declares it.
+
 ### Release placement
 
 [ADR-0083](adr-0083-combined-hosted-release.md) places infrastructure and deployments

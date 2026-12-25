@@ -26,6 +26,19 @@ variable "launcher_token_creators" {
   type        = set(string)
 }
 
+# Deploy passes both from secrets (alarms.tf). No default, as for every value it passes, and an
+# empty address is not caught, as in the control plane.
+variable "alert_email" {
+  description = "Where the sandbox alarm emails: the address the app's alerts go to."
+  type        = string
+}
+
+variable "sandbox_egress_alarm_bytes" {
+  description = "Bytes one sandbox VM may send in 24 hours before the alarm emails; empty makes none."
+  type        = string
+  sensitive   = true
+}
+
 variable "gateway_outside_port" {
   description = "Where the gateway machine takes requests from the load balancer."
   type        = number

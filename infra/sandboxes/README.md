@@ -59,6 +59,23 @@ Their rights are the grants in [`accounts.tf`](accounts.tf), [`buckets.tf`](buck
 [`kms.tf`](kms.tf). This root makes no key file for either account: `api_service_account` and
 `launcher_token_creators` mint the launcher's short-lived tokens.
 
+## An alarm on what a sandbox VM sends
+
+[`alarms.tf`](alarms.tf) emails the address the app's own alerts go to when one `se-sbx-` VM, a
+sandbox or an image build, has sent more than a set number of bytes in 24 hours. Google measures
+it outside the VM. The alarm stops nothing.
+
+- The level is the GitHub secret `TF_VAR_SANDBOX_EGRESS_ALARM_BYTES`, in bytes, and is written
+  nowhere in this repository. With no secret there is no alarm, and removing the secret removes
+  the alarm at the next release.
+- It counts one VM at a time, so many VMs each under the level stay quiet.
+- Traffic to the gateway and saved files count too, as far as Google counts them.
+- Google can take up to 240 seconds to show a point and 5.5 minutes more to evaluate it, so the
+  email is minutes behind the traffic.
+- To stop a VM sending, suspend it with the command in the email, and later run `gcloud compute
+  instances resume` with the same flags. A `stop` or `delete` ends the sandbox and erases its
+  disks. The app does not react to a suspend, and the sandbox still expires at its time.
+
 ## Outputs
 
 | Output | Names |
