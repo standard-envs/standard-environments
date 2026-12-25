@@ -111,6 +111,38 @@ def test_a_launcher_that_sources_the_env_reads_the_same_value(
     assert _read_back(text) == {"NAME": value}
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "it's a \\",
+        'it\'s "quoted"',
+        "it's $HOME",
+        "it's `touch ran`",
+        "it's $(touch ran)",
+        'it\'s \\" \\$HOME \\\\ "$(touch ran)" `touch ran` \\',
+    ],
+    ids=["backslash", "quote", "dollar", "backtick", "command", "together"],
+)
+def test_a_sourced_value_with_an_apostrophe_stays_text(
+    tmp_path: Path, value: str
+) -> None:
+    """Double quotes hold the apostrophe, and nothing inside them is expanded or run."""
+    (tmp_path / ".env").write_text(
+        start_env_text({"NAME": {"value": value}}, {}), encoding="utf-8"
+    )
+
+    sourced = subprocess.run(
+        ["/bin/sh", "-c", '. ./.env && printf %s "$NAME"'],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert sourced.stdout == value
+    assert not (tmp_path / "ran").exists()
+
+
 def test_a_run_that_names_nothing_gets_no_env() -> None:
     """A run with arguments alone, or no picks, has no line to write."""
     assert start_env_text(None, {"HF_TOKEN": "hf"}) == ""

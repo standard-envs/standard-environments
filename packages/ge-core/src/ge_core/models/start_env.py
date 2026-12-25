@@ -21,6 +21,7 @@ __all__ = [
     "SavedLogin",
     "StartEnv",
     "declared_names",
+    "env_quoted",
     "start_env_text",
 ]
 
@@ -82,15 +83,22 @@ def declared_names(example: str) -> tuple[DeclaredName, ...]:
     )
 
 
+def env_quoted(value: str) -> str:
+    """*value* in one pair of quotes, or none, as a shell reads it back unchanged."""
+    if "'" not in value:
+        return shlex.quote(value)
+    # `shlex` splits at a single quote, which a parser that strips one pair cannot join.
+    # It keeps these backslashes too: where no form suits both readers, sourcing wins.
+    return '"' + re.sub(r'([\\"$`])', r"\\\1", value) + '"'
+
+
 def start_env_text(env: Mapping[str, Any] | None, secrets: Mapping[str, str]) -> str:
     """The `.env` for a job's *env*: its plain values, and *secrets* for the names that
-    picked a saved login, read alike by a launcher that sources it or parses it."""
+    picked a saved login. A launcher that sources it reads each value exactly."""
     lines = []
     for name, entry in (env or {}).items():
         value = entry["value"] if "value" in entry else secrets.get(name)
         if value is None:
             continue
-        # `shlex` splits a value at a single quote; a parser strips one pair alone.
-        quoted = f'"{value}"' if "'" in value else shlex.quote(value)
-        lines.append(f"{name}={quoted}\n")
+        lines.append(f"{name}={env_quoted(value)}\n")
     return "".join(lines)

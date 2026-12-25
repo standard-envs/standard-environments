@@ -20,6 +20,7 @@ from ge_api.services.credentials import (
 from ge_api.services.job_logs import scrubber_for_materials
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.start_env import start_env_text
 
 ANTHROPIC = CredentialProvider.ANTHROPIC
 OPENAI = CredentialProvider.OPENAI
@@ -187,6 +188,41 @@ async def test_a_key_saved_before_pastes_were_cleaned_fills_its_name_clean(
 
     assert values == {"KEY": "made-up-old-key"}
     assert "made-up-old-key" not in scrub("the script printed made-up-old-key here")
+
+
+@pytest.mark.anyio
+async def test_a_printed_env_line_is_masked_whatever_the_login_holds(
+    store: LocalFileSecretStore,
+) -> None:
+    """`.env` escapes such a login for a shell, and a launcher can print that line."""
+    row = await _saved(store, OPENAI, API_KEY, "made-up's-$old-`key`")
+    session = Vault(row).session
+
+    values, _ = await resolve_start_env(
+        session, store, user_id="owner", env={"KEY": _pick(row)}, use=RUN
+    )
+    scrub, _ = scrubber_for_materials(
+        await live_secrets(session, store, user_id="owner")
+    )
+    line = start_env_text({"KEY": _pick(row)}, values)
+
+    assert "made-up" in line
+    assert "made-up" not in scrub(f"+ cat .env\n{line}")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "stored", ["made-up-key", "made-$up-`key`", '{"made-up": "old $key"}', "made-up's"]
+)
+async def test_a_login_env_holds_as_it_is_adds_no_masker_text(
+    store: LocalFileSecretStore, stored: str
+) -> None:
+    """The maskers' list, and so its fingerprint, moves for no one else."""
+    row = await _saved(store, OPENAI, API_KEY, stored)
+
+    known = await live_secrets(Vault(row).session, store, user_id="owner")
+
+    assert known == [stored]
 
 
 @pytest.mark.anyio

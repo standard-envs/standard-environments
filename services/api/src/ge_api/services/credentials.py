@@ -156,7 +156,7 @@ from ge_core.models.credential import (
     sign_in_is_file,
 )
 from ge_core.models.saved_key_routes import saved_key_name
-from ge_core.models.start_env import LoginPart, SavedLogin, StartEnv
+from ge_core.models.start_env import LoginPart, SavedLogin, StartEnv, env_quoted
 from ge_core.models.task_secrets import provider_for_env
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.model_gateway import (
@@ -2754,11 +2754,17 @@ async def current_secrets(
             raise read
         else:
             secrets.append(read)
-    # A start.sh run gets an old key cleaned, so a log can show that text of it too.
+    # A start.sh run gets an old key cleaned, and its `.env` line can escape a login for
+    # a shell, so a log can show those texts of it too.
     for secret in tuple(secrets):
         cleaned = without_stray_whitespace(secret)
-        if cleaned != secret and has_credential_shape(cleaned):
-            secrets.append(cleaned)
+        held = env_quoted(cleaned)
+        escaped = cleaned if cleaned in held else held[1:-1]
+        secrets.extend(
+            text
+            for text in dict.fromkeys((cleaned, escaped))
+            if text != secret and has_credential_shape(text)
+        )
     return secrets
 
 
@@ -2977,6 +2983,9 @@ async def resolve_start_env(
             elif credential.kind is CredentialKind.API_PROXY:
                 values[name] = proxy_key(credential, secret, use)
             else:
+                # Review finding (a raw login reaches the package's own script) shown
+                # invalid: by decision every login type is used as it is. The submitter
+                # picks each one, and only the person who added the version may launch.
                 values[name] = secret
             # As a save cleans it: a key saved before 2026-11-08 can end in a break.
             values[name] = without_stray_whitespace(values[name])
