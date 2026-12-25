@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -17,27 +18,49 @@ from ge_api.db.tables import (
     Trial,
     ValidityGateRun,
 )
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.models.review import AuthoredRunStatus
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.runner import RunStatus
 
+#: One run: its job's status, whether a trial of it counts, and when it ended.
+_Run = tuple[RunStatus, bool, datetime]
 
-def _run_status(rows: list[tuple[RunStatus, bool]]) -> AuthoredRunStatus:
-    if any(status is RunStatus.SUCCEEDED and has_trial for status, has_trial in rows):
+
+def _by_model_or_team() -> sa.ColumnElement[bool]:
+    """A trial that names its model, or a team's, whose models are on its seats."""
+    return sa.or_(
+        sa.func.length(sa.func.trim(Trial.model_name)) > 0,
+        Trial.agent_name == TEAM_HARNESS,
+    )
+
+
+def _ended_at() -> sa.ColumnElement[datetime]:
+    """When a job ended; one with no stamp counts from its submission."""
+    return sa.func.coalesce(JobSubmission.finished_at, JobSubmission.submitted_at)
+
+
+def _run_status(runs: list[_Run]) -> AuthoredRunStatus:
+    """One success wins, then a run still going; else the last to end says why."""
+    if any(status is RunStatus.SUCCEEDED and worked for status, worked, _ in runs):
         return AuthoredRunStatus.COMPLETED
-    if any(status in (RunStatus.PENDING, RunStatus.RUNNING) for status, _ in rows):
+    if any(status in (RunStatus.PENDING, RunStatus.RUNNING) for status, _, _ in runs):
         return AuthoredRunStatus.RUNNING
-    if rows:
-        return AuthoredRunStatus.FAILED
-    return AuthoredRunStatus.NOT_RUN
+    if not runs:
+        return AuthoredRunStatus.NOT_RUN
+    # Runs tied for last read cancelled only if all of them were, in any row order.
+    last = max(ended for _, _, ended in runs)
+    if all(status is RunStatus.CANCELLED for status, _, ended in runs if ended == last):
+        return AuthoredRunStatus.CANCELLED
+    return AuthoredRunStatus.FAILED
 
 
-async def authored_revision_run_statuses(
+async def _revision_runs(
     session: AsyncSession,
     revisions: Sequence[tuple[UUID, str, str]],
-) -> dict[UUID, AuthoredRunStatus]:
-    """The author-run status of each (revision id, Harbor digest, contributor id),
-    read in one query however many are asked."""
+) -> dict[UUID, list[_Run]]:
+    """The runs of each (revision id, Harbor digest, contributor id), read in one
+    query however many are asked."""
     if not revisions:
         return {}
     rows = (
@@ -50,9 +73,9 @@ async def authored_revision_run_statuses(
                     Trial.task_digest == DraftRevisionRun.digest,
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),
-                    Trial.model_name.is_not(None),
-                    sa.func.length(sa.func.trim(Trial.model_name)) > 0,
+                    _by_model_or_team(),
                 ),
+                _ended_at(),
             )
             .join(DraftRevisionRun, DraftRevisionRun.job_id == JobSubmission.job_id)
             .where(
@@ -70,11 +93,19 @@ async def authored_revision_run_statuses(
             )
         )
     ).all()
-    found: dict[UUID, list[tuple[RunStatus, bool]]] = {
-        revision_id: [] for revision_id, _, _ in revisions
-    }
-    for revision_id, status, has_trial in rows:
-        found[revision_id].append((status, has_trial))
+    found: dict[UUID, list[_Run]] = {revision_id: [] for revision_id, _, _ in revisions}
+    for revision_id, status, worked, ended_at in rows:
+        found[revision_id].append((status, worked, ended_at))
+    return found
+
+
+async def authored_revision_run_statuses(
+    session: AsyncSession,
+    revisions: Sequence[tuple[UUID, str, str]],
+) -> dict[UUID, AuthoredRunStatus]:
+    """The author-run status of each (revision id, Harbor digest, contributor id),
+    read in one query however many are asked."""
+    found = await _revision_runs(session, revisions)
     return {revision_id: _run_status(runs) for revision_id, runs in found.items()}
 
 
@@ -84,8 +115,8 @@ async def authored_revision_run_status(
     contributor_id: str,
 ) -> AuthoredRunStatus:
     """Read the strongest retained author-run fact for one immutable revision."""
-    # Kept: review.py and authored_task_run_status both call it, so both share
-    # the list's query rather than a second copy of it.
+    # Kept: review.py calls it, so it shares the list's query rather than a
+    # second copy of it.
     found = await authored_revision_run_statuses(
         session, [(revision.revision_id, revision.harbor_digest, contributor_id)]
     )
@@ -103,13 +134,15 @@ async def authored_task_run_status(
         and task.source_draft_revision_id is None
     ):
         return AuthoredRunStatus.NOT_APPLICABLE
-    draft_status = AuthoredRunStatus.NOT_RUN
+    runs: list[_Run] = []
     if task.source_draft_revision_id is not None:
         revision = await session.get(DraftRevision, task.source_draft_revision_id)
         if revision is not None and revision.harbor_digest == task.digest:
-            draft_status = await authored_revision_run_status(
-                session, revision, task.contributor_id
+            drafted = await _revision_runs(
+                session,
+                [(revision.revision_id, revision.harbor_digest, task.contributor_id)],
             )
+            runs += drafted[revision.revision_id]
     rows = (
         await session.execute(
             sa.select(
@@ -120,9 +153,9 @@ async def authored_task_run_status(
                     Trial.task_digest == task.digest,
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),
-                    Trial.model_name.is_not(None),
-                    sa.func.length(sa.func.trim(Trial.model_name)) > 0,
+                    _by_model_or_team(),
                 ),
+                _ended_at(),
             ).where(
                 JobSubmission.kind == "harbor_run",
                 JobSubmission.task_id == task.task_id,
@@ -132,12 +165,5 @@ async def authored_task_run_status(
             )
         )
     ).all()
-    task_status = _run_status([(status, has_trial) for status, has_trial in rows])
-    for status in (
-        AuthoredRunStatus.COMPLETED,
-        AuthoredRunStatus.RUNNING,
-        AuthoredRunStatus.FAILED,
-    ):
-        if status in (draft_status, task_status):
-            return status
-    return AuthoredRunStatus.NOT_RUN
+    runs += [(status, worked, ended_at) for status, worked, ended_at in rows]
+    return _run_status(runs)

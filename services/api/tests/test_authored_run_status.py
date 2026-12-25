@@ -1,10 +1,13 @@
 """An authored revision must be exercised before it enters review."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     DraftRevision,
@@ -14,7 +17,11 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.schemas import JobSubmitRequest
+from ge_api.services import authored_runs
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.models.market import CredentialSource
+from ge_core.models.review import AuthoredRunStatus
+from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -88,3 +95,104 @@ def test_job_request_accepts_exactly_one_task_or_draft_revision_subject() -> Non
             expected_revision_id=revision_id,
             agents=["codex"],
         )
+
+
+def _ran(status: RunStatus, minute: int, worked: bool = False) -> tuple:
+    """One run as the queries read it: its status, a worked trial, when it ended."""
+    return (
+        status,
+        worked,
+        datetime(2026, 12, 24, 19, tzinfo=UTC) + timedelta(minutes=minute),
+    )
+
+
+def _session(revision: SimpleNamespace, *results: list) -> AsyncMock:
+    """A session that holds *revision* and answers each query with the next result."""
+    session = AsyncMock()
+    session.get.return_value = revision
+    session.execute.side_effect = [
+        SimpleNamespace(all=lambda rows=rows: rows) for rows in results
+    ]
+    return session
+
+
+def _task(revision: SimpleNamespace) -> SimpleNamespace:
+    """A contributed task made from *revision*."""
+    return SimpleNamespace(
+        task_id=uuid4(),
+        digest=revision.harbor_digest,
+        contributor_id=OWNER.user_id,
+        provenance=TaskProvenance.CONTRIBUTED,
+        forked_from_digest=None,
+        source_draft_revision_id=revision.revision_id,
+    )
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        (
+            [
+                _ran(RunStatus.FAILED, 0),
+                _ran(RunStatus.CANCELLED, 55),
+                _ran(RunStatus.CANCELLED, 75),
+            ],
+            "cancelled",
+        ),
+        ([_ran(RunStatus.CANCELLED, 10), _ran(RunStatus.FAILED, 20)], "failed"),
+        ([_ran(RunStatus.CANCELLED, 20), _ran(RunStatus.FAILED, 10)], "cancelled"),
+        ([_ran(RunStatus.CANCELLED, 10), _ran(RunStatus.FAILED, 10)], "failed"),
+        ([_ran(RunStatus.FAILED, 10), _ran(RunStatus.CANCELLED, 10)], "failed"),
+        ([_ran(RunStatus.CANCELLED, 10), _ran(RunStatus.CANCELLED, 10)], "cancelled"),
+        (
+            [
+                _ran(RunStatus.SUCCEEDED, 0, worked=True),
+                _ran(RunStatus.CANCELLED, 10),
+            ],
+            "completed",
+        ),
+        ([_ran(RunStatus.CANCELLED, 10), _ran(RunStatus.RUNNING, 0)], "running"),
+        ([_ran(RunStatus.SUCCEEDED, 0)], "failed"),
+        ([], "not_run"),
+    ],
+)
+def test_the_run_that_ended_last_says_why_none_counts(
+    runs: list, expected: str
+) -> None:
+    """One success wins, then a run still going, else the run that ended last."""
+    assert authored_runs._run_status(runs).value == expected
+
+
+async def test_a_team_trial_counts_in_both_queries() -> None:
+    """A team's trial names no model itself, after a draft's run or a task's."""
+    revision = SimpleNamespace(revision_id=uuid4(), harbor_digest="sha256:d")
+    session = _session(revision, [], [])
+
+    await authored_runs.authored_task_run_status(session, _task(revision))
+
+    assert session.execute.await_count == 2
+    for call in session.execute.await_args_list:
+        query = call.args[0].compile(dialect=postgresql.dialect())
+        assert "length(trim(trials.model_name)) >" in str(query)
+        assert "OR trials.agent_name = " in str(query)
+        assert TEAM_HARNESS in query.params.values()
+
+
+@pytest.mark.parametrize(
+    ("draft_minute", "task_minute", "expected"),
+    [(10, 20, AuthoredRunStatus.CANCELLED), (20, 10, AuthoredRunStatus.FAILED)],
+)
+async def test_a_draft_run_and_a_task_run_are_weighed_by_when_they_ended(
+    draft_minute: int, task_minute: int, expected: AuthoredRunStatus
+) -> None:
+    """The two queries' runs are one history, so the later end speaks."""
+    revision = SimpleNamespace(revision_id=uuid4(), harbor_digest="sha256:d")
+    session = _session(
+        revision,
+        [(revision.revision_id, *_ran(RunStatus.FAILED, draft_minute))],
+        [_ran(RunStatus.CANCELLED, task_minute)],
+    )
+
+    status = await authored_runs.authored_task_run_status(session, _task(revision))
+
+    assert status is expected

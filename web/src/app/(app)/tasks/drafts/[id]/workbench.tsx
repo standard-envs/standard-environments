@@ -192,6 +192,7 @@ function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
     not_run: "not run",
     running: "run in progress",
     failed: "run failed",
+    cancelled: "run cancelled",
     completed: "run completed",
   };
   return <Chip>authored revision: {label[status]}</Chip>;

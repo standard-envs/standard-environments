@@ -46,6 +46,7 @@ class AuthoredRunStatus(StrEnum):
     NOT_RUN = "not_run"
     RUNNING = "running"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     COMPLETED = "completed"
 
 

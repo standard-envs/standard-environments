@@ -2271,6 +2271,7 @@
           "not_run",
           "running",
           "failed",
+          "cancelled",
           "completed"
         ],
         "title": "AuthoredRunStatus",
