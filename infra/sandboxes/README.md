@@ -91,7 +91,9 @@ secret there is no second policy, channel or grant.
   `incident.policy_user_labels.ge-action`, which is `stop`, tells it from any other message.
 - Google makes the account that publishes with the project's first Pub/Sub channel. If the first
   apply after the level is set fails on that grant, both policies are made all the same, and the
-  next release's apply makes the grant.
+  next release's apply makes the grant. Deploy applies the roots one after another and stops at a
+  failed one, so that release leaves the roots after this one unapplied until the next. Set the
+  level when no other Terraform change is waiting.
 - After the first real incident, check what no test can show: whether a repeat's
   `observed_value` is the amount now or when the incident opened, and what Google sends while the
   VM is suspended.
