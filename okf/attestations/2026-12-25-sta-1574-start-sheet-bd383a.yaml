@@ -149,3 +149,10 @@
   status: pass
   method: "Read the paragraph on the sheet's own rules against _main_source, _limits, _containers and _checked in services/start_sheet.py. The rest was read for the earlier stamps."
   details: "Says a Compose image replaces docker_image only when docker_image is set."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:54:04.363263Z"
+  kind: reread
+  status: pass
+  method: "Read the validate row of the table against task_validate in the CLI's main.py: the sheet request is behind --start-sheet, and the quality check can still send the task to a model. The rest was read for the earlier stamps."
+  details: "Says validate sends the site nothing without the flag."

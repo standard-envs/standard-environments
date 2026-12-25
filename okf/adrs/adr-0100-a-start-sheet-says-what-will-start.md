@@ -69,7 +69,7 @@ Agents, Images, Files for the grader and Keys.
 | `POST /bundles/start-sheet` | Files that are not uploaded, held in memory for the one answer |
 | `GET /tasks/{task_id}/start-sheet` | The stored version |
 | `se push` | The upload answer |
-| `se task validate --start-sheet` | The unsent-files route; validate sends nothing without the flag |
+| `se task validate --start-sheet` | The unsent-files route; without the flag, validate sends the site nothing |
 
 The unsent-files route takes what an upload takes: a signed-in contributor, an upload slot,
 and the same size and path checks. It writes nothing to disk or the bucket. Past a view's
