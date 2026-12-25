@@ -1,5 +1,11 @@
+import { TEAM_HARNESS } from "./team-run";
+
 /** The request a run group stores when it left the effort to the CLI (`PROVIDER_DEFAULT` in evaluation_config.py). */
 export const PROVIDER_DEFAULT = "provider_default";
+
+/** Harnesses with no effort of their own: a team's agents each have theirs, and a control
+ *  run calls no model (`has_own_effort` in evaluation_config.py). */
+export const NO_OWN_EFFORT: ReadonlySet<string> = new Set([TEAM_HARNESS, "nop", "oracle"]);
 
 /** What a page shows for a default whose own log named no level (`DEFAULT_EFFORT_LABEL` in effective_effort.py). */
 export const DEFAULT_EFFORT_LABEL = "default effort";

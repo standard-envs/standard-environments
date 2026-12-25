@@ -1707,6 +1707,11 @@ class _MockIngestSession:
         if "FROM job_team_seats" in sql:
             seats = self._matching_job_seats(sql, bound)
             return SimpleNamespace(all=lambda: seats)
+        if "FROM trial_team_members" in sql:
+            kept = [
+                TrialTeamMember(**r) for rs in self.team_members.values() for r in rs
+            ]
+            return SimpleNamespace(all=lambda: selected_rows(stmt, kept))
         return SimpleNamespace(
             all=lambda: [],
             tuples=lambda: [],
@@ -2862,6 +2867,52 @@ async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
         states += [row["lifecycle_status"] for row in session.team_members[trial_id]]
 
     assert states == ["unknown", "completed", "completed"]
+
+
+async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An agent that ran below its plan keeps that level once its trace is gone."""
+    job_id, trial_id = uuid4(), uuid4()
+    session = _MockIngestSession(
+        job_seats=[
+            JobTeamSeat(
+                job_id=job_id,
+                seat_name="orchestrator",
+                cli="claude",
+                model="claude-opus-5-5",
+                reasoning="xhigh",
+                options={},
+                is_scripted=False,
+                is_override=False,
+            )
+        ]
+    )
+    labelled = AsyncMock(return_value=False)
+    monkeypatch.setattr(results, "record_default_efforts", labelled)
+    for name in ("_intern_agent", "_intern_model", "notify_leaderboard_pages"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    trace = tmp_path / "t1" / "agent" / "orchestrator" / "trajectory.json"
+    trace.parent.mkdir(parents=True)
+    result = tmp_path / "t1" / "result.json"
+    payload = _team_payload(
+        trial_id=trial_id, seats={"orchestrator": {"cli": "claude", "exit": 0}}
+    )
+    result.write_text(json.dumps(payload))
+    agent = {"name": "claude-code", "extra": {"reasoning_effort": "high"}}
+    trace.write_text(json.dumps({"agent": agent, "steps": []}))
+    for _ in range(2):
+        [read] = results._read_trial_results(tmp_path).candidates
+        await results.ingest_trial_result(
+            cast(AsyncSession, session),
+            cast(dict[str, Any], read.result),
+            job_id=job_id,
+            _evidence=read.evidence,
+            **_direct_ingest_kwargs(),
+        )
+        trace.unlink(missing_ok=True)
+
+    assert [call.args[3] for call in labelled.await_args_list] == [["high"], ["high"]]
 
 
 async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_delete(

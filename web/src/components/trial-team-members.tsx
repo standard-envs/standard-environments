@@ -23,6 +23,8 @@ function SeatRuntime({ member }: { member: TeamMember }) {
   // Review finding (use the CLI it ran as) shown invalid: only a planned seat can be said to
   // have been given no level, and an import has a CLI it ran as but no plan.
   const effort = seatEffortLabel(member.planned_cli, ran ?? planned);
+  // Review finding (the planned effort is a caption) shown invalid: it is the seat's own
+  // stored value, as its harness and model are, and no remark on a figure.
   const parts = [
     member.observed_cli ?? member.planned_cli,
     displayModelName(member.observed_model ?? member.planned_model),

@@ -3220,15 +3220,6 @@ async def ingest_trial_result(
             planned_seats=planned_team_seats,
             result_payload=record if team_sidecars_allowed else {},
         )
-    # A lineup's rows on the leaderboards and boards are labelled by its agents' levels.
-    label_efforts = (
-        team_levels(
-            (m.planned_cli, m.planned_reasoning, m.observed_reasoning)
-            for m in merged_members
-        )
-        or efforts_ran
-    )
-
     retained = (
         dict(evidence.retained_metrics)
         if evidence.retained_metrics is not None
@@ -3539,6 +3530,25 @@ async def ingest_trial_result(
             .where(Trial.trial_id == trial_id)
             .values(**configuration_columns(evaluated))
         )
+    label_efforts: Sequence[str] = efforts_ran
+    if harness == TEAM_HARNESS:
+        await _ingest_team_members(
+            session,
+            trial_id,
+            merged_members,
+            authoritative=team_evidence_authoritative,
+            scrub=scrub,
+        )
+        # A lineup's leaderboard and board rows are labelled by the agents stored now,
+        # which a replay may have kept from an earlier read.
+        stored_seats = await session.execute(
+            sa.select(
+                TrialTeamMember.planned_cli,
+                TrialTeamMember.planned_reasoning,
+                TrialTeamMember.observed_reasoning,
+            ).where(TrialTeamMember.trial_id == trial_id)
+        )
+        label_efforts = team_levels(stored_seats.all()) or efforts_ran
     if isinstance(evaluated, UnrecordedReason):
         # One warning per ingest of an unrecorded trial, so more of them after a
         # Harbor pin move show in the logs the same day.
@@ -3601,15 +3611,6 @@ async def ingest_trial_result(
             exception_type=effective_exception_type,
             attempt_failed=attempt_failure is not None,
             reward_withheld=reward_withheld,
-            scrub=scrub,
-        )
-
-    if harness == TEAM_HARNESS:
-        await _ingest_team_members(
-            session,
-            trial_id,
-            merged_members,
-            authoritative=team_evidence_authoritative,
             scrub=scrub,
         )
 

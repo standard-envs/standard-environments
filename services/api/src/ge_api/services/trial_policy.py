@@ -52,9 +52,11 @@ def recorded_agent() -> sa.ColumnElement[bool]:
     """A team agent its run left a record of, not one known only from its job's plan."""
     return sa.or_(
         TrialTeamMember.planned_cli.is_(None),
-        TrialTeamMember.observed_cli.is_not(None),
-        TrialTeamMember.assigned.is_not(None),
         TrialTeamMember.lifecycle_status != "unknown",
+        TrialTeamMember.assigned.is_not(None),
+        TrialTeamMember.observed_cli.is_not(None),
+        TrialTeamMember.observed_model.is_not(None),
+        TrialTeamMember.observed_reasoning.is_not(None),
     )
 
 
