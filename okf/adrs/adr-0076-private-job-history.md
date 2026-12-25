@@ -76,8 +76,9 @@ stored, a repeated import looks for no other, so it never makes such a run compa
 
 The importer reads the versions' files in version order, each version once an import, and reads no
 further than a version that proves the run's files. Finding no version does not prove that the files were
-never pushed. A launcher that changes a file the digest counts leaves the version unknown. The importer
-skips a version whose stored files it cannot read.
+never pushed. A launcher that changes a file the digest counts leaves the version unknown. So does a
+`__pycache__` in `tests/` when the task has a `.gitignore` that does not name it, since Harbor then skips
+its default ignore list. The importer skips a version whose stored files it cannot read.
 
 A team run's import also reads the trial's `agent/hub` lifecycle, usage and message files and its
 seat trajectories, with hosted ingest's parser and read bound, for its seat rows and hub usage
