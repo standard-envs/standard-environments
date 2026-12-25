@@ -437,6 +437,11 @@ function PickSelector({
     // The report is the pick's content, so it repeats only when that changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reported]);
+  /** The harness box's one card. Emptying it goes back to the default where picks are one's own. */
+  const choose = (next: readonly RunTargetSelection[]) => {
+    if (next.length > 0) setChosen([next[0]]);
+    else setChosen(ownPicks ? null : []);
+  };
 
   return (
     <div className="min-w-0 rounded-md border border-border-soft bg-bg p-3">
@@ -449,7 +454,7 @@ function PickSelector({
           rowErrors={pick.picker.rowErrors}
           unreadable={pick.picker.unreadable}
           targets={chosen ?? []}
-          onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : ownPicks ? null : [])}
+          onTargetsChange={choose}
           isLoading={pick.agents.isPending}
           devUserId={identity.userId}
           credentials={vault.resources.credentials}
@@ -496,6 +501,12 @@ function isSet(pick: PluginPick): boolean {
 function pickLegend(plugin: PluginSettings, launch: PluginLaunch, role: string | null): string {
   const own = launch === "everyone" || plugin.ownPicks;
   return role ? `How ${own ? "your" : "the"} ${role} role runs` : `How ${own ? "your" : "its"} runs are made`;
+}
+
+/** What the Access setting decides for this plugin. */
+function accessLabel(plugin: PluginSettings): string {
+  if (plugin.ownPicks) return "Who can use it";
+  return plugin.external ? "Who its runner may ask as" : "Who can launch it";
 }
 
 /** One plugin's settings form: the run form's own picker for how its runs are made, one
@@ -555,7 +566,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
           {admin ? (
             <Panel title="Access">
               <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
-                {plugin.ownPicks ? "Who can use it" : plugin.external ? "Who its runner may ask as" : "Who can launch it"}
+                {accessLabel(plugin)}
                 <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
                   {(plugin.launchLevels ?? (Object.keys(LAUNCH_LABEL) as PluginLaunch[])).map((value) => (
                     <option key={value} value={value}>
