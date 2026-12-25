@@ -60,6 +60,7 @@ cat >/etc/systemd/system/sandbox-gateway.service <<UNIT
 Description=Sandbox gateway container
 After=docker.service network-online.target
 Requires=docker.service
+SuccessAction=poweroff
 
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f sandbox-gateway
@@ -67,7 +68,6 @@ ExecStart=/usr/bin/docker run --rm --name sandbox-gateway --network host --log-d
 ExecStop=/usr/bin/docker stop sandbox-gateway
 Restart=on-failure
 RestartSec=5
-SuccessAction=poweroff
 
 [Install]
 WantedBy=multi-user.target

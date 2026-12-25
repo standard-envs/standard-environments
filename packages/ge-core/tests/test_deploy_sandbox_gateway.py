@@ -276,3 +276,69 @@ def test_rejects_unpinned_or_wrong_repository_image() -> None:
             )
         )
     assert calls == []
+
+
+def test_resolves_newest_template_when_not_pinned() -> None:
+    """Omitting template resolves the newest se-gateway- template at rollout time."""
+    mod = _load()
+    base_run, calls = _fake_runner()
+
+    def run(
+        args: list[str], *, input_text: str | None = None, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        """Answer instance-templates list with the newest rotated template name."""
+        if args[:4] == ["gcloud", "compute", "instance-templates", "list"]:
+            calls.append((args, input_text))
+            return _proc(args, stdout="se-gateway-tpl-2\n")
+        return base_run(args, input_text=input_text, check=check)
+
+    name = mod.deploy(**_deploy_kwargs(run, template=""))
+
+    assert name is not None
+    create_call = next(
+        a for a, _ in calls if a[:4] == ["gcloud", "compute", "instances", "create"]
+    )
+    assert "--source-instance-template=se-gateway-tpl-2" in create_call
+
+
+def test_post_cutover_retire_failure_warns_without_failing_deploy(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failing SIGUSR1 on an older VM warns instead of failing the rollout."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    base_run, _ = _fake_runner(existing_instances=existing)
+
+    def run(
+        args: list[str], *, input_text: str | None = None, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail the SIGUSR1 docker kill call while keeping cutover healthy."""
+        if args[:3] == ["gcloud", "compute", "ssh"] and any("USR1" in x for x in args):
+            return _proc(args, returncode=1, stderr="No such container")
+        return base_run(args, input_text=input_text, check=check)
+
+    name = mod.deploy(**_deploy_kwargs(run))
+
+    assert name is not None
+    assert "could not signal se-gateway-us-east1-b-old1" in capsys.readouterr().err
+
+
+def test_rollback_cleanup_failure_does_not_mask_original_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failing rollback delete logs a warning and re-raises the real DeployError."""
+    mod = _load()
+    base_run, _ = _fake_runner(health_code="503")
+
+    def run(
+        args: list[str], *, input_text: str | None = None, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail cleanup delete after the /healthz check already failed."""
+        if args[:4] == ["gcloud", "compute", "instances", "delete"]:
+            return _proc(args, returncode=1, stderr="transient 503")
+        return base_run(args, input_text=input_text, check=check)
+
+    with pytest.raises(mod.DeployError, match="healthz returned '503'"):
+        mod.deploy(**_deploy_kwargs(run))
+
+    assert "cleanup delete" in capsys.readouterr().err

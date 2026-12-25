@@ -59,6 +59,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
           MIGRATE_RUN: ${{ github.event.workflow_run.id }}
           READER_APP_ID: ${{ vars.HOSTED_READER_APP_ID }}
+          SANDBOX_GATEWAY_PROJECT: ${{ vars.SANDBOX_GATEWAY_PROJECT }}
           TICK: ${{ github.event.workflow_run.event == 'schedule' }}
         run: |
           set -euo pipefail
@@ -117,11 +118,13 @@ jobs:
             failed="$(infra/main-vm/last-release.sh terraform-failed)"
             terraform="$(uv run --no-project python scripts/deploy_decide.py superseded \
               --commit "$HEAD_SHA" --last "$last" --failed "$failed" --tick)"
-            sandbox_gw_candidate="$(jq -r '.sandbox_gateway // ""' <<<"${selected:-"{}"}")"
             sandbox_gw_ready=true
-            if [[ -n "$sandbox_gw_candidate" ]]; then
-              sandbox_gw_since="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
-              [[ "$sandbox_gw_candidate" == "$sandbox_gw_since" ]] || sandbox_gw_ready=false
+            if [[ -n "${SANDBOX_GATEWAY_PROJECT:-}" ]]; then
+              sandbox_gw_candidate="$(jq -r '.sandbox_gateway // ""' <<<"${selected:-"{}"}")"
+              if [[ -n "$sandbox_gw_candidate" ]]; then
+                sandbox_gw_since="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
+                [[ "$sandbox_gw_candidate" == "$sandbox_gw_since" ]] || sandbox_gw_ready=false
+              fi
             fi
             if [[ "$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true* && "$sandbox_gw_ready" == true ]]; then
               echo "noop=true" >> "$GITHUB_OUTPUT"
@@ -1049,6 +1052,7 @@ jobs:
     if: >-
       !cancelled() && needs.pending.result == 'success'
       && needs.pending.outputs.noop != 'true'
+      && vars.SANDBOX_GATEWAY_PROJECT != ''
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.apply.result == 'success' || needs.apply.result == 'skipped')
       && (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
@@ -1104,7 +1108,7 @@ jobs:
         run: |
           set -euo pipefail
           for name in GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER GCP_DEPLOYER_SERVICE_ACCOUNT \
-            SANDBOX_GATEWAY_PROJECT SANDBOX_GATEWAY_ZONE SANDBOX_GATEWAY_TEMPLATE \
+            SANDBOX_GATEWAY_PROJECT SANDBOX_GATEWAY_ZONE \
             SANDBOX_GATEWAY_GROUP SANDBOX_GATEWAY_DNS_ZONE SANDBOX_GATEWAY_DNS_NAME \
             SANDBOX_GATEWAY_REPOSITORY SANDBOX_GATEWAY_AUDIENCE; do
             test -n "${!name}" || { echo "missing $name" >&2; exit 1; }
@@ -1140,7 +1144,7 @@ jobs:
           uv run --no-project python scripts/deploy_sandbox_gateway.py \
             --project "$SANDBOX_GATEWAY_PROJECT" \
             --zone "$SANDBOX_GATEWAY_ZONE" \
-            --template "$SANDBOX_GATEWAY_TEMPLATE" \
+            ${SANDBOX_GATEWAY_TEMPLATE:+--template "$SANDBOX_GATEWAY_TEMPLATE"} \
             --group "$SANDBOX_GATEWAY_GROUP" \
             --dns-zone "$SANDBOX_GATEWAY_DNS_ZONE" \
             --dns-name "$SANDBOX_GATEWAY_DNS_NAME" \

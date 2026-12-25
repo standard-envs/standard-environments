@@ -145,6 +145,7 @@ locals {
         "compute.instanceGroups.get",
         "compute.instanceGroups.update",
         "compute.instanceGroups.use",
+        "compute.instanceTemplates.list",
         "compute.instances.get",
         "compute.instances.list",
         "compute.zoneOperations.get",

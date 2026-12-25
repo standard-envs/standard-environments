@@ -82,6 +82,7 @@ def _ssh_args(project: str, zone: str, instance: str, command: str) -> list[str]
 
 def _identity_probe_script(audience: str) -> str:
     """Return remote Python verifying the VM's ID token via access-changes."""
+    # Match auth.py and gateway_api.py, which both strip trailing slashes.
     url = f"{audience.rstrip('/')}/api/internal/sandbox-gateway/access-changes"
     meta_url = (
         "http://metadata.google.internal/computeMetadata/v1/instance/"
@@ -118,6 +119,29 @@ def _identity_probe_script(audience: str) -> str:
             "print('ok')",
         ]
     )
+
+
+def _resolve_template(run: Runner, project: str, template: str) -> str:
+    """Return *template* or the newest se-gateway- instance template in *project*."""
+    if template:
+        return template
+    done = run(
+        [
+            "gcloud",
+            "compute",
+            "instance-templates",
+            "list",
+            f"--project={project}",
+            f"--filter=name~^{INSTANCE_PREFIX}",
+            "--sort-by=~creationTimestamp",
+            "--limit=1",
+            "--format=value(name)",
+        ]
+    )
+    resolved = done.stdout.strip()
+    if not resolved:
+        raise DeployError(f"no {INSTANCE_PREFIX}* instance template found in {project}")
+    return resolved
 
 
 def _read_template_metadata(run: Runner, project: str, template: str) -> dict[str, str]:
@@ -214,9 +238,11 @@ def _remove_from_group(
     )
 
 
-def _delete_instance(run: Runner, project: str, zone: str, name: str) -> None:
+def _delete_instance(
+    run: Runner, project: str, zone: str, name: str, *, check: bool = True
+) -> subprocess.CompletedProcess[str]:
     """Delete one gateway instance in *zone*."""
-    run(
+    return run(
         [
             "gcloud",
             "compute",
@@ -226,7 +252,8 @@ def _delete_instance(run: Runner, project: str, zone: str, name: str) -> None:
             f"--project={project}",
             f"--zone={zone}",
             "--quiet",
-        ]
+        ],
+        check=check,
     )
 
 
@@ -392,30 +419,44 @@ def _retire_older_instances(
         if not name or name == new_name:
             continue
         if status == "RUNNING":
-            run(
+            # Cutover already moved DNS; retirement errors warn so the digest records.
+            killed = run(
                 _ssh_args(
                     project,
                     zone,
                     name,
                     "docker kill --signal=USR1 sandbox-gateway",
-                )
+                ),
+                check=False,
             )
+            if killed.returncode != 0:
+                print(
+                    f"warning: could not signal {name}: "
+                    f"{killed.stderr.strip() or f'exit {killed.returncode}'}",
+                    file=sys.stderr,
+                )
         elif status == "TERMINATED":
             _remove_from_group(run, project, zone, group, name)
-            _delete_instance(run, project, zone, name)
+            removed = _delete_instance(run, project, zone, name, check=False)
+            if removed.returncode != 0:
+                print(
+                    f"warning: could not delete {name}: "
+                    f"{removed.stderr.strip() or f'exit {removed.returncode}'}",
+                    file=sys.stderr,
+                )
 
 
 def deploy(
     *,
     project: str,
     zone: str,
-    template: str,
     group: str,
     dns_zone: str,
     dns_name: str,
     image: str,
     repository: str,
     audience: str,
+    template: str = "",
     inside_port: int = 8443,
     outside_port: int = 8080,
     admin_port: int = 8081,
@@ -431,11 +472,13 @@ def deploy(
     if last_digest and last_digest == image:
         print(f"sandbox-gateway unchanged at {image}; skipping deploy")
         return None
+    chosen_template = _resolve_template(run, project, template)
     name = _instance_name(zone, digest, now=now)
-    created = False
+    attempted_create = False
     try:
-        _create_instance(run, project, zone, template, name, image)
-        created = True
+        attempted_create = True
+        _create_instance(run, project, zone, chosen_template, name, image)
+        # Join the group before wait-healthy so load balancer probes reach this VM.
         _add_to_group(run, project, zone, group, name)
         ip = _internal_ip(run, project, zone, name)
         _wait_healthy(
@@ -452,9 +495,15 @@ def deploy(
             run, project, zone, name, audience, outside_port, inside_port
         )
     except Exception:
-        if created:
+        if attempted_create:
             _remove_from_group(run, project, zone, group, name)
-            _delete_instance(run, project, zone, name)
+            cleaned = _delete_instance(run, project, zone, name, check=False)
+            if cleaned.returncode != 0:
+                print(
+                    f"warning: cleanup delete of {name} failed: "
+                    f"{cleaned.stderr.strip() or f'exit {cleaned.returncode}'}",
+                    file=sys.stderr,
+                )
         raise
     _update_and_confirm_dns(run, project, dns_zone, dns_name, ip)
     _retire_older_instances(run, project, zone, group, name)
@@ -466,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     parser.add_argument("--zone", required=True)
-    parser.add_argument("--template", required=True)
+    parser.add_argument("--template", default="")
     parser.add_argument("--group", required=True)
     parser.add_argument("--dns-zone", required=True)
     parser.add_argument("--dns-name", required=True)

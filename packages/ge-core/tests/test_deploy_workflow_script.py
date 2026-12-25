@@ -811,6 +811,7 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
     }
     for name in ("gateway", "terraform", "sandbox-gateway"):
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
+    assert "vars.SANDBOX_GATEWAY_PROJECT != ''" in jobs["sandbox-gateway"]["if"]
     for name in ("build", "apply"):
         assert "needs.pending.outputs.deploy == 'true'" in jobs[name]["if"], name
     assert jobs["billing"]["needs"] == ["pending", "build"]

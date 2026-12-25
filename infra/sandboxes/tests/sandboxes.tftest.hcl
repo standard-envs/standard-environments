@@ -497,11 +497,12 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
   assert {
     condition = (
       strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "--network host")
-      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "SuccessAction=poweroff")
+      && strcontains(split("[Service]", google_compute_instance_template.gateway["enabled"].metadata["startup-script"])[0], "SuccessAction=poweroff")
+      && !strcontains(split("[Service]", google_compute_instance_template.gateway["enabled"].metadata["startup-script"])[1], "SuccessAction=poweroff")
       && startswith(google_compute_instance_template.gateway["enabled"].name_prefix, "se-gateway-")
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-audience"] == "https://app.example.com"
     )
-    error_message = "Gateway template uses se-gateway- prefix, host networking and powers off on clean exit."
+    error_message = "Gateway template uses se-gateway- prefix, host networking and SuccessAction=poweroff in [Unit]."
   }
 
   assert {
