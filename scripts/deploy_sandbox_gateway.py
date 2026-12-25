@@ -1,0 +1,508 @@
+"""Deploy a new sandbox gateway VM, verify identity and cut over private DNS."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+INSTANCE_PREFIX = "se-gateway-"
+PROBE_SANDBOX_ID = "00000000-0000-0000-0000-000000000000"
+RETRY_BACKOFF_SECONDS = (5, 10, 20, 30)
+
+Runner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+class DeployError(RuntimeError):
+    """Raised when a deploy step fails before or after cutover."""
+
+
+def _default_run(
+    args: list[str],
+    *,
+    input_text: str | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """Run one subprocess command capturing text output."""
+    return subprocess.run(
+        args,
+        input=input_text,
+        capture_output=True,
+        text=True,
+        check=check,
+    )
+
+
+def _validate_image(image: str, repository: str) -> str:
+    """Require an immutable digest in the gateway's own repository."""
+    expected_prefix = f"{repository.rstrip('/')}/sandbox-gateway@"
+    if not image.startswith(expected_prefix):
+        raise DeployError(f"image {image!r} is not under {expected_prefix}")
+    digest = image.removeprefix(expected_prefix)
+    if not DIGEST_RE.fullmatch(digest):
+        raise DeployError(f"image {image!r} does not carry a sha256 digest")
+    return digest
+
+
+def _instance_name(zone: str, digest: str, now: datetime | None = None) -> str:
+    """Build a GCE-valid se-gateway- instance name unique to this rollout."""
+    stamp = (now or datetime.now(UTC)).strftime("%Y%m%d%H%M%S")
+    short_digest = digest.removeprefix("sha256:")[:8]
+    name = f"{INSTANCE_PREFIX}{zone}-{short_digest}-{stamp}"
+    if not name.startswith(INSTANCE_PREFIX) or name.startswith("se-sbx-"):
+        raise DeployError(f"refusing unsafe instance name {name!r}")
+    return name[:63].rstrip("-")
+
+
+def _ssh_args(project: str, zone: str, instance: str, command: str) -> list[str]:
+    """Build a non-interactive IAP SSH gcloud command."""
+    return [
+        "gcloud",
+        "compute",
+        "ssh",
+        instance,
+        f"--project={project}",
+        f"--zone={zone}",
+        "--tunnel-through-iap",
+        "--quiet",
+        "--ssh-flag=-oBatchMode=yes",
+        f"--command={command}",
+    ]
+
+
+def _identity_probe_script(audience: str) -> str:
+    """Return remote Python verifying the VM's ID token via access-changes."""
+    url = f"{audience.rstrip('/')}/api/internal/sandbox-gateway/access-changes"
+    meta_url = (
+        "http://metadata.google.internal/computeMetadata/v1/instance/"
+        "service-accounts/default/identity"
+    )
+    return "\n".join(
+        [
+            "import json, sys, urllib.error, urllib.parse, urllib.request",
+            f"aud = {audience.rstrip('/')!r}",
+            f"url = {url!r}",
+            f"meta = {meta_url!r} + '?audience=' + urllib.parse.quote(aud, safe='')",
+            "req = urllib.request.Request(meta, headers={'Metadata-Flavor': 'Google'})",
+            "with urllib.request.urlopen(req, timeout=15) as resp:",
+            "    token = resp.read().decode('utf-8').strip()",
+            "if not token:",
+            "    print('empty_token'); sys.exit(1)",
+            "call = urllib.request.Request(",
+            "    url, data=b'[]', method='POST',",
+            "    headers={",
+            "        'Authorization': 'Bearer ' + token,",
+            "        'Content-Type': 'application/json',",
+            "    },",
+            ")",
+            "try:",
+            "    with urllib.request.urlopen(call, timeout=30) as resp:",
+            "        body = resp.read().decode('utf-8')",
+            "        code = resp.status",
+            "except urllib.error.HTTPError as exc:",
+            "    print(f'status={exc.code}'); sys.exit(1)",
+            "if code != 200:",
+            "    print(f'status={code}'); sys.exit(1)",
+            "if json.loads(body) != []:",
+            "    print('unexpected_body'); sys.exit(1)",
+            "print('ok')",
+        ]
+    )
+
+
+def _read_template_metadata(run: Runner, project: str, template: str) -> dict[str, str]:
+    """Read template metadata key/value entries so instance creation preserves them."""
+    done = run(
+        [
+            "gcloud",
+            "compute",
+            "instance-templates",
+            "describe",
+            template,
+            f"--project={project}",
+            "--format=json",
+        ]
+    )
+    doc = json.loads(done.stdout)
+    items = (doc.get("properties") or {}).get("metadata", {}).get("items") or []
+    return {
+        str(item["key"]): str(item.get("value", ""))
+        for item in items
+        if isinstance(item, dict) and "key" in item
+    }
+
+
+def _create_instance(
+    run: Runner,
+    project: str,
+    zone: str,
+    template: str,
+    name: str,
+    image: str,
+) -> None:
+    """Create the replacement VM with template metadata plus se-gateway-image."""
+    metadata = _read_template_metadata(run, project, template)
+    metadata["se-gateway-image"] = image
+    cache_root = Path.home() / ".cache" / "ge-ops"
+    cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="se-gateway-meta-", dir=cache_root) as tmp:
+        meta_args: list[str] = []
+        for idx, (key, value) in enumerate(sorted(metadata.items())):
+            path = Path(tmp) / f"meta-{idx}"
+            path.write_text(value, encoding="utf-8")
+            meta_args.extend(["--metadata-from-file", f"{key}={path}"])
+        run(
+            [
+                "gcloud",
+                "compute",
+                "instances",
+                "create",
+                name,
+                f"--project={project}",
+                f"--zone={zone}",
+                f"--source-instance-template={template}",
+                *meta_args,
+            ]
+        )
+
+
+def _add_to_group(run: Runner, project: str, zone: str, group: str, name: str) -> None:
+    """Register the replacement VM in the zone's unmanaged instance group."""
+    run(
+        [
+            "gcloud",
+            "compute",
+            "instance-groups",
+            "unmanaged",
+            "add-instances",
+            group,
+            f"--project={project}",
+            f"--zone={zone}",
+            f"--instances={name}",
+        ]
+    )
+
+
+def _remove_from_group(
+    run: Runner, project: str, zone: str, group: str, name: str
+) -> None:
+    """Best-effort removal of a VM from the zone's unmanaged instance group."""
+    run(
+        [
+            "gcloud",
+            "compute",
+            "instance-groups",
+            "unmanaged",
+            "remove-instances",
+            group,
+            f"--project={project}",
+            f"--zone={zone}",
+            f"--instances={name}",
+            "--quiet",
+        ],
+        check=False,
+    )
+
+
+def _delete_instance(run: Runner, project: str, zone: str, name: str) -> None:
+    """Delete one gateway instance in *zone*."""
+    run(
+        [
+            "gcloud",
+            "compute",
+            "instances",
+            "delete",
+            name,
+            f"--project={project}",
+            f"--zone={zone}",
+            "--quiet",
+        ]
+    )
+
+
+def _internal_ip(run: Runner, project: str, zone: str, name: str) -> str:
+    """Read the new instance's primary VPC internal IPv4 address."""
+    done = run(
+        [
+            "gcloud",
+            "compute",
+            "instances",
+            "describe",
+            name,
+            f"--project={project}",
+            f"--zone={zone}",
+            "--format=json",
+        ]
+    )
+    doc = json.loads(done.stdout)
+    interfaces = doc.get("networkInterfaces") or []
+    ip = interfaces[0].get("networkIP", "") if interfaces else ""
+    if not ip:
+        raise DeployError(f"instance {name} has no internal VPC IP")
+    return str(ip)
+
+
+def _wait_healthy(
+    run: Runner,
+    project: str,
+    zone: str,
+    name: str,
+    admin_port: int,
+    timeout_seconds: int,
+    *,
+    monotonic: Callable[[], float],
+    sleeper: Callable[[float], None],
+) -> None:
+    """Retry /admin/wait-healthy with failure-only backoff until the deadline."""
+    deadline = monotonic() + timeout_seconds
+    attempt = 0
+    cmd = f"curl -fsS --max-time 60 http://127.0.0.1:{admin_port}/admin/wait-healthy"
+    # polling-allowed: retry wait_healthy failure-only backoff while booting
+    while True:
+        result = run(_ssh_args(project, zone, name, cmd), check=False)
+        if result.returncode == 0:
+            return
+        if monotonic() >= deadline:
+            raise DeployError(f"wait-healthy timed out after {timeout_seconds}s")
+        delay = RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)]
+        attempt += 1
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise DeployError(f"wait-healthy timed out after {timeout_seconds}s")
+        sleeper(min(delay, remaining))
+
+
+def _verify_new_instance(
+    run: Runner,
+    project: str,
+    zone: str,
+    name: str,
+    audience: str,
+    outside_port: int,
+    inside_port: int,
+) -> None:
+    """Confirm the VM is not draining, its identity passes, and inside port answers."""
+    health_cmd = (
+        f"curl -sS -o /dev/null -w '%{{http_code}}' --max-time 10 "
+        f"http://127.0.0.1:{outside_port}/healthz"
+    )
+    health = run(_ssh_args(project, zone, name, health_cmd), check=False)
+    if health.returncode != 0 or health.stdout.strip() != "200":
+        raise DeployError(
+            f"new instance /healthz returned {health.stdout.strip()!r} (expected 200)"
+        )
+    identity = run(
+        _ssh_args(project, zone, name, "python3 -"),
+        input_text=_identity_probe_script(audience),
+        check=False,
+    )
+    if identity.returncode != 0 or identity.stdout.strip() != "ok":
+        detail = identity.stdout.strip() or identity.stderr.strip() or "failed"
+        raise DeployError(f"gateway identity check failed: {detail}")
+    boot_cmd = (
+        f"curl -sS -o /dev/null -w '%{{http_code}}' --max-time 15 -X POST "
+        f"-H {shlex.quote('X-SE-Sandbox-Id: ' + PROBE_SANDBOX_ID)} "
+        f"-H {shlex.quote('X-SE-Sandbox-Token: invalid-probe')} "
+        f"http://127.0.0.1:{inside_port}/v1/boot"
+    )
+    boot = run(_ssh_args(project, zone, name, boot_cmd), check=False)
+    if boot.returncode != 0 or boot.stdout.strip() != "401":
+        raise DeployError(
+            f"inside /v1/boot probe returned {boot.stdout.strip()!r} (expected 401)"
+        )
+
+
+def _update_and_confirm_dns(
+    run: Runner,
+    project: str,
+    dns_zone: str,
+    dns_name: str,
+    internal_ip: str,
+) -> None:
+    """Point the private A record at *internal_ip* and read it back to confirm."""
+    run(
+        [
+            "gcloud",
+            "dns",
+            "record-sets",
+            "update",
+            dns_name,
+            f"--project={project}",
+            f"--zone={dns_zone}",
+            "--type=A",
+            "--ttl=30",
+            f"--rrdatas={internal_ip}",
+        ]
+    )
+    described = run(
+        [
+            "gcloud",
+            "dns",
+            "record-sets",
+            "describe",
+            dns_name,
+            f"--project={project}",
+            f"--zone={dns_zone}",
+            "--type=A",
+            "--format=json",
+        ]
+    )
+    rrdatas = json.loads(described.stdout).get("rrdatas") or []
+    if rrdatas != [internal_ip]:
+        raise DeployError(
+            f"private DNS {dns_name} resolved to {rrdatas!r}, "
+            f"expected {[internal_ip]!r}"
+        )
+
+
+def _retire_older_instances(
+    run: Runner,
+    project: str,
+    zone: str,
+    group: str,
+    new_name: str,
+) -> None:
+    """Signal older running gateways with SIGUSR1 and remove powered-off ones."""
+    listed = run(
+        [
+            "gcloud",
+            "compute",
+            "instances",
+            "list",
+            f"--project={project}",
+            f"--zones={zone}",
+            f"--filter=name~^{INSTANCE_PREFIX}",
+            "--format=json",
+        ]
+    )
+    rows: list[dict[str, Any]] = json.loads(listed.stdout)
+    for row in rows:
+        name = str(row.get("name", ""))
+        status = str(row.get("status", ""))
+        if not name or name == new_name:
+            continue
+        if status == "RUNNING":
+            run(
+                _ssh_args(
+                    project,
+                    zone,
+                    name,
+                    "docker kill --signal=USR1 sandbox-gateway",
+                )
+            )
+        elif status == "TERMINATED":
+            _remove_from_group(run, project, zone, group, name)
+            _delete_instance(run, project, zone, name)
+
+
+def deploy(
+    *,
+    project: str,
+    zone: str,
+    template: str,
+    group: str,
+    dns_zone: str,
+    dns_name: str,
+    image: str,
+    repository: str,
+    audience: str,
+    inside_port: int = 8443,
+    outside_port: int = 8080,
+    admin_port: int = 8081,
+    wait_timeout_seconds: int = 600,
+    last_digest: str = "",
+    run: Runner = _default_run,
+    monotonic: Callable[[], float] = time.monotonic,
+    sleeper: Callable[[float], None] = time.sleep,
+    now: datetime | None = None,
+) -> str | None:
+    """Roll out *image* in *zone*; return the created VM name, or None if skipped."""
+    digest = _validate_image(image, repository)
+    if last_digest and last_digest == image:
+        print(f"sandbox-gateway unchanged at {image}; skipping deploy")
+        return None
+    name = _instance_name(zone, digest, now=now)
+    created = False
+    try:
+        _create_instance(run, project, zone, template, name, image)
+        created = True
+        _add_to_group(run, project, zone, group, name)
+        ip = _internal_ip(run, project, zone, name)
+        _wait_healthy(
+            run,
+            project,
+            zone,
+            name,
+            admin_port,
+            wait_timeout_seconds,
+            monotonic=monotonic,
+            sleeper=sleeper,
+        )
+        _verify_new_instance(
+            run, project, zone, name, audience, outside_port, inside_port
+        )
+    except Exception:
+        if created:
+            _remove_from_group(run, project, zone, group, name)
+            _delete_instance(run, project, zone, name)
+        raise
+    _update_and_confirm_dns(run, project, dns_zone, dns_name, ip)
+    _retire_older_instances(run, project, zone, group, name)
+    return name
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments and execute one sandbox gateway rollout."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--zone", required=True)
+    parser.add_argument("--template", required=True)
+    parser.add_argument("--group", required=True)
+    parser.add_argument("--dns-zone", required=True)
+    parser.add_argument("--dns-name", required=True)
+    parser.add_argument("--image", required=True)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--audience", required=True)
+    parser.add_argument("--inside-port", type=int, default=8443)
+    parser.add_argument("--outside-port", type=int, default=8080)
+    parser.add_argument("--admin-port", type=int, default=8081)
+    parser.add_argument("--wait-timeout-seconds", type=int, default=600)
+    parser.add_argument("--last-digest", default="")
+    args = parser.parse_args(argv)
+    try:
+        name = deploy(
+            project=args.project,
+            zone=args.zone,
+            template=args.template,
+            group=args.group,
+            dns_zone=args.dns_zone,
+            dns_name=args.dns_name,
+            image=args.image,
+            repository=args.repository,
+            audience=args.audience,
+            inside_port=args.inside_port,
+            outside_port=args.outside_port,
+            admin_port=args.admin_port,
+            wait_timeout_seconds=args.wait_timeout_seconds,
+            last_digest=args.last_digest,
+        )
+    except (DeployError, subprocess.CalledProcessError, ValueError) as exc:
+        print(f"sandbox-gateway deploy failed: {exc}", file=sys.stderr)
+        return 1
+    if name:
+        print(f"deployed {name} with {args.image}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

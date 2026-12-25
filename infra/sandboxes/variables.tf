@@ -51,6 +51,45 @@ variable "gateway_inside_port" {
   default     = 8443
 }
 
+variable "deployer_account" {
+  description = "Email of the release workflow's deployer service account."
+  type        = string
+}
+
+variable "gateway_enabled" {
+  description = "Create the sandbox gateway template, load balancer, certificate, DNS and deployer grants."
+  type        = bool
+  default     = false
+}
+
+variable "gateway_zones" {
+  description = "Zones hosting unmanaged sandbox gateway instance groups inside var.region."
+  type        = list(string)
+  default     = ["us-east1-b"]
+  validation {
+    condition     = length(var.gateway_zones) > 0 && length(distinct(var.gateway_zones)) == length(var.gateway_zones)
+    error_message = "gateway_zones must be non-empty and contain distinct zones."
+  }
+}
+
+variable "gateway_domain" {
+  description = "Public HTTPS hostname served by the sandbox gateway load balancer."
+  type        = string
+  default     = ""
+}
+
+variable "gateway_audience" {
+  description = "Public web origin used as the gateway's Google ID token audience."
+  type        = string
+  default     = ""
+}
+
+variable "gateway_internal_seed_ip" {
+  description = "Unused address in the gateway subnet for the initial private DNS record."
+  type        = string
+  default     = "10.125.16.10"
+}
+
 # As in infra/gcpbatch: each deployment pulls its own subscription (events.tf).
 variable "event_deployments" {
   type    = set(string)

@@ -127,3 +127,129 @@ resource "google_project_iam_member" "gateway" {
   role     = each.value
   member   = local.gateway_member
 }
+
+# ------------------------------------------------------ gateway deployer --
+
+locals {
+  deployer_member = "serviceAccount:${var.deployer_account}"
+  gateway_names = join(" || ", [
+    for type, path in { Disk = "disks", Instance = "instances" } :
+    "(resource.type == \"compute.googleapis.com/${type}\" && resource.name.extract(\"/${path}/{name}\").startsWith(\"se-gateway-\"))"
+  ])
+  gateway_deployer_roles = var.gateway_enabled ? {
+    read = {
+      id    = "seSandboxGatewayRead"
+      title = "Sandbox gateway deployer: read and manage group membership"
+      permissions = [
+        "compute.globalOperations.get",
+        "compute.instanceGroups.get",
+        "compute.instanceGroups.update",
+        "compute.instanceGroups.use",
+        "compute.instances.get",
+        "compute.instances.list",
+        "compute.zoneOperations.get",
+      ]
+    }
+    write = {
+      id    = "seSandboxGatewayWrite"
+      title = "Sandbox gateway deployer: write se-gateway- resources"
+      permissions = [
+        "compute.disks.create",
+        "compute.disks.delete",
+        "compute.disks.use",
+        "compute.instances.create",
+        "compute.instances.delete",
+        "compute.instances.setLabels",
+        "compute.instances.setMetadata",
+        "compute.instances.setTags",
+        "compute.instances.use",
+      ]
+    }
+    template = {
+      id          = "seSandboxGatewayTemplate"
+      title       = "Sandbox gateway deployer: read and use template"
+      permissions = ["compute.instanceTemplates.get", "compute.instanceTemplates.useReadOnly"]
+    }
+    network = {
+      id          = "seSandboxGatewayNetwork"
+      title       = "Sandbox gateway deployer: use the gateway subnet"
+      permissions = ["compute.subnetworks.use", "compute.subnetworks.useExternalIp"]
+    }
+    dns = {
+      id    = "seSandboxGatewayDns"
+      title = "Sandbox gateway deployer: update private gateway record"
+      permissions = [
+        "dns.changes.create",
+        "dns.changes.get",
+        "dns.managedZones.get",
+        "dns.resourceRecordSets.get",
+        "dns.resourceRecordSets.list",
+        "dns.resourceRecordSets.update",
+      ]
+    }
+  } : {}
+}
+
+resource "google_project_iam_custom_role" "gateway_deployer" {
+  for_each    = local.gateway_deployer_roles
+  role_id     = each.value.id
+  title       = each.value.title
+  permissions = each.value.permissions
+  depends_on  = [google_project_service.apis]
+}
+
+resource "google_project_iam_member" "deployer_gateway_reads" {
+  for_each = local.gateway_toggle
+  project  = var.sandbox_project_id
+  role     = google_project_iam_custom_role.gateway_deployer["read"].id
+  member   = local.deployer_member
+}
+
+resource "google_project_iam_member" "deployer_gateway_writes" {
+  for_each = local.gateway_toggle
+  project  = var.sandbox_project_id
+  role     = google_project_iam_custom_role.gateway_deployer["write"].id
+  member   = local.deployer_member
+  condition {
+    title      = "se-gateway-names-only"
+    expression = local.gateway_names
+  }
+}
+
+resource "google_compute_instance_template_iam_member" "deployer_gateway_template" {
+  for_each = local.gateway_toggle
+  project  = var.sandbox_project_id
+  name     = google_compute_instance_template.gateway[each.key].name
+  role     = google_project_iam_custom_role.gateway_deployer["template"].id
+  member   = local.deployer_member
+}
+
+resource "google_compute_subnetwork_iam_member" "deployer_gateway_network" {
+  for_each   = local.gateway_toggle
+  region     = var.region
+  subnetwork = google_compute_subnetwork.gateway.name
+  role       = google_project_iam_custom_role.gateway_deployer["network"].id
+  member     = local.deployer_member
+}
+
+resource "google_dns_managed_zone_iam_member" "deployer_gateway_dns" {
+  for_each     = local.gateway_toggle
+  project      = var.sandbox_project_id
+  managed_zone = google_dns_managed_zone.sandboxes_internal[each.key].name
+  role         = google_project_iam_custom_role.gateway_deployer["dns"].id
+  member       = local.deployer_member
+}
+
+resource "google_service_account_iam_member" "deployer_acts_as_gateway" {
+  for_each           = local.gateway_toggle
+  service_account_id = google_service_account.gateway.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = local.deployer_member
+}
+
+resource "google_project_iam_member" "deployer_gateway_ssh" {
+  for_each = var.gateway_enabled ? toset(["roles/compute.osAdminLogin", "roles/iap.tunnelResourceAccessor"]) : toset([])
+  project  = var.sandbox_project_id
+  role     = each.value
+  member   = local.deployer_member
+}

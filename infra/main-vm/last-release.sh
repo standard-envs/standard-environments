@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>
+# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-digest | terraform-sha | terraform-failed | state <id>
 set -euo pipefail
 
 # GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-digest | terraform-sha | terraform-failed | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -228,6 +228,15 @@ if [[ "${mode}" == gateway-sha ]]; then
   # this record could push the gateway change itself.
   applied="$(newest_success production "&task=gateway-release")"
   [[ -z "${applied}" ]] || echo "${applied#*:}"
+  exit 0
+fi
+
+if [[ "${mode}" == sandbox-gateway-digest ]]; then
+  # Print the image digest from the newest successful sandbox gateway rollout.
+  applied="$(newest_success production "&task=sandbox-gateway-release")"
+  [[ -z "${applied}" ]] && exit 0
+  "$retry_network" gh api "repos/${repo}/deployments/${applied%%:*}" \
+    --jq '.payload.image // empty'
   exit 0
 fi
 

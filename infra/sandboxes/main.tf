@@ -6,8 +6,9 @@ locals {
   api_member = "serviceAccount:${var.api_service_account}"
   # Keyed by project and service, so one project for both gives no duplicate.
   # monitoring is enabled for the launcher's monitoring.timeSeries.list reads (STA-1164).
+  gateway_services = var.gateway_enabled ? ["certificatemanager", "dns", "iap"] : []
   apis = merge(
-    { for service in ["compute", "iam", "iamcredentials", "logging", "monitoring", "pubsub"] :
+    { for service in concat(["compute", "iam", "iamcredentials", "logging", "monitoring", "pubsub"], local.gateway_services) :
     "${var.sandbox_project_id}/${service}" => { project = var.sandbox_project_id, service = "${service}.googleapis.com" } },
     { for service in ["artifactregistry", "cloudkms", "iamcredentials", "storage"] :
     "${var.project_id}/${service}" => { project = var.project_id, service = "${service}.googleapis.com" } },

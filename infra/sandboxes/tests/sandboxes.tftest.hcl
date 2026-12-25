@@ -18,7 +18,10 @@ override_resource {
 override_resource {
   target          = google_service_account.gateway
   override_during = plan
-  values          = { email = "se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com" }
+  values = {
+    email = "se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
+    name  = "projects/sandboxes-test/serviceAccounts/se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
+  }
 }
 
 override_resource {
@@ -376,5 +379,185 @@ run "one_project_for_both_plans_each_service_once" {
       "app-test storage.googleapis.com",
     ]) && length(google_project_service.apis) == 9
     error_message = "With one project for both, no service is enabled twice."
+  }
+}
+
+run "gateway_off_creates_no_gateway_resource_grant_or_service" {
+  command = plan
+
+  assert {
+    condition = (
+      length(google_compute_instance_template.gateway) == 0
+      && length(google_compute_instance_group.gateway) == 0
+      && length(google_compute_health_check.gateway) == 0
+      && length(google_compute_backend_service.gateway) == 0
+      && length(google_compute_global_address.gateway) == 0
+      && length(google_certificate_manager_certificate.gateway) == 0
+      && length(google_certificate_manager_certificate_map.gateway) == 0
+      && length(google_certificate_manager_certificate_map_entry.gateway) == 0
+      && length(google_compute_url_map.gateway) == 0
+      && length(google_compute_target_https_proxy.gateway) == 0
+      && length(google_compute_global_forwarding_rule.gateway) == 0
+      && length(google_dns_managed_zone.sandboxes_internal) == 0
+      && length(google_dns_record_set.gateway) == 0
+      && length(google_project_iam_custom_role.gateway_deployer) == 0
+      && length(google_project_iam_member.deployer_gateway_reads) == 0
+      && length(google_project_iam_member.deployer_gateway_writes) == 0
+      && length(google_compute_instance_template_iam_member.deployer_gateway_template) == 0
+      && length(google_compute_subnetwork_iam_member.deployer_gateway_network) == 0
+      && length(google_dns_managed_zone_iam_member.deployer_gateway_dns) == 0
+      && length(google_service_account_iam_member.deployer_acts_as_gateway) == 0
+      && length(google_project_iam_member.deployer_gateway_ssh) == 0
+      && output.gateway_public_address == null
+      && output.gateway_instance_groups == {}
+    )
+    error_message = "With gateway_enabled false, no gateway resource, service or deployer grant is planned."
+  }
+}
+
+run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
+  command = plan
+
+  variables {
+    gateway_enabled  = true
+    gateway_domain   = "gw.example.com"
+    gateway_audience = "https://app.example.com"
+  }
+
+  override_resource {
+    target          = google_compute_instance_template.gateway["enabled"]
+    override_during = plan
+    values          = { name = "se-gateway-tpl-1" }
+  }
+
+  override_resource {
+    target          = google_compute_instance_group.gateway["us-east1-b"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/zones/us-east1-b/instanceGroups/se-gateway-us-east1-b" }
+  }
+
+  override_resource {
+    target          = google_dns_managed_zone.sandboxes_internal["enabled"]
+    override_during = plan
+    values          = { name = "se-sandboxes-internal" }
+  }
+
+  override_resource {
+    target          = google_compute_global_address.gateway["enabled"]
+    override_during = plan
+    values          = { address = "203.0.113.10", id = "projects/sandboxes-test/global/addresses/se-gateway-public-ip" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.gateway_deployer["read"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/roles/seSandboxGatewayRead" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.gateway_deployer["write"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/roles/seSandboxGatewayWrite" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.gateway_deployer["template"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/roles/seSandboxGatewayTemplate" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.gateway_deployer["network"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/roles/seSandboxGatewayNetwork" }
+  }
+
+  override_resource {
+    target          = google_project_iam_custom_role.gateway_deployer["dns"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/roles/seSandboxGatewayDns" }
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.gateway["enabled"].timeout_sec == 86400
+      && google_compute_health_check.gateway["enabled"].http_health_check[0].request_path == "/healthz"
+      && google_compute_health_check.gateway["enabled"].http_health_check[0].port == 8080
+      && google_certificate_manager_certificate_map_entry.gateway["enabled"].hostname == "gw.example.com"
+      && google_dns_record_set.gateway["enabled"].name == "gateway.se-sandboxes.internal."
+      && google_dns_record_set.gateway["enabled"].ttl == 30
+      && output.gateway_public_address == "203.0.113.10"
+      && output.gateway_internal_address == "gateway.se-sandboxes.internal:8443"
+      && keys(google_compute_instance_group.gateway) == ["us-east1-b"]
+      && length(google_compute_backend_service.gateway["enabled"].backend) == 1
+    )
+    error_message = "Gateway backend waits 24 hours, health-checks /healthz:8080 and publishes private DNS TTL 30."
+  }
+
+  assert {
+    condition = (
+      strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "--network host")
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "SuccessAction=poweroff")
+      && startswith(google_compute_instance_template.gateway["enabled"].name_prefix, "se-gateway-")
+      && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-audience"] == "https://app.example.com"
+    )
+    error_message = "Gateway template uses se-gateway- prefix, host networking and powers off on clean exit."
+  }
+
+  assert {
+    condition = google_project_iam_member.deployer_gateway_writes["enabled"].condition[0].expression == join(" || ", [
+      "(resource.type == \"compute.googleapis.com/Disk\" && resource.name.extract(\"/disks/{name}\").startsWith(\"se-gateway-\"))",
+      "(resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\"))",
+    ])
+    error_message = "Deployer write rights hold only on se-gateway- instances and disks."
+  }
+
+  assert {
+    condition = (
+      google_compute_instance_template_iam_member.deployer_gateway_template["enabled"].name == "se-gateway-tpl-1"
+      && google_compute_subnetwork_iam_member.deployer_gateway_network["enabled"].subnetwork == "se-sandboxes-gateway"
+      && google_dns_managed_zone_iam_member.deployer_gateway_dns["enabled"].managed_zone == "se-sandboxes-internal"
+      && google_service_account_iam_member.deployer_acts_as_gateway["enabled"].role == "roles/iam.serviceAccountUser"
+      && length(setsubtract(toset([
+        "sandboxes-test certificatemanager.googleapis.com",
+        "sandboxes-test dns.googleapis.com",
+        "sandboxes-test iap.googleapis.com",
+      ]), toset([for api in google_project_service.apis : "${api.project} ${api.service}"]))) == 0
+    )
+    error_message = "Deployer template, network and DNS grants are scoped to the gateway resources, and the three APIs are enabled."
+  }
+}
+
+run "gateway_supports_a_second_zone_without_renaming" {
+  command = plan
+
+  variables {
+    gateway_enabled  = true
+    gateway_domain   = "gw.example.com"
+    gateway_audience = "https://app.example.com"
+    gateway_zones    = ["us-east1-b", "us-east1-c"]
+  }
+
+  override_resource {
+    target          = google_compute_instance_group.gateway["us-east1-b"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/zones/us-east1-b/instanceGroups/se-gateway-us-east1-b" }
+  }
+
+  override_resource {
+    target          = google_compute_instance_group.gateway["us-east1-c"]
+    override_during = plan
+    values          = { id = "projects/sandboxes-test/zones/us-east1-c/instanceGroups/se-gateway-us-east1-c" }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_compute_instance_group.gateway)) == toset(["us-east1-b", "us-east1-c"])
+      && toset([for b in google_compute_backend_service.gateway["enabled"].backend : b.group]) == toset([
+        "projects/sandboxes-test/zones/us-east1-b/instanceGroups/se-gateway-us-east1-b",
+        "projects/sandboxes-test/zones/us-east1-c/instanceGroups/se-gateway-us-east1-c",
+      ])
+    )
+    error_message = "Adding a second zone adds a second unmanaged group and backend entry with no rewrite."
   }
 }

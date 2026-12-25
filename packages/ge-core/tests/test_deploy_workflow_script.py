@@ -191,13 +191,32 @@ def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> Non
     """Each Deploy job runs on beast, and each that releases uses `production`."""
     jobs = _workflow()["jobs"]
 
-    assert set(jobs) == {"pending", "build", "apply", "billing", "gateway", "terraform"}
+    assert set(jobs) == {
+        "pending",
+        "build",
+        "apply",
+        "billing",
+        "gateway",
+        "terraform",
+        "sandbox-gateway",
+    }
     for name, job in jobs.items():
         assert job["runs-on"] == ["self-hosted", "beast"], name
     assert jobs["build"]["environment"] == "production"
     assert jobs["apply"]["environment"] == "production"
     assert jobs["billing"]["environment"] == "production"
     assert jobs["gateway"]["environment"] == "production"
+    assert jobs["sandbox-gateway"]["environment"] == "production"
+    assert jobs["sandbox-gateway"]["concurrency"] == {
+        "group": "sandbox-gateway-apply",
+        "cancel-in-progress": False,
+    }
+    assert jobs["sandbox-gateway"]["needs"] == [
+        "pending",
+        "build",
+        "apply",
+        "terraform",
+    ]
 
 
 def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
@@ -780,16 +799,17 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
         '"$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true*'
         in (check["run"])
     )
-    # Every job that names an environment: build and apply gate on deploy, gateway and
-    # terraform also on noop, billing rides build. A new one fails this list.
+    # Every job that names an environment: build and apply gate on deploy, gateway,
+    # terraform and sandbox-gateway also on noop, billing rides build.
     assert {name for name, job in jobs.items() if "environment" in job} == {
         "build",
         "apply",
         "billing",
         "gateway",
         "terraform",
+        "sandbox-gateway",
     }
-    for name in ("gateway", "terraform"):
+    for name in ("gateway", "terraform", "sandbox-gateway"):
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
     for name in ("build", "apply"):
         assert "needs.pending.outputs.deploy == 'true'" in jobs[name]["if"], name
@@ -816,6 +836,7 @@ case "${1:-}" in
   gateway-sha) echo "${GATEWAY_SHA-cccccccccccccccccccccccccccccccccccccccc}" ;;
   terraform-failed) echo "${TERRAFORM_FAILED:-}" ;;
   gateway-failed) echo "${GATEWAY_FAILED:-}" ;;
+  sandbox-gateway-digest) echo "${SANDBOX_GATEWAY_DIGEST:-}" ;;
   *) echo "usage: last-release.sh sha | pending-args | terraform-failed" >&2; exit 2 ;;
 esac
 """
