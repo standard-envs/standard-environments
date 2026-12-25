@@ -74,8 +74,8 @@ async def repo_source_webhook(
         getattr(request.state, "github_delivery_listener", None),
     )
     if listener is not None:
-        # Review finding, invalid: awaited so a failure answers 500. A listener only
-        # records and starts its work, well inside the web relay's 10 s.
+        # Review finding, invalid: awaited so a failure answers 500. A listener must
+        # only record and start its work, to stay inside the web relay's 10 s.
         delivery_id = request.headers.get("x-github-delivery", "")
         work.append(listener(event, delivery_id, payload))
     results = await asyncio.gather(*work, return_exceptions=True)
