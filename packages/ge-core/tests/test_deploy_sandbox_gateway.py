@@ -122,7 +122,7 @@ def _deploy_kwargs(run: Any, **overrides: Any) -> dict[str, Any]:
         "repository": REPO,
         "audience": AUDIENCE,
         "run": run,
-        "monotonic": iter([0.0, 1.0, 2.0, 3.0, 4.0, 1000.0]).__next__,
+        "monotonic": iter([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1000.0]).__next__,
         "sleeper": lambda _: None,
         "now": datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC),
     }
@@ -166,6 +166,17 @@ def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() ->
         for i, (a, _) in enumerate(calls)
         if a[:4] == ["gcloud", "dns", "record-sets", "describe"]
     )
+    create_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if a[:4] == ["gcloud", "compute", "instances", "create"]
+    )
+    add_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "add-instances"]
+    )
     wait_idx = next(
         i
         for i, (a, _) in enumerate(calls)
@@ -189,10 +200,12 @@ def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() ->
         if a[:4] == ["gcloud", "compute", "instances", "delete"]
     )
     assert (
-        wait_idx
+        create_idx
         < health_idx
         < id_idx
         < boot_idx
+        < add_idx
+        < wait_idx
         < dns_update_idx
         < dns_desc_idx
         < usr1_idx
@@ -214,23 +227,23 @@ def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() ->
 
 
 @pytest.mark.parametrize(
-    ("label", "runner_kwargs"),
+    ("label", "runner_kwargs", "expect_joined"),
     [
-        ("wait-timeout", {"wait_codes": [1, 1, 1]}),
-        ("draining-healthz", {"health_code": "503"}),
-        ("identity-401", {"identity_rc": 1, "identity_out": "status=401\n"}),
-        ("identity-403", {"identity_rc": 1, "identity_out": "status=403\n"}),
-        ("boot-503", {"boot_code": "503"}),
+        ("draining-healthz", {"health_code": "503"}, False),
+        ("identity-401", {"identity_rc": 1, "identity_out": "status=401\n"}, False),
+        ("identity-403", {"identity_rc": 1, "identity_out": "status=403\n"}, False),
+        ("boot-503", {"boot_code": "503"}, False),
+        ("wait-timeout", {"wait_codes": [1, 1, 1]}, True),
     ],
 )
 def test_failed_check_removes_only_new_instance_and_keeps_dns_and_old(
-    label: str, runner_kwargs: dict[str, Any]
+    label: str, runner_kwargs: dict[str, Any], expect_joined: bool
 ) -> None:
     """Any failed pre-cutover check deletes only the replacement VM."""
     mod = _load()
     existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
     run, calls = _fake_runner(existing_instances=existing, **runner_kwargs)
-    ticks = iter([0.0, 1.0, 601.0, 602.0])
+    ticks = iter([0.0, 1.0, 2.0, 601.0, 602.0])
 
     with pytest.raises(mod.DeployError):
         mod.deploy(
@@ -243,6 +256,17 @@ def test_failed_check_removes_only_new_instance_and_keeps_dns_and_old(
 
     assert not any(a[:3] == ["gcloud", "dns", "record-sets"] for a, _ in calls), label
     assert not any("USR1" in x for a, _ in calls for x in a), label
+    joined = any(
+        a[:5] == ["gcloud", "compute", "instance-groups", "unmanaged", "add-instances"]
+        for a, _ in calls
+    )
+    removed = any(
+        a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "remove-instances"]
+        for a, _ in calls
+    )
+    assert joined is expect_joined, label
+    assert removed is expect_joined, label
     deletes = [
         a for a, _ in calls if a[:4] == ["gcloud", "compute", "instances", "delete"]
     ]
@@ -355,8 +379,14 @@ def test_rollback_cleanup_failure_does_not_mask_original_error(
             return _proc(args, returncode=1, stderr="transient 503")
         return base_run(args, input_text=input_text, check=check, timeout=timeout)
 
-    with pytest.raises(mod.DeployError, match="healthz returned '503'"):
-        mod.deploy(**_deploy_kwargs(run))
+    with pytest.raises(mod.DeployError, match="503"):
+        mod.deploy(
+            **_deploy_kwargs(
+                run,
+                wait_timeout_seconds=600,
+                monotonic=iter([0.0, 1.0, 601.0]).__next__,
+            )
+        )
 
     assert "cleanup delete" in capsys.readouterr().err
 
@@ -387,10 +417,10 @@ def test_post_cutover_list_failure_warns_without_failing_deploy(
 
 
 def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
-    """wait-healthy passes a bounded timeout and /healthz failure reports stderr."""
+    """Both retry waits pass a bounded timeout and report stderr on timeout."""
     mod = _load()
     seen_timeouts: list[float | None] = []
-    base_run, _ = _fake_runner(health_code="")
+    base_run, _ = _fake_runner()
 
     def run(
         args: list[str],
@@ -399,15 +429,16 @@ def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
         check: bool = True,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        """Record wait-healthy timeouts and return stderr on /healthz."""
+        """Record retry timeouts and return stderr on /admin/wait-healthy."""
         cmd = next(
             (a.removeprefix("--command=") for a in args if a.startswith("--command=")),
             "",
         )
+        if "/healthz" in cmd:
+            seen_timeouts.append(timeout)
+            return _proc(args, stdout="200")
         if "/admin/wait-healthy" in cmd:
             seen_timeouts.append(timeout)
-            return _proc(args, returncode=0)
-        if "/healthz" in cmd:
             return _proc(args, returncode=255, stderr="ssh handshake failed")
         return base_run(args, input_text=input_text, check=check, timeout=timeout)
 
@@ -416,9 +447,9 @@ def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
             **_deploy_kwargs(
                 run,
                 wait_timeout_seconds=120,
-                monotonic=iter([0.0, 10.0, 20.0]).__next__,
+                monotonic=iter([0.0, 10.0, 20.0, 130.0]).__next__,
             )
         )
 
-    assert seen_timeouts and seen_timeouts[0] is not None
-    assert 0 < seen_timeouts[0] <= 90.0
+    assert len(seen_timeouts) == 2
+    assert all(t is not None and 0 < t <= 90.0 for t in seen_timeouts)

@@ -1064,7 +1064,8 @@ jobs:
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.apply.result == 'success' || needs.apply.result == 'skipped')
       && (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
-      && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
+      && (github.event_name == 'workflow_dispatch'
+        || (github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'))
     concurrency:
       group: sandbox-gateway-apply
       cancel-in-progress: false
@@ -1079,6 +1080,7 @@ jobs:
       COMMIT: ${{ needs.pending.outputs.commit }}
       BUILT: ${{ needs.build.outputs.payload }}
       SELECTED: ${{ needs.pending.outputs.selected }}
+      ROLLBACK: ${{ needs.pending.outputs.rollback }}
       GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
       SANDBOX_GATEWAY_PROJECT: ${{ vars.SANDBOX_GATEWAY_PROJECT }}
@@ -1096,7 +1098,7 @@ jobs:
         id: decide
         run: |
           set -euo pipefail
-          payload="${BUILT:-${SELECTED:-}}"
+          payload="${ROLLBACK:-${BUILT:-${SELECTED:-}}}"
           image="$(jq -r '.sandbox_gateway // ""' <<<"${payload:-"{}"}")"
           if [ -z "$image" ]; then
             echo "rollout=false" >> "$GITHUB_OUTPUT"

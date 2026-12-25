@@ -288,63 +288,121 @@ def _internal_ip(run: Runner, project: str, zone: str, name: str) -> str:
     return str(ip)
 
 
+def _retry_ssh(
+    run: Runner,
+    project: str,
+    zone: str,
+    name: str,
+    cmd: str,
+    label: str,
+    deadline: float,
+    timeout_seconds: int,
+    *,
+    is_ok: Callable[[subprocess.CompletedProcess[str]], bool],
+    monotonic: Callable[[], float],
+    sleeper: Callable[[float], None],
+) -> None:
+    """Retry one SSH check with failure-only backoff until *deadline*."""
+    attempt = 0
+    last_detail = ""
+    # polling-allowed: failure-only backoff while a new gateway VM boots or registers
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            suffix = f": {last_detail}" if last_detail else ""
+            raise DeployError(f"{label} timed out after {timeout_seconds}s{suffix}")
+        result = run(
+            _ssh_args(project, zone, name, cmd),
+            check=False,
+            timeout=min(90.0, remaining),
+        )
+        if is_ok(result):
+            return
+        last_detail = (
+            result.stdout.strip()
+            or result.stderr.strip()
+            or f"exit {result.returncode}"
+        )
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise DeployError(
+                f"{label} timed out after {timeout_seconds}s: {last_detail}"
+            )
+        delay = RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)]
+        attempt += 1
+        sleeper(min(delay, remaining))
+
+
+def _wait_healthz(
+    run: Runner,
+    project: str,
+    zone: str,
+    name: str,
+    outside_port: int,
+    deadline: float,
+    timeout_seconds: int,
+    *,
+    monotonic: Callable[[], float],
+    sleeper: Callable[[float], None],
+) -> None:
+    """Wait until /healthz on the VM itself returns HTTP 200 before joining."""
+    cmd = (
+        f"curl -sS -o /dev/null -w '%{{http_code}}' --max-time 10 "
+        f"http://127.0.0.1:{outside_port}/healthz"
+    )
+    _retry_ssh(
+        run,
+        project,
+        zone,
+        name,
+        cmd,
+        "healthz",
+        deadline,
+        timeout_seconds,
+        is_ok=lambda res: res.returncode == 0 and res.stdout.strip() == "200",
+        monotonic=monotonic,
+        sleeper=sleeper,
+    )
+
+
 def _wait_healthy(
     run: Runner,
     project: str,
     zone: str,
     name: str,
     admin_port: int,
+    deadline: float,
     timeout_seconds: int,
     *,
     monotonic: Callable[[], float],
     sleeper: Callable[[float], None],
 ) -> None:
-    """Retry /admin/wait-healthy with failure-only backoff until the deadline."""
-    deadline = monotonic() + timeout_seconds
-    attempt = 0
+    """Wait until /admin/wait-healthy confirms the load balancer's probes pass."""
     cmd = f"curl -fsS --max-time 60 http://127.0.0.1:{admin_port}/admin/wait-healthy"
-    # polling-allowed: retry wait_healthy failure-only backoff while booting
-    while True:
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise DeployError(f"wait-healthy timed out after {timeout_seconds}s")
-        result = run(
-            _ssh_args(project, zone, name, cmd),
-            check=False,
-            timeout=min(90.0, remaining),
-        )
-        if result.returncode == 0:
-            return
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise DeployError(f"wait-healthy timed out after {timeout_seconds}s")
-        delay = RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)]
-        attempt += 1
-        sleeper(min(delay, remaining))
+    _retry_ssh(
+        run,
+        project,
+        zone,
+        name,
+        cmd,
+        "wait-healthy",
+        deadline,
+        timeout_seconds,
+        is_ok=lambda res: res.returncode == 0,
+        monotonic=monotonic,
+        sleeper=sleeper,
+    )
 
 
-def _verify_new_instance(
+def _verify_probes(
     run: Runner,
     project: str,
     zone: str,
     name: str,
     audience: str,
-    outside_port: int,
     inside_port: int,
 ) -> None:
-    """Confirm the VM is not draining, its identity passes, and inside port answers."""
-    health_cmd = (
-        f"curl -sS -o /dev/null -w '%{{http_code}}' --max-time 10 "
-        f"http://127.0.0.1:{outside_port}/healthz"
-    )
-    health = run(_ssh_args(project, zone, name, health_cmd), check=False)
-    if health.returncode != 0 or health.stdout.strip() != "200":
-        detail = (
-            health.stdout.strip()
-            or health.stderr.strip()
-            or f"exit {health.returncode}"
-        )
-        raise DeployError(f"new instance /healthz returned {detail!r} (expected 200)")
+    """Confirm gateway identity passes and the inside port rejects invalid tokens."""
     identity = run(
         _ssh_args(project, zone, name, "python3 -"),
         input_text=_identity_probe_script(audience),
@@ -502,29 +560,43 @@ def deploy(
         return None
     chosen_template = _resolve_template(run, project, template)
     name = _instance_name(zone, digest, now=now)
+    deadline = monotonic() + wait_timeout_seconds
     attempted_create = False
+    joined_group = False
     try:
         attempted_create = True
         _create_instance(run, project, zone, chosen_template, name, image)
-        # Join the group before wait-healthy so load balancer probes reach this VM.
-        _add_to_group(run, project, zone, group, name)
         ip = _internal_ip(run, project, zone, name)
+        _wait_healthz(
+            run,
+            project,
+            zone,
+            name,
+            outside_port,
+            deadline,
+            wait_timeout_seconds,
+            monotonic=monotonic,
+            sleeper=sleeper,
+        )
+        _verify_probes(run, project, zone, name, audience, inside_port)
+        # Join only after identity and boot probes pass; wait-healthy checks LB probes.
+        joined_group = True
+        _add_to_group(run, project, zone, group, name)
         _wait_healthy(
             run,
             project,
             zone,
             name,
             admin_port,
+            deadline,
             wait_timeout_seconds,
             monotonic=monotonic,
             sleeper=sleeper,
         )
-        _verify_new_instance(
-            run, project, zone, name, audience, outside_port, inside_port
-        )
     except BaseException:
         if attempted_create:
-            _remove_from_group(run, project, zone, group, name)
+            if joined_group:
+                _remove_from_group(run, project, zone, group, name)
             cleaned = _delete_instance(run, project, zone, name, check=False)
             if cleaned.returncode != 0:
                 print(

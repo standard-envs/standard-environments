@@ -816,6 +816,11 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
     assert "vars.SANDBOX_GATEWAY_PROJECT != ''" in jobs["sandbox-gateway"]["if"]
     assert "needs.apply.outputs.superseded != 'true'" in jobs["sandbox-gateway"]["if"]
+    assert "github.event_name == 'workflow_dispatch'" in jobs["sandbox-gateway"]["if"]
+    assert (
+        jobs["sandbox-gateway"]["env"]["ROLLBACK"]
+        == "${{ needs.pending.outputs.rollback }}"
+    )
     assert (
         jobs["apply"]["outputs"]["superseded"]
         == "${{ steps.supersession.outputs.superseded }}"
@@ -828,6 +833,63 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
     for name in ("build", "apply"):
         assert "needs.pending.outputs.deploy == 'true'" in jobs[name]["if"], name
     assert jobs["billing"]["needs"] == ["pending", "build"]
+
+
+@pytest.mark.parametrize(
+    ("rollback_payload", "last_digest", "expect_rollout"),
+    [
+        (
+            '{"sandbox_gateway":"r/sandbox-gateway@sha256:' + "a" * 64 + '"}',
+            "r/sandbox-gateway@sha256:" + "b" * 64,
+            "true",
+        ),
+        (
+            '{"sandbox_gateway":"r/sandbox-gateway@sha256:' + "a" * 64 + '"}',
+            "r/sandbox-gateway@sha256:" + "a" * 64,
+            "false",
+        ),
+        ('{"commit":"abc"}', "r/sandbox-gateway@sha256:" + "b" * 64, "false"),
+    ],
+)
+def test_sandbox_gateway_rollback_selects_recorded_digest(
+    tmp_path: Path,
+    rollback_payload: str,
+    last_digest: str,
+    expect_rollout: str,
+) -> None:
+    """Rollback uses pending.rollback: another digest rolls out; same or none skips."""
+    step = next(
+        s
+        for s in _workflow()["jobs"]["sandbox-gateway"]["steps"]
+        if s.get("id") == "decide"
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "last-release.sh"
+    stub.write_text(f"#!/usr/bin/env bash\necho '{last_digest}'\n")
+    stub.chmod(0o755)
+    (tmp_path / "infra" / "main-vm").mkdir(parents=True)
+    target = tmp_path / "infra" / "main-vm" / "last-release.sh"
+    target.write_text(stub.read_text())
+    target.chmod(0o755)
+    output = tmp_path / "output"
+    output.write_text("")
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "ROLLBACK": rollback_payload,
+            "BUILT": "",
+            "SELECTED": "",
+            "GITHUB_OUTPUT": str(output),
+        },
+    )
+    assert done.returncode == 0, done.stderr
+    lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert lines["rollout"] == expect_rollout
 
 
 def test_a_tick_skips_only_an_apply_that_succeeded_at_the_same_commit() -> None:
