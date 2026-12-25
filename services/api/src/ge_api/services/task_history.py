@@ -433,6 +433,9 @@ async def _fill_team_totals(
     if tokens == stored and summary in (None, trial.retained_metrics):
         return
     trial.n_input_tokens, trial.n_cache_tokens, trial.n_output_tokens = tokens
+    # Review finding shown invalid (a cost kept in the stored summary is lost): no
+    # repair writes an uploaded team trial's summary, the stored cost goes in as it was,
+    # whole or only known, and the run's partial-cost marker is its own payload key.
     if summary is not None:
         await patch_payload(session, trial, {RETAINED_METRICS_KEY: summary})
     # As in ingest, a trial with neither tokens nor a cost gets no cost record.
@@ -601,6 +604,8 @@ async def _project(
             old.imported_history = {**saved, "revision": revision}
         # Importing the same files again is how an older import gains its version, the
         # proof of its files, its seats and its token totals.
+        # Review finding shown invalid (guard each fill on its own): the caller's
+        # savepoint undoes them together, so a failed push leaves the run as it was.
         if old.purged_at is None:
             if saved.get("version") is None or "exact" not in saved:
                 version, exact = await versions.executed(attempt, source)
