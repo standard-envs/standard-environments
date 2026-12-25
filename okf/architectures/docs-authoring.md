@@ -601,9 +601,9 @@ the scan and trust options and the layout restored by pull. Its section
 "Run a package's own start.sh" (STA-1585) starts with the task page: who gets the
 option, which names the page lists, what a saved login or a plain value fills, what a
 private proxy's key opens, which logins are not listed, where the `.env` goes, the
-machine the run gets, what is kept and what a regrade does. The `start_sh` request of `POST /jobs` follows under its own
-heading: who may send it, where it runs, what `args` and `env` hold, and what may
-stand beside it. A change to `read_start_env`, `login_parts`, `start_env_text`,
+machine the run gets, what is kept and what a regrade does. The `start_sh` request of
+`POST /jobs` follows under its own heading: who may send it, where it runs, what `args`
+and `env` hold, and what may stand beside it. A change to `read_start_env`, `login_parts`, `start_env_text`,
 `StartShLaunchRequest`, the checks beside it or `_start_sh_machine` updates it, and
 `test_docs_seed_content.py` validates its example. The Upload requirements guide links
 to it and says that an ordinary run does not start such a script. The Credentials guide

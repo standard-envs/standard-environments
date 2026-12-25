@@ -47,3 +47,10 @@
   status: pass
   method: "Read the changed sentence on a model's name against _plain_model and _scan_top_level_model in routers/cli_proxy.py; test_start_sh_proxy_key.py sends a name with its vendor. The rest of the note was not re-read."
   details: "A model's name may hold its vendor's in front."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T01:13:23.849949Z"
+  kind: reread
+  status: pass
+  method: "Read the joined paragraph against the start.sh section of import-from-github.json and the CLI proxy section of settings-credentials.json after the rebase. The rest of the note was not re-read."
+  details: "Joins the names of the start.sh section with what a private proxy's key opens."
