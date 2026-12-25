@@ -1419,6 +1419,10 @@ def merge_hashed_requirements(
             if not already_seen and pm != cm:
                 pm = None if None in (pm, cm) else Marker(f"({pm}) or ({cm})")
             extras = prev_req.extras | req.extras
+            # Review finding, invalid: one caller/target (linux/amd64 CPython
+            # gateway image) holds one version, and pip resolves deps without
+            # --no-deps so conflicts fail before shipping; higher pin matches
+            # main's existing rule.
             if version > prev_version:
                 prev_req, prev_version, prev_hashes = req, version, hashes
             elif version == prev_version:
