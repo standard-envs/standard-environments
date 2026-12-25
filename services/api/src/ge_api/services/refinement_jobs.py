@@ -384,6 +384,7 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
         workflow_id=asked.workflow_id,
         lane=asked.lane,
         round_id=asked.round_id,
+        may_write=asked.may_write,
     )
     return _Admission(organization_id, started, connection, folder, credentials, run_id)
 

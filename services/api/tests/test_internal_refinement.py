@@ -13,6 +13,7 @@ from uuid import UUID
 import httpx
 import pytest
 import sqlalchemy as sa
+from credential_vault_support import stored_key
 from fastapi import FastAPI
 from google_identity_support import JOB, SERVICE, settings, token, trust_google_key
 from refinement_store_support import (
@@ -43,6 +44,7 @@ from ge_api.db.tables import (
     RefinementRound,
     RepoSource,
     TraceFolder,
+    UserPluginPick,
     WorkflowRepository,
 )
 from ge_api.routers import internal_refinement
@@ -51,6 +53,7 @@ from ge_api.services.compute_accounting import compute_accounting_scope
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
 from ge_core.gcp_batch.objects import FolderToken
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 WORKFLOW, SECOND_WORKFLOW, THEIRS, SOURCE, OTHER_SOURCE = (
@@ -286,6 +289,7 @@ async def test_only_the_service_admits_jobs_and_reads_with_no_job(store, github,
     for path, body in (
         ("/jobs", _asked()),
         (f"/workflows/{WORKFLOW}/github-token", None),
+        (f"/workflows/{WORKFLOW}/agent", None),
     ):
         assert (await call(path, body, account=JOB, key=KEY)).status_code == 403
     assert (store.of(RefinementJob), github.asked) == ([], [])
@@ -1112,6 +1116,30 @@ async def test_the_service_reads_a_linked_repository_with_no_job(github, call):
     assert github.alive() == [PULLS_TOKEN]
     unlinked = await call(f"/workflows/{SECOND_WORKFLOW}/github-token")
     assert _code(unlinked) == (409, "no_repository")
+
+
+async def test_the_service_hears_which_agent_the_owner_picked(store, call):
+    """The CLI, effort and the model's name as the CLI takes it, and no credential; with
+    nothing picked the service runs its own default."""
+    path = f"/workflows/{WORKFLOW}/agent"
+    nothing = await call(path)
+    assert (nothing.status_code, nothing.json()) == (200, {"agent": None})
+    provider, kind = CredentialProvider.ANTHROPIC, CredentialKind.API_KEY
+    key = stored_key(provider, kind, secret_ref="made-up")
+    pick = UserPluginPick(
+        user_id=OWNER,
+        plugin="workflow-refinement",
+        role="agent",
+        agent="claude-code",
+        model="anthropic/claude-opus-5-5",
+        agent_options={"reasoning_effort": "high"},
+        credential_id=key.credential_id,
+    )
+    store.rows += [key, pick]
+    picked = {"cli": "claude-code", "model": "claude-opus-5-5", "effort": "high"}
+    assert (await call(path)).json() == {"agent": picked}
+    unknown = await call(f"/workflows/{UUID(int=77)}/agent")
+    assert _code(unknown) == (404, "workflow_missing")
 
 
 @pytest.mark.parametrize(

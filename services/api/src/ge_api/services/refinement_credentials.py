@@ -1,10 +1,10 @@
-"""Whose saved credential each role of a refinement job runs on: the one its owner chose
-for the eval, the lane or the workflow, else the one a launch takes (ADR-0092)."""
+"""Whose saved credential each role of a refinement job runs on: the nearest its owner
+chose, from this one eval's to all their workflows', else a launch's (ADR-0092)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     RefinementCredentialChoice,
     TraceFolder,
     UserCredential,
+    UserPluginPick,
 )
 from ge_api.services.credentials import (
     RUNNABLE_HEALTH,
@@ -24,7 +25,13 @@ from ge_api.services.credentials import (
     runnable_credentials_for_agent,
     select_credentials_for_job,
 )
-from ge_api.services.plugin_runs import PluginRunRefused, check_pick_credential
+from ge_api.services.plugin_runs import (
+    PluginRunRefused,
+    _effort,
+    check_pick_credential,
+    own_plugin_picks,
+    picked_model,
+)
 from ge_api.services.refinement_roles import (
     RefinementRefused,
     RolePick,
@@ -49,6 +56,11 @@ Lane = Annotated[str, AfterValidator(_lane)]
 _NOT_OFFERED = "this is not one of your saved sign-ins or keys that can run this CLI"
 #: The roles a person chooses for on a workflow's settings.
 SettingsRole = Literal["planner", "builder"]
+#: The plugins under Settings where a person picks what refines their workflows, by one
+#: role for the planner and the builder, and what each role of their evals runs on.
+REFINEMENT_PLUGIN, REFINEMENT_ROLE = "workflow-refinement", "agent"
+EVAL_PLUGIN = "eval-creator"
+_TITLES = {REFINEMENT_PLUGIN: "Workflow refinement", EVAL_PLUGIN: "Eval creator"}
 #: Why a saved choice runs nothing, by its code in the refusals.
 Problem = Literal["choice_removed", "choice_unusable"]
 
@@ -92,6 +104,22 @@ class WorkflowCredentialsRead(BaseModel):
     choices: list[CredentialChoiceRead]
 
 
+class PickedAgent(BaseModel):
+    """What a person picked to refine their workflows with."""
+
+    cli: str
+    #: By the name its CLI takes.
+    model: str
+    #: Empty when none is picked.
+    effort: str
+
+
+class WorkflowAgent(BaseModel):
+    """The agent a workflow's owner picked; None leaves it to the service's default."""
+
+    agent: PickedAgent | None
+
+
 class CredentialChoiceWrite(BaseModel):
     """What to run one role on, for a lane or, with an empty one, the workflow."""
 
@@ -111,23 +139,92 @@ async def choose_credentials(
     workflow_id: UUID,
     lane: str,
     round_id: UUID,
+    may_write: bool,
 ) -> dict[str, UUID]:
-    """Which of *owner*'s saved credentials each role runs on: the nearest choice they
-    saved, or a refusal when that one is gone; with none, the one a launch takes."""
+    """The credential each role runs on: *owner*'s nearest choice, else their plugin's
+    pick, or a refusal when that one is gone; with neither, the one a launch takes."""
     chosen: dict[str, UUID] = {}
+    unchosen: dict[str, str] = {}
     for role, pick in roles.items():
         choice = await session.scalar(
             _nearest(workflow_id, lane, round_id, role, pick.cli)
         )
         if choice is None:
-            chosen[role] = await _credential_for(session, owner, role, pick.cli)
+            unchosen[role] = pick.cli
             continue
         credential = await _credential_of(session, choice, owner)
         problem = _problem(credential, pick.cli)
         if credential is None or problem is not None:
             raise role_refused(problem or "choice_removed", role)
         chosen[role] = credential.credential_id
+    picks = await _plugin_picks(session, owner, unchosen, may_write)
+    for role, cli in unchosen.items():
+        if role not in picks:
+            chosen[role] = await _credential_for(session, owner, role, cli)
+            continue
+        plugin, credential = picks[role]
+        problem = _problem(credential, cli)
+        if credential is None or problem is not None:
+            why = role_refused(problem or "choice_removed", role)
+            raise RefinementRefused(
+                why.code, f"{why}: {_TITLES[plugin]}, under Settings, Plugins"
+            )
+        chosen[role] = credential.credential_id
     return chosen
+
+
+async def _plugin_picks(
+    session: AsyncSession, owner: str, roles: Mapping[str, str], may_write: bool
+) -> dict[str, tuple[str, UserCredential | None]]:
+    """The plugin whose pick is for the CLI of each of *roles*, and the credential
+    picked there; None for one that is gone."""
+    if not roles:
+        return {}
+    saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN, EVAL_PLUGIN))
+    refines = saved[REFINEMENT_PLUGIN].get(REFINEMENT_ROLE)
+    picks: dict[str, UserPluginPick] = {}
+    for role, cli in roles.items():
+        # An eval's builder never pushes, and that of a refinement always may.
+        evals = None if may_write else saved[EVAL_PLUGIN].get(role)
+        both = (evals, refines if role in get_args(SettingsRole) else None)
+        for pick in both:
+            if pick is not None and pick.agent == cli:
+                picks[role] = pick
+                break
+    if not picks:
+        return {}
+    named = {pick.credential_id for pick in picks.values() if pick.credential_id}
+    found = await session.scalars(
+        sa.select(UserCredential).where(
+            UserCredential.credential_id.in_(named), UserCredential.user_id == owner
+        )
+    )
+    credentials: dict[UUID | None, UserCredential] = {
+        credential.credential_id: credential for credential in found
+    }
+    return {
+        role: (pick.plugin, credentials.get(pick.credential_id))
+        for role, pick in picks.items()
+    }
+
+
+async def workflow_agent(session: AsyncSession, workflow_id: UUID) -> WorkflowAgent:
+    """What the owner of a workflow picked for the plugin that refines it."""
+    owner = await session.scalar(
+        sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
+    )
+    if owner is None:
+        raise RefinementRefused("workflow_missing", "the app has no such workflow")
+    saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN,))
+    pick = saved[REFINEMENT_PLUGIN].get(REFINEMENT_ROLE)
+    if pick is None or not pick.agent or not pick.model:
+        return WorkflowAgent(agent=None)
+    credential = await _credential_of(session, pick, owner)
+    model = pick.picked_model or pick.model
+    if credential is not None:
+        model = picked_model(pick.model, pick.picked_model, credential).cli_model
+    effort = _effort(pick.agent_options) or ""
+    return WorkflowAgent(agent=PickedAgent(cli=pick.agent, model=model, effort=effort))
 
 
 def _nearest(
@@ -153,7 +250,9 @@ def _nearest(
 
 
 async def _credential_of(
-    session: AsyncSession, choice: RefinementCredentialChoice, owner: str
+    session: AsyncSession,
+    choice: RefinementCredentialChoice | UserPluginPick,
+    owner: str,
 ) -> UserCredential | None:
     """The credential a choice names, if it is still *owner*'s."""
     if choice.credential_id is None:
@@ -364,9 +463,11 @@ __all__ = [
     "CredentialChoiceWrite",
     "Lane",
     "SettingsRole",
+    "WorkflowAgent",
     "WorkflowCredentialsRead",
     "choose_credentials",
     "read_choices",
     "save_choice",
     "save_eval_choices",
+    "workflow_agent",
 ]

@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 const FORWARDED_HEADERS = ["authorization", "x-refinement-job-key"] as const;
 
 /** The API routes this passes on, each a POST; nothing else under the API's /internal is reachable here. */
-const ROUTES = /^(?:jobs|notices|jobs\/[0-9a-f-]{36}\/(?:github-token|finish|notices|run|database|roles\/[a-z0-9_-]+\/(?:access|sign-in))|workflows\/[0-9a-f-]{36}\/github-token)$/;
+const ROUTES = /^(?:jobs|notices|jobs\/[0-9a-f-]{36}\/(?:github-token|finish|notices|run|database|roles\/[a-z0-9_-]+\/(?:access|sign-in))|workflows\/[0-9a-f-]{36}\/(?:github-token|agent))$/;
 
 /** Relay one refinement service call to the API, which checks its Google identity, and return the API's answer. */
 export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {

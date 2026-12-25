@@ -40,6 +40,7 @@ from ge_api.services.refinement_access import (
     keep_sign_in,
     role_access,
 )
+from ge_api.services.refinement_credentials import WorkflowAgent, workflow_agent
 from ge_api.services.refinement_jobs import (
     AdmittedJob,
     Changes,
@@ -290,6 +291,19 @@ async def workflow_token(
     try:
         return await workflow_read_token(session, github, workflow_id, caller_left)
     except (RefinementRefused, httpx.HTTPError) as exc:
+        raise _answer(exc) from exc
+
+
+@router.post("/workflows/{workflow_id}/agent", dependencies=[ServiceOnly])
+async def owners_agent(
+    workflow_id: UUID, session: DbSession, response: Response
+) -> WorkflowAgent:
+    """The CLI, model and effort a workflow's owner picked under Settings, Plugins, for
+    a round whose own settings name none."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await workflow_agent(session, workflow_id)
+    except RefinementRefused as exc:
         raise _answer(exc) from exc
 
 

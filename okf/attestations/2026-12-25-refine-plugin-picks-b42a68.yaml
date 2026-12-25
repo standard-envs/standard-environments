@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:01:08.565181Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 5, 8 and 16 and the consequence on proxy.ts against refinement_credentials.choose_credentials, _plugin_picks and workflow_agent, routers/internal_refinement.py, the web relay's ROUTES and the proxy matcher. The other decisions were not re-read."
+  details: "A person's pick under Settings, Plugins comes after the workflow's choice; an eleventh route tells the service which agent they picked."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:01:10.592729Z"
+  kind: reread
+  status: pass
+  method: "Read the row on the refinement service's calls (STA-1381) against the web relay's ROUTES, the proxy matcher and routers/internal_refinement.py. The other rows were not re-read."
+  details: "An eleventh route, for the service alone, names a CLI, a model and an effort, and no credential."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:01:12.659763Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for proxy, matcher, internal/refinement and refinement service. Only its resource list names proxy.test.ts. The note was not read otherwise."
+  details: "proxy.test.ts has one more row, for the refinement service's new route."
