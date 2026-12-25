@@ -1299,6 +1299,23 @@ def test_the_plan_is_the_versions_own_roster() -> None:
     }
 
 
+def test_a_planned_models_name_keeps_the_effort_its_command_does_not_take() -> None:
+    """The member names it, so the name is whole, though no effort is planned."""
+    task = b"""
+[[metadata.team.members]]
+name = "own"
+cli = "agy"
+model = "gemini-4-neon-{reasoning}"
+reasoning = "high"
+command = "agy --yolo"
+"""
+    own = PlannedSeatSpec(None, "agy", "gemini-4-neon-high")
+    assert planned_roster(task) == {"own": own}
+    # A package's own file can hold a level that is no text, which names nothing.
+    unnamed = planned_roster(task.replace(b'"high"', b"3"))
+    assert unnamed == {"own": PlannedSeatSpec(None, "agy", "gemini-4-neon-")}
+
+
 def test_the_plan_takes_the_agents_a_launch_changed() -> None:
     """A pick replaces its fields, a null one drops its own, and the rest stay."""
     picks: dict[str, dict[str, Any]] = {

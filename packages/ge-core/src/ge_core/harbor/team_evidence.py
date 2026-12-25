@@ -136,7 +136,9 @@ def planned_roster(
         if cli is None:
             continue
         effort = _text(used_reasoning({**member, "cli": cli, "model": model}))
-        model = model and model.replace("{reasoning}", effort or "")
+        # The name holds the level as written, also one the command has no place for.
+        named = _text(member.get("reasoning")) or ""
+        model = model and model.replace("{reasoning}", named)
         plan[name] = PlannedSeatSpec(_text(member.get("role")), cli, model, effort)
     return plan
 
