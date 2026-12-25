@@ -48,7 +48,8 @@ version has. The importer first looks for the lock's task digest among the store
 has it, `authored_hashes` hashes each version's task folder as the owner has it: without our stamps
 and the launcher's files, and with the `launcher_files` overrides back in the task. The importer
 compares the lock's digest with those. A run whose lock names no digest is compared by Harbor's
-`task_checksum` instead, unless it is a regrade, whose checksum is of the task that graded it.
+`task_checksum` instead. A regrade takes the version of the run it regrades when that is known. Its own
+checksum is of the task that graded it, so the importer does not use it.
 
 When several versions match the digest, the importer names the one that also gives the checksum,
 since the checksum counts files the digest leaves out. Otherwise it names the first match in version

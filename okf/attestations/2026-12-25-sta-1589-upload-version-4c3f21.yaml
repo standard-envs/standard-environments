@@ -47,13 +47,6 @@
   status: unknown
   method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version: 4 hits, two old attestations and two on the files routes under GET /trials/{id}. The rest was not read."
   details: "GET /trials now gives no task_version for an import that matched no version (STA-1589); this note does not describe that list."
-- note: "okf/adrs/adr-0076-private-job-history.md"
-  by: "claude/sta-1589-upload-version"
-  at: "2026-12-25T14:31:05.097439Z"
-  kind: reread
-  status: pass
-  method: "Read the whole note. Checked the new version paragraphs, the repeated-import sentences and the comparison sentence against services/task_history.py (_Versions, _ran, _fill_version, _project), services/bundles.py (authored_hashes, _folder_checksum, _unstamped, version_plugins) and Harbor 0.28's Packager and Task.checksum. The seat, listing, score and package paragraphs were read, not re-checked against their code."
-  details: "An import's version is found from the hashes in its files, and a repeated import fills it in (STA-1589)."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1589-upload-version"
   at: "2026-12-25T14:39:37.064247Z"
@@ -68,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version: 5 hits, all on task_version, read in lines 1276-1286, 1818-1830, 3940-3945, 3950-3956 and 3993-4001 (evidence columns, judge pairing, admitted versions, attempt numbering and relaunched failures). None names an import. The rest was not read."
   details: "An uploaded run's version is found from the hashes in its files (STA-1589); the lines read say nothing of an import."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:50:46.104200Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the new version paragraphs, the repeated-import sentences and the comparison sentence against services/task_history.py (_Versions, _ran, _fill_version, _project), services/bundles.py (authored_hashes, _folder_checksum, _unstamped, version_plugins) and Harbor 0.28's Packager and Task.checksum. The seat, listing, score and package paragraphs were read, not re-checked against their code."
+  details: "An import's version is found from the hashes in its files, a regrade takes that of the run it regrades, and a repeated import fills it in (STA-1589)."
