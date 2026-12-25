@@ -1,6 +1,5 @@
-"""Whose saved credential each role of a refinement job runs on: the one its owner chose
-for the eval, the lane or the workflow, else their pick under Settings, Plugins, else
-the one a launch takes (ADR-0092)."""
+"""Whose saved credential each role of a refinement job runs on: the nearest its owner
+chose, from this one eval's to all their workflows', else a launch's (ADR-0092)."""
 
 from __future__ import annotations
 
@@ -28,6 +27,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
+    _effort,
     check_pick_credential,
     own_plugin_picks,
     picked_model,
@@ -141,9 +141,8 @@ async def choose_credentials(
     round_id: UUID,
     may_write: bool,
 ) -> dict[str, UUID]:
-    """Which of *owner*'s saved credentials each role runs on: the nearest choice they
-    saved, else their pick for the plugin, or a refusal when that one is gone; with
-    none, the one a launch takes."""
+    """The credential each role runs on: *owner*'s nearest choice, else their plugin's
+    pick, or a refusal when that one is gone; with neither, the one a launch takes."""
     chosen: dict[str, UUID] = {}
     unchosen: dict[str, str] = {}
     for role, pick in roles.items():
@@ -192,6 +191,8 @@ async def _plugin_picks(
             if pick is not None and pick.agent == cli:
                 picks[role] = pick
                 break
+    if not picks:
+        return {}
     named = {pick.credential_id for pick in picks.values() if pick.credential_id}
     found = await session.scalars(
         sa.select(UserCredential).where(
@@ -222,7 +223,7 @@ async def workflow_agent(session: AsyncSession, workflow_id: UUID) -> WorkflowAg
     model = pick.picked_model or pick.model
     if credential is not None:
         model = picked_model(pick.model, pick.picked_model, credential).cli_model
-    effort = str(pick.agent_options.get("reasoning_effort") or "")
+    effort = _effort(pick.agent_options) or ""
     return WorkflowAgent(agent=PickedAgent(cli=pick.agent, model=model, effort=effort))
 
 
