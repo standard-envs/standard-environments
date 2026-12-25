@@ -433,6 +433,7 @@ async def test_a_trial_summary_carries_its_imports_facts_and_a_hosted_one_none()
             metrics=None,
             efforts=None,
             kwargs=None,
+            team_seats=None,
             configured_effort=None,
             imported_history=job.imported_history,
             retry_of_trial_id=job.retry_of_trial_id,

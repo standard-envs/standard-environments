@@ -2643,7 +2643,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
             role="worker",
             cli="codex",
             model="gpt-6.3-astra",
-            reasoning="high",
+            reasoning="medium",
             harness_version=None,
             options={},
             is_scripted=False,
@@ -2673,9 +2673,8 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
 
     monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
     monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        results, "record_default_efforts", AsyncMock(return_value=False)
-    )
+    labelled = AsyncMock(return_value=False)
+    monkeypatch.setattr(results, "record_default_efforts", labelled)
     monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
 
     # Wrong job_id in DB -> fails closed with NO_MODEL_INFO.
@@ -2702,6 +2701,9 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         _evidence=results._TrialEvidence(),
         **_direct_ingest_kwargs(),
     )
+    # Its leaderboard and board rows are labelled by its agents' own levels.
+    assert labelled.await_args is not None
+    assert labelled.await_args.args[-1] == ["medium", "high"]
     expected = evaluate_configuration(
         spoofed_payload,
         credential_source=CredentialSource.OWNER_KEYS,
@@ -2718,7 +2720,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
             "agent1": {
                 "cli": "codex",
                 "model": "gpt-6.3-astra",
-                "reasoning": "high",
+                "reasoning": "medium",
                 "harness_version": None,
                 "is_scripted": False,
                 "options": {},

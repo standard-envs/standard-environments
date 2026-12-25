@@ -387,6 +387,7 @@ export const trialWireSchema = z.object({
         planned_reasoning: z.string().nullable().default(null),
         observed_cli: z.string().nullable().default(null),
         observed_model: z.string().nullable().default(null),
+        observed_reasoning: z.string().nullable().default(null),
         // Any state, shown as sent: a closed enum would fail the whole page on a new one.
         lifecycle_status: z.string().min(1),
         assigned: z.boolean().nullable().default(null),

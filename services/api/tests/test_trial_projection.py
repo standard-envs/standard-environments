@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     Trial,
     TrialCriterionResult,
     TrialReward,
+    TrialTeamMember,
 )
 from ge_api.db.tables.jobs import HARBOR_RUN_KIND
 from ge_api.routers import trials as trial_routes
@@ -52,6 +53,7 @@ from ge_api.services.analyses import (
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
 from ge_api.services.visibility import job_owned, job_readable_to, shared_job
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     ATTEMPT_FAILURE_KEY,
@@ -696,6 +698,58 @@ async def test_the_owners_detail_has_scores_criteria_judge_payload_analysis() ->
     assert detail.harbor_payload == trial.harbor_payload
     assert detail.leaderboard_unrecorded is not None
     assert detail.leaderboard_unrecorded.reason == "no_model_info"
+
+
+@pytest.mark.parametrize(
+    ("efforts", "requested", "shown"),
+    [
+        (
+            [("claude", "xhigh", "high"), ("codex", "max", None)],
+            "provider_default",
+            "Mixed (high, max)",
+        ),
+        (
+            [("claude", "high", "high"), ("codex", "high", None)],
+            "provider_default",
+            "high",
+        ),
+        ([("pi", None, None)], "provider_default", "default effort"),
+        ([(None, None, None)], None, None),
+        ([], None, None),
+    ],
+    ids=["two levels", "one level", "nobody set one", "no plan", "no agents"],
+)
+async def test_a_teams_detail_shows_its_agents_efforts_not_the_harness_default(
+    efforts: list[tuple[str | None, str | None, str | None]],
+    requested: str | None,
+    shown: str | None,
+) -> None:
+    """The request stays the harness's own, as on a leaderboard, and the agents give
+    what shows; a team with nothing known claims neither."""
+    payload = _effort_payload(None) | {"agent_info": {"name": TEAM_HARNESS}}
+    trial = _trial(agent_name=TEAM_HARNESS, harbor_payload=payload)
+    members = tuple(
+        TrialTeamMember(
+            trial_id=trial.trial_id,
+            seat_name=f"agent{number}",
+            planned_cli=cli,
+            planned_reasoning=planned,
+            observed_reasoning=ran,
+            lifecycle_status="completed",
+        )
+        for number, (cli, planned, ran) in enumerate(efforts, 1)
+    )
+    session = _detail_session(
+        trial, job=JobSubmission(job_id=trial.job_id), team_members=members
+    )
+    detail = await _detail(session, trial, OWNER)
+    assert (detail.reasoning_effort, detail.effective_reasoning_effort) == (
+        requested,
+        shown,
+    )
+    assert [m.observed_reasoning for m in detail.team_members] == [
+        ran for _cli, _planned, ran in efforts
+    ]
 
 
 def _imported_job(trial: Trial, **history: Any) -> JobSubmission:
