@@ -82,6 +82,20 @@ class WorkflowRunsRead(BaseModel):
     runs: list[WorkflowRunRead]
 
 
+class WorkflowLaneRead(BaseModel):
+    """One lane of a workflow: how many runs it has, and its newest."""
+
+    name: str
+    runs: int
+    newest: WorkflowRunRead
+
+
+class WorkflowLanesRead(BaseModel):
+    """A workflow's lanes that have a run, the latest active first."""
+
+    lanes: list[WorkflowLaneRead]
+
+
 class WorkflowSessionRead(BaseModel):
     """One live CLI session or subagent in a workflow run, omitting key prefixes."""
 
@@ -421,6 +435,43 @@ async def list_workflow_runs(
             )
         )
     )
+    return await _run_reads(session, principal, owned, runs)
+
+
+def _last_activity(run: WorkflowRunRead) -> datetime:
+    """The later of the run's last batch and its end; a batch can follow the end."""
+    return max(run.last_event_at, run.ended_at or run.last_event_at)
+
+
+async def list_workflow_lanes(
+    session: AsyncSession, principal: Principal, workflow_id: UUID
+) -> list[WorkflowLaneRead]:
+    """Each lane's run count and newest run, the latest active first, ties by name."""
+    owned = await _require_workflow_read(session, principal, workflow_id)
+    rows = (
+        await session.execute(
+            sa.select(TraceRun, sa.func.count().over(partition_by=TraceRun.lane))
+            .where(TraceRun.workflow_id == workflow_id)
+            # The newest run of each lane, by the runs list's order.
+            .distinct(TraceRun.lane)
+            .order_by(TraceRun.lane, TraceRun.started_at.desc(), TraceRun.run_id.asc())
+        )
+    ).all()
+    newest = await _run_reads(session, principal, owned, [run for run, _ in rows])
+    lanes = [
+        WorkflowLaneRead(name=run.lane, runs=count, newest=run)
+        for run, (_, count) in zip(newest, rows, strict=True)
+    ]
+    return sorted(
+        lanes,
+        key=lambda lane: (-_last_activity(lane.newest).timestamp(), lane.name),
+    )
+
+
+async def _run_reads(
+    session: AsyncSession, principal: Principal, owned: bool, runs: list[TraceRun]
+) -> list[WorkflowRunRead]:
+    """*runs* in order, each with its sessions' sums and the owner's gateway cost."""
     if not runs:
         return []
     run_ids = [run.run_id for run in runs]

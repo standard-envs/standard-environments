@@ -38751,6 +38751,46 @@
         "title": "WorkflowGatewayCost",
         "type": "object"
       },
+      "WorkflowLaneRead": {
+        "description": "One lane of a workflow: how many runs it has, and its newest.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "newest": {
+            "$ref": "#/components/schemas/WorkflowRunRead"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "runs",
+          "newest"
+        ],
+        "title": "WorkflowLaneRead",
+        "type": "object"
+      },
+      "WorkflowLanesRead": {
+        "description": "A workflow's lanes that have a run, the latest active first.",
+        "properties": {
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowLaneRead"
+            },
+            "title": "Lanes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lanes"
+        ],
+        "title": "WorkflowLanesRead",
+        "type": "object"
+      },
       "WorkflowRefinementRead": {
         "description": "What refinement knows of a workflow; `repository` is None until one is linked.",
         "properties": {
@@ -70034,6 +70074,53 @@
           }
         },
         "summary": "Remove the caller's deleted workflow now instead of on its date",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/lanes": {
+      "get": {
+        "description": "Every lane with a run, of a workflow the caller owns or has a share on.",
+        "operationId": "listWorkflowLanes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowLanesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a workflow's lanes, each with its run count and newest run",
         "tags": [
           "workflows"
         ]
