@@ -1,0 +1,76 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:25.142688Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0030's release dates, ADR-0093's consequence on older se versions and trace-data's section The run-ended event against done and Session.end on main and in the tag cli-v0.2.4, the publish run of that tag and both pyproject versions. The rest of the three notes was not re-read."
+  details: "se workflow done sends the run-ended event from 0.2.5; 0.2.4 was built before that change. Both distributions are 0.2.5 in source."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:25.142688Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0030's release dates, ADR-0093's consequence on older se versions and trace-data's section The run-ended event against done and Session.end on main and in the tag cli-v0.2.4, the publish run of that tag and both pyproject versions. The rest of the three notes was not re-read."
+  details: "se workflow done sends the run-ended event from 0.2.5; 0.2.4 was built before that change. Both distributions are 0.2.5 in source."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:25.142688Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0030's release dates, ADR-0093's consequence on older se versions and trace-data's section The run-ended event against done and Session.end on main and in the tag cli-v0.2.4, the publish run of that tag and both pyproject versions. The rest of the three notes was not re-read."
+  details: "se workflow done sends the run-ended event from 0.2.5; 0.2.4 was built before that change. Both distributions are 0.2.5 in source."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:28.422721Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for se workflow done, run-ended and 0.2 versions and read those lines against the four changed guide sentences in cli.json, tasks.json and workflow-setup.json. The rest of the note was not re-read."
+  details: "No sentence of the note changes: the install version stays 0.2.4, and it names no version for the event."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/done-event-025"
+  at: "2026-12-25T16:39:31.588982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for uv.lock. The lock's only change is standardenvs and standardenvs-core going from 0.2.4 to 0.2.5; searched each note for either name. Not re-read."

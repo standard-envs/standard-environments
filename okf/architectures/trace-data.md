@@ -1547,7 +1547,7 @@ rules for the sender:
 - **Not:** when one agent closes, when a pull request merges, or on a timer.
 - **How:** `POST /workflows/{workflow_id}/end` with the workflow's key and
   `{"type": "workflow.run.ended", "version": 1, "lane": "...", "run": "..."}`. Without `lane`
-  it is `default`. `se workflow done` sends the same from `se` 0.2.4 on, also when it had to
+  it is `default`. `se workflow done` sends the same from `se` 0.2.5 on, also when it had to
   save the end and the hooks send it later. An older one sends a plain end.
 - **200** means recorded, not that a round started. The same `event_id` comes back each time.
   A null `event_id` means that no event was sent: `type` and `version` were missing.

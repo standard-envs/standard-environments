@@ -138,7 +138,7 @@ nothing to show why.
   production's it would give a local service the events and mark them delivered.
 - `se workflow done` runs inside the agent's last turn, so a round may miss what is still on
   its way: that turn's last message, and the last steps of sub-agents still at work.
-- An `se` older than 0.2.4 sends a plain end for `done`, so its runs start no round.
+- An `se` older than 0.2.5 sends a plain end for `done`, so its runs start no round.
 - An owner who forgets `type` gets a 200 with a null `event_id`, and no round. The log of
   calls can't show it: the CLI's own ends look the same.
 - The log of calls grows with every call a key makes. It goes with its workflow, and has no limit.
