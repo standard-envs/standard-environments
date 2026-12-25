@@ -5,12 +5,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
@@ -33,6 +36,19 @@ def _signature(secret: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
+def _app(secret: str | None, start, session=None) -> FastAPI:
+    """The webhook route with fake dependencies."""
+    app = FastAPI()
+    app.include_router(github_repo_webhook.router)
+    session = session or SimpleNamespace(commit=AsyncMock())
+    app.dependency_overrides[get_api_config] = lambda: SimpleNamespace(
+        repo_sources_webhook_secret=SecretStr(secret) if secret else None
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_repo_snapshot_starter] = lambda: start
+    return app
+
+
 def _client(
     secret: str | None,
     mark,
@@ -42,18 +58,45 @@ def _client(
     session=None,
 ) -> AsyncClient:
     """A FastAPI client whose route dependencies are fakes."""
-    app = FastAPI()
-    app.include_router(github_repo_webhook.router)
-    session = session or SimpleNamespace(commit=AsyncMock())
-    app.dependency_overrides[get_api_config] = lambda: SimpleNamespace(
-        repo_sources_webhook_secret=SecretStr(secret) if secret else None
-    )
-    app.dependency_overrides[get_session] = lambda: session
-    app.dependency_overrides[get_repo_snapshot_starter] = lambda: start
+    app = _app(secret, start, session)
     return AsyncClient(
         transport=ASGITransport(app=app, raise_app_exceptions=raise_app_exceptions),
         base_url="http://test",
     )
+
+
+def _listening_client(listener, start, session=None) -> TestClient:
+    """A client over an app where an added router's lifespan yields the listener."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[dict[str, object]]:
+        """Yield the listener as lifespan state, which lands on `request.state`."""
+        yield {"github_delivery_listener": listener}
+
+    app = _app("secret", start, session)
+    app.include_router(APIRouter(lifespan=lifespan))
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _deliver(
+    client: TestClient,
+    event: str,
+    payload: dict,
+    *,
+    delivery_id: str | None = None,
+    secret: str = "secret",
+) -> int:
+    """Post one delivery signed with *secret*, as the relay forwards it; its status."""
+    body = json.dumps(payload).encode()
+    headers = {
+        "x-hub-signature-256": _signature(secret, body),
+        "x-github-event": event,
+    }
+    if delivery_id is not None:
+        headers["x-github-delivery"] = delivery_id
+    return client.post(
+        "/repo-sources/github/webhook", content=body, headers=headers
+    ).status_code
 
 
 @pytest.mark.anyio
@@ -253,3 +296,43 @@ async def test_empty_secret_answers_404(monkeypatch) -> None:
         response = await client.post("/repo-sources/github/webhook", content=b"{}")
     assert response.status_code == 404
     mark.assert_not_awaited()
+
+
+def test_a_listener_hears_every_signed_delivery_after_the_commit() -> None:
+    """An event the snapshots ignore still arrives; a missing delivery id is empty."""
+    order: list[str] = []
+    session = SimpleNamespace(
+        commit=AsyncMock(side_effect=lambda: order.append("commit"))
+    )
+    listener = AsyncMock(side_effect=lambda *_: order.append("listener"))
+    payload = {"action": "labeled", "repository": {"id": 7}}
+    with _listening_client(listener, AsyncMock(), session) as client:
+        forged = _deliver(client, "issues", payload, secret="wrong")
+        named = _deliver(client, "issues", payload, delivery_id="72d3162e")
+        unnamed = _deliver(client, "issues", payload)
+    assert [forged, named, unnamed] == [401, 202, 202]
+    assert listener.await_args_list == [
+        call("issues", "72d3162e", payload),
+        call("issues", "", payload),
+    ]
+    assert order == ["commit", "listener", "commit", "listener"]
+
+
+@pytest.mark.parametrize("failing", ["listener", "refresh"])
+def test_a_listener_and_the_refreshes_do_not_stop_each_other(
+    monkeypatch, failing: str
+) -> None:
+    """Whichever fails, the other still runs and GitHub gets a 500."""
+    source_ids = [uuid4(), uuid4()]
+    monkeypatch.setattr(
+        github_repo_webhook,
+        "mark_snapshot_stale",
+        AsyncMock(return_value=source_ids),
+    )
+    listener, start = AsyncMock(), AsyncMock()
+    {"listener": listener, "refresh": start}[failing].side_effect = RuntimeError("down")
+    with _listening_client(listener, start) as client:
+        answered = _deliver(client, "push", {}, delivery_id="72d3162e")
+    assert answered == 500
+    assert [c.args[0] for c in start.await_args_list] == source_ids
+    listener.assert_awaited_once_with("push", "72d3162e", {})

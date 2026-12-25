@@ -1,0 +1,35 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1195-1-gh-listener"
+  at: "2026-12-25T03:08:20.677259Z"
+  kind: reread
+  status: pass
+  method: "Read the webhook passage and the new listener paragraph against github_repo_webhook.py, github-relay.ts, snapshot_event_ids and mark_snapshot_stale, and test_repo_webhook.py. The rest of the note was not re-read."
+  details: "The relay forwards the event name and delivery id too; the route calls an optional github_delivery_listener after the marks commit."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/sta-1195-1-gh-listener"
+  at: "2026-12-25T03:08:22.568857Z"
+  kind: reread
+  status: pass
+  method: "Read each note's sentence about the review-runners relay's headers against github-relay.ts, review-runners/route.ts and routers/review_runners.py. The rest of each note was not re-read."
+  details: "The shared relay now forwards X-GitHub-Delivery, which the review-runners API route does not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1195-1-gh-listener"
+  at: "2026-12-25T03:08:22.568857Z"
+  kind: reread
+  status: pass
+  method: "Read each note's sentence about the review-runners relay's headers against github-relay.ts, review-runners/route.ts and routers/review_runners.py. The rest of each note was not re-read."
+  details: "The shared relay now forwards X-GitHub-Delivery, which the review-runners API route does not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1195-1-gh-listener"
+  at: "2026-12-25T03:08:22.568857Z"
+  kind: reread
+  status: pass
+  method: "Read each note's sentence about the review-runners relay's headers against github-relay.ts, review-runners/route.ts and routers/review_runners.py. The rest of each note was not re-read."
+  details: "The shared relay now forwards X-GitHub-Delivery, which the review-runners API route does not read."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1195-1-gh-listener"
+  at: "2026-12-25T03:17:22.533419Z"
+  kind: reread
+  status: pass
+  method: "Re-read the listener paragraph after adding the unsigned-headers sentence, against github_repo_webhook.py. The rest of the note was not re-read."
+  details: "Says the signature covers the body alone, so the event name and delivery id are unsigned."

@@ -91,12 +91,19 @@ sets.
 `POST /repo-sources/github/webhook` verifies `x-hub-signature-256` with
 `GE_API_GITHUB_APP_WEBHOOK_SECRET` before any database read; with the unset secret it answers
 404. GitHub reaches it through the public `api/github/repo-sources` relay, which forwards
-the raw body and signature and is outside the AuthKit matcher. A push whose ref is the repository's default branch, a repository edit, rename, transfer,
+the raw body, signature, event name and delivery id and is outside the AuthKit matcher. A push whose ref is the repository's default branch, a repository edit, rename, transfer,
 privatization or deletion, and installation additions or removals mark the matching rows stale
 and start one `RepoSnapshotWorkflow` per source on the import queue. Its activity rereads and
 stores the snapshot; a second event signals the running refresh for one more pass after the
 current read, and no timer starts one. A source removed before that read is skipped, and every
 matching source is started even when one start fails. The route never uses the App private key.
+
+An added router's lifespan may yield `github_delivery_listener`. After the marks commit, the
+route calls it beside the refresh starts with the event name, the delivery id (empty when the
+header is missing) and the payload, for every signed delivery whose body is a JSON object,
+events the snapshots ignore included. GitHub signs the body alone, so the event name and delivery
+id are unsigned headers. A failing listener or start does not stop the others, and the delivery
+answers 500.
 
 ## Connecting
 

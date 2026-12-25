@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
+from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
@@ -19,6 +21,10 @@ router = APIRouter(
 #: 2026-12-05 #3470 review: the relay is public and unauthenticated; bound the body
 #: before HMAC, including a chunked body whose Content-Length is absent or dishonest.
 MAX_WEBHOOK_BYTES = 25 * 1024 * 1024
+
+#: Yielded by a lifespan as `github_delivery_listener`: (event, delivery id, payload).
+#: Only the payload is signed, the id may be "", and the listener logs its own errors.
+GithubDeliveryListener = Callable[[str, str, dict[str, Any]], Awaitable[None]]
 
 
 async def _bounded_body(request: Request) -> bytes:
@@ -42,7 +48,8 @@ async def _bounded_body(request: Request) -> bytes:
 async def repo_source_webhook(
     request: Request, api: ApiConfig, session: DbSession, start: SnapshotStarter
 ) -> Response:
-    """Verify the delivery before any database read, then refresh what it names."""
+    """Verify the delivery before any database read, then refresh what it names and tell
+    the listener, if there is one."""
     secret = api.repo_sources_webhook_secret
     secret_value = secret.get_secret_value() if secret is not None else ""
     if not secret_value:
@@ -58,13 +65,20 @@ async def repo_source_webhook(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid payload") from exc
     if not isinstance(payload, dict):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid payload")
-    source_ids = await mark_snapshot_stale(
-        session, request.headers.get("x-github-event", ""), payload
-    )
+    event = request.headers.get("x-github-event", "")
+    source_ids = await mark_snapshot_stale(session, event, payload)
     await session.commit()
-    results = await asyncio.gather(
-        *(start(source_id) for source_id in source_ids), return_exceptions=True
+    work = [start(source_id) for source_id in source_ids]
+    listener = cast(
+        GithubDeliveryListener | None,
+        getattr(request.state, "github_delivery_listener", None),
     )
+    if listener is not None:
+        # Review finding, invalid: awaited so a failure answers 500. A listener must
+        # only record and start its work, to stay inside the web relay's 10 s.
+        delivery_id = request.headers.get("x-github-delivery", "")
+        work.append(listener(event, delivery_id, payload))
+    results = await asyncio.gather(*work, return_exceptions=True)
     failed = [result for result in results if isinstance(result, BaseException)]
     if failed:
         raise failed[0]
