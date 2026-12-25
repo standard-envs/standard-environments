@@ -807,12 +807,15 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   phase manifest.
 - A `start_sh` launch also carries the logins picked for its `.env` in `task_secrets`
   (`resolve_start_env`; [vaulting](oidc-byok-vaulting.md)). On the VM `start_env_text`
-  joins them with the plain values in the job config's `start_sh.env`, quoted so that a
-  launcher that sources the file and one that parses it read the same value, and `_write_env`
+  joins them with the plain values in the job config's `start_sh.env`, and `_write_env`
   writes the file beside the package's `start.sh`, mode 0600, before the container is
-  created. It is in no Docker argument and in no shipped file. A name filled this way is
-  not also asked of `TASK_SECRETS`. A login that cannot be used fails the job as
-  `task_secret_missing`, naming the line.
+  created. `env_quoted` quotes each value for a shell, so a launcher that sources the file
+  reads it exactly. One that parses the file and strips a pair of quotes does too, except
+  that in a value holding an apostrophe it also gets the backslash written before each
+  `\`, `"`, `$` and backtick. The file is in no Docker argument and in no shipped file. A
+  name filled this way is not also asked of `TASK_SECRETS`. A login that cannot be used
+  fails the job as `task_secret_missing`, naming the line. Plain values alone read no
+  vault, so this step refuses a job with no submitter only when it needs a saved value.
 - With no usable saved token, or two live rows and no default, that job fails before
   `submit` with `failure_reason = task_secret_missing` and an error naming the
   Settings entry; sibling jobs of a run group launch. Both lanes refuse the same way.

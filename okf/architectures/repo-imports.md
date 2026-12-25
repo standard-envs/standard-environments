@@ -128,8 +128,10 @@ The task page offers to run a stored package's own `start.sh` (STA-1585). It ask
 `GET /tasks/{task_id}/start-env`, only when the viewer added the version, and shows the
 option when that answers. `read_start_env` answers 404 for a version the viewer cannot
 see, for anyone but the person who added it (`start_sh_refusal`, admins included), and for
-a version with no stored `team/launcher/start.sh`. Otherwise it returns the names declared in the
-stored `.env.example`, `team/launcher/task/.env.example` and `team/launcher/.env.example`
+a version with no stored `team/launcher/start.sh`, and 409 for a stored bundle that is
+damaged or does not decode, as its tree and file routes do, or that holds one of these
+files over its read cap. Otherwise it returns the names declared in the stored
+`.env.example`, `team/launcher/task/.env.example` and `team/launcher/.env.example`
 (`declared_names`: a commented line is optional) and what each of the viewer's own live
 logins can fill, by id and label, never a secret. The benchmark pages and the Tasks
 selection do not offer it.

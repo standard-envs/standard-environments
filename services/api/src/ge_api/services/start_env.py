@@ -16,14 +16,20 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.owner_trust import start_sh_refusal
 from ge_api.services.task_storage import task_storage_reachable
-from ge_api.services.task_tree import TaskTreeNotFound
+from ge_api.services.task_tree import TaskTreeNotFound, TaskTreeUnavailable
 from ge_api.services.visibility import visible_to
 from ge_cli_core.repo_manifest import LAUNCHER
-from ge_core.bundle import LegacyTarballBundle, read_bundle_files
+from ge_core.bundle import (
+    CorruptBundleObject,
+    LegacyTarballBundle,
+    read_bundle_files,
+)
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.models.start_env import ENV_EXAMPLES, declared_names
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
 
 _START = f"{LAUNCHER}/start.sh"
 
@@ -31,8 +37,8 @@ _START = f"{LAUNCHER}/start.sh"
 async def read_start_env(
     session: AsyncSession, storage: ObjectStorage, principal: Principal, task_id: UUID
 ) -> TaskStartEnvRead:
-    """What *principal* can fill in for this version's launcher; `TaskTreeNotFound` for
-    a version without one and for anyone but the person who added it."""
+    """What *principal* can fill in for this version's launcher; `TaskTreeNotFound` when
+    it has none or another person added it, `TaskTreeUnavailable` when it is damaged."""
     task = await session.scalar(
         sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
     )
@@ -57,6 +63,8 @@ async def read_start_env(
             files = await read_bundle_files(storage, digest, (_START, *ENV_EXAMPLES))
     except (FileNotFoundError, LegacyTarballBundle):
         files = {}
+    except (CorruptBundleObject, LayerManifestError, TooLarge) as exc:
+        raise TaskTreeUnavailable("task bundle is unavailable") from exc
     if _START not in files:
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)

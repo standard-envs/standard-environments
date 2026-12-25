@@ -163,3 +163,24 @@
   status: pass
   method: "Read the start_sh login bullet against start_env_text and _write_env, with test_start_env.py, which sources the file with /bin/sh. The rest of the note was not re-read."
   details: "The .env lines are quoted for a shell (STA-1585)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T02:12:18.670967Z"
+  kind: reread
+  status: pass
+  method: "Read the start_sh login bullet against start_env_text, env_quoted, _write_env and JobService._task_secrets, with test_start_env.py, which sources the file with /bin/sh, and test_start_env_launch.py. The rest of the note was not re-read."
+  details: "A value with an apostrophe is escaped for a shell, and plain values alone need no submitter (STA-1585)."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T02:12:20.386126Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh logins paragraph's masking sentences against current_secrets and env_quoted, with test_start_env_logins.py. The rest of the note was not re-read."
+  details: "The maskers also get the escaped text of a login whose .env line does not hold it as it is (STA-1585)."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T02:12:22.223314Z"
+  kind: reread
+  status: pass
+  method: "Read the start-env paragraph against read_start_env, get_task_start_env, list_task_tree and get_task_file, with test_start_env_route.py. The rest of the note was not re-read."
+  details: "A bundle that cannot be read answers 409 (STA-1585)."

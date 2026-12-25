@@ -88,10 +88,36 @@ async def test_every_other_job_reads_what_it_read_before(
 
 
 @pytest.mark.anyio
-async def test_picked_logins_need_a_submitter() -> None:
-    """A job nobody submitted has no vault to read a pick from."""
+@pytest.mark.parametrize(
+    ("env", "names"),
+    [
+        ({"KEY": PICK}, set()),
+        ({"JUDGE": {"value": "claude-code"}, "KEY": PICK}, set()),
+        ({"JUDGE": {"value": "claude-code"}}, {"HF_TOKEN"}),
+    ],
+    ids=["pick", "pick-beside-text", "task-secret"],
+)
+async def test_what_a_vault_holds_needs_a_submitter(
+    env: dict[str, Any], names: set[str]
+) -> None:
+    """A job whose submitter was deleted has no vault to read a value from."""
     with pytest.raises(TaskSecretMissing, match="no submitter"):
-        await _secrets(_job({"start_sh": {"env": {"KEY": PICK}}}, None), set())
+        await _secrets(_job({"start_sh": {"env": env}}, None), names)
+
+
+@pytest.mark.anyio
+async def test_plain_values_alone_need_no_submitter(
+    resolvers: tuple[AsyncMock, AsyncMock],
+) -> None:
+    """Text stored with the run is read from no vault, one that fills the task's own
+    secret name included, so a deleted submitter does not stop it here."""
+    env = {"JUDGE": {"value": "claude-code"}, "HF_TOKEN": {"value": "typed"}}
+
+    assert await _secrets(_job({"start_sh": {"env": env}}, None), {"HF_TOKEN"}) == (
+        {},
+        set(),
+    )
+    assert not any(resolver.await_count for resolver in resolvers)
 
 
 @pytest.mark.anyio

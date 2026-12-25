@@ -7034,7 +7034,8 @@ class JobService:
         start_env = (job.harbor_job_config.get(START_SH_KEY) or {}).get("env") or {}
         # A name the run fills itself needs no saved token of the task's own.
         names = names - start_env.keys()
-        if not names and not start_env:
+        # Plain values are in the job row: they need no vault, and so no submitter.
+        if not names and not any("credential" in entry for entry in start_env.values()):
             return {}, set()
         if job.submitted_by is None:
             raise TaskSecretMissing("the job has no submitter to read saved tokens for")

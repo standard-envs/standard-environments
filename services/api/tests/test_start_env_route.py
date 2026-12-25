@@ -142,3 +142,32 @@ async def test_whoever_the_launch_would_refuse_is_told_nothing(
         await _ask(PageSession(task), bundle_storage, principal)
 
     assert refused.value.status_code == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("damaged", ["file", "manifest", "layout", "size"])
+async def test_a_bundle_that_cannot_be_read_is_a_conflict(
+    bundle_storage: Any, monkeypatch: pytest.MonkeyPatch, damaged: str
+) -> None:
+    """Bytes that no longer match and a manifest that does not decode answer 409, as the
+    tree and file routes do, and so does a file over its cap."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
+    if damaged == "layout":
+        task.archive_digest = (await bundle_storage.put_bytes(b"{}")).digest
+    elif damaged == "size":
+        monkeypatch.setattr("ge_core.task_tree.SMALL_OBJECT_BYTES", 1)
+    else:
+        read = bundle_storage.get_prefix
+
+        async def changed(digest: str, size: int) -> bytes:
+            """The stored bytes, one of them changed in the damaged object."""
+            data = await read(digest, size)
+            hit = (digest == task.archive_digest) == (damaged == "manifest")
+            return data[:-1] + b"?" if hit and size > 1 else data
+
+        monkeypatch.setattr(bundle_storage, "get_prefix", changed)
+
+    with pytest.raises(HTTPException) as refused:
+        await _ask(PageSession(task), bundle_storage)
+
+    assert refused.value.status_code == 409

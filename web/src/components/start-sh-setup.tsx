@@ -66,6 +66,8 @@ function StartEnvForm({ offer, start, disabled, refusal }: { offer: StartEnvOpti
       const login = loginOf(name);
       const value = picks[name]?.value;
       if (login) startEnv[name] = { credential: login.credential_id, part: login.part };
+      // Review finding (an empty name must stop the run) shown invalid: only the launcher
+      // knows whether it has a default, so the name is left out (Code rule 14).
       else if (value) startEnv[name] = { value };
     }
     // The API starts a package's own launcher on this lane only, and it picks its own models.
