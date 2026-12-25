@@ -313,8 +313,8 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
             Analysis, identifier, populate_existing=True, options=[raiseload("*")]
         )
         return bool(analysis and analysis.status == AnalysisStatus.QUEUED)
-    # Review finding (a suspended account or a disconnected repository does not end this
-    # grant), known: a job's gateway key too works until the job ends (TM-40).
+    # The grant works until the job ends, as its gateway key does: a suspended account
+    # or a disconnected repository does not end it (TM-40).
     if use.kind == "refinement":
         refining = await session.get(RefinementJob, identifier, populate_existing=True)
         return bool(

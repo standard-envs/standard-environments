@@ -371,6 +371,8 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
         raise RefinementRefused("user_inactive", "this account is not active")
     await _check_owned(session, asked.workflow_id, asked.user_id)
     # A job with no agent only carries out what its owner decided on finished work.
+    # Review note: a deployment without the manifest answers 500, so the service asks
+    # again. A refusal would blame the owner's switch for it.
     plugin = plugin_of(asked.roles, asked.may_write) if asked.roles else None
     if plugin and (await launch_options(session, owner, plugin)).refusal is not None:
         why = f"the plugin {plugin} is not switched on for this account"
