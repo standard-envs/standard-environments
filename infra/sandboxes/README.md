@@ -77,24 +77,26 @@ version. The gateway refuses to start while the secret has no readable version, 
 version comes before the gateway:
 
 1. Apply this root with `gateway_enabled = false`; the secret then exists with no version.
-2. Run the command below once with `<project_id>` replaced by the app project. It keeps the
-   key in a private temporary directory, sends the key and certificate to Secret Manager,
-   prints nothing, and deletes the directory on exit.
+2. Run the subshell below once with `<project_id>` replaced by the app project. It keeps
+   the key in a private temporary directory, sends the key and certificate to Secret
+   Manager, prints nothing, and deletes the directory when the subshell exits.
 3. Set `gateway_enabled = true` and let Deploy apply. The first gateway machine's metadata
    names the secret, and its container starts with the proxy on port 8444.
 
 ```sh
-set -euo pipefail
-umask 077
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-  -keyout "$tmp/ca.key" -out "$tmp/ca.crt" -days 3650 \
-  -subj "/CN=ge-sandbox-proxy-ca" \
-  -addext "basicConstraints=critical,CA:TRUE" \
-  -addext "keyUsage=critical,keyCertSign,cRLSign"
-cat "$tmp/ca.key" "$tmp/ca.crt" |
-  gcloud secrets versions add ge-sandbox-proxy-ca --project <project_id> --data-file=- >/dev/null
+(
+  set -euo pipefail
+  umask 077
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/ca.key"
+  openssl req -x509 -new -key "$tmp/ca.key" -out "$tmp/ca.crt" -days 3650 \
+    -subj "/CN=ge-sandbox-proxy-ca" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign"
+  cat "$tmp/ca.key" "$tmp/ca.crt" |
+    gcloud secrets versions add ge-sandbox-proxy-ca --project <project_id> --data-file=- >/dev/null
+)
 ```
 
 ## An alarm on what a sandbox VM sends
