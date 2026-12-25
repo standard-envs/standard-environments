@@ -50,6 +50,8 @@ from build_batch_runner_image import (
 )
 from hosted_image_plugins import plugin_paths
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import Version
 from zero_runtime_inputs import normalize_zero_input
 
 from ge_core.baked_clis import baked_rows, render_rows
@@ -1340,10 +1342,244 @@ def drop_older_local_copies(tag: str, displaced: str | None = None) -> None:
         )
 
 
+def _identity_exact_pins() -> dict[str, Version]:
+    """Return exact == pins declared by packages/ge-cloud-run-identity."""
+    pyproject = (
+        REPO_ROOT / "packages" / "ge-cloud-run-identity" / "pyproject.toml"
+    ).read_text(encoding="utf-8")
+    deps = tomllib.loads(pyproject)["project"]["dependencies"]
+    pins: dict[str, Version] = {}
+    for raw in deps:
+        req = Requirement(raw)
+        for spec in req.specifier:
+            if spec.operator == "==":
+                pins[canonicalize_name(req.name)] = Version(spec.version)
+    return pins
+
+
+def _requirement_blocks(text: str) -> list[tuple[str, str, str]]:
+    """Split a hashed uv export into (canonical_name, marker, block) entries."""
+    blocks: list[list[str]] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("--hash="):
+            if blocks:
+                blocks[-1].append(raw)
+            continue
+        if line.startswith("-"):
+            raise ValueError(f"unsupported requirement option: {line}")
+        blocks.append([raw])
+    parsed: list[tuple[str, str, str]] = []
+    for lines in blocks:
+        spec = lines[0].rstrip("\\").strip()
+        req = Requirement(spec)
+        marker = str(req.marker) if req.marker else ""
+        parsed.append((canonicalize_name(req.name), marker, "\n".join(lines)))
+    return parsed
+
+
+def _pinned_version(block: str) -> Version:
+    """Extract the exact == version from a requirement block."""
+    req = Requirement(block.splitlines()[0].rstrip("\\").strip())
+    for spec in req.specifier:
+        if spec.operator == "==":
+            return Version(spec.version)
+    raise ValueError(f"requirement is not pinned with ==: {req}")
+
+
+def merge_hashed_requirements(
+    public_text: str,
+    private_text: str,
+    *,
+    exact_pins: Mapping[str, Version] | None = None,
+) -> str:
+    """Merge two hashed uv exports, refusing wheel pin or marker conflicts."""
+    pins = _identity_exact_pins() if exact_pins is None else exact_pins
+    selected: dict[str, tuple[str, Version, str]] = {}
+    for name, marker, block in (
+        *_requirement_blocks(public_text),
+        *_requirement_blocks(private_text),
+    ):
+        version = _pinned_version(block)
+        if name in pins and version != pins[name]:
+            raise ValueError(f"pin mismatch for {name}: {version} != {pins[name]}")
+        if name not in selected:
+            selected[name] = (marker, version, block)
+            continue
+        prev_marker, prev_version, _ = selected[name]
+        if prev_marker != marker:
+            raise ValueError(
+                f"conflicting markers for {name}: {prev_marker!r} vs {marker!r}"
+            )
+        if version > prev_version:
+            selected[name] = (marker, version, block)
+    return "\n".join(selected[name][2] for name in sorted(selected)) + "\n"
+
+
+def _temp_context(prefix: str) -> tempfile.TemporaryDirectory[str]:
+    """Create the single temporary build context directory removed on exit."""
+    return tempfile.TemporaryDirectory(prefix=prefix)
+
+
+def _sandbox_gateway_content_tag(repository: str, context: Path) -> str:
+    """Hash the staged gateway context so unchanged app builds reuse its digest."""
+    return f"{repository}:content-{_directory_digest(context)}"
+
+
+def _build_sandbox_gateway(args: argparse.Namespace, source_commit: str) -> int:
+    """Build and optionally push the standalone sandbox-gateway image."""
+    if args.hosted_dir is None:
+        raise SystemExit("--hosted-dir is required for sandbox-gateway")
+    try:
+        paired = resolve_hosted_pair(
+            args.hosted_dir,
+            args.hosted_sha,
+            args.hosted_profile,
+            allow_dirty=args.allow_dirty,
+        )
+    except DirtyCheckout as exc:
+        raise SystemExit(str(exc)) from exc
+    assert paired is not None
+    repository = f"{args.registry.rstrip('/')}/sandbox-gateway"
+    version = args.image_version or f"{source_commit[:12]}-{paired.sha[:12]}"
+    release_tag = f"{repository}:{version}"
+    dockerfile = paired.root / "ge_hosted" / "sandbox_gateway" / "Dockerfile"
+    public_reqs = subprocess.run(
+        [
+            "uv",
+            *_EXPORT,
+            "--package",
+            "ge-cloud-run-identity",
+            "--no-emit-package",
+            "ge-cloud-run-identity",
+        ],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    private_reqs = subprocess.run(
+        ["uv", *_EXPORT, "--only-group", "gateway"],
+        cwd=paired.root,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_clean_git_env(),
+    ).stdout
+    with _temp_context("sandbox-gateway-ctx-") as tmp:
+        context = Path(tmp)
+        stage = context / "stage"
+        stage.mkdir()
+        (stage / "requirements.txt").write_text(
+            merge_hashed_requirements(public_reqs, private_reqs)
+        )
+        subprocess.run(
+            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
+            cwd=REPO_ROOT / "packages" / "ge-cloud-run-identity",
+            check=True,
+        )
+        wheels = sorted(stage.glob("ge_cloud_run_identity-*.whl"))
+        if len(wheels) != 1:
+            raise SystemExit("expected one ge-cloud-run-identity wheel")
+        if paired.allow_dirty:
+            dst = context / "ge_hosted"
+            dst.mkdir()
+            shutil.copy2(paired.root / "ge_hosted" / "__init__.py", dst / "__init__.py")
+            shutil.copytree(
+                paired.root / "ge_hosted" / "sandbox_gateway",
+                dst / "sandbox_gateway",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+        else:
+            _archive_from(
+                paired.root,
+                paired.sha,
+                context,
+                "ge_hosted/__init__.py",
+                "ge_hosted/sandbox_gateway",
+            )
+        tag = _sandbox_gateway_content_tag(repository, context)
+        if args.print_only:
+            print(json.dumps({"tag": tag, "dockerfile": str(dockerfile)}, indent=2))
+            return 0
+        matched_row: dict[str, Any] | None = None
+        if args.reuse and args.build_record is not None:
+            matched_row = _matched_record_row(
+                args.build_record, repository, tag, source_commit, None, hosted=paired
+            )
+        legacy = args.build_record is None
+        if args.reuse and not args.no_push and (matched_row is not None or legacy):
+            held = pushed_reference(tag)
+            if held is not None and (
+                legacy or (matched_row is not None and held == matched_row["ref"])
+            ):
+                if release_tag != tag:
+                    add_tag(held, release_tag)
+                print(f"reused {held}")
+                _print_record(
+                    args,
+                    tag,
+                    held,
+                    source_commit,
+                    build_source=(
+                        str(matched_row["build_source"])
+                        if matched_row is not None
+                        else source_commit
+                    ),
+                    paired=paired,
+                    build_private_commit=(
+                        str(matched_row["build_private_commit"])
+                        if matched_row is not None
+                        else None
+                    ),
+                )
+                return 0
+        command = [
+            "docker",
+            "buildx",
+            "build",
+            "--platform",
+            "linux/amd64",
+            "--tag",
+            tag,
+            *(["--tag", release_tag] if release_tag != tag else []),
+            "--file",
+            str(dockerfile),
+            "--build-arg",
+            f"GE_CLOUD_RUN_IDENTITY_WHEEL={wheels[0].name}",
+            "--build-arg",
+            f"GE_SOURCE_COMMIT={paired.sha}",
+        ]
+        if not args.no_push:
+            command += ["--metadata-file", str(context / "metadata.json"), "--push"]
+        else:
+            command.append("--load")
+        command.append(str(context))
+        print(shlex.join(command), flush=True)
+        status = (
+            subprocess.call(command)
+            if sys.stderr.isatty()
+            else subprocess.call([str(RETRY_NETWORK), "--stream", *command])
+        )
+        if status != 0:
+            return status
+        if args.no_push:
+            print(f"loaded {tag}")
+            return 0
+        pushed = digest_from_metadata(context / "metadata.json", tag)
+        if pushed is None:
+            raise SystemExit(f"pushed {tag} but buildx reported no digest")
+        print(f"pushed {pushed}")
+        _print_record(args, tag, pushed, source_commit, paired=paired)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Build an image or retag a digest authorized for reuse."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("image", choices=sorted(IMAGES))
+    parser.add_argument("image", choices=[*sorted(IMAGES), "sandbox-gateway"])
     parser.add_argument("--registry", default=DEFAULT_REGISTRY)
     parser.add_argument(
         "--image-version",
@@ -1382,6 +1618,20 @@ def main(argv: list[str] | None = None) -> int:
         help="Hosted feature profile (default: production when --hosted-dir is set).",
     )
     args = parser.parse_args(argv)
+
+    if args.image == "sandbox-gateway":
+        source_commit = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        if not args.print_only:
+            try:
+                _refuse_if_dirty(allow_dirty=args.allow_dirty)
+            except DirtyCheckout as exc:
+                raise SystemExit(str(exc)) from exc
+        return _build_sandbox_gateway(args, source_commit)
 
     image = IMAGES[args.image]
     if args.base_ref is not None and not image.base:
@@ -1446,7 +1696,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
         return 0
 
-    with tempfile.TemporaryDirectory(prefix=f"{image.repository}-ctx-") as tmp:
+    with _temp_context(f"{image.repository}-ctx-") as tmp:
         context = Path(tmp)
         push = not args.no_push
         apt_digest = None

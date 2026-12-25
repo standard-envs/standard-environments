@@ -833,9 +833,12 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
     ]
 
     def run_step(
-        pair_json: str, *, fail_zero: bool = False
-    ) -> tuple[dict[str, list[str]], dict[str, Any]]:
-        run_dir = tmp_path / (f"run_{bool(pair_json)}_{fail_zero}")
+        pair_json: str,
+        *,
+        fail_zero: bool = False,
+        fail_sandbox_gateway: bool = False,
+    ) -> tuple[dict[str, list[str]], dict[str, Any], str]:
+        run_dir = tmp_path / f"run_{bool(pair_json)}_{fail_zero}_{fail_sandbox_gateway}"
         run_dir.mkdir(parents=True, exist_ok=True)
         bin_dir = run_dir / "bin"
         bin_dir.mkdir()
@@ -849,6 +852,8 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
             f"with open({str(calls_log)!r}, 'a', encoding='utf-8') as f:\n"
             "    f.write(json.dumps({'image': img, 'args': argv[4:]}) + '\\n')\n"
             f"if {fail_zero!r} and img == 'zero':\n"
+            "    raise SystemExit(1)\n"
+            f"if {fail_sandbox_gateway!r} and img == 'sandbox-gateway':\n"
             "    raise SystemExit(1)\n"
             "row = {\n"
             "    'image': img, 'tag': f'r/{img}:t',\n"
@@ -885,7 +890,7 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
             for row in (json.loads(line) for line in calls_log.read_text().splitlines())
         }
         record = json.loads((runner_temp / "hosted-image-build.json").read_text())
-        return calls, record
+        return calls, record, done.stdout
 
     priv_sha = "b" * 40
     pair_payload = json.dumps(
@@ -904,25 +909,186 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
         }
     )
 
-    paired_calls, paired_record = run_step(pair_payload)
+    paired_calls, paired_record, _ = run_step(pair_payload)
     for pub_img in ("runtime", "plugin-run"):
         assert "--hosted-dir" not in paired_calls[pub_img]
-    for comb_img in ("control-plane", "web", "zero"):
+    for comb_img in ("control-plane", "web", "zero", "sandbox-gateway"):
         args = paired_calls[comb_img]
         assert args[args.index("--hosted-dir") + 1] == ".hosted"
         assert args[args.index("--hosted-sha") + 1] == priv_sha
         assert args[args.index("--hosted-profile") + 1] == "production"
+    assert (
+        paired_calls["sandbox-gateway"][
+            paired_calls["sandbox-gateway"].index("--registry") + 1
+        ]
+        == "us-east1-docker.pkg.dev/general-envs-poc-20260824/sandbox-gateway"
+    )
     cp_rows = [r for r in paired_record["images"] if r["image"] == "control-plane"]
     assert cp_rows[0]["alembic_head"] == "b4d81f6a27ce,b6f2c8d41a90"
 
     # Zero failure stays warning-only (Q3 ruling).
-    _, zero_warn_record = run_step(pair_payload, fail_zero=True)
+    _, zero_warn_record, _ = run_step(pair_payload, fail_zero=True)
     assert all(r["image"] != "zero" for r in zero_warn_record["images"])
 
+    # A failed sandbox-gateway build or push warns and leaves the app images intact.
+    _, gw_warn_record, gw_stdout = run_step(pair_payload, fail_sandbox_gateway=True)
+    assert "Sandbox gateway image not built" in gw_stdout
+    assert {r["image"] for r in gw_warn_record["images"]} == {
+        "runtime",
+        "control-plane",
+        "web",
+        "plugin-run",
+        "zero",
+    }
+
     # Public-only run passes no --hosted-* flags to any image.
-    pub_calls, pub_record = run_step("")
+    pub_calls, pub_record, _ = run_step("")
+    assert "sandbox-gateway" not in pub_calls
     assert all("--hosted-dir" not in a for a in pub_calls.values())
     assert "pair" not in pub_record
+
+
+def test_sandbox_gateway_content_tag_tracks_staged_inputs(tmp_path: Path) -> None:
+    """Content tag stays stable across app commits and moves on gateway input edits."""
+    mod = _load()
+    ctx = tmp_path / "ctx"
+    (ctx / "stage").mkdir(parents=True)
+    (ctx / "ge_hosted" / "sandbox_gateway").mkdir(parents=True)
+    (ctx / "stage" / "requirements.txt").write_text("starlette==1.6.0\n")
+    (ctx / "ge_hosted" / "sandbox_gateway" / "main.py").write_text("v1\n")
+
+    first = mod._sandbox_gateway_content_tag("r/sandbox-gateway", ctx)
+    second = mod._sandbox_gateway_content_tag("r/sandbox-gateway", ctx)
+    (ctx / "ge_hosted" / "sandbox_gateway" / "main.py").write_text("v2\n")
+    changed = mod._sandbox_gateway_content_tag("r/sandbox-gateway", ctx)
+
+    assert first.startswith("r/sandbox-gateway:content-")
+    assert first == second
+    assert changed != first
+
+
+def test_merge_hashed_requirements_keeps_higher_pin_with_hashes() -> None:
+    """Overlapping pins keep the newer hash block and reject wheel/marker conflicts."""
+    from packaging.version import Version
+
+    mod = _load()
+    public_reqs = (
+        "certifi==2026.10.19 \\\n"
+        "    --hash=sha256:1111\n"
+        "google-auth==2.57.0 \\\n"
+        "    --hash=sha256:2222\n"
+    )
+    private_reqs = (
+        "certifi==2026.11.20 \\\n"
+        "    --hash=sha256:3333\n"
+        "starlette==1.6.0 \\\n"
+        "    --hash=sha256:4444\n"
+    )
+
+    merged = mod.merge_hashed_requirements(public_reqs, private_reqs)
+
+    assert "certifi==2026.11.20" in merged
+    assert "sha256:3333" in merged
+    assert "certifi==2026.10.19" not in merged
+    assert "google-auth==2.57.0" in merged
+    assert "starlette==1.6.0" in merged
+    with pytest.raises(ValueError, match="pin mismatch for requests"):
+        mod.merge_hashed_requirements(
+            "requests==2.34.2 \\\n    --hash=sha256:1111\n",
+            "requests==2.35.0 \\\n    --hash=sha256:2222\n",
+            exact_pins={"requests": Version("2.34.2")},
+        )
+    with pytest.raises(ValueError, match="conflicting markers for foo"):
+        mod.merge_hashed_requirements(
+            "foo==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n",
+            "foo==2.0 \\\n    --hash=sha256:2222\n",
+            exact_pins={},
+        )
+
+
+def test_sandbox_gateway_reuse_checks_build_record_and_keeps_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reuse with --build-record verifies the ref and preserves original source."""
+    import argparse
+
+    mod = _load()
+    hosted_dir = tmp_path / "hosted"
+    (hosted_dir / "ge_hosted" / "sandbox_gateway").mkdir(parents=True)
+    (hosted_dir / "ge_hosted" / "__init__.py").write_text("")
+    (hosted_dir / "ge_hosted" / "sandbox_gateway" / "Dockerfile").write_text(
+        "FROM scratch\n"
+    )
+    (hosted_dir / "ge_hosted" / "sandbox_gateway" / "main.py").write_text("x = 1\n")
+    pair = mod.HostedPair(hosted_dir, "b" * 40, "production", allow_dirty=True)
+    monkeypatch.setattr(mod, "resolve_hosted_pair", lambda *a, **kw: pair)
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda cmd, **kw: (
+            subprocess.CompletedProcess(
+                cmd, 0, stdout="starlette==1.6.0 \\\n    --hash=sha256:1111\n"
+            )
+            if cmd[0] == "uv" and cmd[1] == "export"
+            else (
+                (
+                    Path(cmd[cmd.index("--out-dir") + 1])
+                    / "ge_cloud_run_identity-0.1.0-py3-none-any.whl"
+                ).write_bytes(b"whl")
+                if cmd[0] == "uv" and cmd[1] == "build"
+                else subprocess.CompletedProcess(cmd, 0, stdout="")
+            )
+        ),
+    )
+    repo = "r/sandbox-gateway/sandbox-gateway"
+    held_ref = f"{repo}@sha256:" + "9" * 64
+    orig_src = "1" * 40
+    orig_priv = "2" * 40
+    monkeypatch.setattr(mod, "pushed_reference", lambda tag: held_ref)
+    monkeypatch.setattr(mod, "add_tag", lambda *a: None)
+    monkeypatch.setattr(
+        mod,
+        "_matched_record_row",
+        lambda *a, **kw: {
+            "ref": held_ref,
+            "build_source": orig_src,
+            "build_private_commit": orig_priv,
+        },
+    )
+    record = tmp_path / "record.json"
+    record.write_text("[]")
+    args = argparse.Namespace(
+        image="sandbox-gateway",
+        hosted_dir=hosted_dir,
+        hosted_sha="b" * 40,
+        hosted_profile="production",
+        allow_dirty=True,
+        registry="r/sandbox-gateway",
+        image_version="sha-" + "c" * 40,
+        print_only=False,
+        reuse=True,
+        no_push=False,
+        build_record=record,
+        json=True,
+    )
+
+    rc = mod._build_sandbox_gateway(args, "c" * 40)
+
+    assert rc == 0
+    row = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert row["ref"] == held_ref
+    assert row["build_source"] == orig_src
+    assert row["build_private_commit"] == orig_priv
+    # Mismatched record row must NOT reuse (falls through to buildx).
+    monkeypatch.setattr(mod, "_matched_record_row", lambda *a, **kw: None)
+    buildx_calls: list[list[str]] = []
+    monkeypatch.setattr(
+        mod.subprocess,
+        "call",
+        lambda cmd: (buildx_calls.append(cmd), 1)[1],
+    )
+    assert mod._build_sandbox_gateway(args, "c" * 40) == 1
+    assert buildx_calls and "buildx" in buildx_calls[0]
 
 
 def test_dirty_web_build_passes_core_sha_and_live(
