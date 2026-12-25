@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactN
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { PersonName } from "@/components/person-name";
-import { useTargetPick } from "@/components/run-setup";
+import { NO_MODEL_REFUSAL, useTargetPick } from "@/components/run-setup";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { paletteForEntity } from "@/components/ui/entity-chip";
@@ -426,7 +426,10 @@ function PickSelector({
   const routed = request && first && !routeRefused ? pickFromRequest(request, first) : null;
   // A CLI with no credential is the platform key's route, which runs no plugin.
   const keyless = Boolean(routed?.agent && !routed.credentialId);
-  const refusal = routeRefused ?? (keyless ? NO_OWN_KEY : null);
+  // The run picker speaks of a run; this page only saves.
+  const refusal = routeRefused === NO_MODEL_REFUSAL
+    ? "Pick a model to save this pick."
+    : routeRefused ?? (keyless ? NO_OWN_KEY : null);
   const picked = keyless ? null : routed;
   const agents = pick.picker.agents.filter((agent) => clis.includes(agent.name));
   // Until a picked harness is read, `chosen` still holds the one before it, which Save would store.

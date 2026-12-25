@@ -561,6 +561,20 @@ it("says why a harness pick was refused", async () => {
   expect(screen.getByRole("combobox", { name: "Harness" })).toHaveValue("");
 });
 
+it("asks for a model in words about saving, not about a run", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{ ...UNSET, clis: ["antigravity-cli"] }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL]);
+  const roster = agyListing(listedModels([AGY_MODEL]));
+  // A CLI API proxy starts on no model, so the card asks for one.
+  stubAgentRoster({ items: [{ ...roster, credentialChoices: [{ ...roster.credentialChoices![0]!, kind: "api_proxy" }] }] });
+  renderPage();
+
+  await pickHarness(user, "antigravity-cli");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Pick a model to save this pick.");
+});
+
 it("tabs from the search box past the rows, which the arrows walk", async () => {
   const user = userEvent.setup();
   renderSavedAgyPick(AGY_MODEL, CREDENTIAL_ID);
