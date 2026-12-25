@@ -432,6 +432,14 @@ A topic for sandbox machines, `se-sandbox-events`, is declared in
 release applies it. It is in the sandbox project, and the sandbox launcher account reads its
 per-deployment subscriptions. No worker reads them yet, so the metric and alert above do not cover it.
 
+Eleven other `infra/sandboxes` outputs reach the main VM's `api` and `worker` containers through
+`data.terraform_remote_state.sandboxes`, main VM metadata (`ge-sandbox-*`), `/etc/ge/release.conf`,
+`/opt/ge/deploy.env` and `infra/main-vm/compose.yaml` (keys with no value, so unset or empty
+outputs stay absent). `sandbox_settings_enabled` defaults to `false` in
+`infra/control-plane/dev/variables.tf`, keeping remote state unread until switched on, and
+`GE_SANDBOX_EVENTS_SUBSCRIPTION` stays unset everywhere (`okf/runbooks/main-vm.md`, "Sandbox
+settings from Terraform").
+
 ## Plugin trigger subscriptions (2026-11-07)
 
 A plugin that declares `[trigger]` in its manifest is started by messages on a topic this project

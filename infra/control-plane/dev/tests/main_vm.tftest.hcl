@@ -672,3 +672,26 @@ run "sandbox_settings_on_wires_nonempty_outputs_without_events" {
     error_message = "Only non-empty sandbox outputs are set; empty, absent and events outputs stay out of VM metadata."
   }
 }
+
+run "sandbox_settings_on_with_empty_outputs_sets_no_metadata" {
+  command = plan
+
+  variables {
+    sandbox_settings_enabled = true
+  }
+
+  override_data {
+    target = data.terraform_remote_state.sandboxes[0]
+    values = {
+      outputs = {}
+    }
+  }
+
+  assert {
+    condition = length([
+      for key in keys(google_compute_instance.main_vm["ge-dev-main"].metadata) :
+      key if startswith(key, "ge-sandbox-")
+    ]) == 0
+    error_message = "Empty sandboxes remote state adds no ge-sandbox-* metadata and does not fail the plan."
+  }
+}
