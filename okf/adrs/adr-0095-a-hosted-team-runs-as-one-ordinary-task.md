@@ -5,7 +5,7 @@ description: "The ordinary runner starts a team task with one agent class, so a 
 resource: "services/api/src/ge_api/services/team_submission.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
-timestamp: "2026-12-24"
+timestamp: "2026-12-25"
 sources:
   - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
@@ -22,6 +22,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1072"
   - "https://linear.app/standard-environments/issue/STA-1565"
+  - "https://linear.app/standard-environments/issue/STA-1588"
 ---
 
 # ADR-0095: A hosted team runs as one ordinary task
@@ -126,6 +127,15 @@ When a task is graded in the agents' own container, Harbor saves what changed th
 ## No protection between agents
 
 All agents of a team run as the same user. An agent can therefore read another agent's files, its login and its token for the message board, and could send a message in its name. Where a task's agents run as root, an agent can also read the hub's own secrets. This is accepted, and nothing guards against it: the agents of one team work for one task and one owner, and a recorded message shows whose token sent it, not who did. A finished trial's files are cleaned of every agent's keys, as they are for a single agent.
+
+## Reading what each agent did
+
+A team stores a transcript for each agent, `agent/<name>/trajectory.json`, and none for the run as a whole.
+Since 2026-12-25 the task page's Transcript tab has a button for each agent and shows the chosen one's
+([STA-1588](https://linear.app/standard-environments/issue/STA-1588)). They are not joined into one, as the
+steps of a multi-step run are: the agents work at the same time, and a joined transcript would load all of
+them for a reader who opens one. On one run of 11 agents the files were 3 KB to 602 KB each. The trial page
+lists the same files under Traces. No new API route was needed.
 
 ## What is stopped when a team ends
 

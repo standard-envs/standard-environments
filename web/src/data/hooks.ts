@@ -1754,7 +1754,7 @@ export interface NavigationIntents {
 export interface Workspace {
   transcriptRead?: TranscriptReadState;
   /** The selected trial's successful detail for the current viewer. */
-  recordedTrial?: Pick<Awaited<ReturnType<typeof api.fetchApiTrial>>, "trial_id" | "redacted">;
+  recordedTrial?: Pick<Awaited<ReturnType<typeof api.fetchApiTrial>>, "trial_id" | "redacted" | "team_members">;
   isLoading: boolean;
   error: Error | null;
   resources: ResourceEnvelope;

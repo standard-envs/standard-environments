@@ -8,6 +8,27 @@ export function modelOrFallback(agent: string | null | undefined, model: string 
   return model ?? (agent === TEAM_HARNESS ? null : fallback);
 }
 
+/** A stored transcript of one of a team's agents, of the whole trial or of one of its steps (`is_seat_trace`). */
+const SEAT_TRACE = /^(?:steps\/([^/]+)\/)?agent\/([^/]+)\/trajectory\.json$/;
+
+/** The agent whose transcript a trial's trace *name* is, and its step in a trial with steps; else null. */
+export function seatOfTrace(name: string): { readonly step: string; readonly seat: string } | null {
+  const [, step = "", seat] = SEAT_TRACE.exec(name) ?? [];
+  return seat === undefined ? null : { step, seat };
+}
+
+/** A team's transcripts among a trial's *rows*, step by step: names with no number at the end, as a lead's, come first. */
+export function seatTraces<Row extends { readonly name: string }>(rows: readonly Row[]) {
+  /** Text order in which agent2 comes before agent10. */
+  const order = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+  /** 1 for a name with a number at the end, else 0. */
+  const numbered = (seat: string) => Number(/\d$/.test(seat));
+  return rows.flatMap((row) => {
+    const of = seatOfTrace(row.name);
+    return of ? [{ row, ...of, label: of.step ? `${of.step} · ${of.seat}` : of.seat }] : [];
+  }).sort((a, b) => order(a.step, b.step) || numbered(a.seat) - numbered(b.seat) || order(a.seat, b.seat));
+}
+
 /** How a team run ended, as its result payload records it. */
 export interface RunEnding {
   /** How the team's run ended, as the harness recorded it. */

@@ -1,0 +1,67 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+
+import { TraceBody } from "@/components/trace-body";
+import { Button } from "@/components/ui/button";
+import type { Transcript } from "@/contracts";
+import { workbenchLayout } from "@/data/layouts";
+import { fetchTrialTraces, tracesQueryKey } from "@/data/trial-stream";
+import { seatTraces } from "@/lib/team-run";
+import { cn } from "@/lib/utils";
+import { ModuleInstance } from "@/modules/host";
+import type { ModuleCapabilities } from "@/modules/types";
+
+/** The task page's own transcript viewer, so an agent of a team reads as a run with one agent does. */
+const VIEWER = workbenchLayout.slots.run!.instances.find((instance) => instance.moduleId === "transcript-viewer")!;
+
+/** A team run's agents, one button each, and the chosen one's transcript, the only one that is read. */
+export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities }: {
+  trialId: string;
+  devUserId: string;
+  runStatus: Transcript["status"] | undefined;
+  capabilities: ModuleCapabilities;
+}) {
+  const traces = useQuery({
+    queryKey: tracesQueryKey(trialId, devUserId),
+    queryFn: () => fetchTrialTraces(trialId),
+  });
+  const [chosen, setChosen] = useState<string | null>(null);
+  const seats = useMemo(() => seatTraces(traces.data ?? []), [traces.data]);
+  const shown = seats.find((seat) => seat.row.name === chosen) ?? seats[0];
+
+  if (traces.isPending) return <p role="status" className="p-3 text-xs text-muted">Loading transcripts…</p>;
+  if (traces.error && !traces.data) {
+    return (
+      <p role="alert" className="p-3 text-xs text-err">
+        Failed to load transcripts: {traces.error.message}{" "}
+        <button type="button" className="text-accent underline" onClick={() => void traces.refetch()}>Retry</button>
+      </p>
+    );
+  }
+  if (!shown) return null;
+  return (
+    <>
+      <div role="group" aria-label="Show the transcript of" className="flex flex-wrap items-center gap-1 border-b border-border-soft px-3 py-2">
+        {seats.map(({ row, label }) => (
+          <Button
+            key={row.name}
+            size="sm"
+            variant="ghost"
+            aria-pressed={row === shown.row}
+            className={cn(row === shown.row && "bg-elev2 text-text")}
+            onClick={() => setChosen(row.name)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      <TraceBody key={shown.row.name} trialId={trialId} devUserId={devUserId} row={shown.row} runStatus={runStatus}>
+        {(transcript) => (
+          <ModuleInstance instance={VIEWER} resources={{ transcript }} actions={{}} capabilities={capabilities} />
+        )}
+      </TraceBody>
+    </>
+  );
+}

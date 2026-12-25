@@ -230,6 +230,8 @@ export interface ModuleHostProps {
   toolbar?: ReactNode;
   initialTabId?: string;
   additionalTabs?: readonly { id: string; title: string; content: ReactNode }[];
+  /** Content the host puts under a module in its own tab, by instance id. */
+  below?: Readonly<Record<string, ReactNode>>;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
 }
 
@@ -244,6 +246,7 @@ export function ModuleHost({
   missingResourceFallback,
   initialTabId,
   additionalTabs = [],
+  below,
 }: ModuleHostProps) {
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
@@ -312,6 +315,7 @@ export function ModuleHost({
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
           /> : extra?.content}
+          {below?.[active.id]}
         </div>
       </div>
     );
