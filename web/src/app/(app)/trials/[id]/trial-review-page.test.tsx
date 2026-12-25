@@ -513,10 +513,11 @@ function listReads(traces: () => Promise<Response>, outputs: () => Promise<Respo
 const TRACE_ROW = { name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json", size_bytes: 4 };
 const OUTPUT_ROW = { name: "artifacts/report.md", kind: "output-file", media_type: "text/markdown", size_bytes: 9 };
 
-it("shows the traces while the outputs are still being listed", async () => {
+it("shows the traces, and says the outputs are loading, while the outputs are still being listed", async () => {
   renderPage(TRIAL, undefined, {}, null, listReads(async () => Response.json([TRACE_ROW]), () => new Promise<Response>(() => undefined)));
 
   expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+  expect(screen.getByText("loading outputs…")).toBeInTheDocument();
 });
 
 it("says the outputs could not be listed, keeps the traces, and lists them on Retry", async () => {
@@ -529,6 +530,7 @@ it("says the outputs could not be listed, keeps the traces, and lists them on Re
   vi.mocked(fetch).mockImplementation(listReads(async () => Response.json([TRACE_ROW]), async () => Response.json([TRACE_ROW, OUTPUT_ROW])));
   await userEvent.click(within(failure.parentElement!).getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("heading", { name: "outputs" })).toBeInTheDocument();
+  expect(screen.queryByText("loading outputs…")).toBeNull();
 });
 
 it("says a run left no readable files when the list read answers empty", async () => {

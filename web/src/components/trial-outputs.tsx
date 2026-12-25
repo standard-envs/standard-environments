@@ -106,6 +106,11 @@ export function resolveOutputHref(
     : href;
 }
 
+/** What stands in for the outputs while they are still being listed. */
+export function OutputsReadPending() {
+  return <p className="p-3 font-mono text-[11.5px] text-faint">loading outputs…</p>;
+}
+
 /** Why the outputs could not be listed, and a Retry. */
 export function OutputsReadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (

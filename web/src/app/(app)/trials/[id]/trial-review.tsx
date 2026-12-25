@@ -40,7 +40,7 @@ import {
   shouldOfferAgentPhaseFolder,
   shouldOfferRunFolder,
 } from "@/components/run-folder";
-import { OutputLinkBoundary, OutputsReadError, TrialOutputs } from "@/components/trial-outputs";
+import { OutputLinkBoundary, OutputsReadError, OutputsReadPending, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
 import { fetchJob, isApiTrialId } from "@/data/client";
 import { referenceFailureMeaning } from "@/data/failure-reasons";
@@ -374,7 +374,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 transcript={transcript}
                 capabilities={capabilities}
               />
-              {outputs.error && !outputs.data ? (
+              {outputs.isPending ? (
+                <OutputsReadPending />
+              ) : outputs.error && !outputs.data ? (
                 <OutputsReadError error={outputs.error} onRetry={() => void outputs.refetch()} />
               ) : (
                 <TrialOutputs

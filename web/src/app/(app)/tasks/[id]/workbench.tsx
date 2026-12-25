@@ -25,7 +25,7 @@ import {
   TaskPageSection,
   TaskRunsSection,
 } from "@/components/task-sections/task-sections";
-import { OutputLinkBoundary, OutputsReadError, TrialOutputs } from "@/components/trial-outputs";
+import { OutputLinkBoundary, OutputsReadError, OutputsReadPending, TrialOutputs } from "@/components/trial-outputs";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
 import { useRouter } from "next/navigation";
@@ -905,11 +905,7 @@ export function WorkbenchOutputsTab({
     queryFn: () => fetchTrialTraces(trialId),
   });
 
-  if (traces.isPending) {
-    return (
-      <p className="p-3 font-mono text-[11.5px] text-faint">loading outputs…</p>
-    );
-  }
+  if (traces.isPending) return <OutputsReadPending />;
   if (traces.isError) {
     return <OutputsReadError error={traces.error} onRetry={() => void traces.refetch()} />;
   }
