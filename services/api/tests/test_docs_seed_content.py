@@ -833,14 +833,15 @@ def test_cli_guide_says_how_to_make_a_workflow_its_key_and_add_the_plugin():
     assert "open Evaluations → Workflows and select Create workflow" in text
     assert "reopen the panel with Setup on the workflow" in text
     assert "se workflow connect asks for your workflow-mapped API key" in text
-    assert "copy the ID with Copy id, create the key with Create key" in text
+    assert "create the key with Create key in the workflow's Setup" in text
+    assert 'se workflow connect "<workflow name>"' in text
 
 
 def test_cli_guide_says_which_release_the_workflow_section_needs():
-    """The section states one floor, 0.2.3, for every command it names."""
+    """The section states one floor, 0.2.4, for every command it names."""
     # Literal, not the pin: what the section needs does not move with each release.
     text = _inline(_block("cli", "cli-workflow-key-p")["content"])
-    assert "(this section needs standardenvs 0.2.3 or later)" in text
+    assert "(this section needs standardenvs 0.2.4 or later)" in text
 
 
 def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
@@ -851,11 +852,11 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     assert "not published" not in install
     assert (
         _inline(_block("cli", "cli-install-uv")["content"])
-        == "uv tool install standardenvs==0.2.3"
+        == "uv tool install standardenvs==0.2.4"
     )
     assert (
         _inline(_block("cli", "cli-install-pip")["content"])
-        == "pip install standardenvs==0.2.3"
+        == "pip install standardenvs==0.2.4"
     )
     check = _inline(_block("cli", "cli-install-check")["content"])
     assert "se --help" in check
