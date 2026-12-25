@@ -968,7 +968,9 @@ def test_sandbox_gateway_content_tag_tracks_staged_inputs(tmp_path: Path) -> Non
 
 
 def test_merge_hashed_requirements_keeps_higher_pin_with_hashes() -> None:
-    """Overlapping pins between public and private exports keep the newer hash block."""
+    """Overlapping pins keep the newer hash block and reject wheel/marker conflicts."""
+    from packaging.version import Version
+
     mod = _load()
     public_reqs = (
         "certifi==2026.10.19 \\\n"
@@ -990,6 +992,103 @@ def test_merge_hashed_requirements_keeps_higher_pin_with_hashes() -> None:
     assert "certifi==2026.10.19" not in merged
     assert "google-auth==2.57.0" in merged
     assert "starlette==1.6.0" in merged
+    with pytest.raises(ValueError, match="pin mismatch for requests"):
+        mod.merge_hashed_requirements(
+            "requests==2.34.2 \\\n    --hash=sha256:1111\n",
+            "requests==2.35.0 \\\n    --hash=sha256:2222\n",
+            exact_pins={"requests": Version("2.34.2")},
+        )
+    with pytest.raises(ValueError, match="conflicting markers for foo"):
+        mod.merge_hashed_requirements(
+            "foo==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n",
+            "foo==2.0 \\\n    --hash=sha256:2222\n",
+            exact_pins={},
+        )
+
+
+def test_sandbox_gateway_reuse_checks_build_record_and_keeps_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reuse with --build-record verifies the ref and preserves original source."""
+    import argparse
+
+    mod = _load()
+    hosted_dir = tmp_path / "hosted"
+    (hosted_dir / "ge_hosted" / "sandbox_gateway").mkdir(parents=True)
+    (hosted_dir / "ge_hosted" / "__init__.py").write_text("")
+    (hosted_dir / "ge_hosted" / "sandbox_gateway" / "Dockerfile").write_text(
+        "FROM scratch\n"
+    )
+    (hosted_dir / "ge_hosted" / "sandbox_gateway" / "main.py").write_text("x = 1\n")
+    pair = mod.HostedPair(hosted_dir, "b" * 40, "production", allow_dirty=True)
+    monkeypatch.setattr(mod, "resolve_hosted_pair", lambda *a, **kw: pair)
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda cmd, **kw: (
+            subprocess.CompletedProcess(
+                cmd, 0, stdout="starlette==1.6.0 \\\n    --hash=sha256:1111\n"
+            )
+            if cmd[0] == "uv" and cmd[1] == "export"
+            else (
+                (
+                    Path(cmd[cmd.index("--out-dir") + 1])
+                    / "ge_cloud_run_identity-0.1.0-py3-none-any.whl"
+                ).write_bytes(b"whl")
+                if cmd[0] == "uv" and cmd[1] == "build"
+                else subprocess.CompletedProcess(cmd, 0, stdout="")
+            )
+        ),
+    )
+    repo = "r/sandbox-gateway/sandbox-gateway"
+    held_ref = f"{repo}@sha256:" + "9" * 64
+    orig_src = "1" * 40
+    orig_priv = "2" * 40
+    monkeypatch.setattr(mod, "pushed_reference", lambda tag: held_ref)
+    monkeypatch.setattr(mod, "add_tag", lambda *a: None)
+    monkeypatch.setattr(
+        mod,
+        "_matched_record_row",
+        lambda *a, **kw: {
+            "ref": held_ref,
+            "build_source": orig_src,
+            "build_private_commit": orig_priv,
+        },
+    )
+    record = tmp_path / "record.json"
+    record.write_text("[]")
+    args = argparse.Namespace(
+        image="sandbox-gateway",
+        hosted_dir=hosted_dir,
+        hosted_sha="b" * 40,
+        hosted_profile="production",
+        allow_dirty=True,
+        registry="r/sandbox-gateway",
+        image_version="sha-" + "c" * 40,
+        print_only=False,
+        reuse=True,
+        no_push=False,
+        build_record=record,
+        json=True,
+    )
+
+    rc = mod._build_sandbox_gateway(args, "c" * 40)
+
+    assert rc == 0
+    row = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert row["ref"] == held_ref
+    assert row["build_source"] == orig_src
+    assert row["build_private_commit"] == orig_priv
+    # Mismatched record row must NOT reuse (falls through to buildx).
+    monkeypatch.setattr(mod, "_matched_record_row", lambda *a, **kw: None)
+    buildx_calls: list[list[str]] = []
+    monkeypatch.setattr(
+        mod.subprocess,
+        "call",
+        lambda cmd: (buildx_calls.append(cmd), 1)[1],
+    )
+    assert mod._build_sandbox_gateway(args, "c" * 40) == 1
+    assert buildx_calls and "buildx" in buildx_calls[0]
 
 
 def test_dirty_web_build_passes_core_sha_and_live(

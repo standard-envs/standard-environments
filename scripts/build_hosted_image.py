@@ -1342,6 +1342,21 @@ def drop_older_local_copies(tag: str, displaced: str | None = None) -> None:
         )
 
 
+def _identity_exact_pins() -> dict[str, Version]:
+    """Return exact == pins declared by packages/ge-cloud-run-identity."""
+    pyproject = (
+        REPO_ROOT / "packages" / "ge-cloud-run-identity" / "pyproject.toml"
+    ).read_text(encoding="utf-8")
+    deps = tomllib.loads(pyproject)["project"]["dependencies"]
+    pins: dict[str, Version] = {}
+    for raw in deps:
+        req = Requirement(raw)
+        for spec in req.specifier:
+            if spec.operator == "==":
+                pins[canonicalize_name(req.name)] = Version(spec.version)
+    return pins
+
+
 def _requirement_blocks(text: str) -> list[tuple[str, str, str]]:
     """Split a hashed uv export into (canonical_name, marker, block) entries."""
     blocks: list[list[str]] = []
@@ -1353,6 +1368,8 @@ def _requirement_blocks(text: str) -> list[tuple[str, str, str]]:
             if blocks:
                 blocks[-1].append(raw)
             continue
+        if line.startswith("-"):
+            raise ValueError(f"unsupported requirement option: {line}")
         blocks.append([raw])
     parsed: list[tuple[str, str, str]] = []
     for lines in blocks:
@@ -1372,19 +1389,33 @@ def _pinned_version(block: str) -> Version:
     raise ValueError(f"requirement is not pinned with ==: {req}")
 
 
-def merge_hashed_requirements(public_text: str, private_text: str) -> str:
-    """Merge two hashed uv exports, keeping the higher pin on matching keys."""
-    selected: dict[tuple[str, str], str] = {}
+def merge_hashed_requirements(
+    public_text: str,
+    private_text: str,
+    *,
+    exact_pins: Mapping[str, Version] | None = None,
+) -> str:
+    """Merge two hashed uv exports, refusing wheel pin or marker conflicts."""
+    pins = _identity_exact_pins() if exact_pins is None else exact_pins
+    selected: dict[str, tuple[str, Version, str]] = {}
     for name, marker, block in (
         *_requirement_blocks(public_text),
         *_requirement_blocks(private_text),
     ):
-        key = (name, marker)
-        if key not in selected or _pinned_version(block) > _pinned_version(
-            selected[key]
-        ):
-            selected[key] = block
-    return "\n".join(selected[key] for key in sorted(selected)) + "\n"
+        version = _pinned_version(block)
+        if name in pins and version != pins[name]:
+            raise ValueError(f"pin mismatch for {name}: {version} != {pins[name]}")
+        if name not in selected:
+            selected[name] = (marker, version, block)
+            continue
+        prev_marker, prev_version, _ = selected[name]
+        if prev_marker != marker:
+            raise ValueError(
+                f"conflicting markers for {name}: {prev_marker!r} vs {marker!r}"
+            )
+        if version > prev_version:
+            selected[name] = (marker, version, block)
+    return "\n".join(selected[name][2] for name in sorted(selected)) + "\n"
 
 
 def _sandbox_gateway_content_tag(repository: str, context: Path) -> str:
@@ -1468,12 +1499,38 @@ def _build_sandbox_gateway(args: argparse.Namespace, source_commit: str) -> int:
         if args.print_only:
             print(json.dumps({"tag": tag, "dockerfile": str(dockerfile)}, indent=2))
             return 0
-        if args.reuse and not args.no_push and (held := pushed_reference(tag)):
-            if release_tag != tag:
-                add_tag(held, release_tag)
-            print(f"reused {held}")
-            _print_record(args, tag, held, source_commit, paired=paired)
-            return 0
+        matched_row: dict[str, Any] | None = None
+        if args.reuse and args.build_record is not None:
+            matched_row = _matched_record_row(
+                args.build_record, repository, tag, source_commit, None, hosted=paired
+            )
+        legacy = args.build_record is None
+        if args.reuse and not args.no_push and (matched_row is not None or legacy):
+            held = pushed_reference(tag)
+            if held is not None and (
+                legacy or (matched_row is not None and held == matched_row["ref"])
+            ):
+                if release_tag != tag:
+                    add_tag(held, release_tag)
+                print(f"reused {held}")
+                _print_record(
+                    args,
+                    tag,
+                    held,
+                    source_commit,
+                    build_source=(
+                        str(matched_row["build_source"])
+                        if matched_row is not None
+                        else source_commit
+                    ),
+                    paired=paired,
+                    build_private_commit=(
+                        str(matched_row["build_private_commit"])
+                        if matched_row is not None
+                        else None
+                    ),
+                )
+                return 0
         command = [
             "docker",
             "buildx",

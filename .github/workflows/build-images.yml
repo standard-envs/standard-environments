@@ -187,8 +187,8 @@ jobs:
             rm -f "$rows/zero.json"
             echo "::warning title=Zero image not built::the next built commit retries"
           fi
-          # Sandbox gateway builds only when a hosted checkout is present; its failure
-          # warns so the app's own images and release proceed without sandbox_gateway.
+          # Sandbox gateway builds into its own repo/image of the same name when paired;
+          # failure warns so the app's own images and release proceed without it.
           if [ "${#hosted_args[@]}" -gt 0 ]; then
             if ! uv run python scripts/build_hosted_image.py sandbox-gateway \
               --registry "us-east1-docker.pkg.dev/general-envs-poc-20260824/sandbox-gateway" \
