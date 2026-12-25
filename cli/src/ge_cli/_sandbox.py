@@ -1427,13 +1427,13 @@ def _local_word(path: str) -> str:
 
 
 def _remote_word(sandbox_id: str, path: str, *, source: bool) -> str:
-    """`<id>.sandbox:<path>`, with `*?[` escaped in a source so the name is itself.
+    """`<id>.sandbox:<path>`, with `\\*?[` escaped in a source so the name is itself.
 
-    `scp` in SFTP mode expands those in a remote source, and reads a backslash
+    `scp` in SFTP mode expands `*?[` in a remote source, and reads a backslash
     before one as the character itself.
     """
     if source:
-        path = re.sub(r"([*?[])", r"\\\1", path)
+        path = re.sub(r"([\\*?[])", r"\\\1", path)
     return f"{sandbox_id}.sandbox:{path}"
 
 
@@ -1467,7 +1467,7 @@ def cp(
             else _local_word(dst),
         ]
         try:
-            code = subprocess.run(["scp", "-r", "-F", config, *words]).returncode
+            code = subprocess.run(["scp", "-s", "-r", "-F", config, *words]).returncode
         except FileNotFoundError:
             raise _push.PushRefused("scp was not found on PATH") from None
     raise typer.Exit(code)

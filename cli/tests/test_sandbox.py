@@ -652,7 +652,7 @@ def test_rm_duplicate_names_lists_ids(
 def test_cp_copies_one_way_or_the_other(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`cp` runs `scp -r` with the remote side as `<id>.sandbox:<path>`."""
+    """`cp` runs `scp -s -r` with the remote side as `<id>.sandbox:<path>`."""
     rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
     _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
     ran: list[list[str]] = []
@@ -668,7 +668,7 @@ def test_cp_copies_one_way_or_the_other(
     down = CliRunner().invoke(app, ["sandbox", "cp", "box:/tmp/dir", "./dir"])
     assert down.exit_code == 0, down.output
     assert len(ran) == 2
-    assert ran[0][0:2] == ["scp", "-r"]
+    assert ran[0][0:3] == ["scp", "-s", "-r"]
     assert "-q" not in ran[0]
     assert ran[0][-2:] == ["./file", f"{FIRST}.sandbox:/tmp/file"]
     assert ran[1][-2:] == [f"{FIRST}.sandbox:/tmp/dir", "./dir"]
@@ -718,6 +718,9 @@ def test_cp_escapes_a_pattern_in_a_remote_source(
     res = CliRunner().invoke(app, ["sandbox", "cp", "box:/tmp/a[1].txt", "./out"])
     assert res.exit_code == 0, res.output
     assert ran[0][-2] == f"{FIRST}.sandbox:/tmp/a\\[1].txt"
+    slash = CliRunner().invoke(app, ["sandbox", "cp", "box:/tmp/a\\b[1]*.txt", "./out"])
+    assert slash.exit_code == 0, slash.output
+    assert ran[1][-2] == f"{FIRST}.sandbox:/tmp/a\\\\b\\[1]\\*.txt"
 
 
 def test_cp_refuses_a_missing_side_and_two_remote_sides(
