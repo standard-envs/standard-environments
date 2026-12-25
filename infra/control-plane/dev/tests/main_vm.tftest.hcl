@@ -630,7 +630,7 @@ run "sandbox_settings_off_reads_no_state_and_sets_no_metadata" {
   }
 }
 
-run "sandbox_settings_on_wires_nonempty_outputs_without_events" {
+run "sandbox_settings_on_wires_nonempty_outputs_and_subscriptions" {
   command = plan
 
   variables {
@@ -650,7 +650,9 @@ run "sandbox_settings_on_wires_nonempty_outputs_without_events" {
         ssh_ca_key_version           = "projects/test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca/cryptoKeyVersions/1"
         environment_name             = "poc"
         gateway_domain               = ""
-        sandbox_events_subscriptions = { prod = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod" }
+        sandbox_events_subscriptions = { dev = "projects/sandboxes-test/subscriptions/se-sandbox-events-dev", prod = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod" }
+
+        sandbox_build_log_subscriptions = { prod = "projects/sandboxes-test/subscriptions/se-sandbox-build-logs-prod" }
       }
     }
   }
@@ -668,8 +670,11 @@ run "sandbox_settings_on_wires_nonempty_outputs_without_events" {
       ge-sandbox-vault-bucket     = "test-sandbox-secrets"
       ge-sandbox-ssh-ca-key       = "projects/test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca/cryptoKeyVersions/1"
       ge-sandbox-environment      = "poc"
+
+      ge-sandbox-events-subscription     = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod"
+      ge-sandbox-build-logs-subscription = "projects/sandboxes-test/subscriptions/se-sandbox-build-logs-prod"
     }
-    error_message = "Only non-empty sandbox outputs are set; empty, absent and events outputs stay out of VM metadata."
+    error_message = "Only non-empty sandbox outputs are set, with the prod subscriptions; empty and absent ones stay out."
   }
 }
 
@@ -693,5 +698,31 @@ run "sandbox_settings_on_with_empty_outputs_sets_no_metadata" {
       key if startswith(key, "ge-sandbox-")
     ]) == 0
     error_message = "Empty sandboxes remote state adds no ge-sandbox-* metadata and does not fail the plan."
+  }
+}
+
+run "a_subscription_map_without_prod_sets_no_key" {
+  command = plan
+
+  variables {
+    sandbox_settings_enabled = true
+  }
+
+  override_data {
+    target = data.terraform_remote_state.sandboxes[0]
+    values = {
+      outputs = {
+        sandbox_events_subscriptions    = { dev = "projects/sandboxes-test/subscriptions/se-sandbox-events-dev" }
+        sandbox_build_log_subscriptions = {}
+      }
+    }
+  }
+
+  assert {
+    condition = length([
+      for key in keys(google_compute_instance.main_vm["ge-dev-main"].metadata) :
+      key if startswith(key, "ge-sandbox-")
+    ]) == 0
+    error_message = "Only the prod deployment's subscriptions reach the main VM."
   }
 }

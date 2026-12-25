@@ -362,6 +362,10 @@ curl() {
         printf '\n200'
         return 0
       fi
+      if [[ "$key" == ge-sandbox-*-subscription && "$FAULT" == "sandbox-set" ]]; then
+        printf '%s\n200' "$key"
+        return 0
+      fi
       printf '\n404'
       return 0
     fi
@@ -697,6 +701,8 @@ SANDBOX_ENV_KEYS = (
     "GE_SANDBOX_GATEWAY_DOMAIN",
     "GE_SANDBOX_GATEWAY_AUDIENCE",
     "GE_SANDBOX_GATEWAY_ADDRESS",
+    "GE_SANDBOX_EVENTS_SUBSCRIPTION",
+    "GE_SANDBOX_BUILD_LOGS_SUBSCRIPTION",
 )
 
 
@@ -708,16 +714,9 @@ def test_sandbox_settings_are_absent_when_unset_and_scoped_to_api_and_worker() -
         assert {k: env[k] for k in SANDBOX_ENV_KEYS} == {
             k: None for k in SANDBOX_ENV_KEYS
         }, name
-        assert "GE_SANDBOX_EVENTS_SUBSCRIPTION" not in env
     for name in ("score-worker", "finish-worker", "web"):
         env = services[name].get("environment", {})
         assert not [k for k in env if k.startswith("GE_SANDBOX_")], name
-    for rel in (
-        "infra/main-vm/compose.yaml",
-        "infra/main-vm/startup.sh",
-        "infra/main-vm/ge-release.sh",
-    ):
-        assert "GE_SANDBOX_EVENTS_SUBSCRIPTION" not in (ROOT / rel).read_text(), rel
     example = (ROOT / "infra/main-vm/env.example").read_text()
     assert not re.search(r"^GE_SANDBOX_", example, re.MULTILINE)
 
@@ -730,7 +729,11 @@ def test_startup_writes_only_nonempty_sandbox_settings_to_release_conf(
     assert done.returncode == 0, done.stderr
     conf = (tmp_path / "etc/ge/release.conf").read_text().splitlines()
     sandbox = [line for line in conf if line.startswith("GE_SANDBOX_")]
-    assert sandbox == ["GE_SANDBOX_PROJECT=sandboxes-test"]
+    assert sandbox == [
+        "GE_SANDBOX_PROJECT=sandboxes-test",
+        "GE_SANDBOX_EVENTS_SUBSCRIPTION=ge-sandbox-events-subscription",
+        "GE_SANDBOX_BUILD_LOGS_SUBSCRIPTION=ge-sandbox-build-logs-subscription",
+    ]
 
 
 @pytest.mark.parametrize(
