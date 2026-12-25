@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO
@@ -418,7 +418,8 @@ class _Versions:
             Task.name == task.name,
             Task.contributor_id == task.contributor_id,
         )
-        self._hashed: list[tuple[Task, str, str]] | None = None
+        self._hashed: list[tuple[Task, str, str]] = []
+        self._unread: Iterator[Task] | None = None
 
     async def executed(
         self, attempt: Attempt, source: JobSubmission | None
@@ -439,33 +440,35 @@ class _Versions:
         checksum = None if regrade else attempt.payload.get("task_checksum")
         if not (digest or checksum):
             return None
-        same = [
-            (version, folder)
-            for version, authored, folder in await self._hashes()
-            if (authored == digest if digest else folder == checksum)
-        ]
-        # The checksum counts files the digest leaves out, so it can tell two apart.
-        exact = (version for version, folder in same if folder == checksum)
-        return next(exact, same[0][0] if same else None)
+        first = None
+        async for version, authored, folder in self._hashes():
+            if (authored == digest) if digest else (folder == checksum):
+                # The checksum counts files the digest leaves out: it tells two apart.
+                if not checksum or folder == checksum:
+                    return version
+                first = first or version
+        return first
 
-    async def _hashes(self) -> list[tuple[Task, str, str]]:
-        """Each version, first to last, with its owner's digest and checksum; one whose
-        stored files cannot be read is left out."""
-        if self._hashed is None:
-            self._hashed = []
-            for version in await self._session.scalars(
-                self._family.order_by(Task.version)
-            ):
-                if version.archive_digest is None:
-                    continue
-                try:
-                    hashes = await authored_hashes(
-                        self._storage, version.archive_digest
-                    )
-                except (ValueError, FileNotFoundError):
-                    continue
-                self._hashed.append((version, *hashes))
-        return self._hashed
+    async def _hashes(self) -> AsyncIterator[tuple[Task, str, str]]:
+        """Each version, first to last, with its owner's digest and checksum, its files
+        read when it is first reached; one whose files cannot be read is left out."""
+        for hashed in self._hashed:
+            yield hashed
+        if self._unread is None:
+            found = await self._session.scalars(self._family.order_by(Task.version))
+            self._unread = iter(list(found))
+        for version in self._unread:
+            if version.archive_digest is None:
+                continue
+            # Review finding shown invalid: each `open_bundle` reader decodes a manifest
+            # on the event loop, the push of a package included. An import decodes one
+            # at a time, none twice and none past its match.
+            try:
+                hashes = await authored_hashes(self._storage, version.archive_digest)
+            except (ValueError, FileNotFoundError):
+                continue
+            self._hashed.append((version, *hashes))
+            yield self._hashed[-1]
 
 
 def _ran(meta: dict[str, Any], version: Task | None) -> dict[str, Any]:

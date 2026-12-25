@@ -81,6 +81,7 @@ from ge_api.services.task_taxonomy import (
     extract_taxonomy,
     resolve_taxonomies,
 )
+from ge_cli_core.harbor.publishable_files import ROOT_FILES, HarborIgnore
 from ge_cli_core.harbor.scaffold import instruction_has_canary
 from ge_cli_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
@@ -169,7 +170,9 @@ def _harbor_ignore_spec(lines: list[str] | None = None) -> pathspec.PathSpec:
     return pathspec.PathSpec.from_lines("gitignore", patterns)
 
 
-def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
+def collect_hashed_files[P: TaskPath](
+    root: P, single: tuple[str, ...] = _HASHED_FILES
+) -> list[P]:
     """The files that contribute to a bundle's Harbor digest.
 
     A faithful reimplementation of `Packager.collect_files`
@@ -183,7 +186,7 @@ def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
     test fails rather than trials quietly stopping resolving.
     """
     root = root.resolve()
-    files: list[P] = [root / name for name in _HASHED_FILES if (root / name).is_file()]
+    files: list[P] = [root / name for name in single if (root / name).is_file()]
     for directory in _HASHED_DIRS:
         target = root / directory
         if target.is_dir():
@@ -203,14 +206,18 @@ def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
     return files
 
 
-def _outer_digest(root: TaskPath, file_digest: Callable[[Any, str], str]) -> str:
+def _outer_digest(
+    root: TaskPath,
+    file_digest: Callable[[Any, str], str],
+    single: tuple[str, ...] = _HASHED_FILES,
+) -> str:
     """The manifest-of-per-file-hashes construction, per-file source pluggable.
 
     Shared by `harbor_content_digest` and `harbor_content_digest_from_entries`.
     """
     resolved = root.resolve()
     outer = hashlib.sha256()
-    for path in collect_hashed_files(resolved):
+    for path in collect_hashed_files(resolved, single):
         relative = path.relative_to(resolved).as_posix()
         outer.update(f"{relative}\0{file_digest(path, relative)}\n".encode())
     return f"sha256:{outer.hexdigest()}"
@@ -826,10 +833,10 @@ async def authored_hashes(
     storage: ObjectStorage, archive_digest: str
 ) -> tuple[str, str]:
     """Harbor's lock digest and `Task.checksum` of a version's task folder as its owner
-    has it: without our stamps and the launcher, its overrides back in the task."""
+    has it, no stamps or launcher, less the files its `.harborignore` rules hide."""
     overrides = f"{LAUNCHER}/task/"
     held = (f"{overrides}{name}" for name in DIGEST_FILES)
-    patterns = ("task.toml", *DIGEST_FILES, *held)
+    patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
     async with open_bundle(storage, archive_digest, patterns) as opened:
         entries, files = opened.entries, opened.files
     if any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries):
@@ -842,17 +849,23 @@ async def authored_hashes(
         )
     task = _unstamped(authored_package_task(files["task.toml"]))
     tree = ManifestTree(entries, files, {"task.toml": task})
-    return harbor_content_digest(tree.root), _folder_checksum(tree)
+    if any(path.endswith(".harborignore") for path in files):
+        ignores = HarborIgnore(tree.root)
+        kept = (e for e in entries if not ignores.excludes(tree.root / e.path))
+        tree = replace(tree, entries=tuple(kept))
+    # A stored digest leaves out a root `trajectory.json`, which Harbor's own counts.
+    digest = _outer_digest(tree.root, _manifest_file_digest(tree), ROOT_FILES)
+    return digest, _folder_checksum(tree)
 
 
 def _folder_checksum(tree: ManifestTree) -> str:
     """Harbor's `Task.checksum` of *tree*, dirhash's SHA-256 over every file's path and
-    bytes. A link, or a file a `.harborignore` rule hides, makes it miss Harbor's."""
+    bytes. A link in the owner's folder makes it miss Harbor's."""
     file_digest = _manifest_file_digest(tree)
     root: dict[str, Any] = {}
     for entry in tree.entries:
         *parents, name = entry.path.split("/")
-        if entry.directory or name == ".harborignore":
+        if entry.directory:
             continue
         folder = root
         for parent in parents:

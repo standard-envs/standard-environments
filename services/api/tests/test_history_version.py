@@ -28,7 +28,7 @@ from ge_core.ports.identity import Principal, Role
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 #: Files of the task folder that a package lists under `launcher_files`.
-OVERRIDES = ("tests/local.yaml", ".gitignore")
+OVERRIDES = ("tests/local.yaml", ".gitignore", "tests/.harborignore")
 #: One uploaded result and the run read it becomes; the web table renders the same file.
 FIXTURE = json.loads(
     (
@@ -183,6 +183,25 @@ async def test_a_stored_version_hashes_as_harbor_hashes_the_owners_folder(
     assert await authored_hashes(storage, row.archive_digest) == own
 
 
+@pytest.mark.parametrize("launcher", ["#!/bin/sh\n", None], ids=["package", "plain"])
+async def test_a_stored_version_keeps_harbors_own_file_rules(
+    tmp_path: Path, launcher: str | None
+) -> None:
+    """Harbor counts a root trajectory and leaves out what a rules file hides, and the
+    rules file. Rules outside a test or solution folder hide nothing."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    task = _folder(tmp_path / "task")
+    (task / "trajectory.json").write_text("{}")
+    (task / ".harborignore").write_text("answer.txt\n")
+    (task / "tests/.harborignore").write_text("*.log\nlocal.yaml\ncache/\n")
+    (task / "tests/cache").mkdir()
+    for hidden in ("tests/run.log", "tests/cache/a.txt"):
+        (task / hidden).write_text("hidden")
+    row = await _pushed(storage, task, 1, launcher=launcher)
+    assert row.archive_digest is not None
+    assert await authored_hashes(storage, row.archive_digest) == _hashes(task)
+
+
 @pytest.mark.parametrize("proof", ["lock-digest", "checksum"])
 async def test_an_uploaded_run_names_the_version_its_files_match(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, proof: str
@@ -228,6 +247,34 @@ async def test_the_checksum_tells_versions_of_one_digest_apart(
     rows = _Rows(monkeypatch, versions)
     await rows.push(storage, versions[1], await _upload(storage, *_hashes(task)))
     assert (rows.job.imported_history or {})["version"] == named
+
+
+async def test_a_version_is_read_once_and_none_after_the_one_that_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One import's attempts share what was read, and a later one reads on from it."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    tasks = [_folder(tmp_path / answer, answer) for answer in ("one", "two", "three")]
+    versions = [
+        await _pushed(storage, task, number, launcher="one")
+        for number, task in enumerate(tasks, 1)
+    ]
+    rows = _Rows(monkeypatch, versions)
+    hashed = AsyncMock(side_effect=authored_hashes)
+    monkeypatch.setattr(history, "authored_hashes", hashed)
+    scan = history._Versions(rows.session, storage, versions[0])
+    for ran, read in ((0, 1), (2, 3), (1, 3)):
+        digest, checksum = _hashes(tasks[ran])
+        attempt = history.Attempt(
+            {"task_checksum": checksum},
+            history._TrialEvidence(),
+            {"executed": digest, "parent": None},
+            b"",
+        )
+        assert await scan.executed(attempt, None) is versions[ran]
+        assert [call.args[1] for call in hashed.await_args_list] == [
+            version.archive_digest for version in versions[:read]
+        ]
 
 
 async def test_one_changed_file_leaves_the_version_unknown(

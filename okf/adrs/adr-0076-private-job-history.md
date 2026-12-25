@@ -43,21 +43,24 @@ row (2026-12-24, STA-1572).
 
 Find the version an import ran from the hashes Harbor wrote into its files (2026-12-25,
 [STA-1589](https://linear.app/standard-environments/issue/STA-1589)). A push adds our stamp to a
-package's stored `task.toml`, so a run of the owner's own folder records a digest that no stored
-version has. The importer first looks for the lock's task digest among the stored ones. If no version
-has it, `authored_hashes` hashes each version's task folder as the owner has it: without our stamps
-and the launcher's files, and with the `launcher_files` overrides back in the task. The importer
-compares the lock's digest with those. A run whose lock names no digest is compared by Harbor's
-`task_checksum` instead. A regrade takes the version of the run it regrades when that is known. Its own
-checksum is of the task that graded it, so the importer does not use it.
+package's stored `task.toml`, so a run of the owner's own folder records a digest that no stored version
+has. The importer first looks for the lock's task digest among the stored ones. If no version has it,
+`authored_hashes` hashes each version's task folder as the owner has it: without our stamps and the
+launcher's files, with the `launcher_files` overrides back in the task. It follows Harbor's rules for a
+root `trajectory.json` and for a `.harborignore`, which our stored digest does not
+([ADR-0030](adr-0030-cli-pypi-packaging.md)). The importer compares the lock's digest with those. A run
+whose lock names no digest is compared by Harbor's `task_checksum` instead. A regrade takes the version
+of the run it regrades when that is known. Its own checksum is of the task that graded it, so the
+importer does not use it.
 
-When several versions match the digest, the importer names the one that also gives the checksum,
-since the checksum counts files the digest leaves out. Otherwise it names the first match in version
-order, which is the earlier of two versions that differ only in their launcher. A match proves which
-task files ran. Finding no match does not prove that the files were never pushed, so the version
-stays unknown. A launcher that writes into the task folder before Harbor starts can change both
-hashes, and a `__pycache__` folder changes the checksum but not the digest. The importer skips a
-version whose stored files it cannot read.
+When several versions match the digest, the importer names the one that also gives the checksum, since
+the checksum counts files the digest leaves out. Otherwise it names the first match in version order,
+which is the earlier of two versions that differ only in their launcher. It reads the versions' files in
+that order, each version once an import, and reads no further than a version that gives every hash the
+importer compares. A match proves which task files ran. Finding no match does not prove that the files
+were never pushed, so the version stays unknown. A launcher that writes into the task folder before
+Harbor starts can change both hashes, and a `__pycache__` folder changes the checksum but not the
+digest. The importer skips a version whose stored files it cannot read.
 
 A team run's import also reads the trial's `agent/hub` lifecycle, usage and message files and its
 seat trajectories, with hosted ingest's parser and read bound, for its seat rows and hub usage
