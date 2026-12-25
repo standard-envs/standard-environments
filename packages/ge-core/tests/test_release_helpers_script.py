@@ -905,6 +905,7 @@ def test_sandbox_gateway_digest_returns_newest_successful_image(
     _api(tmp_path, f"{repo}/deployments/50", {"id": 50, "payload": {"image": digest}})
 
     assert _last(github, "sandbox-gateway-digest").stdout.strip() == digest
+    assert _last(github, "sandbox-gateway-sha").stdout.strip() == "f" * 40
 
 
 def test_a_failed_terraform_attempt_names_its_commit_so_a_tick_reapplies_it(

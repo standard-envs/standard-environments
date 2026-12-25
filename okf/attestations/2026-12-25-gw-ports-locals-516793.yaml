@@ -1,0 +1,6 @@
+- note: "okf/architectures/network-topology.md"
+  by: "agent7/gw-deploy"
+  at: "2026-12-25T04:17:55.997382Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact for infra/sandboxes/firewall.tf after moving gateway_inside_port (8443) and gateway_outside_port (8080) from variables to locals with unchanged values. Searched with git grep -n 'gateway_inside_port\\|gateway_outside_port\\|8443\\|sandbox-to-gateway\\|load-balancer-to-gateway' okf/architectures/network-topology.md: no hits. Body not re-read."

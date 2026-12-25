@@ -200,8 +200,6 @@ jobs:
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
     environment: production
     runs-on: [self-hosted, beast]
-    outputs:
-      superseded: ${{ steps.supersession.outputs.superseded }}
     env: &release-env
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
@@ -241,7 +239,7 @@ jobs:
           # The newest attempt too: a failed newer release may already have moved the VM.
           attempted="$(infra/main-vm/last-release.sh newest-sha)"
           args=(--commit "$COMMIT" --last "$last" --last "$attempted")
-          if [[ "$COMMIT" == "$last" || "$COMMIT" == "$attempted" ]]; then
+          if [[ -n "$BUILT" && ( "$COMMIT" == "$last" || "$COMMIT" == "$attempted" ) ]]; then
             success_payload="$(infra/main-vm/last-release.sh last-payload)"
             attempted_payload="$(infra/main-vm/last-release.sh newest-payload)"
             args+=(--candidate "$BUILT" --previous "$success_payload" --previous "$attempted_payload")
@@ -694,11 +692,6 @@ jobs:
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
-      - name: Export whether this release was superseded
-        id: supersession
-        if: always()
-        run: echo "superseded=${SUPERSEDED:-false}" >> "$GITHUB_OUTPUT"
-
   # The billing job's image moves right after Migrate, ahead of apply's release queue (STA-66).
   # Skipped unless Build succeeded; a rollback leaves the job to apply's own repoint.
   billing:
@@ -1056,10 +1049,11 @@ jobs:
   # Roll out a new sandbox gateway VM when the selected payload carries a new digest.
   sandbox-gateway:
     needs: [pending, build, apply, terraform]
+    # Review finding declined: decided before at the gateway job (PR 3039 r5,
+    # timeout-minutes); no deploy job sets one. See that note above.
     if: >-
       !cancelled() && needs.pending.result == 'success'
       && needs.pending.outputs.noop != 'true'
-      && needs.apply.outputs.superseded != 'true'
       && vars.SANDBOX_GATEWAY_PROJECT != ''
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.apply.result == 'success' || needs.apply.result == 'skipped')
@@ -1078,7 +1072,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
-      BUILT: ${{ needs.build.outputs.payload }}
+      BUILT: ${{ needs.build.outputs.payload || needs.pending.outputs.selected }}
       SELECTED: ${{ needs.pending.outputs.selected }}
       ROLLBACK: ${{ needs.pending.outputs.rollback }}
       GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
@@ -1093,11 +1087,27 @@ jobs:
       SANDBOX_GATEWAY_AUDIENCE: ${{ vars.SANDBOX_GATEWAY_AUDIENCE }}
     steps:
       - *history-checkout
+      - *skip-superseded
 
       - name: Decide whether the sandbox gateway image changed
         id: decide
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if [ "${SUPERSEDED:-}" = true ]; then
+            echo "rollout=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" = workflow_run ]; then
+            gw_last="$(infra/main-vm/last-release.sh sandbox-gateway-sha)"
+            gw_superseded="$(uv run --no-project python scripts/deploy_decide.py superseded \
+              --commit "$COMMIT" --last "$gw_last")"
+            if [ "$gw_superseded" = SUPERSEDED=true ]; then
+              echo "rollout=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           payload="${ROLLBACK:-${BUILT:-${SELECTED:-}}}"
           image="$(jq -r '.sandbox_gateway // ""' <<<"${payload:-"{}"}")"
           if [ -z "$image" ]; then

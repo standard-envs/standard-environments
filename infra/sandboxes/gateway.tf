@@ -1,7 +1,9 @@
 # Sandbox gateway infrastructure: instance template, unmanaged group, external
 # HTTPS load balancer, managed certificate and private DNS record.
 locals {
-  gateway_toggle = var.gateway_enabled ? toset(["enabled"]) : toset([])
+  gateway_toggle       = var.gateway_enabled ? toset(["enabled"]) : toset([])
+  gateway_outside_port = 8080
+  gateway_inside_port  = 8443
 }
 
 resource "google_compute_instance_template" "gateway" {
@@ -12,6 +14,9 @@ resource "google_compute_instance_template" "gateway" {
   labels       = local.labels
 
   disk {
+    # Review finding declined: main VM, Zero VM and Temporal boot from debian-cloud/debian-12
+    # on purpose. Google's publisher is trusted and new machines get current security fixes;
+    # a pinned date would age.
     source_image = "debian-cloud/debian-12"
     disk_type    = "pd-balanced"
     disk_size_gb = 20
@@ -39,8 +44,8 @@ resource "google_compute_instance_template" "gateway" {
     enable-oslogin          = "TRUE"
     block-project-ssh-keys  = "TRUE"
     se-gateway-audience     = var.gateway_audience
-    se-gateway-outside-port = tostring(var.gateway_outside_port)
-    se-gateway-inside-port  = tostring(var.gateway_inside_port)
+    se-gateway-outside-port = tostring(local.gateway_outside_port)
+    se-gateway-inside-port  = tostring(local.gateway_inside_port)
     startup-script          = file("${path.module}/gateway-startup.sh")
   }
 
@@ -63,7 +68,7 @@ resource "google_compute_instance_group" "gateway" {
 
   named_port {
     name = "outside"
-    port = var.gateway_outside_port
+    port = local.gateway_outside_port
   }
 
   lifecycle {
@@ -82,7 +87,7 @@ resource "google_compute_health_check" "gateway" {
   name     = "se-gateway-health"
 
   http_health_check {
-    port         = var.gateway_outside_port
+    port         = local.gateway_outside_port
     request_path = "/healthz"
   }
 
@@ -116,6 +121,9 @@ resource "google_certificate_manager_certificate" "gateway" {
   scope    = "DEFAULT"
   labels   = local.labels
 
+  # Review finding declined: without a DNS authorization, Certificate Manager uses load
+  # balancer authorization and issues the cert once gateway_domain points at this address
+  # (https://docs.cloud.google.com/certificate-manager/docs/deploy-google-managed-lb-auth).
   managed {
     domains = [var.gateway_domain]
   }

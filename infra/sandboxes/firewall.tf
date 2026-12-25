@@ -15,12 +15,12 @@ locals {
       ranges    = [local.gateway_range], tags = ["sandbox"]
     }
     sandbox-to-gateway = {
-      direction = "INGRESS", priority = 900, effect = "allow", protocol = "tcp", ports = [tostring(var.gateway_inside_port)]
+      direction = "INGRESS", priority = 900, effect = "allow", protocol = "tcp", ports = [tostring(local.gateway_inside_port)]
       ranges    = [local.vm_range], tags = ["sandbox-gateway"]
     }
     # Google's load balancers and their health checks.
     load-balancer-to-gateway = {
-      direction = "INGRESS", priority = 900, effect = "allow", protocol = "tcp", ports = [tostring(var.gateway_outside_port)]
+      direction = "INGRESS", priority = 900, effect = "allow", protocol = "tcp", ports = [tostring(local.gateway_outside_port)]
       ranges    = ["130.211.0.0/22", "35.191.0.0/16"], tags = ["sandbox-gateway"]
     }
     # Google IAP, as for the main VM.

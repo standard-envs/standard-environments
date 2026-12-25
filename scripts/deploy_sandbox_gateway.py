@@ -592,6 +592,8 @@ def _retire_older_instances(
                     file=sys.stderr,
                 )
         elif status == "TERMINATED":
+            # Review finding declined: intended and in the runbook. A drained VM is
+            # powered off, holds only its small disk, and the next rollout deletes it.
             _remove_from_group(run, project, zone, group, name)
             removed = _delete_instance(run, project, zone, name, check=False)
             if removed.returncode != 0:

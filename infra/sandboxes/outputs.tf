@@ -27,7 +27,7 @@ output "gateway_audience" {
   value = var.gateway_enabled ? var.gateway_audience : null
 }
 output "gateway_internal_address" {
-  value = var.gateway_enabled ? "gateway.se-sandboxes.internal:${var.gateway_inside_port}" : null
+  value = var.gateway_enabled ? "gateway.se-sandboxes.internal:${local.gateway_inside_port}" : null
 }
 output "gateway_instance_template" {
   value = var.gateway_enabled ? google_compute_instance_template.gateway["enabled"].name : null

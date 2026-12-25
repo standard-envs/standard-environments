@@ -39,18 +39,6 @@ variable "sandbox_egress_alarm_bytes" {
   sensitive   = true
 }
 
-variable "gateway_outside_port" {
-  description = "Where the gateway machine takes requests from the load balancer."
-  type        = number
-  default     = 8080
-}
-
-variable "gateway_inside_port" {
-  description = "Where the gateway machine takes requests from sandboxes."
-  type        = number
-  default     = 8443
-}
-
 variable "deployer_account" {
   description = "Email of the release workflow's deployer service account."
   type        = string

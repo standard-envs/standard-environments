@@ -529,3 +529,59 @@ def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
 
     assert len(seen_timeouts) == 2
     assert all(t is not None and 0 < t <= 90.0 for t in seen_timeouts)
+
+
+def test_default_ports_match_terraform_locals() -> None:
+    """Keep deploy script port defaults locked to infra/sandboxes/gateway.tf locals."""
+    import inspect
+    import re
+
+    mod = _load()
+    infra = Path(__file__).resolve().parents[3] / "infra" / "sandboxes"
+    gateway_tf = (infra / "gateway.tf").read_text()
+    variables_tf = (infra / "variables.tf").read_text()
+    assert 'variable "gateway_inside_port"' not in variables_tf
+    assert 'variable "gateway_outside_port"' not in variables_tf
+    inside_match = re.search(r"\bgateway_inside_port\s*=\s*(\d+)", gateway_tf)
+    outside_match = re.search(r"\bgateway_outside_port\s*=\s*(\d+)", gateway_tf)
+    assert inside_match and outside_match
+    expected_inside = int(inside_match.group(1))
+    expected_outside = int(outside_match.group(1))
+    params = inspect.signature(mod.deploy).parameters
+    assert params["inside_port"].default == expected_inside
+    assert params["outside_port"].default == expected_outside
+    captured: dict[str, Any] = {}
+
+    def fake_deploy(**kwargs: Any) -> str | None:
+        """Capture parsed CLI arguments without running a rollout."""
+        captured.update(kwargs)
+        return None
+
+    original_deploy = mod.deploy
+    mod.deploy = fake_deploy
+    try:
+        rc = mod.main(
+            [
+                "--project",
+                "p",
+                "--zone",
+                "us-east1-b",
+                "--group",
+                "g",
+                "--dns-zone",
+                "dz",
+                "--dns-name",
+                "gw.internal.",
+                "--image",
+                IMAGE,
+                "--repository",
+                REPO,
+                "--audience",
+                AUDIENCE,
+            ]
+        )
+    finally:
+        mod.deploy = original_deploy
+    assert rc == 0
+    assert captured["inside_port"] == expected_inside
+    assert captured["outside_port"] == expected_outside
