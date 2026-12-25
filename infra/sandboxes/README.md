@@ -64,6 +64,7 @@ Their rights are the grants in [`accounts.tf`](accounts.tf), [`buckets.tf`](buck
 | Output | Names |
 | --- | --- |
 | `sandbox_project_id` | The sandbox project |
+| `environment_name` | The environment label passed to sandbox resources |
 | `network`, `vms_subnetwork`, `gateway_subnetwork` | Full resource names, `projects/<project>/...` |
 | `launcher_account`, `gateway_account` | The two accounts' emails |
 | `gateway_repository` | Where the gateway's image is pushed |

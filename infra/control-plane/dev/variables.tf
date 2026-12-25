@@ -143,3 +143,9 @@ variable "event_deployments" {
     error_message = "event_deployments must be lowercase deployment names (letters, digits, hyphens)."
   }
 }
+
+variable "sandbox_settings_enabled" {
+  description = "Pass infra/sandboxes outputs to main VM metadata; off keeps them unset."
+  type        = bool
+  default     = false
+}

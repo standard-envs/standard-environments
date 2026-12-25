@@ -1,0 +1,32 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:22:26.134033Z"
+  kind: reread
+  status: pass
+  method: "Read the added Sandbox settings from Terraform section against infra/sandboxes/outputs.tf, infra/control-plane/dev/variables.tf, infra/control-plane/dev/main_vm.tf, infra/main-vm/startup.sh, infra/main-vm/ge-release.sh, infra/main-vm/compose.yaml, and infra/main-vm/env.example; docker compose config v5.8.1 verified null/value behavior on api/worker only; the rest of the runbook was not re-read."
+  details: "Documents optional GE_SANDBOX_* wiring from infra/sandboxes outputs through main VM metadata, release.conf, deploy.env, and compose.yaml, plus the four switch-on steps."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:22:27.581584Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph beside the se-sandbox-events paragraph against infra/control-plane/dev/main_vm.tf, infra/control-plane/dev/variables.tf, infra/main-vm/startup.sh, infra/main-vm/ge-release.sh, and infra/main-vm/compose.yaml; the rest of the note was not re-read."
+  details: "Adds the sandbox_settings_enabled switch and ge-sandbox-* metadata path, keeping GE_SANDBOX_EVENTS_SUBSCRIPTION unset."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:22:29.056318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact for infra/control-plane/dev/variables.tf. Searched with grep -n -i 'sandbox\\|GE_SANDBOX\\|sandbox_settings_enabled\\|remote_state': no hit for sandbox_settings_enabled, GE_SANDBOX_*, or terraform_remote_state. Body not re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:22:56.119683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact for okf/architectures/gcp-control-plane.md. Searched both with grep -n -i 'sandbox_settings_enabled\\|GE_SANDBOX_\\|ge-sandbox-\\|terraform_remote_state': no hits. Bodies not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:22:56.119683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact for okf/architectures/gcp-control-plane.md. Searched both with grep -n -i 'sandbox_settings_enabled\\|GE_SANDBOX_\\|ge-sandbox-\\|terraform_remote_state': no hits. Bodies not re-read."

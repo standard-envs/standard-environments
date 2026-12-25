@@ -510,6 +510,30 @@ def test_a_release_applies_without_the_plugin_run_settings(watcher: Watcher) -> 
     assert written["GE_PLUGIN_RUN_JOB"] == written["GE_PLUGIN_RUN_REGION"] == ""
 
 
+def test_sandbox_settings_in_release_conf_pass_only_nonempty_keys(
+    watcher: Watcher,
+) -> None:
+    """Only non-empty GE_SANDBOX_* keys reach deploy.env; events stay ignored."""
+    conf = Path(watcher.env["GE_RELEASE_CONF"])
+    conf.write_text(
+        conf.read_text()
+        + "GE_SANDBOX_PROJECT=sandboxes-test\n"
+        + "GE_SANDBOX_ENVIRONMENT=poc\n"
+        + "GE_SANDBOX_GATEWAY_DOMAIN=\n"
+        + "GE_SANDBOX_EVENTS_SUBSCRIPTION=projects/p/subscriptions/s\n"
+    )
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    written = watcher.deploy_env()
+    assert written["GE_SANDBOX_PROJECT"] == "sandboxes-test"
+    assert written["GE_SANDBOX_ENVIRONMENT"] == "poc"
+    assert "GE_SANDBOX_GATEWAY_DOMAIN" not in written
+    assert "GE_SANDBOX_EVENTS_SUBSCRIPTION" not in written
+
+
 def test_reapplying_the_same_release_with_new_config_keeps_the_rollback_target(
     watcher: Watcher,
 ) -> None:

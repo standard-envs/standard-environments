@@ -1881,3 +1881,14 @@ To clear a stall by hand, terminate only the root holder, guarded on its `backen
 Changing the recipient means updating `TF_VAR_alert_email` in both the root `.env` and the Deploy secret of the same name, then an apply. None of this changes VM metadata, so an apply of `alerting.tf` needs no boot-script rerun.
 
 The `NEXT_PUBLIC_GE_ZERO_URL` repository variable supplies the optional Zero endpoint to automatic web-image builds and Deploy recovery builds. Keep it absent until pilot runtime acceptance; changing this compiled value requires a fresh image version. The Zero runbook records activation and rollback.
+
+## Sandbox settings from Terraform
+
+The API and worker receive eleven `GE_SANDBOX_*` settings from `infra/sandboxes` outputs through `infra/control-plane/dev` remote state, main VM metadata, `/etc/ge/release.conf`, `/opt/ge/deploy.env`, and `infra/main-vm/compose.yaml` (keys with no value, so unset or empty settings stay absent in the container rather than `""`). `GE_SANDBOX_EVENTS_SUBSCRIPTION` is left out everywhere until its live rights are verified and enabled. `sandbox_settings_enabled` defaults to `false` in `infra/control-plane/dev/variables.tf`, keeping remote state unread and every `ge-sandbox-*` metadata key absent until switched on. Because `infra/terraform-roots.toml` applies `infra/control-plane/dev` before `infra/sandboxes`, a new or changed `infra/sandboxes` output reaches the main VM's metadata on the next Deploy run after `infra/sandboxes` applies.
+
+To switch sandbox settings on, in order:
+
+1. Apply `infra/sandboxes` first (including `environment_name`, and any gateway outputs when enabled). Check with `terraform -chdir=infra/sandboxes output -json` that the expected values are present and non-empty.
+2. Set `sandbox_settings_enabled = true` in `infra/control-plane/dev/dev.auto.tfvars` and let Deploy apply it. Check with `gcloud compute instances describe ge-dev-main --zone us-east1-b --format=json | jq '.metadata.items[] | select(.key | startswith("ge-sandbox-"))'` that the non-empty `ge-sandbox-*` keys appear and empty outputs (such as unset gateway outputs) are absent.
+3. Rerun the main VM startup script over IAP SSH so `/etc/ge/release.conf` picks up the new metadata: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --command 'sudo google_metadata_script_runner startup'`. Check with `sudo grep '^GE_SANDBOX_' /etc/ge/release.conf` that only the non-empty keys are listed and `GE_SANDBOX_EVENTS_SUBSCRIPTION` is absent.
+4. Trigger a release (or wait for the next release) so `ge-release.sh` refreshes `/opt/ge/deploy.env` and recreates `api` and `worker`. Check with `sudo grep '^GE_SANDBOX_' /opt/ge/deploy.env` and `docker inspect` (or `docker exec <api|worker> env | grep '^GE_SANDBOX_'`) that only the configured keys are present and `score-worker`, `finish-worker`, and `web` have none.

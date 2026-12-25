@@ -13,6 +13,31 @@ locals {
     for client in local.temporal_clients :
     client => "${module.temporal_server.tls_secret_prefix}-client-${client}"
   }
+  # Leave unset or empty outputs out of VM metadata so containers see them as absent.
+  sandbox_metadata = {
+    for key, value in {
+      ge-sandbox-project          = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_project_id, "")
+      ge-sandbox-subnetwork       = try(data.terraform_remote_state.sandboxes[0].outputs.vms_subnetwork, "")
+      ge-sandbox-launcher-account = try(data.terraform_remote_state.sandboxes[0].outputs.launcher_account, "")
+      ge-sandbox-gateway-account  = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_account, "")
+      ge-sandbox-outputs-bucket   = try(data.terraform_remote_state.sandboxes[0].outputs.outputs_bucket, "")
+      ge-sandbox-vault-bucket     = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_secrets_bucket, "")
+      ge-sandbox-ssh-ca-key       = try(data.terraform_remote_state.sandboxes[0].outputs.ssh_ca_key_version, "")
+      ge-sandbox-environment      = try(data.terraform_remote_state.sandboxes[0].outputs.environment_name, "")
+      ge-sandbox-gateway-domain   = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_domain, "")
+      ge-sandbox-gateway-audience = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_audience, "")
+      ge-sandbox-gateway-address  = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_internal_address, "")
+    } : key => value if value != null && value != ""
+  }
+}
+
+data "terraform_remote_state" "sandboxes" {
+  count   = var.sandbox_settings_enabled ? 1 : 0
+  backend = "gcs"
+  config = {
+    bucket = "${var.project_id}-tfstate"
+    prefix = "sandboxes"
+  }
 }
 
 # Terraform creates the secrets; the operator adds their versions (env.example).
@@ -243,7 +268,7 @@ resource "google_compute_instance" "main_vm" {
     enable_integrity_monitoring = true
   }
 
-  metadata = {
+  metadata = merge({
     enable-oslogin          = "TRUE"
     block-project-ssh-keys  = "TRUE"
     enable-guest-attributes = "TRUE"
@@ -266,7 +291,7 @@ resource "google_compute_instance" "main_vm" {
     ge-compose        = file("${path.module}/../../main-vm/compose.yaml")
     ge-release-script = file("${path.module}/../../main-vm/ge-release.sh")
     startup-script    = file("${path.module}/../../main-vm/startup.sh")
-  }
+  }, local.sandbox_metadata)
 
   allow_stopping_for_update = true
   depends_on = [

@@ -340,8 +340,34 @@ install() { mkdir -p "${!#}"; }
 chown() { :; }
 systemctl() { [[ "$*" != "restart ge-web-egress" || "$FAULT" != nft ]]; }
 curl() {
-  local key="${!#}"
+  local write_code=0 key="${!#}"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -w) write_code=1; shift 2 ;;
+      *) key="$1"; shift ;;
+    esac
+  done
   key="${key##*/}"
+  if ((write_code)); then
+    if [[ "$key" == "$FAULT" ]]; then
+      printf '\n500'
+      return 0
+    fi
+    if [[ "$key" == ge-sandbox-* ]]; then
+      if [[ "$key" == ge-sandbox-project && "$FAULT" == "sandbox-set" ]]; then
+        printf 'sandboxes-test\n200'
+        return 0
+      fi
+      if [[ "$key" == ge-sandbox-gateway-domain && "$FAULT" == "sandbox-set" ]]; then
+        printf '\n200'
+        return 0
+      fi
+      printf '\n404'
+      return 0
+    fi
+    printf '%s\n200' "$key"
+    return 0
+  fi
   [[ "$key" != "$FAULT" && "$key" != ge-plugin-run-* ]] || return 1
   [[ "$FAULT" != "empty-$key" ]] || return 0
   printf '%s' "$key"
@@ -385,6 +411,7 @@ def test_web_restart_requires_successful_boot(tmp_path: Path, fault: str) -> Non
         conf = (tmp_path / "etc/ge/release.conf").read_text().splitlines()
         assert "GE_RELEASE_BUCKET=ge-release-bucket" in conf
         assert "GE_PLUGIN_RUN_JOB=" in conf
+        assert not [line for line in conf if line.startswith("GE_SANDBOX_")]
         for client in ("main-api", "main-worker"):
             directory = tmp_path / "etc/ge/temporal" / client
             assert (directory / "client.pem").read_bytes() == (
@@ -656,6 +683,84 @@ def test_the_worker_is_given_the_build_recovery_topic_terraform_creates() -> Non
     assert worker.get("GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC") == (
         f"${{GE_PLUGIN_RUN_PROJECT:+projects/{project}/topics/{topic[1]}}}"
     )
+
+
+SANDBOX_ENV_KEYS = (
+    "GE_SANDBOX_PROJECT",
+    "GE_SANDBOX_SUBNETWORK",
+    "GE_SANDBOX_LAUNCHER_ACCOUNT",
+    "GE_SANDBOX_GATEWAY_ACCOUNT",
+    "GE_SANDBOX_OUTPUTS_BUCKET",
+    "GE_SANDBOX_VAULT_BUCKET",
+    "GE_SANDBOX_SSH_CA_KEY",
+    "GE_SANDBOX_ENVIRONMENT",
+    "GE_SANDBOX_GATEWAY_DOMAIN",
+    "GE_SANDBOX_GATEWAY_AUDIENCE",
+    "GE_SANDBOX_GATEWAY_ADDRESS",
+)
+
+
+def test_sandbox_settings_are_absent_when_unset_and_scoped_to_api_and_worker() -> None:
+    """Sandbox keys carry no value so unset keys stay absent, on api/worker only."""
+    services = _services()
+    for name in ("api", "worker"):
+        env = services[name]["environment"]
+        assert {k: env[k] for k in SANDBOX_ENV_KEYS} == {
+            k: None for k in SANDBOX_ENV_KEYS
+        }, name
+        assert "GE_SANDBOX_EVENTS_SUBSCRIPTION" not in env
+    for name in ("score-worker", "finish-worker", "web"):
+        env = services[name].get("environment", {})
+        assert not [k for k in env if k.startswith("GE_SANDBOX_")], name
+    for rel in (
+        "infra/main-vm/compose.yaml",
+        "infra/main-vm/startup.sh",
+        "infra/main-vm/ge-release.sh",
+    ):
+        assert "GE_SANDBOX_EVENTS_SUBSCRIPTION" not in (ROOT / rel).read_text(), rel
+    example = (ROOT / "infra/main-vm/env.example").read_text()
+    assert not re.search(r"^GE_SANDBOX_", example, re.MULTILINE)
+
+
+def test_startup_writes_only_nonempty_sandbox_settings_to_release_conf(
+    tmp_path: Path,
+) -> None:
+    """startup.sh omits HTTP 404 and empty sandbox metadata, writing real values."""
+    done = _boot_files(tmp_path, fault="sandbox-set")
+    assert done.returncode == 0, done.stderr
+    conf = (tmp_path / "etc/ge/release.conf").read_text().splitlines()
+    sandbox = [line for line in conf if line.startswith("GE_SANDBOX_")]
+    assert sandbox == ["GE_SANDBOX_PROJECT=sandboxes-test"]
+
+
+@pytest.mark.parametrize(
+    ("code", "body", "exit_code", "expected_rc", "expected_out"),
+    [
+        ("200", "val", 0, 0, "val"),
+        ("404", "", 0, 0, ""),
+        ("500", "err", 0, 1, ""),
+        ("", "", 22, 1, ""),
+    ],
+)
+def test_startup_metadata_optional_handles_200_404_and_errors(
+    code: str, body: str, exit_code: int, expected_rc: int, expected_out: str
+) -> None:
+    """metadata_optional returns empty on 404 and fails on errors."""
+    text = (ROOT / "infra/main-vm/startup.sh").read_text()
+    fn = text[text.index("metadata_optional() {") : text.index("secret() {")]
+    stub = f"""
+curl() {{
+  (( {exit_code} == 0 )) || return {exit_code}
+  printf '%s\n%s' {body!r} {code!r}
+}}
+"""
+    done = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", stub + fn + "metadata_optional k"],
+        text=True,
+        capture_output=True,
+    )
+    assert done.returncode == expected_rc, done.stderr
+    assert done.stdout == expected_out
 
 
 def test_worker_settings_are_in_environment_files_mounted_by_worker() -> None:
