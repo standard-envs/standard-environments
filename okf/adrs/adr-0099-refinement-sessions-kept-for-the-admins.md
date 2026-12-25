@@ -17,8 +17,10 @@ sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
   - "services/api/src/ge_api/routers/internal_refinement.py"
   - "services/api/src/ge_api/db/tables/traces.py"
+  - "services/api/src/ge_api/db/tables/data_removals.py"
   - "services/api/migrations/versions/20261224_refinement_sessions_kept.py"
   - "services/worker/src/ge_worker/call_record_deletion.py"
+  - "services/worker/src/ge_worker/data_removals.py"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0092-refinement-job-admission.md"
@@ -60,13 +62,18 @@ later to refine them like any other run. They belong to the work of many people.
 4. **One run for each job, one lane for each workflow.** The lane is the workflow's name with
    the first 8 characters of its id, and a second one ending in ` evals` is for its evals. So
    no lane holds the work of two people. A job's later batches stay in the lane of its first,
-   also after a rename. The run ends with the job. Its end is not announced to the refinement
-   service, so no refinement of it starts by itself.
+   also after a rename. The run ends with the job, and its end is sent to the refinement service
+   as any other run's is. A lane the service hasn't seen is off there, so nothing is refined until
+   the marked workflow's owner turns the lane on or presses Refine.
 5. **Each run goes with the workflow it is of.** `trace_runs.source_workflow_id` cascades from
    that workflow, so the runs go on the date of
    [ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md) in the same transaction. A trigger
    asks the worker to delete the run's folder, because its files lie under the marked workflow,
-   which stays. Until that date the admins can still read them.
+   which stays. Until that date the admins can still read them. What the refinement service holds
+   of them lies under the marked workflow too, so in that transaction `remove_trace_folder` also
+   writes one row in `data_removals`, due at once: the marked workflow's owner, the workflow that
+   went, the marked one (`kept_in`) and the names of the lanes there (`lanes`). The control worker
+   asks the service to stop each of those lanes, and an hour later to remove each.
 6. **Owners are told, not asked.** The guide says it, and so does the owner's page of refinement
    settings.
 
@@ -90,10 +97,10 @@ later to refine them like any other run. They belong to the work of many people.
   takes giving the role back, or an operator.
 - An owner's [download](../architectures/trace-data.md#downloading-a-workflow-sta-1417) does not
   hold what was kept of their refinements.
-- The marked workflow's owner can press Refine on a kept run, as on any of theirs. The
-  refinement service then holds its own copy of it, under the marked workflow. The service
-  removes data by workflow only, so that copy stays when the workflow the run is of is deleted.
-  Until it can remove one lane, no kept run should be refined.
+- The marked workflow's owner can refine a kept run, as any of theirs. The refinement service
+  then holds its own copy of it, which goes with its lane about an hour after the run.
+- A lane's name holds the name of the workflow it is of. The marked workflow's own rounds and
+  saved choices keep it after that workflow is deleted, as a round outlives its own workflow.
 - What an admin's refinement put in a pull request is not deleted with the run.
 - The app masks known shapes of secrets again before it stores a session. Another secret is
   stored as it was sent.

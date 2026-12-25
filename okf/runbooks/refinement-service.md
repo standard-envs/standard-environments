@@ -25,6 +25,7 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0093-workflow-run-ended-event.md"
   - "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/main-vm.md"
 depends_on: []
@@ -179,19 +180,23 @@ SELECT pg_notify('ge_worker_queues', 'queue:run-end-events');
 ## When a removal doesn't go through
 
 `data_removals` has one row for each deleted workflow and each closed account
-([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). It follows the service's
+([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)), and one with `kept_in` for
+the lanes that kept a deleted workflow's sessions in the workflow named there
+([ADR-0099](../adrs/adr-0099-refinement-sessions-kept-for-the-admins.md)). It follows the service's
 part. The app's own part doesn't wait for it: on the date the reconcile's `kept_workflows`
 step deletes the traces, and a failure there is in the worker's log. This lists what is late:
 
 ```sql
-SELECT removal_id, owner_id, workflow_id, remove_at, stopped_at, attempts, next_attempt_at, last_error
+SELECT removal_id, owner_id, workflow_id, kept_in, lanes, remove_at, stopped_at, attempts, next_attempt_at, last_error
 FROM data_removals
 WHERE removed_at IS NULL AND (remove_at < now() OR attempts > 0)
 ORDER BY remove_at;
 ```
 
 `stopped_at` is empty until the service has said that no job is left, and the removal waits
-for that and an hour more. A row long past its time with no `last_error` is one no worker asks
+for that and an hour more. A row with `lanes` asks for each lane in turn and is done once all
+are. A service that doesn't know lanes yet refuses the call (`not_understood`) and removes
+nothing. A row long past its time with no `last_error` is one no worker asks
 for. A local worker never asks for production's, so look whether production's own worker runs
 and has the address. `attempts` counts the calls in a row that failed. `last_error` has
 the words of the table above, except that `not_understood` is asked again too, and two more:
@@ -210,4 +215,5 @@ SELECT pg_notify('ge_worker_queues', 'queue:data-removals');
 
 The migration `d7b2f04c9e61` is not undone while a deleted workflow is kept: without
 `former_owner_id` its row would have no owner, so the downgrade refuses. Fix forward, and
-never delete kept workflows to get past it.
+never delete kept workflows to get past it. Undoing `5b8f2c6e1d94` deletes the rows with
+`kept_in`, and the service keeps those lanes. So look for open ones first.

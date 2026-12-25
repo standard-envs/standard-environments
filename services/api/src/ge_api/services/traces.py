@@ -309,8 +309,8 @@ async def rename_trace_folder(
 async def keep_refinement_sessions(
     session: AsyncSession, principal: Principal, folder_id: UUID, *, keeps: bool
 ) -> TraceFolder:
-    """Mark an admin's own folder as the one that keeps the sessions of everybody's
-    refinement jobs, or unmark it, which leaves what it has."""
+    """Have an admin's own folder keep the sessions of everybody's refinement jobs, or
+    stop: with what it has it is then an ordinary one, to share again (ADR-0099)."""
     if not principal.is_owner:
         raise TraceNotFound
     folder = await _owned_folder(session, principal, folder_id)
@@ -450,12 +450,26 @@ async def remove_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
     await _remember_group_roots(session, groups)
     # Its own readers were told when it was closed. The runs that refinement's workflow
     # keeps of it go now, and the admins still read that one.
-    for keeps in await session.scalars(
-        sa.select(TraceRun.workflow_id)
-        .where(TraceRun.source_workflow_id == folder_id)
-        .distinct()
-    ):
-        await notify_trace_folder(session, keeps)
+    kept = [
+        {"owner_id": owner_id, "kept_in": kept_in, "lanes": lanes}
+        for kept_in, owner_id, lanes in await session.execute(
+            sa.select(
+                TraceFolder.folder_id,
+                sa.func.coalesce(TraceFolder.owner_id, TraceFolder.former_owner_id),
+                sa.func.array_agg(sa.distinct(TraceRun.lane)),
+            )
+            .join(TraceRun, TraceRun.workflow_id == TraceFolder.folder_id)
+            .where(TraceRun.source_workflow_id == folder_id)
+            .group_by(TraceFolder.folder_id)
+        )
+    ]
+    for one in kept:
+        await notify_trace_folder(session, one["kept_in"])
+    # Only these runs say which lanes the refinement service may hold copies in.
+    await date_removals(
+        session,
+        [{**one, "workflow_id": folder_id, "remove_at": sa.func.now()} for one in kept],
+    )
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
     )

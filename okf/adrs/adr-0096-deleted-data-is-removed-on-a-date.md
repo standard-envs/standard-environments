@@ -53,14 +53,17 @@ running job is still writing. A person may also want a copy of their data before
 | Its running jobs | they are told to stop at once |
 | Its evals | their owner can read them until the date |
 | Its groups, runs and traces, the files of its live runs, and what the service holds | on the date, or sooner when the owner asks |
-| The sessions of its refinement jobs that are [kept for the admins](adr-0099-refinement-sessions-kept-for-the-admins.md) | with the workflow's row; the admins can read them until then |
+| The sessions of its refinement jobs that are [kept for the admins](adr-0099-refinement-sessions-kept-for-the-admins.md) | with the workflow's row; the admins can read them until then. What the service holds of them goes about an hour later |
 | The files of its uploaded traces | at the first content-store sweep after that, which an operator runs |
 
 1. **Kept for 30 days.** The number is `KEPT_DAYS` in `services/data_removals.py`, once.
 2. **One row for each removal.** `data_removals` holds the owner, the workflow (empty for an
    account), its name, the date and how far it came. It has no foreign key: it is still
    needed when the workflow and the account are gone. A workflow's row is written in the
-   transaction that deletes it.
+   transaction that deletes it. When its traces go on the date, a second row, due at once, names
+   the lanes that kept its refinement jobs' sessions
+   ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md), decision 5). It holds the
+   deleted workflow's id and not only the other one's, which would read as a date for all of that.
 3. **It is shut at once.** In that same transaction the keys made for the workflow are
    revoked, its shares and saved database connections deleted, and its `owner_id` moves to
    `former_owner_id`. Whatever asks for the owner then refuses it, to the people it was
@@ -99,7 +102,7 @@ running job is still writing. A person may also want a copy of their data before
     [gives its workflows back](../runbooks/workos-identity-lifecycle.md#deletion-reconciliation).
 11. **The owner can bring the date forward,** with `DELETE /workflows/{id}/kept`, and see what
     is still kept with `GET /workflows/kept`. Nobody can put it off, and there is no undo.
-12. **The row stays afterwards, without the name.** It says when the data was removed, and
+12. **The row stays afterwards, without the names.** It says when the data was removed, and
     keeps the reconcile from dating the same account again.
 
 ## Alternatives considered

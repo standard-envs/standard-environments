@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T04:48:55.356771Z"
+  kind: reread
+  status: pass
+  method: "Read both ADRs whole, and each changed passage against traces.remove_trace_folder, services/data_removals.py, the worker's data_removals.py, refinement_collected.end_collected and the migration. Their other claims were not checked again. A removal and the migration were run on a throwaway database."
+  details: "A deleted workflow's lanes in the marked workflow are stopped and removed at the refinement service, and a kept run's end is sent (ADR-0099)."
+- note: "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T04:48:55.356771Z"
+  kind: reread
+  status: pass
+  method: "Read both ADRs whole, and each changed passage against traces.remove_trace_folder, services/data_removals.py, the worker's data_removals.py, refinement_collected.end_collected and the migration. Their other claims were not checked again. A removal and the migration were run on a throwaway database."
+  details: "A deleted workflow's lanes in the marked workflow are stopped and removed at the refinement service, and a kept run's end is sent (ADR-0099)."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T04:48:58.990088Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages (trace-data's section on refinement's sessions, row TM-41, the runbook's section on removals) against traces.remove_trace_folder, the worker's data_removals.py, refinement_collected.end_collected and the migration. The rest of each note was not read again."
+  details: "A deleted workflow's lanes in the marked workflow are stopped and removed at the refinement service, and a kept run's end is sent (ADR-0099)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T04:48:58.990088Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages (trace-data's section on refinement's sessions, row TM-41, the runbook's section on removals) against traces.remove_trace_folder, the worker's data_removals.py, refinement_collected.end_collected and the migration. The rest of each note was not read again."
+  details: "A deleted workflow's lanes in the marked workflow are stopped and removed at the refinement service, and a kept run's end is sent (ADR-0099)."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T04:48:58.990088Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages (trace-data's section on refinement's sessions, row TM-41, the runbook's section on removals) against traces.remove_trace_folder, the worker's data_removals.py, refinement_collected.end_collected and the migration. The rest of each note was not read again."
+  details: "A deleted workflow's lanes in the marked workflow are stopped and removed at the refinement service, and a kept run's end is sent (ADR-0099)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T04:49:39.249469Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on tasks-agent-traces-refinement-kept-p against that block in tasks.json. The rest of the note was not read again."
+  details: "The guide's paragraph on kept sessions also says that an admin can have them refined, and when that goes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T05:55:12.315553Z"
+  kind: reread
+  status: pass
+  method: "Read row TM-41 against refinement_collected.end_collected, the owner's switch in routers/refinement.py (_owner_press) and the refinement service's code for a new lane, which is off. The rest of the note was not read again."
+  details: "TM-41 names among its open points that a lane that is on refines a kept session without a press."

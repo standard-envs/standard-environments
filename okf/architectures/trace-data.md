@@ -1701,7 +1701,7 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
   doesn't print becomes `-`, and the name is cut so that the lane fits 255 bytes.
 - **Size:** 64 MiB, as for any batch. The web relay passes the body on as it comes, so the API
   checks the caller before anything holds it, and then counts.
-- **End:** `finish_job` ends the run, which saves its files. No run-ended event is written. The
+- **End:** `finish_job` ends the run, which saves its files and writes its run-ended event. The
   transaction that makes a run or a session holds the job's row (`FOR SHARE`) until it commits,
   so a job never ends beside a run it can't see yet, which would stay open. It locks the job's
   workflow before the job, as a workflow's deletion does.
@@ -1709,7 +1709,8 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
   `kept_session_run_deletion_ask` then queues a 4-element `workflow` row
   `[owner, workflow, lane, folder]`, and the control worker deletes that run's folder alone. A
   worker older than this fails on the row and leaves it queued. `remove_trace_folder` calls
-  `notify_trace_folder` for the workflow the runs were kept in, whose admins still read it.
+  `notify_trace_folder` for the workflow the runs were kept in, whose admins still read it, and
+  dates the removal of their lanes at the refinement service in `data_removals`, due at once.
 
 ### Downloading a workflow (STA-1417)
 

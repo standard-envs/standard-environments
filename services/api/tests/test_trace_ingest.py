@@ -2117,7 +2117,7 @@ async def test_a_job_that_ends_while_it_sends_its_first_batch_keeps_no_run(
 async def test_a_finished_job_ends_the_run_that_was_kept_of_it(
     refined: Database, store: LocalNamedObjectStore
 ) -> None:
-    """Its files are written and the owner of that workflow is told of no event."""
+    """Its files are written, and its end is sent as any other run's is."""
     await _send_as_job(refined, store, WORKFLOW, work="eval")
     await end_collected(refined, WORKFLOW)  # type: ignore[arg-type]
     await end_collected(refined, COLLECTING)  # type: ignore[arg-type]
@@ -2127,4 +2127,4 @@ async def test_a_finished_job_ends_the_run_that_was_kept_of_it(
     assert [json.loads(ask.subject) for ask in refined.work] == [
         ["admin", str(COLLECTING), str(run.run_id)]
     ]
-    assert _events(refined) == []
+    assert [event.run_id for event in _events(refined)] == [run.run_id]
