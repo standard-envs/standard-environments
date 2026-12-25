@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -83,13 +84,13 @@ def declared_names(example: str) -> tuple[DeclaredName, ...]:
 
 def start_env_text(env: Mapping[str, Any] | None, secrets: Mapping[str, str]) -> str:
     """The `.env` for a job's *env*: its plain values, and *secrets* for the names that
-    picked a saved login. A launcher strips spaces and one outer pair of quotes."""
+    picked a saved login, read alike by a launcher that sources it or parses it."""
     lines = []
     for name, entry in (env or {}).items():
         value = entry["value"] if "value" in entry else secrets.get(name)
         if value is None:
             continue
-        if value != value.strip() or value[:1] in ("'", '"'):
-            value = f'"{value}"'
-        lines.append(f"{name}={value}\n")
+        # `shlex` splits a value at a single quote; a parser strips one pair alone.
+        quoted = f'"{value}"' if "'" in value else shlex.quote(value)
+        lines.append(f"{name}={quoted}\n")
     return "".join(lines)

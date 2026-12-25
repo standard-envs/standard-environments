@@ -156,3 +156,10 @@
   status: pass
   method: "Read the start.sh logins paragraph's cleaning, masking and refusal sentences against resolve_start_env, without_stray_whitespace and current_secrets, with test_start_env_logins.py. The rest of the note was not re-read."
   details: "An old key that ends in a line break is cleaned for .env and masked in that form; only a break inside a JSON secret is refused (STA-1585)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T01:17:41.001786Z"
+  kind: reread
+  status: pass
+  method: "Read the start_sh login bullet against start_env_text and _write_env, with test_start_env.py, which sources the file with /bin/sh. The rest of the note was not re-read."
+  details: "The .env lines are quoted for a shell (STA-1585)."

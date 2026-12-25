@@ -807,7 +807,8 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   phase manifest.
 - A `start_sh` launch also carries the logins picked for its `.env` in `task_secrets`
   (`resolve_start_env`; [vaulting](oidc-byok-vaulting.md)). On the VM `start_env_text`
-  joins them with the plain values in the job config's `start_sh.env`, and `_write_env`
+  joins them with the plain values in the job config's `start_sh.env`, quoted so that a
+  launcher that sources the file and one that parses it read the same value, and `_write_env`
   writes the file beside the package's `start.sh`, mode 0600, before the container is
   created. It is in no Docker argument and in no shipped file. A name filled this way is
   not also asked of `TASK_SECRETS`. A login that cannot be used fails the job as

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -76,6 +78,37 @@ def test_the_env_holds_plain_values_and_only_the_logins_the_run_named() -> None:
         "SPACED": " ends in a space ",
         "KEY": "sk=a#b",
     }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "claude code",
+        "a # b",
+        "https://proxy.test/v1?a=1&b=2",
+        "pa$$word",
+        "back\\slash",
+        'say "hi"',
+        "it's",
+    ],
+)
+def test_a_launcher_that_sources_the_env_reads_the_same_value(
+    tmp_path: Path, value: str
+) -> None:
+    """A `start.sh` can source its `.env` or parse it, and both read what was typed."""
+    text = start_env_text({"NAME": {"value": value}}, {})
+    (tmp_path / ".env").write_text(text, encoding="utf-8")
+
+    sourced = subprocess.run(
+        ["/bin/sh", "-c", '. ./.env && printf %s "$NAME"'],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert sourced.stdout == value
+    assert _read_back(text) == {"NAME": value}
 
 
 def test_a_run_that_names_nothing_gets_no_env() -> None:
