@@ -12,6 +12,10 @@ variables {
 run "with_no_level_the_plan_holds_no_channel_and_no_policy" {
   command = plan
 
+  variables {
+    sandbox_egress_alarm_bytes = ""
+  }
+
   assert {
     condition = (
       length(google_monitoring_notification_channel.sandbox_alerts) == 0
@@ -74,5 +78,32 @@ run "with_a_level_one_policy_emails_about_each_sandbox_vm" {
       )
     )
     error_message = "The email names the VM and gives the command that suspends it."
+  }
+}
+
+# A secret pasted with its line break, or one that is only blanks.
+run "a_level_pasted_with_a_line_break_is_read" {
+  command = plan
+
+  variables {
+    sandbox_egress_alarm_bytes = "7\n"
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.sandbox_egress[0].conditions[0].condition_threshold[0].threshold_value == 7
+    error_message = "The blanks around a level are not part of it."
+  }
+}
+
+run "a_level_of_blanks_is_no_level" {
+  command = plan
+
+  variables {
+    sandbox_egress_alarm_bytes = " \n"
+  }
+
+  assert {
+    condition     = length(google_monitoring_alert_policy.sandbox_egress) == 0
+    error_message = "A level of blanks creates nothing at Google."
   }
 }

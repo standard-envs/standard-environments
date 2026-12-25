@@ -2,8 +2,10 @@
 # (ADR-0090), and the alarm stops nothing itself.
 
 locals {
-  # Deploy passes an unset secret as "", which makes neither the channel nor the policy.
-  egress_alarms = nonsensitive(var.sandbox_egress_alarm_bytes != "") ? 1 : 0
+  # Deploy passes an unset secret as "". A pasted one may end in a line break, which tonumber refuses.
+  egress_alarm_bytes = trimspace(var.sandbox_egress_alarm_bytes)
+  # No level makes neither the channel nor the policy.
+  egress_alarms = nonsensitive(local.egress_alarm_bytes != "") ? 1 : 0
 }
 
 resource "google_monitoring_notification_channel" "sandbox_alerts" {
@@ -30,9 +32,11 @@ resource "google_monitoring_alert_policy" "sandbox_egress" {
         "metric.label.instance_name = starts_with(\"se-sbx-\")",
       ])
       comparison      = "COMPARISON_GT"
-      threshold_value = tonumber(var.sandbox_egress_alarm_bytes)
+      threshold_value = tonumber(local.egress_alarm_bytes)
       duration        = "0s"
       # A day's window catches a slow sender too, and a fast one as soon as it crosses.
+      # Review finding, invalid: Google allows a threshold alignment period of up to 25 hours
+      # (cloud.google.com/monitoring/alerts/concepts-indepth), and `duration` is 0.
       aggregations {
         alignment_period     = "86400s"
         per_series_aligner   = "ALIGN_SUM"

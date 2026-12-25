@@ -26,7 +26,8 @@ variable "launcher_token_creators" {
   type        = set(string)
 }
 
-# Deploy passes both from secrets (alarms.tf). No default, as for every value it passes.
+# Deploy passes both from secrets (alarms.tf). No default, as for every value it passes, and an
+# empty address is not caught, as in the control plane.
 variable "alert_email" {
   description = "Where the sandbox alarm emails: the address the app's alerts go to."
   type        = string
