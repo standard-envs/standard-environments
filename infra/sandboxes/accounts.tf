@@ -148,6 +148,7 @@ locals {
         "compute.instanceTemplates.list",
         "compute.instances.get",
         "compute.instances.list",
+        "compute.projects.get",
         "compute.zoneOperations.get",
       ]
     }
@@ -248,9 +249,26 @@ resource "google_service_account_iam_member" "deployer_acts_as_gateway" {
   member             = local.deployer_member
 }
 
-resource "google_project_iam_member" "deployer_gateway_ssh" {
-  for_each = var.gateway_enabled ? toset(["roles/compute.osAdminLogin", "roles/iap.tunnelResourceAccessor"]) : toset([])
+resource "google_project_iam_member" "deployer_gateway_oslogin" {
+  for_each = local.gateway_toggle
   project  = var.sandbox_project_id
-  role     = each.value
+  role     = "roles/compute.osAdminLogin"
   member   = local.deployer_member
+  condition {
+    title      = "se-gateway-oslogin-only"
+    expression = "resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
+  }
+}
+
+# Verify on the first live deploy whether IAP matches instance name or numeric ID;
+# admin-ssh-to-gateway also restricts port 22 to tag sandbox-gateway.
+resource "google_project_iam_member" "deployer_gateway_iap" {
+  for_each = local.gateway_toggle
+  project  = var.sandbox_project_id
+  role     = "roles/iap.tunnelResourceAccessor"
+  member   = local.deployer_member
+  condition {
+    title      = "se-gateway-iap-only"
+    expression = "resource.type == \"iap.googleapis.com/TunnelInstance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
+  }
 }

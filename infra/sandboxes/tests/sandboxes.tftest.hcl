@@ -407,7 +407,8 @@ run "gateway_off_creates_no_gateway_resource_grant_or_service" {
       && length(google_compute_subnetwork_iam_member.deployer_gateway_network) == 0
       && length(google_dns_managed_zone_iam_member.deployer_gateway_dns) == 0
       && length(google_service_account_iam_member.deployer_acts_as_gateway) == 0
-      && length(google_project_iam_member.deployer_gateway_ssh) == 0
+      && length(google_project_iam_member.deployer_gateway_oslogin) == 0
+      && length(google_project_iam_member.deployer_gateway_iap) == 0
       && output.gateway_public_address == null
       && output.gateway_instance_groups == {}
     )
@@ -511,6 +512,15 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
       "(resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\"))",
     ])
     error_message = "Deployer write rights hold only on se-gateway- instances and disks."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_member.deployer_gateway_oslogin["enabled"].condition[0].expression == "resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
+      && google_project_iam_member.deployer_gateway_iap["enabled"].condition[0].expression == "resource.type == \"iap.googleapis.com/TunnelInstance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
+      && contains(google_project_iam_custom_role.gateway_deployer["read"].permissions, "compute.projects.get")
+    )
+    error_message = "Deployer OS Login and IAP tunnel rights hold only on se-gateway- instances, with compute.projects.get for gcloud compute ssh."
   }
 
   assert {
