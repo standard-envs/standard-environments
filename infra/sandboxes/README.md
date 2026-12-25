@@ -96,7 +96,8 @@ gateway rollout rolls a VM from that template, or the gateway refuses to start.
 (
   set -euo pipefail
   umask 077
-  tmp="$(mktemp -d)"
+  mkdir -p "${HOME}/.cache"
+  tmp="$(mktemp -d "${HOME}/.cache/ge-sandbox-proxy-ca.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/ca.key"
   openssl req -x509 -new -key "$tmp/ca.key" -out "$tmp/ca.crt" -days 3650 \
