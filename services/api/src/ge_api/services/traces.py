@@ -309,9 +309,8 @@ async def rename_trace_folder(
 async def keep_refinement_sessions(
     session: AsyncSession, principal: Principal, folder_id: UUID, *, keeps: bool
 ) -> TraceFolder:
-    """Mark an admin's own folder as the one that keeps the sessions of everybody's
-    refinement jobs. Unmarked, it is an ordinary one again: it leaves what it has with
-    its owner, who can then share it (ADR-0099)."""
+    """Have an admin's own folder keep the sessions of everybody's refinement jobs, or
+    stop: with what it has it is then an ordinary one, to share again (ADR-0099)."""
     if not principal.is_owner:
         raise TraceNotFound
     folder = await _owned_folder(session, principal, folder_id)

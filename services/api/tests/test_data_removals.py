@@ -233,9 +233,9 @@ async def test_each_lane_that_kept_a_workflows_sessions_is_removed(
 
 
 async def test_lanes_are_stopped_only_once_each_of_them_is(world: World) -> None:
-    """One that still has a job keeps the removal from going on."""
+    """One that still has a job holds up the removal, but not the other lanes' stop."""
     row = _kept_lanes(world)
-    world.answers = [200, 202]
+    world.answers = [202, 200]
     assert await world.at(NOW) == ["stop", "stop"]
     assert (row.stopped_at, row.last_error) == (None, "stopping")
     assert await world.at(NOW + timedelta(seconds=5)) == ["stop", "stop"]

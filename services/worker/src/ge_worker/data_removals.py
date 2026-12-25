@@ -99,11 +99,11 @@ class DataRemovals(Outbox[UUID]):
         if due is not None and due > self._clock():  # Another worker took it further.
             return
         path = STOP_PATH if row.stopped_at is None else REMOVE_PATH
-        for body in _bodies(row):
-            answer = await self._send(path, body)
-            if answer.error is not None:
-                break  # Every lane is asked for again then, which does no harm.
-        await self._keep(row, answer)
+        # One lane's open job holds up no other's stop. All are asked again until each
+        # is done, which the service answers for one that is gone too.
+        answers = [await self._send(path, body) for body in _bodies(row)]
+        undone = (answer for answer in answers if answer.error is not None)
+        await self._keep(row, next(undone, answers[0]))
 
     async def _keep(self, sent: DataRemoval, answer: Answer) -> None:
         """Write how far *sent* came, or why not and when it is asked again."""
