@@ -968,7 +968,7 @@ def test_sandbox_gateway_content_tag_tracks_staged_inputs(tmp_path: Path) -> Non
 
 
 def test_merge_hashed_requirements_keeps_higher_pin_with_hashes() -> None:
-    """Overlapping pins keep the newer hash block and reject wheel/marker conflicts."""
+    """Overlapping pins keep the newer hash block and reject wheel pin conflicts."""
     from packaging.version import Version
 
     mod = _load()
@@ -998,9 +998,102 @@ def test_merge_hashed_requirements_keeps_higher_pin_with_hashes() -> None:
             "requests==2.35.0 \\\n    --hash=sha256:2222\n",
             exact_pins={"requests": Version("2.34.2")},
         )
+
+
+def test_merge_hashed_requirements_unions_markers_across_exports_only() -> None:
+    """Across exports markers union while preserving pins, extras, and hashes."""
+    mod = _load()
+
+    # One side unmarked -> unconditional, merging unique hashes with real continuations.
+    unmarked = mod.merge_hashed_requirements(
+        "cffi[x]==1.17.1 ; platform_python_implementation != 'PyPy' \\\n"
+        "    --hash=sha256:1111 \\\n"
+        "    --hash=sha256:2222\n",
+        "cffi[y]==1.17.1 \\\n    --hash=sha256:2222 \\\n    --hash=sha256:3333\n",
+        exact_pins={},
+    )
+    assert unmarked == (
+        "cffi[x,y]==1.17.1 \\\n"
+        "    --hash=sha256:1111 \\\n"
+        "    --hash=sha256:2222 \\\n"
+        "    --hash=sha256:3333\n"
+    )
+
+    # Both sides marked differently -> (a) or (b) with unique hashes merged.
+    both_marked = mod.merge_hashed_requirements(
+        "foo==1.0 ; sys_platform == 'linux' \\\n"
+        "    --hash=sha256:1111 \\\n"
+        "    --hash=sha256:2222\n",
+        "foo==1.0 ; python_version >= '3.12' \\\n"
+        "    --hash=sha256:2222 \\\n"
+        "    --hash=sha256:3333\n",
+        exact_pins={},
+    )
+    assert both_marked == (
+        'foo==1.0; sys_platform == "linux" or python_version >= "3.12" \\\n'
+        "    --hash=sha256:1111 \\\n"
+        "    --hash=sha256:2222 \\\n"
+        "    --hash=sha256:3333\n"
+    )
+
+    # Equal markers stay unchanged without extra parentheses.
+    equal = mod.merge_hashed_requirements(
+        "bar==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:aaaa\n",
+        "bar==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:bbbb\n",
+        exact_pins={},
+    )
+    assert equal == (
+        'bar==1.0; sys_platform == "linux" \\\n'
+        "    --hash=sha256:aaaa \\\n"
+        "    --hash=sha256:bbbb\n"
+    )
+
+    # Different versions with different markers keep the higher pin and union extras.
+    low_then_high = mod.merge_hashed_requirements(
+        "baz[e]==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n",
+        "baz[f]==2.0 ; python_version >= '3.12' \\\n    --hash=sha256:2222\n",
+        exact_pins={},
+    )
+    assert low_then_high == (
+        'baz[e,f]==2.0; sys_platform == "linux" or python_version >= "3.12" \\\n'
+        "    --hash=sha256:2222\n"
+    )
+    high_then_low = mod.merge_hashed_requirements(
+        "baz[f]==2.0 ; python_version >= '3.12' \\\n    --hash=sha256:2222\n",
+        "baz[e]==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n",
+        exact_pins={},
+    )
+    assert high_then_low == (
+        'baz[e,f]==2.0; python_version >= "3.12" or sys_platform == "linux" \\\n'
+        "    --hash=sha256:2222\n"
+    )
+
+    # Duplicate equal marker in the second export does not repeat it in the union.
+    dup_second = mod.merge_hashed_requirements(
+        "qux==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n",
+        "qux==1.0 ; python_version >= '3.12' \\\n    --hash=sha256:2222\n"
+        "qux==1.0 ; python_version >= '3.12' \\\n    --hash=sha256:3333\n",
+        exact_pins={},
+    )
+    assert dup_second == (
+        'qux==1.0; sys_platform == "linux" or python_version >= "3.12" \\\n'
+        "    --hash=sha256:1111 \\\n"
+        "    --hash=sha256:2222 \\\n"
+        "    --hash=sha256:3333\n"
+    )
+
+    # Conflicting markers inside a single export still raise ValueError.
     with pytest.raises(ValueError, match="conflicting markers for foo"):
         mod.merge_hashed_requirements(
-            "foo==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n",
+            "foo==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n"
+            "foo==2.0 ; python_version >= '3.12' \\\n    --hash=sha256:2222\n",
+            "",
+            exact_pins={},
+        )
+    with pytest.raises(ValueError, match="conflicting markers for foo"):
+        mod.merge_hashed_requirements(
+            "",
+            "foo==1.0 ; sys_platform == 'linux' \\\n    --hash=sha256:1111\n"
             "foo==2.0 \\\n    --hash=sha256:2222\n",
             exact_pins={},
         )
