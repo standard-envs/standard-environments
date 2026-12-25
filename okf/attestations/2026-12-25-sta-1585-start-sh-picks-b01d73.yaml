@@ -75,3 +75,69 @@
   status: pass
   method: "Read the start_sh_picks paragraph against _launcher_member in services/team_submission.py. The rest of the note was not re-read."
   details: "Says where a picked effort goes when the package keeps it in the model's name."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:28.576743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says what a start_sh launch does with the agents and logins picked in the team panel. Searched this note for start_sh, start.sh and team_lineup; no match. The note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:28.576743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says what a start_sh launch does with the agents and logins picked in the team panel. Searched this note for start_sh, start.sh and team_lineup; no match. The note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:28.576743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says what a start_sh launch does with the agents and logins picked in the team panel. Searched this note for start_sh, start.sh and team_lineup; no match. The note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:28.576743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says what a start_sh launch does with the agents and logins picked in the team panel. Searched this note for start_sh, start.sh and team_lineup; no match. The note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:30.408548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says what a start_sh launch does with the agents and logins picked in the team panel, and web/src/data/client.ts startRun can send team_lineup beside start_sh. Searched this note for start_sh, start.sh, team_lineup and startRun; no match. The note was not read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:32.100752Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: web/src/data/client.ts startRun can send team_lineup beside start_sh. Searched this note for start_sh, start.sh, team_lineup and startRun; no match. The note was not read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:33.833076Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: usePlatformRun in web/src/data/hooks.ts passes on the agents picked for a start.sh run. Searched this note for usePlatformRun, startRun, start_sh, start.sh and team_lineup; no match. The note was not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:33.833076Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: usePlatformRun in web/src/data/hooks.ts passes on the agents picked for a start.sh run. Searched this note for usePlatformRun, startRun, start_sh, start.sh and team_lineup; no match. The note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:35.735470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: usePlatformRun in web/src/data/hooks.ts passes on the agents picked for a start.sh run. Searched this note for usePlatformRun, startRun, start_sh, start.sh and team_lineup and read its three lines on start.sh (a failed saved login, stored seats, runs_team); none describes that request. The rest was not read."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:37.425122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: landing/public/llms.txt says that a start.sh run takes the agents and judge picked in the team panel. Searched this note for start.sh, start_sh and team_lineup; no match. The note was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:04:37.425122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: landing/public/llms.txt says that a start.sh run takes the agents and judge picked in the team panel. Searched this note for start.sh, start_sh and team_lineup; its one match, line 99, is the Zero VM's own start.sh. The rest was not read."
