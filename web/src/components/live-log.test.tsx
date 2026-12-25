@@ -324,3 +324,13 @@ it("stops following at a small scroll up, and starts again only at the end", asy
   await line(4, "the last");
   expect(box.scrollTop).toBe(1100);
 });
+
+it("stops at a scroll up made before the scroll of its last write is read", async () => {
+  const { box, size, scrolled, line } = await openAtEnd();
+  scrolled(800);
+  size.scrollHeight = 1200;
+  await line(2, "task closed");
+  scrolled(900);
+  await line(3, "still here");
+  expect(box.scrollTop).toBe(900);
+});
