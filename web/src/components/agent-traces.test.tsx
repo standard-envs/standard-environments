@@ -704,18 +704,18 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   const expectedApi = `${window.location.origin}/api/ge`;
   const terminal = within(panel).getByLabelText("Your terminal commands");
   expect(terminal.textContent).toContain(`se auth --url ${expectedApi}`);
-  expect(terminal.textContent).toContain(`se workflow connect ${created.folder_id}`);
+  expect(terminal.textContent).toContain("se workflow connect 'My research'");
   const lane = within(panel).getByLabelText(/Lane or process name/);
   const connectLine = () => terminal.textContent?.split("\n")[1];
-  expect(connectLine()).toBe(`se workflow connect ${created.folder_id}`);
+  expect(connectLine()).toBe("se workflow connect 'My research'");
   for (const [typed, given] of [
     ["  general ", "general"], ["night run", "'night run'"], ["$(id)", "'$(id)'"], ["user's", "'user'\\''s'"],
   ]) {
     fireEvent.change(lane, { target: { value: typed } });
-    expect(connectLine()).toBe(`se workflow connect ${created.folder_id} --lane ${given}`);
+    expect(connectLine()).toBe(`se workflow connect 'My research' --lane ${given}`);
   }
   fireEvent.change(lane, { target: { value: " " } });
-  expect(connectLine()).toBe(`se workflow connect ${created.folder_id}`);
+  expect(connectLine()).toBe("se workflow connect 'My research'");
   expect(within(panel).getByText(/1\. Paste this into Claude Code/)).toBeVisible();
   expect(within(panel).getByText(/2\. Run these in your own terminal/)).toHaveTextContent(
     "se auth asks for an API key (from Settings → API keys, or this workflow's key); se workflow connect asks for this workflow's key:",
@@ -724,7 +724,9 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   const prompt = within(panel).getByLabelText("Claude Code setup prompt");
   expect(Boolean(prompt.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(prompt.textContent).toContain(`uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`);
-  expect(WORKFLOW_CLI_VERSION).toBe("0.2.3");
+  expect(WORKFLOW_CLI_VERSION).toBe("0.2.4");
+  expect(prompt.textContent).toContain('workflow "My research"');
+  expect(prompt.textContent).not.toContain(created.folder_id);
   expect(prompt.textContent).toContain("claude plugin marketplace add standard-envs/live-traces");
   expect(prompt.textContent).toContain("claude plugin install live-traces");
   expect(prompt.textContent).not.toContain("/plugin");
@@ -766,7 +768,7 @@ it("starts the next new workflow's panel with no lane from the last one", async 
   await submitWorkflow(second.name);
   await findKeyNotice(second.name);
   const commands = screen.getByLabelText("Your terminal commands");
-  expect(commands).toHaveTextContent(second.folder_id);
+  expect(commands).toHaveTextContent("se workflow connect Second");
   expect(commands).not.toHaveTextContent("--lane");
 });
 

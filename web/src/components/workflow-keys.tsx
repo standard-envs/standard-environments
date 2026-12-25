@@ -13,7 +13,7 @@ const COPIED_MS = 1500;
 // Review note (#4291): not a new cap. The API already refuses a label over 100 characters (schemas.py, ApiKeyCreate).
 export const MAX_KEY_LABEL_LENGTH = 100;
 /** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
-export const WORKFLOW_CLI_VERSION = "0.2.3";
+export const WORKFLOW_CLI_VERSION = "0.2.4";
 
 /** A new key's secret, held in memory only until the owner has copied it. */
 export interface ShownWorkflowKey {
@@ -34,22 +34,24 @@ export function workflowApiBaseUrl(): string {
 
 /** Quote *text* as one shell word, or leave it as typed when it needs no quotes. */
 function shellWord(text: string): string {
+  // Review note: a name starting with "-" reads as an option even in quotes, so quoting would not help it.
+  // Such a workflow still connects by the id the panel shows.
   return /^[\w.-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 /** Build the two terminal commands, each of which prompts for an API key; a blank *lane* is left out. */
-export function buildWorkflowTerminalCommands(workflowId: string, lane: string): string {
-  const name = lane.trim();
-  return `se auth --url ${workflowApiBaseUrl()}\nse workflow connect ${workflowId}${name ? ` --lane ${shellWord(name)}` : ""}`;
+export function buildWorkflowTerminalCommands(workflowName: string, lane: string): string {
+  const laneName = lane.trim();
+  return `se auth --url ${workflowApiBaseUrl()}\nse workflow connect ${shellWord(workflowName)}${laneName ? ` --lane ${shellWord(laneName)}` : ""}`;
 }
 
 /** Build an install-only prompt for Claude Code that never contains or asks for the key. */
-export function buildWorkflowSetupPrompt(workflowId: string): string {
+export function buildWorkflowSetupPrompt(workflowName: string): string {
   // Review note (#4291): a checkout naming your workflow does send with your saved key, with no new
   // connect. `se` decides that, not this prompt (ADR-0079: the project file holds only the id and is
   // safe to commit). Whether `se` should ask once per checkout is still undecided.
   return [
-    `Install live tracing for Standard Environments workflow ${workflowId} by running only these commands:`,
+    `Install live tracing for Standard Environments workflow ${JSON.stringify(workflowName)} by running only these commands:`,
     `1. uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`,
     "2. claude plugin marketplace add standard-envs/live-traces",
     "3. claude plugin install live-traces",
@@ -230,8 +232,8 @@ export function WorkflowSetupPanel({
       && key.revokedAt === null
       && (key.expiresAt === null || Date.parse(key.expiresAt) > now),
   );
-  const terminalCommands = buildWorkflowTerminalCommands(workflow.folder_id, lane);
-  const setupPrompt = buildWorkflowSetupPrompt(workflow.folder_id);
+  const terminalCommands = buildWorkflowTerminalCommands(workflow.name, lane);
+  const setupPrompt = buildWorkflowSetupPrompt(workflow.name);
 
   /** Ask AgentTraces for the key, and clear the form once it exists. */
   async function handleCreateKey() {
