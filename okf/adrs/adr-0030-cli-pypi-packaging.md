@@ -107,6 +107,8 @@ the ones release run 51559372775 built, the smoke check passed, and the public a
 On 2026-12-24 both distributions were set to 0.2.4 in source, for `se workflow connect` by name and Grok's model and tokens.
 On 2026-12-25 0.2.4 followed 0.2.3 on PyPI. Its four files match the ones release run 51797470808 built, the smoke check
 passed in a lane container, and the public and in-app install commands name 0.2.4.
+The same day both distributions were set to 0.2.5 in source, for the run-ended event that `se workflow done` sends
+([ADR-0093](adr-0093-workflow-run-ended-event.md)): 0.2.4 was built from a commit before it.
 
 ## Status
 

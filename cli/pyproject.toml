@@ -1,6 +1,6 @@
 [project]
 name = "standardenvs"
-version = "0.2.4"
+version = "0.2.5"
 description = "The `se` CLI: a thin wrapper over `harbor` that adds the ge profile, the validity gate, and platform I/O."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,7 +22,7 @@ dependencies = [
     "httpx==0.28.1",
     "websockets==15.0.1",
     # Shared CLI and platform contracts keep local and hosted validation aligned.
-    "standardenvs-core==0.2.4",
+    "standardenvs-core==0.2.5",
 ]
 
 [project.scripts]
