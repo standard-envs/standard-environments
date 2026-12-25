@@ -1,0 +1,21 @@
+- note: "okf/architectures/harness-library.md"
+  by: "agent7/core-links"
+  at: "2026-12-25T08:44:06.738589Z"
+  kind: reread
+  status: pass
+  method: "Read all 80 lines of okf/architectures/harness-library.md against packages/ge-cli-core/src/ge_cli_core/harness_package.py and services/api/src/ge_api/routers/harnesses.py:467. Harness uploads (unpack) and repository imports (unpack_repository with default links=False) still allow regular files only and refuse symlinks, so line 50 remains true for the harness library; the new opt-in unpack_repository(data, links=True) and SourceFiles.links support in pack are not used by harness routes."
+  details: "Added opt-in symbolic link support via SourceFiles.links, unpack_repository(data, links=True), and pack; default behavior unchanged."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "agent7/core-links"
+  at: "2026-12-25T08:44:08.017522Z"
+  kind: reread
+  status: pass
+  method: "Read all 210 lines of okf/adrs/adr-0090-sandboxes.md against the diff in harness_package.py. It lists harness_package.py in resource/sources and describes sandbox design without any statement about unpack_repository, SourceFiles, pack, or symlink refusal; nothing in it changed."
+  details: "Verified no sentence in ADR-0090 is contradicted by opt-in SourceFiles.links."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent7/core-links"
+  at: "2026-12-25T08:44:09.341737Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with grep -nE 'harness_package|unpack_repository|SourceFiles|symlink|pack\\b' (2 hits: line 22 sources entry and line 224 STA-802 move note). The rest of the note was not read."
+  details: "harness_package.py remains in ge-cli-core; opt-in SourceFiles.links added."

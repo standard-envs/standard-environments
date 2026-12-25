@@ -60,12 +60,13 @@ class _HarnessTarInfo(BoundedTarInfo):
 
 
 class SourceFiles(dict[str, bytes]):
-    """Source bytes with executable permissions preserved across transports."""
+    """Source bytes with executable permissions and symbolic links preserved."""
 
     def __init__(self) -> None:
-        """Start an empty source tree with no executable files."""
+        """Start an empty source tree with no executables or links."""
         super().__init__()
         self.executables: set[str] = set()
+        self.links: dict[str, str] = {}
 
 
 class HarnessManifest(BaseModel):
@@ -144,7 +145,9 @@ def unpack(data: bytes | IO[bytes]) -> SourceFiles:
     return _unpack(data, repository=False)
 
 
-def _unpack(data: bytes | IO[bytes], *, repository: bool) -> SourceFiles:
+def _unpack(
+    data: bytes | IO[bytes], *, repository: bool, links: bool = False
+) -> SourceFiles:
     """Apply package limits to relative files after optional repository wrapping."""
     result = SourceFiles()
     root: str | None = None
@@ -169,10 +172,21 @@ def _unpack(data: bytes | IO[bytes], *, repository: bool) -> SourceFiles:
                     )
                 continue
             name = safe_path(name)
-            if not member.isfile() or name in result:
+            if (
+                not (member.isfile() or (links and member.issym()))
+                or name in result
+                or name in result.links
+            ):
                 raise ValueError(f"Duplicate or non-regular file: {name}")
+            if member.issym():
+                if len(result) + len(result.links) >= MAX_FILES:
+                    raise SourceBudgetExceeded(
+                        "Source archive exceeds expanded size or file count limit"
+                    )
+                result.links[name] = member.linkname
+                continue
             size += member.size
-            if size > MAX_UNPACKED or len(result) >= MAX_FILES:
+            if size > MAX_UNPACKED or len(result) + len(result.links) >= MAX_FILES:
                 raise SourceBudgetExceeded(
                     "Source archive exceeds expanded size or file count limit"
                 )
@@ -182,7 +196,7 @@ def _unpack(data: bytes | IO[bytes], *, repository: bool) -> SourceFiles:
             result[name] = handle.read()
             if member.mode & 0o111:
                 result.executables.add(name)
-    if repository and not result:
+    if repository and not result and not result.links:
         raise ValueError("Repository archive must have one root")
     _reject_file_collisions(result)
     return result
@@ -190,8 +204,9 @@ def _unpack(data: bytes | IO[bytes], *, repository: bool) -> SourceFiles:
 
 def _reject_file_collisions(files: dict[str, bytes]) -> None:
     """Reject case or canonical Unicode aliases without changing original paths."""
-    identities = {unicodedata.normalize("NFC", path).casefold() for path in files}
-    if len(identities) != len(files):
+    paths = [*files, *files.links] if isinstance(files, SourceFiles) else list(files)
+    identities = {unicodedata.normalize("NFC", path).casefold() for path in paths}
+    if len(identities) != len(paths):
         raise ValueError("Package file paths collide under portable name comparison")
     for path in identities:
         parent = path.rpartition("/")[0]
@@ -202,8 +217,13 @@ def _reject_file_collisions(files: dict[str, bytes]) -> None:
 
 
 def pack(files: dict[str, bytes]) -> bytes:
-    """Build a deterministic archive from a bounded source tree."""
-    if len(files) > MAX_FILES or sum(map(len, files.values())) > MAX_UNPACKED:
+    """Build a deterministic archive from a bounded source tree; links in
+    `SourceFiles.links` are written verbatim, and extractors must not follow them."""
+    links = files.links if isinstance(files, SourceFiles) else {}
+    if (
+        len(files) + len(links) > MAX_FILES
+        or sum(map(len, files.values())) > MAX_UNPACKED
+    ):
         raise ValueError("Source tree exceeds expanded size or file count limit")
     _reject_file_collisions(files)
     buffer = io.BytesIO()
@@ -211,8 +231,15 @@ def pack(files: dict[str, bytes]) -> bytes:
         gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as zipped,
         tarfile.open(fileobj=zipped, mode="w") as archive,
     ):
-        for path, content in sorted(files.items()):
+        for path in sorted([*files, *links]):
             info = tarfile.TarInfo(safe_path(path))
+            if path in links:
+                info.type = tarfile.SYMTYPE
+                info.linkname = links[path]
+                info.mode = 0o777
+                archive.addfile(info)
+                continue
+            content = files[path]
             info.size = len(content)
             # Plain byte mappings mean non-executable; transports retain SourceFiles.
             info.mode = (
@@ -351,9 +378,10 @@ def repository_name(url: str) -> str:
     return name
 
 
-def unpack_repository(data: bytes | IO[bytes]) -> SourceFiles:
-    """Strip one validated GitHub archive root before checking source path limits."""
-    return _unpack(data, repository=True)
+def unpack_repository(data: bytes | IO[bytes], *, links: bool = False) -> SourceFiles:
+    """Strip one GitHub archive root and validate entries; with `links=True`, keep
+    symlinks verbatim in `links`, and whoever extracts must not follow them."""
+    return _unpack(data, repository=True, links=links)
 
 
 def git_ignored(root: Path, path: Path, *, directory: bool = False) -> bool:
