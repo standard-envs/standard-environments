@@ -2269,24 +2269,24 @@ async def set_stated_balance(
 async def set_default_credential(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
-    """Designate one runnable default for this credential's exact path."""
+    """Make this runnable credential its provider's one default, taking the mark from
+    the owner's other sign-ins, keys and proxies there."""
     credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
-    path_rows = list(
+    provider_rows = list(
         await session.scalars(
             sa.select(UserCredential)
             .where(
                 UserCredential.user_id == user_id,
                 UserCredential.provider == credential.provider,
-                UserCredential.kind == credential.kind,
                 UserCredential.revoked_at.is_(None),
             )
             .order_by(UserCredential.credential_id)
             .with_for_update()
         )
     )
-    for row in path_rows:
+    for row in provider_rows:
         row.is_default = False
     await session.flush()
     credential.is_default = True
