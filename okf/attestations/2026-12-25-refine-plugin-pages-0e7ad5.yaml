@@ -96,3 +96,31 @@
   status: unknown
   method: "Dependency-only: Searched both notes for plugins.picks, plugin card, saved pick, credentials answer and useRefinementCredentials, and found nothing. The notes were not read otherwise."
   details: "zero-display-sync.md: two more pages watch plugins.picks."
+- note: "okf/architectures/trace-data.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T07:13:48.210834Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on Sign-in or key again after its edit, against useRefinementCredentials, useFollowPlugins and WorkflowFolder. The rest was not re-read."
+  details: "An owner's open page follows a pick or a switch changed from another tab."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T07:13:50.578121Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs on plugin cards and saved picks again after the edit, against useFollowPlugins, its two callers and the plugins.cards and plugins.picks queries. The rest was not re-read."
+  details: "An owner's workflow pages and the list of workflows watch plugins.cards and plugins.picks, once per page."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T07:13:52.875108Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugins.picks, plugins.cards, useFollowPlugins and saved pick, and found nothing. The notes were not read otherwise."
+  details: "zero-display-sync.md: the workflow pages watch plugins.cards too."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T07:13:52.875108Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugins.picks, plugins.cards, useFollowPlugins and saved pick, and found nothing. The notes were not read otherwise."
+  details: "zero-display-sync.md: the workflow pages watch plugins.cards too."

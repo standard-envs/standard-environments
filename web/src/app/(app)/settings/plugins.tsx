@@ -14,11 +14,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
-import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useRemovedCredential, useVault } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
-import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
+import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, rereadPluginAnswers, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
 import {
   fetchPluginRunArchive,
   fetchPluginRunFile,
@@ -47,7 +46,6 @@ import {
 import { API_BASE_URL } from "@/lib/api-base";
 import { usePluginConversationsPage } from "@/data/plugin-conversations-hooks";
 import { usePluginRunsPage } from "@/data/plugin-runs-hooks";
-import { refinementKeys } from "@/data/refinement-client";
 import type { PluginHistoryAfter } from "@/lib/zero-reads";
 import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
@@ -548,8 +546,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
         queryClient.setQueryData(pluginCardsKey(identity.userId, admin), withSavedCard(cards, saved));
       }
       void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY });
-      void queryClient.invalidateQueries({ queryKey: launchOptionsKey(identity.userId, identity.role) });
-      void queryClient.invalidateQueries({ queryKey: refinementKeys.allCredentials(identity.userId) });
+      rereadPluginAnswers(queryClient, identity.userId, identity.role);
     },
   });
   const setUp = isSetUp(plugin);

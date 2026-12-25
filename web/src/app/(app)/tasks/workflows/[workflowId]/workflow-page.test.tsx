@@ -15,6 +15,13 @@ import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubje
 
 import { WorkflowPageView } from "./workflow-page";
 
+/** The plugin cards the reader is shown as the app's live rows hold them. */
+const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginCards: (enabled: boolean) => (enabled ? live.cards : undefined),
+}));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 
@@ -169,6 +176,7 @@ function steps(within_: HTMLElement) {
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  live.cards = undefined;
 });
 
 afterEach(() => {
@@ -804,4 +812,22 @@ it("draws nothing that starts a job for an owner whom Settings, Plugins leaves o
   expect(screen.getByRole("region", { name: "Master plan" })).toBeVisible();
   expect(screen.queryAllByRole("button", { name: /Refine|Retry|Plan the master/ })).toEqual([]);
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
+});
+
+it("draws its owner's buttons once an admin lets them in from another tab", async () => {
+  const options = { plugin: "", version: "", targets: [] };
+  const asked = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ ...options, refusal: "off" });
+  app();
+  service(doc({ runs: [record("nightly", { actions: buttons() })] }));
+  live.cards = [];
+  const view = renderPage();
+  await refinedRow("nightly");
+  await waitFor(() => expect(asked).toHaveResolved());
+  expect(screen.queryByRole("button", { name: "Refine this run" })).toBeNull();
+
+  asked.mockResolvedValue({ ...options, refusal: null });
+  live.cards = [{ plugin: "workflow-refinement", launch: "everyone" }];
+  view.rerender(<WorkflowPageView workflowId={WF} />);
+
+  expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
 });

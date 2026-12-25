@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useId } from "react";
+import { useId } from "react";
 
 import { refusalOf } from "@/components/workflow-refinement";
 import { SettingRow, type SettingPlace } from "@/components/workflow-setting-field";
@@ -22,7 +22,6 @@ import {
 import type { CredentialKind } from "@/contracts";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useZeroPluginPicks } from "@/lib/zero-reads";
 
 const LABEL = "Sign-in or key";
 const ROLES = [["planner", "Planner"], ["builder", "Builder"]] as const;
@@ -68,22 +67,17 @@ function pickedAgent(setting: RefinementSetting, read: RefinementCredentials | u
 
 /** What the owner's roles can sign in with and run on at one level, read again when any part of it changes. */
 export function useRefinementCredentials(userId: string, workflowId: string, lane: string | undefined, enabled: boolean) {
-  const client = useQueryClient();
   const read = useQuery({
     queryKey: [...refinementKeys.credentials(userId, workflowId), lane ?? ""],
     queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane, signal),
     enabled,
   });
-  // A choice saved in another tab is announced for the workflow, not as a credential.
+  // A choice saved in another tab is announced for the workflow, not as a credential. A pick is announced by
+  // neither: the page follows it (`useFollowPlugins`).
   useLiveSubjects(
     [enabled && liveSubject.credentials(userId), enabled && liveSubject.refinement(workflowId)],
     refinementKeys.credentials(userId, workflowId),
   );
-  // A pick saved in another tab is announced by neither: it comes as the owner's own live rows.
-  const picks = useZeroPluginPicks(enabled);
-  useEffect(() => {
-    if (Array.isArray(picks)) void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
-  }, [client, picks, userId, workflowId]);
   return read;
 }
 

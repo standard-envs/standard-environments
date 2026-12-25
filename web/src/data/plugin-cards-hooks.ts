@@ -1,6 +1,7 @@
 "use client";
 
 /** The plugin cards and Harbor checks pick: from the replica, with REST while it gives no answer. */
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 
 import { useIdentity } from "@/lib/identity";
@@ -10,6 +11,7 @@ import { zeroQueryStatus } from "@/lib/zero-query";
 import { isZeroRevoked, useZeroPluginCards, useZeroPluginPicks, useZeroPluginRoleSettings, useZeroPluginSettings } from "@/lib/zero-reads";
 import { useZeroRestQuery } from "@/lib/zero-revocation-gate";
 
+import { launchOptionsKey } from "./analyses-client";
 import { harborPickFromRows, pluginCardsFromRows, type PluginRows } from "./plugin-cards-zero";
 import {
   fetchHarborChecksPick,
@@ -19,6 +21,7 @@ import {
   type PluginPick,
   type PluginSettings,
 } from "./plugin-settings-client";
+import { refinementKeys } from "./refinement-client";
 
 export const PLUGINS_KEY = ["settings", "plugins"] as const;
 
@@ -152,6 +155,25 @@ export function usePluginCards(enabled = true) {
     queryKey: pluginCardsKey(identity.userId, admin),
     queryFn: /** REST's list for this viewer. */ ({ signal }) => (admin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
   });
+}
+
+/** Read again what the API works out from the cards: who may start a job, and what a workflow's roles run on. */
+export function rereadPluginAnswers(client: QueryClient, userId: string, role: string): void {
+  void client.invalidateQueries({ queryKey: launchOptionsKey(userId, role) });
+  void client.invalidateQueries({ queryKey: refinementKeys.allCredentials(userId) });
+}
+
+/** Read those answers again when a card's switch or the viewer's own pick changes in another tab. A page calls it
+ * once, above everything that shows them, so a change sends each read once. */
+export function useFollowPlugins(enabled: boolean): void {
+  const { identity } = useIdentity();
+  const client = useQueryClient();
+  const cards = useZeroPluginCards(enabled);
+  const picks = useZeroPluginPicks(enabled);
+  useEffect(() => {
+    if (cards === ZERO_PENDING || picks === ZERO_PENDING) return;
+    if (Array.isArray(cards) || Array.isArray(picks)) rereadPluginAnswers(client, identity.userId, identity.role);
+  }, [client, cards, picks, identity.userId, identity.role]);
 }
 
 /** The viewer's Harbor checks pick and switch. */

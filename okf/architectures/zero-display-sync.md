@@ -312,8 +312,9 @@ elsewhere leaves them as they were. A save stays REST, and its answer is held ov
 the replica (`lib/pending-writes`, matched on the switch and picks) until the
 replica shows them or no longer lists the card, a later change supersedes them, or
 the one-shot deadline asks REST, with the saved answer cached meanwhile.
-A workflow's settings page and the eval form watch `plugins.picks` too: when its rows
-arrive or change they read the workflow's credentials answer again over REST.
+A workflow's owner has `plugins.cards` and `plugins.picks` watched on each of its pages and on
+the list of workflows too, once per page (`useFollowPlugins`): when their rows arrive or change,
+the page reads over REST again whom the switch lets in and what is picked.
 Settings > Plugins starts the vault and plugin verdict reads with the list. Their
 stored answers arrive over Zero; each retains its REST fallback.
 
