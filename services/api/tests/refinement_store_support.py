@@ -84,6 +84,18 @@ class Accounting:
             session.rows.append(Charge(attempt_id=attempt.attempt_id))
 
 
+class Found(list[Any]):
+    """The rows a statement read, as the database driver gives them."""
+
+    def one_or_none(self) -> Any:
+        """The one row, when there is one."""
+        return self[0] if self else None
+
+    def all(self) -> list[Any]:
+        """Every row."""
+        return self
+
+
 class Store:
     """Stored rows every statement is really run over; `now` is the database's clock."""
 
@@ -269,9 +281,7 @@ class Store:
                     self.launch_lands()
             return None
         found = selected_rows(statement, self.rows, now=self.now)
-        return SimpleNamespace(
-            one_or_none=lambda: found[0] if found else None, all=lambda: found
-        )
+        return Found(found)
 
     def _claims(self, statement: Any) -> None:
         """Store this claim, over the one its sign-in has."""

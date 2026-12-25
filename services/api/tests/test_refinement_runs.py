@@ -269,8 +269,16 @@ async def test_no_connection_is_held_while_google_answers(store, ended, bucket, 
         ({"run": {"lane": LANE, "folder": f"{FOLDER}3"}}, (409, "run_missing")),
         ({"run": {"lane": LANE, "folder": f"{FOLDER}4"}}, (409, "run_missing")),
         ({"run": {"lane": LANE, "folder": f"{FOLDER}5"}}, (409, "run_not_ended")),
+        ({"run": {"lane": LANE, "folder": f"{FOLDER}6"}}, (409, "run_missing")),
     ],
-    ids=["no-such-folder", "other-lane", "my-other-workflow", "a-strangers", "going"],
+    ids=[
+        "no-such-folder",
+        "other-lane",
+        "my-other-workflow",
+        "a-strangers",
+        "going",
+        "collected-of-a-strangers-job",
+    ],
 )
 async def test_a_job_is_not_admitted_for_a_run_it_may_not_read(
     store, ended, github, call, changed, refusal
@@ -280,6 +288,7 @@ async def test_a_job_is_not_admitted_for_a_run_it_may_not_read(
         _run(3, SECOND_WORKFLOW),
         _run(4, THEIRS),
         _run(5, ended_at=None),
+        _run(6, source_workflow_id=THEIRS),
     ]
     assert _code(await call("/jobs", _asked(**changed))) == refusal
     assert store.of(RefinementRound) + store.of(RefinementJob) == []

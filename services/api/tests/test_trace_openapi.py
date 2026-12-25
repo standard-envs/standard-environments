@@ -43,6 +43,5 @@ def test_trace_routes_are_registered_in_openapi() -> None:
         ("delete", "/trace-folders/{folder_id}"),
         ("post", "/trace-folders/{folder_id}/shares"),
         ("delete", "/trace-folders/{folder_id}/shares/{user_id}"),
-        ("put", "/trace-folders/{folder_id}/refinement-sessions"),
         ("delete", "/trace-groups/{group_id}"),
     }

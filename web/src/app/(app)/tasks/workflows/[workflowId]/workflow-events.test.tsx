@@ -166,7 +166,7 @@ it("re-reads on the workflow's notice, and on the folder's", async () => {
 
   made.answer = () => page([]);
   act(() => emitChange([`trace_folder:${WF}`]));
-  // `se workflow done` sends no event, so the empty log must not say that it does.
+  // With no event left, the log says what sends one.
   expect(await screen.findByText(/No end events yet\./)).toHaveTextContent(
     "No end events yet. Your workflow's run-ended request sends one.",
   );

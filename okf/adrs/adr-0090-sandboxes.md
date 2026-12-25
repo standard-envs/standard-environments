@@ -153,7 +153,7 @@ one setup may fail and the next try succeeds.
 
 ### Sidebar
 
-A server may add sections below the four Evaluations sections in
+A server may add sections below the core Evaluations sections in
 [ADR-0072](adr-0072-evaluations-sidebar-navigation.md). With no additional sections,
 the page is unchanged.
 

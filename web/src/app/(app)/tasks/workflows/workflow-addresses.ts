@@ -13,6 +13,11 @@ export function workflowRunHref(workflowId: string, runId: string): string {
   return `${workflowHref(workflowId)}/runs/${runId}`;
 }
 
+/** Where the admins read one run collected of somebody's refinement job. */
+export function collectedRunHref(workflowId: string, runId: string): string {
+  return `/tasks/refinement-sessions/${workflowId}/runs/${runId}`;
+}
+
 /** Where the plan of one of a workflow's rounds is. */
 export function workflowRoundHref(workflowId: string, roundId: string): string {
   return `${workflowHref(workflowId)}/rounds/${roundId}`;

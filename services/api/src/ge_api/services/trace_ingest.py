@@ -238,6 +238,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 class _Place:
     """Where a batch belongs: ids are None until its first batch makes the rows."""
 
+    #: Under whose name its files are stored (`TraceFolder.files_owner`).
     owner_id: str
     run_id: UUID | None = None
     folder: str | None = None
@@ -440,7 +441,7 @@ async def end_run(
         if run_ends:
             if owner_id is None:
                 owner_id = await session.scalar(
-                    sa.select(TraceFolder.owner_id).where(
+                    sa.select(TraceFolder.files_owner).where(
                         TraceFolder.folder_id == workflow_id
                     )
                 )
@@ -518,11 +519,11 @@ async def log_event_call(
 
 
 async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _Place:
-    """Read the workflow's owner with the batch's run and session, in one query."""
+    """Read whose files they are with the batch's run and session, in one query."""
     row = (
         await db.execute(
             sa.select(
-                TraceFolder.owner_id,
+                TraceFolder.files_owner,
                 TraceRun.run_id,
                 TraceRun.folder,
                 TraceSession.session_id,

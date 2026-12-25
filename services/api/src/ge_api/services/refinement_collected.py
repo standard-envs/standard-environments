@@ -1,5 +1,5 @@
-"""The sessions of refinement jobs, kept as runs of the one workflow that an admin
-marked for them (ADR-0099). A job names no workflow, lane or run: its rows do."""
+"""The sessions of refinement jobs, kept as runs of one workflow that is the app's own
+while an admin has collecting on (ADR-0099). A job names no lane or run: its rows do."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ from typing import Literal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import TraceFolder, TraceRun
+from ge_api.services.live_changes import notify_refinement_sessions
 from ge_api.services.trace_ingest import (
     RunSource,
     SentSession,
@@ -18,6 +20,7 @@ from ge_api.services.trace_ingest import (
     end_run,
 )
 from ge_cli_core.workflow_names import LANE_MAX_BYTES
+from ge_core.live_relay import workflow_run_prefix
 
 Work = Literal["refinement", "eval"]
 
@@ -60,39 +63,90 @@ class CollectedIn:
         return name.encode()[:room].decode(errors="ignore") + end
 
 
+async def collection(session: AsyncSession) -> TraceFolder | None:
+    """Where they are kept; None until an admin first turned collecting on."""
+    found: TraceFolder | None = await session.scalar(
+        sa.select(TraceFolder).where(TraceFolder.keeps_refinement)
+    )
+    return found
+
+
+async def turn_collecting(session: AsyncSession, *, on: bool) -> TraceFolder | None:
+    """Collect the sessions of the jobs that run from now on, or stop, which leaves what
+    is there. The first time on makes the place, which belongs to nobody."""
+    its_own = TraceFolder.keeps_refinement
+    if on:
+        await session.execute(
+            pg_insert(TraceFolder)
+            .values(name="Refinement sessions", keeps_refinement=True)
+            .on_conflict_do_nothing(
+                index_elements=[its_own], index_where=sa.text("keeps_refinement")
+            )
+        )
+    folder: TraceFolder | None = await session.scalar(
+        sa.select(TraceFolder)
+        .where(its_own)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if folder is not None:
+        folder.collecting = on
+        await session.flush()
+        await notify_refinement_sessions(session)
+    return folder
+
+
+async def collected_run_prefix(session: AsyncSession, run_id: UUID) -> str | None:
+    """Where the files of one collected run are; None for any other run."""
+    row = (
+        await session.execute(
+            sa.select(TraceFolder, TraceRun)
+            .join(TraceRun, TraceRun.workflow_id == TraceFolder.folder_id)
+            .where(TraceRun.run_id == run_id, TraceFolder.keeps_refinement)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    folder, run = row
+    return workflow_run_prefix(
+        folder.files_owner, folder.folder_id, run.lane, run.folder
+    )
+
+
 async def collected_in(
     session: AsyncSession, job_id: UUID, round_id: UUID, workflow_id: UUID
 ) -> CollectedIn | None:
-    """Where the sessions of this job of *workflow_id* go; None when no workflow is
-    marked, or when the job works on the marked one."""
-    marked = await session.scalar(
-        sa.select(TraceFolder.folder_id).where(TraceFolder.keeps_refinement)
+    """Where the sessions of this job of *workflow_id* go; None while no admin has
+    collecting on."""
+    kept_in = await session.scalar(
+        sa.select(TraceFolder.folder_id).where(
+            TraceFolder.keeps_refinement, TraceFolder.collecting
+        )
     )
-    if marked is None or marked == workflow_id:
+    if kept_in is None:
         return None
     row = (
         await session.execute(
-            sa.select(TraceFolder.name, TraceRun.workflow_id, TraceRun.lane)
+            sa.select(TraceFolder.name, TraceRun.lane)
             .select_from(TraceFolder)
             .outerjoin(TraceRun, TraceRun.source_job_id == job_id)
             .where(TraceFolder.folder_id == workflow_id)
         )
     ).one_or_none()
-    # Another workflow was marked while the job ran: its run is not split over two.
-    if row is None or row[1] not in (None, marked):
+    if row is None:
         return None
     return CollectedIn(
-        workflow_id=marked,
+        workflow_id=kept_in,
         source=RunSource(workflow_id, job_id),
         run=f"{str(round_id)[:8]}-{str(job_id)[:8]}",
         source_name=row[0],
-        lane=row[2],
+        lane=row[1],
     )
 
 
 async def end_collected(session: AsyncSession, job_id: UUID) -> None:
-    """End the run kept of this job, if there is one, which writes its files and tells
-    the refinement service, as the end of any other run does."""
+    """End the run kept of this job, if there is one, which writes its files. The
+    refinement service is not told, since nothing collected is refined."""
     row = (
         await session.execute(
             sa.select(TraceRun.workflow_id, TraceRun.name, TraceRun.lane).where(
@@ -101,4 +155,4 @@ async def end_collected(session: AsyncSession, job_id: UUID) -> None:
         )
     ).one_or_none()
     if row is not None:
-        await end_run(session, row[0], row[1], lane=row[2], event=True)
+        await end_run(session, row[0], row[1], lane=row[2])

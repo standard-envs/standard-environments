@@ -2031,36 +2031,32 @@ COLLECTING = UUID(int=9)
 
 @pytest.fixture
 def refined(database: Database, monkeypatch: pytest.MonkeyPatch) -> Database:
-    """The workflow, one that an admin marked, and a running job of each: job 1 works
-    on the first and job 9 on the marked one."""
+    """The workflow with a running job, and the app's own collection, turned on."""
     trust_google_key(monkeypatch)
     monkeypatch.setattr(refinement_jobs, "parties_active", AsyncMock(return_value=True))
     folders = database.rows["trace_folders"]
     folders[0].name = "api/tests"
     folders.append(
-        TraceFolder(
-            folder_id=COLLECTING, owner_id="admin", name="Own", keeps_refinement=True
+        TraceFolder(folder_id=COLLECTING, keeps_refinement=True, collecting=True)
+    )
+    database.rows["refinement_rounds"].append(
+        RefinementRound(round_id=WORKFLOW, workflow_id=WORKFLOW, user_id=OWNER)
+    )
+    database.rows["refinement_jobs"].append(
+        RefinementJob(
+            job_id=WORKFLOW,
+            round_id=WORKFLOW,
+            key_sha256=hashlib.sha256(b"job-key").hexdigest(),
+            admitted_at=datetime.now(UTC),
         )
     )
-    for workflow in (WORKFLOW, COLLECTING):
-        database.rows["refinement_rounds"].append(
-            RefinementRound(round_id=workflow, workflow_id=workflow, user_id=OWNER)
-        )
-        database.rows["refinement_jobs"].append(
-            RefinementJob(
-                job_id=workflow,
-                round_id=workflow,
-                key_sha256=hashlib.sha256(b"job-key").hexdigest(),
-                admitted_at=datetime.now(UTC),
-            )
-        )
     return database
 
 
 async def _send_as_job(
-    database: Database, store: Any, job: UUID, **changed: Any
+    database: Database, store: Any, **changed: Any
 ) -> httpx.Response:
-    """The app's answer to one session batch from *job*, *changed*."""
+    """The app's answer to one session batch from the job, *changed*."""
     app = FastAPI()
     app.include_router(internal_refinement.router)
     app.state.sessionmaker = database
@@ -2071,7 +2067,7 @@ async def _send_as_job(
         transport=httpx.ASGITransport(app=app), base_url="http://api"
     ) as client:
         return await client.post(
-            f"/internal/refinement/jobs/{job}/session",
+            f"/internal/refinement/jobs/{WORKFLOW}/session",
             json=body | {"work": "refinement"} | changed,
             headers={
                 "authorization": f"Bearer {token(email=JOB)}",
@@ -2080,17 +2076,21 @@ async def _send_as_job(
         )
 
 
-async def test_a_jobs_sessions_are_kept_in_the_workflow_an_admin_marked(
+async def test_a_jobs_sessions_are_collected_while_an_admin_has_it_on(
     refined: Database, store: LocalNamedObjectStore
 ) -> None:
-    """They are a run of that workflow, in a lane named after the job's own workflow,
-    which the run remembers; a job of the marked workflow keeps nothing."""
-    kept = await _send_as_job(refined, store, WORKFLOW)
+    """They are a run of the app's own row, in a lane named after the job's workflow,
+    which the run remembers. No person's name is on their files."""
+    kept = await _send_as_job(refined, store)
     refined.rows["trace_folders"][0].name = "renamed"
-    second = await _send_as_job(refined, store, WORKFLOW, session="helper")
-    own = await _send_as_job(refined, store, COLLECTING)
+    second = await _send_as_job(refined, store, session="helper")
+    refined.rows["trace_folders"][1].collecting = False
+    off = await _send_as_job(refined, store, session="later")
 
-    assert (kept.status_code, second.status_code, own.status_code) == (200, 200, 204)
+    assert (kept.status_code, second.status_code, off.status_code) == (200, 200, 204)
+    names = [name async for name in store.names("")]
+    assert len(names) == 2
+    assert all(name.startswith(f"users/app/workflows/{COLLECTING}/") for name in names)
     (run,) = refined.rows["trace_runs"]
     assert (run.workflow_id, run.source_workflow_id) == (COLLECTING, WORKFLOW)
     assert run.lane == f"api-tests {str(WORKFLOW)[:8]}"
@@ -2117,14 +2117,13 @@ async def test_a_job_that_ends_while_it_sends_its_first_batch_keeps_no_run(
 async def test_a_finished_job_ends_the_run_that_was_kept_of_it(
     refined: Database, store: LocalNamedObjectStore
 ) -> None:
-    """Its files are written, and its end is sent as any other run's is."""
-    await _send_as_job(refined, store, WORKFLOW, work="eval")
+    """Its files are written, and the refinement service hears nothing of it."""
+    await _send_as_job(refined, store, work="eval")
     await end_collected(refined, WORKFLOW)  # type: ignore[arg-type]
-    await end_collected(refined, COLLECTING)  # type: ignore[arg-type]
 
     (run,) = refined.rows["trace_runs"]
     assert run.ended_at is not None and run.lane.endswith(" evals")
     assert [json.loads(ask.subject) for ask in refined.work] == [
-        ["admin", str(COLLECTING), str(run.run_id)]
+        ["app", str(COLLECTING), str(run.run_id)]
     ]
-    assert [event.run_id for event in _events(refined)] == [run.run_id]
+    assert _events(refined) == []

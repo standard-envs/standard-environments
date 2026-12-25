@@ -209,39 +209,6 @@ async def test_a_deleted_workflow_is_stopped_at_once_and_removed_on_its_date(
     assert [sent for _, _, sent in world.sent] == [body, body]
 
 
-def _kept_lanes(world: World, **more: Any) -> DataRemoval:
-    """The removal of Ann's workflow's lanes, in the workflow of an admin's, due now."""
-    lanes = {"lanes": ["Nightly 00000000", "Nightly 00000000 evals"]}
-    of_admin = {"owner_id": "admin", "kept_in": UUID(int=9), "name": None}
-    return world.removal(**({"remove_at": NOW} | of_admin | lanes | more))
-
-
-async def test_each_lane_that_kept_a_workflows_sessions_is_removed(
-    world: World,
-) -> None:
-    """The service holds them under the admin's workflow, whose other lanes stay."""
-    row = _kept_lanes(world)
-    assert await world.at(NOW) == ["stop", "stop"]
-    assert await world.at(NOW + HOUR) == ["remove", "remove"]
-    of_lane = {"type": "lane", "owner": "admin", "workflow": str(UUID(int=9))}
-    bodies = [
-        of_lane | {"lane": "Nightly 00000000"},
-        of_lane | {"lane": "Nightly 00000000 evals"},
-    ]
-    assert [sent for _, _, sent in world.sent] == bodies * 2
-    assert (row.removed_at, row.lanes) == (NOW + HOUR, None)
-
-
-async def test_lanes_are_stopped_only_once_each_of_them_is(world: World) -> None:
-    """One that still has a job holds up the removal, but not the other lanes' stop."""
-    row = _kept_lanes(world)
-    world.answers = [202, 200]
-    assert await world.at(NOW) == ["stop", "stop"]
-    assert (row.stopped_at, row.last_error) == (None, "stopping")
-    assert await world.at(NOW + timedelta(seconds=5)) == ["stop", "stop"]
-    assert row.stopped_at == NOW + timedelta(seconds=5)
-
-
 async def test_a_closed_account_is_removed_whole(world: World) -> None:
     """The service refuses an account's body that names a workflow."""
     world.removal(workflow_id=None, name=None, stopped_at=NOW - HOUR, remove_at=NOW)
@@ -406,19 +373,6 @@ async def test_the_traces_of_deleted_data_go_on_its_date(
     assert await remove_kept_workflows(world.session) == 4  # type: ignore[arg-type]
 
     assert traces["removed"] == [1, 3, 4, 6]
-
-
-async def test_a_lanes_removal_leaves_the_workflow_that_keeps_it(
-    world: World, traces: dict[str, list[int]]
-) -> None:
-    """The admin deleted that one too, and still has the 30 days for a copy."""
-    keeps = UUID(int=9)
-    world.rows.append(TraceFolder(folder_id=keeps, former_owner_id="admin"))
-    world.removal(owner_id="admin", workflow_id=keeps)
-    _kept_lanes(world)
-    assert await remove_kept_workflows(world.session) == 0  # type: ignore[arg-type]
-    world.now = DATE
-    assert await remove_kept_workflows(world.session) == 1  # type: ignore[arg-type]
 
 
 async def test_a_workflow_that_cannot_be_removed_holds_up_no_other(

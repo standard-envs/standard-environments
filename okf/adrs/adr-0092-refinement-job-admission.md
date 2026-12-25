@@ -478,9 +478,10 @@ another: every job's machine runs as the same Google account.
 - An empty balance stops the next job, never one that runs.
 - A sign-in in a job's machine is the person's own, and the agent beside it can reach the
   internet. That risk is TM-40 in the
-  [threat model](../architectures/security-threat-model.md). The principal accepted it on
-  2026-12-24 for a person's own sign-in, for those whom the switch in decision 16 lets in.
-  It is not accepted yet for a public CLI proxy's key, which a job holds in the same way.
+  [threat model](../architectures/security-threat-model.md). For those whom the switch in
+  decision 16 lets in, the principal accepted it on 2026-12-24 for a person's own sign-in, and
+  on 2026-12-25 for the key and address of their own public CLI proxy, which a job holds in the
+  same way.
 - If a machine dies after its CLI renewed a sign-in and before the job sent it back, the
   owner has to sign in again. The same goes for an app process that dies after OpenAI
   renewed one and before it is saved.

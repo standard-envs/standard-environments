@@ -7,6 +7,7 @@ from enum import StrEnum
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, StrEnumText, Timestamp, created_at, digest_check
@@ -34,20 +35,24 @@ class TraceGroupStatus(StrEnum):
 
 class TraceFolder(Base):
     """An owner's named collection of uploaded trace groups. A deleted one has no owner,
-    so nobody can open it, and is kept until its removal (ADR-0096)."""
+    so nobody can open it, and is kept until its removal (ADR-0096). One more is the
+    app's own: the sessions collected of everybody's refinement jobs (ADR-0099)."""
 
     __tablename__ = "trace_folders"
     __table_args__ = (
         sa.UniqueConstraint("owner_id", "name"),
+        # The app's own is nobody's, so no check that asks for an owner lets it through.
         sa.CheckConstraint(
-            "num_nonnulls(owner_id, former_owner_id) = 1", name="one_owner"
+            "num_nonnulls(owner_id, former_owner_id) = "
+            "CASE WHEN keeps_refinement THEN 0 ELSE 1 END",
+            name="one_owner",
         ),
         sa.Index(
             "ix_trace_folders_former_owner_id",
             "former_owner_id",
             postgresql_where=sa.text("former_owner_id IS NOT NULL"),
         ),
-        # One workflow at most.
+        # One row at most.
         sa.Index(
             "uq_trace_folders_keeps_refinement",
             "keeps_refinement",
@@ -65,12 +70,27 @@ class TraceFolder(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: Whether it keeps the sessions of everybody's refinement jobs; only admins read it
-    #: then (ADR-0099).
+    #: Whether it is the app's own, which only admins open.
     keeps_refinement: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )
+    #: Whether the app's own takes new sessions now; an admin turns that on and off.
+    collecting: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     created_at: Mapped[datetime] = created_at()
+
+    @hybrid_property
+    def files_owner(self) -> str | None:
+        """Under whose name its files are stored: its owner's, or `app` for the app's
+        own. None for a deleted one, which takes no more."""
+        return "app" if self.keeps_refinement else self.owner_id
+
+    @files_owner.inplace.expression
+    @classmethod
+    def _files_owner(cls) -> sa.ColumnElement[str | None]:
+        """The same in SQL."""
+        return sa.case((cls.keeps_refinement, "app"), else_=cls.owner_id)
 
 
 class TraceFolderShare(Base):
@@ -292,7 +312,7 @@ class TraceRun(Base):
     #: it, and a run that an agent named has none.
     source_url: Mapped[str | None] = mapped_column(sa.Text)
     #: The workflow whose refinement or eval the run is, which takes the run with it
-    #: when it is removed, and the job; NULL for a run of the workflow's own agents.
+    #: when it is removed, and the job; NULL for a run of a workflow's own agents.
     source_workflow_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE")
     )

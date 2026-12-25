@@ -51,6 +51,7 @@ export function WorkflowRuns({
   onRuns,
   refinement,
   linked,
+  runHref = workflowRunHref,
 }: {
   workflowId: string;
   userId: string;
@@ -61,6 +62,8 @@ export function WorkflowRuns({
   refinement?: WorkflowRefinement | null;
   /** Whether the workflow has a linked repository. */
   linked: boolean;
+  /** Where a run's name leads; its page under the workflow's unless said. */
+  runHref?: (workflowId: string, runId: string) => string;
 }) {
   const list = useRunPages(workflowId, userId, owned);
   const count = list.data?.pages[0]?.runs.length;
@@ -126,6 +129,7 @@ export function WorkflowRuns({
                 run={run}
                 userId={userId}
                 owned={owned}
+                href={runHref(run.workflow_id, run.run_id)}
                 seededAt={readAtByRun.get(run.run_id) ?? list.dataUpdatedAt}
               />
             ))}
@@ -167,11 +171,13 @@ function WorkflowRunRow({
   run,
   userId,
   owned,
+  href,
   seededAt,
 }: {
   run: WorkflowRun;
   userId: string;
   owned: boolean;
+  href: string;
   seededAt: number;
 }) {
   // A separate root from the list, so a list re-read does not refetch every open run.
@@ -189,10 +195,7 @@ function WorkflowRunRow({
   useLiveSubjects(shown.ended_at === null ? [liveSubject.traceRun(run.run_id)] : [], key);
   return (
     <li aria-label={shown.name} className="flex flex-wrap items-center gap-2">
-      <Link
-        className="text-[12.5px] font-medium"
-        href={workflowRunHref(run.workflow_id, run.run_id)}
-      >
+      <Link className="text-[12.5px] font-medium" href={href}>
         {shown.name}
       </Link>
       <Chip tone={shown.ended_at ? "ok" : "accent"}>{shown.ended_at ? "ended" : "running"}</Chip>

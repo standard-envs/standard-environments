@@ -717,4 +717,6 @@ export const liveSubject = {
   community: "community",
   /** The owner's Settings > Activity counts: work starting or ending, and plugin launches. */
   activity: "activity",
+  /** An admin turned the collecting of refinement sessions on or off. */
+  refinementSessions: "refinement_sessions",
 } as const;

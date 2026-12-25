@@ -6,9 +6,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { Transcript } from "@/contracts";
 import { Chip } from "@/components/ui/chip";
+import { useZipDownload } from "@/components/workflow-download";
 import { EndRun } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { trialReviewLayout } from "@/data/layouts";
+import { fetchCollectedRunArchive } from "@/data/refinement-sessions-client";
 import {
   useWorkflowSessionStream,
   type WorkflowSessionStreamResult,
@@ -27,11 +29,15 @@ import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/ret
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
+import { tasksSectionHref } from "../../../../tasks-sections";
+
 /** Props for the client workflow run view. */
 export interface WorkflowRunViewProps {
   readonly workflowId: string;
   readonly runId: string;
   readonly initialSessionId?: string;
+  /** Collected of somebody's refinement job: opened from the admins' section, with a download. */
+  readonly collected?: boolean;
 }
 
 interface SessionRow {
@@ -44,6 +50,7 @@ export function WorkflowRunView({
   workflowId,
   runId,
   initialSessionId,
+  collected,
 }: WorkflowRunViewProps) {
   return (
     <WorkflowRunBody
@@ -51,6 +58,7 @@ export function WorkflowRunView({
       workflowId={workflowId}
       runId={runId}
       initialSessionId={initialSessionId}
+      collected={collected}
     />
   );
 }
@@ -172,6 +180,7 @@ function WorkflowRunBody({
   workflowId,
   runId,
   initialSessionId,
+  collected = false,
 }: WorkflowRunViewProps) {
   const { identity, capabilities } = useIdentity();
   const key = workflowKeys.run(identity.userId, workflowId, runId);
@@ -182,6 +191,7 @@ function WorkflowRunBody({
   const folder = useQuery({
     queryKey: ["workflow-owner", identity.userId, workflowId],
     queryFn: ({ signal }) => fetchTraceFolder(workflowId, signal),
+    enabled: !collected,
   });
   const owned = folder.data?.owner_id === identity.userId;
   useLiveSubjects(
@@ -251,8 +261,8 @@ function WorkflowRunBody({
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href="/tasks?section=workflows">
-          Workflows
+        <Link className="button-secondary" href={tasksSectionHref(collected ? "refinement-sessions" : "workflows")}>
+          {collected ? "Refinement sessions" : "Workflows"}
         </Link>
         <h1 className="text-[15px] font-medium">{run.data.name}</h1>
         <RunStatusChip ended={run.data.ended_at !== null} />
@@ -290,6 +300,7 @@ function WorkflowRunBody({
             Source
           </a>
         ) : null}
+        {collected ? <CollectedRunDownload runId={runId} name={run.data.name} /> : null}
       </header>
       {run.isError ? (
         <RunFailure
@@ -344,6 +355,28 @@ function WorkflowRunBody({
         </div>
       )}
     </div>
+  );
+}
+
+/** Download of a collected run, and why the last one failed. */
+function CollectedRunDownload({ runId, name }: { runId: string; name: string }) {
+  const download = useZipDownload(name, () => fetchCollectedRunArchive(runId));
+  return (
+    <>
+      <button
+        type="button"
+        className="button-secondary ml-auto"
+        disabled={download.running}
+        onClick={() => void download.start()}
+      >
+        {download.running ? "Downloading…" : "Download"}
+      </button>
+      {download.error ? (
+        <p role="alert" className="w-full font-mono text-[11.5px] text-err">
+          {download.error}
+        </p>
+      ) : null}
+    </>
   );
 }
 

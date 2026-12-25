@@ -65,7 +65,7 @@ STA-1279 adds `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}` (`file-o
 
 STA-1417 (2026-12-24) adds `GET /workflows/{workflow_id}/archive` (`file-or-stream`), called from `web/src/data/traces-client.ts` for a workflow's download.
 
-[ADR-0099](../adrs/adr-0099-refinement-sessions-kept-for-the-admins.md) (2026-12-24) adds `PUT /trace-folders/{folder_id}/refinement-sessions` (`write`), called from the same file.
+[ADR-0099](../adrs/adr-0099-refinement-sessions-kept-for-the-admins.md) (2026-12-25) adds three operations tagged `refinement-sessions`, all called from `web/src/data/refinement-sessions-client.ts`: `GET /refinement-sessions` (`page-read`), `PUT /refinement-sessions` (`write`) and `GET /refinement-sessions/runs/{run_id}/archive` (`file-or-stream`).
 
 STA-1398 (2026-12-23) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/workflows/{workflow_id}/rounds/{round_id}` (`page-read`) and `POST /refinement/workflows/{workflow_id}/rounds/{round_id}/comments` (`write`).
 

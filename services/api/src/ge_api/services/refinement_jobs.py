@@ -419,10 +419,12 @@ async def _ended_run(session: AsyncSession, asked: JobAdmission) -> UUID | None:
 async def named_run(
     session: AsyncSession, workflow_id: UUID, named: NamedRun
 ) -> TraceRun | None:
-    """The one run of this workflow kept under these names."""
+    """The one run of this workflow's own agents kept under these names. A run collected
+    of somebody's job is not one, wherever it lies (ADR-0099)."""
     found: TraceRun | None = await session.scalar(
         sa.select(TraceRun).where(
             TraceRun.workflow_id == workflow_id,
+            TraceRun.source_workflow_id.is_(None),
             TraceRun.lane == named.lane,
             TraceRun.folder == named.folder,
         )

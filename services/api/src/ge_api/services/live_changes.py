@@ -26,7 +26,6 @@ from ge_api.db.tables import (
     StoredDatasetRounds,
     TraceFolder,
     TraceFolderShare,
-    User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.analyses import analysis_facts
@@ -37,7 +36,7 @@ from ge_api.services.sync_reads import ResourceKind, SyncResource, readable_reso
 # worker_wakes uses only stdlib and creates no task or connection at import time.
 from ge_api.services.worker_wakes import LIVE_CHANNEL as LIVE_CHANNEL
 from ge_api.services.worker_wakes import WorkerWakes
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal
 
 # A quiet stream is woken this often to send a heartbeat the tunnel will not close;
 # the browser also retries a failed re-read on it.
@@ -119,12 +118,21 @@ LIVE_KINDS: dict[
     # A platform gateway listing changed: every roster and judge picker re-reads.
     "platform_models": "open",
     "activity": "owner",
+    # Collecting was turned on or off. It names no row, since the first time makes one.
+    "refinement_sessions": "owner",
 }
 
 
 async def notify_platform_model_pages(session: AsyncSession) -> None:
     """Queue `platform_models` on *session*; it goes out when the caller commits."""
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "platform_models")))
+
+
+async def notify_refinement_sessions(session: AsyncSession) -> None:
+    """Queue `refinement_sessions` on *session*; it goes out when the caller commits."""
+    await session.execute(
+        sa.select(sa.func.pg_notify(LIVE_CHANNEL, "refinement_sessions"))
+    )
 
 
 async def notify_leaderboard_pages(
@@ -341,10 +349,6 @@ async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
         sa.select(TraceFolderShare.user_id).where(
             TraceFolderShare.folder_id == folder_id
         ),
-        # Every admin reads the one workflow that keeps refinement's sessions.
-        sa.select(User.user_id)
-        .join(TraceFolder, TraceFolder.folder_id == folder_id)
-        .where(TraceFolder.keeps_refinement, User.role == Role.ADMIN),
     ).subquery()
     subjects = sa.union_all(
         sa.select(sa.literal(f"trace_folder:{folder_id}").label("subject")),

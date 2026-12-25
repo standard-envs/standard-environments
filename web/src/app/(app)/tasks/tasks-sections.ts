@@ -15,6 +15,7 @@ export const CORE_TASKS_SECTIONS = [
   { id: "tasks", label: "Tasks" },
   { id: "evals", label: "Evals" },
   { id: "workflows", label: "Workflows" },
+  { id: "refinement-sessions", label: "Refinement sessions", audience: "owner" },
 ] as const satisfies readonly TasksSectionMeta[];
 
 export type CoreTasksSection = (typeof CORE_TASKS_SECTIONS)[number]["id"];
