@@ -1123,6 +1123,8 @@ def _prompt_value(name: str) -> str:
 
 def _confirm_delete(name: str) -> bool:
     """Prompt on stderr for deletion without touching stdout, defaulting to No."""
+    # Review note: the service tries to save files before a delete unless the
+    # request says discard; this command sends no body, so the wording holds.
     return _confirm(f"Delete {_cell(name)}? Its files are saved first.")
 
 

@@ -521,7 +521,10 @@ def test_rm_requires_force_without_tty_and_says_files_are_saved_first(
 
 
 def test_rm_help_and_force_option_say_files_are_saved_first() -> None:
-    """The `rm` command's help and its `--force` help both say files are saved first."""
+    """Pin the help wording of `rm` and its `--force` option.
+
+    Review note: the help text is the wording under test; the old text fails it.
+    """
     root = get_command(app)
     assert isinstance(root, TyperGroup)
     sandbox = root.commands["sandbox"]
