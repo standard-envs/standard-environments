@@ -52,3 +52,10 @@
   status: pass
   method: "Read the event-consumer sentence on live-relay objects against relay_object_name, relay_announcement and _commit in batch_events.py. The rest of the note was not re-read."
   details: "START-SH-LIVELOG: a write of a running GCP Batch job's log or trial index now reaches its open pages, and the log-read limiter is gone."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:51:35.403413Z"
+  kind: reread
+  status: pass
+  method: "Read the no-cache paragraph, with the sentence added on the closed session, against get_job_logs and read_job_logs. The rest of the note was not re-read."
+  details: "START-SH-LIVELOG: the job-log route closes its database session before it reads the store (PR 4751 review)."

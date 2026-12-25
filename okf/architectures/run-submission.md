@@ -3975,7 +3975,8 @@ diagnostics.
 No cache retains previews and no read is refused for following or joining another: every
 request reads the store, local or remote. The limiter that did (`LOG_READS`, one read per person
 in two seconds and two per process) went on 2026-12-25: it had no recorded incident and refused
-a log that moves every second. A cancelled request still drains its read before it ends.
+a log that moves every second. The route closes its database session before the store is read, so an
+open log holds no connection meanwhile. A cancelled request still drains its read before it ends.
 
 GCP reads act as the configured worker account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`),
 impersonated through `factory.gcp_worker_credentials`; no key or vault read is involved.

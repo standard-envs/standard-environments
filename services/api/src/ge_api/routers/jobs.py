@@ -798,6 +798,8 @@ async def get_job_logs(
                 "Job log credentials unavailable job=%s", job_id
             )
             return [JobLogRead(phase="execution", status="unavailable")]
+        # A bucket read can take a second; it needs no database connection.
+        await session.close()
         return await read_job_logs(
             job,
             phases,

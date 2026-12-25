@@ -114,6 +114,7 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         output_dir=str(root / "jobs" / str(job_id)),
     )
     session = SimpleNamespace(
+        close=AsyncMock(),
         get=AsyncMock(return_value=job),
         scalars=AsyncMock(return_value=[]),
         scalar=AsyncMock(return_value=False),
@@ -337,6 +338,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
         ),
     )
     session = SimpleNamespace(
+        close=AsyncMock(),
         get=AsyncMock(
             side_effect=lambda model, key: job if model is JobSubmission else credential
         ),
@@ -403,7 +405,7 @@ def _log_app(monkeypatch, read) -> FastAPI:
         user_id="owner", is_admin=False
     )
     app.dependency_overrides[get_session] = lambda: SimpleNamespace(
-        scalars=AsyncMock(return_value=[])
+        scalars=AsyncMock(return_value=[]), close=AsyncMock()
     )
     app.dependency_overrides[get_services] = lambda: SimpleNamespace(
         settings=None, secrets=None, storage=None
@@ -440,6 +442,30 @@ async def test_a_moving_log_can_be_read_again_at_once_and_by_several_people(
 
 
 @pytest.mark.anyio
+async def test_a_log_read_holds_no_database_connection(monkeypatch):
+    """START-SH-LIVELOG: a bucket read can take a second, so many open logs would
+    leave other requests no connection if each kept its own."""
+    from ge_api.routers import jobs
+
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[]), close=AsyncMock(return_value=None)
+    )
+    closed_at_read = []
+
+    async def read(*_args, **_kwargs):
+        """Note whether the session was closed when the read began."""
+        closed_at_read.append(session.close.await_count)
+        return []
+
+    _log_app(monkeypatch, read)
+    services = SimpleNamespace(settings=None, secrets=None, storage=None)
+    await jobs.get_job_logs(
+        SimpleNamespace(user_id="owner"), session, services, uuid4()
+    )
+    assert closed_at_read == [1]
+
+
+@pytest.mark.anyio
 async def test_a_cancelled_log_request_lets_its_read_finish(monkeypatch):
     """The read owns a storage client and a thread, so leaving the page must not end
     it halfway."""
@@ -458,7 +484,7 @@ async def test_a_cancelled_log_request_lets_its_read_finish(monkeypatch):
 
     _log_app(monkeypatch, read)
     services = SimpleNamespace(settings=None, secrets=None, storage=None)
-    session = SimpleNamespace(scalars=AsyncMock(return_value=[]))
+    session = SimpleNamespace(scalars=AsyncMock(return_value=[]), close=AsyncMock())
     request = asyncio.create_task(
         jobs.get_job_logs(SimpleNamespace(user_id="owner"), session, services, uuid4())
     )
@@ -545,6 +571,7 @@ async def test_rotated_subscription_logs_still_serve_masked_by_live_keys_and_sha
         credential_for=lambda role: credential_id,
     )
     session = SimpleNamespace(
+        close=AsyncMock(),
         get=AsyncMock(
             side_effect=lambda model, key: job if model is JobSubmission else credential
         ),
@@ -605,6 +632,7 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
         credential_for=lambda role: credential_id,
     )
     session = SimpleNamespace(
+        close=AsyncMock(),
         get=AsyncMock(
             side_effect=lambda model, key: job if model is JobSubmission else credential
         ),
@@ -945,7 +973,10 @@ async def test_job_logs_route_masks_a_regrade_source_credential(tmp_path, monkey
     logs = await get_job_logs(
         SimpleNamespace(user_id="grader", is_admin=False),
         SimpleNamespace(
-            get=get, scalars=AsyncMock(return_value=[]), execute=_empty_execute()
+            get=get,
+            scalars=AsyncMock(return_value=[]),
+            execute=_empty_execute(),
+            close=AsyncMock(),
         ),
         SimpleNamespace(
             settings=None, secrets=SimpleNamespace(get=AsyncMock()), storage=None
@@ -994,7 +1025,10 @@ async def test_a_missing_source_fallback_outage_returns_unavailable(
     logs = await get_job_logs(
         SimpleNamespace(user_id="grader", is_admin=False),
         SimpleNamespace(
-            get=get, scalars=AsyncMock(return_value=[]), execute=_empty_execute()
+            get=get,
+            scalars=AsyncMock(return_value=[]),
+            execute=_empty_execute(),
+            close=AsyncMock(),
         ),
         SimpleNamespace(
             settings=None, secrets=SimpleNamespace(get=AsyncMock()), storage=None
@@ -1294,6 +1328,7 @@ async def test_log_route_serves_a_shipped_docker_job_once_the_folder_is_gone(
         return [phase] if "job_provider_phases" in str(stmt).lower() else []
 
     session = SimpleNamespace(
+        close=AsyncMock(),
         get=AsyncMock(return_value=job),
         scalars=scalars,
         execute=_empty_execute(),
@@ -1467,6 +1502,7 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
         external_ref=json.dumps({"agent": {"output_digest": stored.digest}}),
     )
     session = SimpleNamespace(
+        close=AsyncMock(),
         get=AsyncMock(return_value=job),
         scalars=AsyncMock(return_value=[]),
         execute=_empty_execute(),
