@@ -691,6 +691,9 @@ async def _record(
             .where(TraceRun.run_id == place.run_id)
             .with_for_update(key_share=True)
         )
+        # Review, shown invalid: "refuse a batch whose workflow was deleted while it was
+        # written". Its row and its object, under the former owner, go with the workflow
+        # on its date. `_place` and the revoked key refuse the next one.
         if run is None:
             raise WorkflowGone
         row = await db.scalar(

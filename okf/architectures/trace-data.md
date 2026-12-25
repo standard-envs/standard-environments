@@ -1625,6 +1625,8 @@ owner refuses it. It deletes the shares and database connections and empties the
 deleting the row would empty; a test reads those from the tables, so a new one can't be
 forgotten. A read that finds a workflow by its ID alone has to ask for an owner itself, as
 `_place` does for a batch. On the date the reconcile's `remove_kept_workflows` deletes the row.
+No conversion starts for a deleted workflow: `trace_conversion_launch` fails an upload that
+still waits for one and hands its unmasked original to the sweep at once, not on the date.
 
 Deleting the row, or a hard delete of the owner's `users` row, cascades the runs and
 sessions. A user delete blocked by a reference such as `organizations.created_by` leaves

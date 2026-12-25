@@ -59,7 +59,12 @@ async def remove_now(session: AsyncSession, owner_id: str, workflow_id: UUID) ->
             DataRemoval.workflow_id == workflow_id,
             DataRemoval.removed_at.is_(None),
         )
-        .values(remove_at=sa.func.least(DataRemoval.remove_at, sa.func.now()))
+        .values(
+            remove_at=sa.func.least(DataRemoval.remove_at, sa.func.now()),
+            # Asked for now, so not after the wait of calls that failed before.
+            next_attempt_at=None,
+            attempts=0,
+        )
         .returning(DataRemoval.removal_id)
         .execution_options(synchronize_session=False)
     )

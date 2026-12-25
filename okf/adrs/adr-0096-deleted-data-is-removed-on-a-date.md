@@ -71,8 +71,9 @@ running job is still writing. A person may also want a copy of their data before
 5. **The app's own part goes on the date.** The reconcile that runs already deletes the
    workflow's row, and with it its groups, runs and traces, as a deletion did before. The
    files of live runs are deleted right after. Those of uploaded traces are shared by their
-   content, so they are only listed for the sweep, as before. None of this waits for the
-   service, or needs its address.
+   content, so they are only listed for the sweep, as before. An upload not converted yet is
+   listed at the deletion and not on the date: it is the unmasked original and may hold
+   secrets. None of this waits for the service, or needs its address.
 6. **The service's part goes on the date, and at least an hour after the stop.** A stopped job
    can go on writing as long as its last storage token lives, which is an hour.
 7. **Every answer but "done" is asked again.** The wait doubles from 5 seconds, as for

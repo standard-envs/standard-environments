@@ -27,7 +27,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.routers import workflows
-from ge_api.services.data_removals import ACCOUNTS_SINCE, KEPT_DAYS
+from ge_api.services.data_removals import ACCOUNTS_SINCE, KEPT_DAYS, remove_now
 from ge_api.services.worker_wakes import (
     DATA_REMOVALS_SUBJECT,
     wait_for_change,
@@ -111,16 +111,18 @@ class World:
 
     async def scalar(self, statement: Any) -> Any:
         """The first value a read finds, or bring the rows an update picks forward to
-        now and give the first one's id."""
+        now, with what else it sets, and give the first one's id."""
         if not isinstance(statement, sa.Update):
             return next(iter(await self.scalars(statement)), None)
-        (sooner,) = statement._values.values()
-        assert str(sooner.compile(dialect=postgresql.dialect())) == (
+        values = {column.key: value for column, value in statement._values.items()}
+        assert str(values.pop("remove_at").compile(dialect=postgresql.dialect())) == (
             "least(data_removals.remove_at, now())"
         )
         picked = [row for row in self.rows if passes(row, statement)]
         for row in picked:
             row.remove_at = min(row.remove_at, self.now)
+            for name, value in values.items():
+                setattr(row, name, value.value)
         return picked[0].removal_id if picked else None
 
     async def execute(self, statement: Any) -> Any:
@@ -482,6 +484,20 @@ async def test_only_the_worker_whose_database_it_is_asks_its_service(
     built = build_data_removals(api, settings, None)  # type: ignore[arg-type]
     assert (built is not None) == sends
     assert (await service.wake_data_removals(), world.wakes) == (int(sends), int(sends))
+
+
+async def test_removing_it_now_does_not_wait_for_the_next_try(world: World) -> None:
+    """The service was away for hours when its owner asks, and is back: it still stops a
+    job, and is asked again after seconds."""
+    row = world.removal(attempts=13, next_attempt_at=NOW + 6 * HOUR)
+    assert await world.at(NOW) == []
+    assert await remove_now(world, "ann", WORKFLOW)  # type: ignore[arg-type]
+    world.answers = [202]
+    assert await world.at(NOW) == ["stop"]
+    stopped = NOW + timedelta(seconds=5)
+    assert await world.at(stopped) == ["stop"]
+    assert await world.at(stopped + HOUR) == ["remove"]
+    assert row.removed_at == stopped + HOUR
 
 
 async def test_only_its_owner_lists_a_deleted_workflow_and_removes_it_sooner() -> None:

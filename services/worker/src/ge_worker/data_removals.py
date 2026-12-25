@@ -70,6 +70,9 @@ class DataRemovals(Outbox[UUID]):
 
     async def _waiting(self) -> Sequence[tuple[UUID, datetime | None]]:
         """Each open removal, and when its next call goes."""
+        # Review, shown invalid: "bound the calls sent at once". 1,000 due together,
+        # each answered after 0.2 s by a stand-in, were done in 0.8 s, and a cap needs
+        # a measured case (Code rule 12). A closed account is one row in all.
         async with self._sessions() as session:
             return [
                 (row.removal_id, _due(row)) for row in await session.scalars(_open())

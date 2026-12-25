@@ -127,8 +127,15 @@
   details: "The next reconcile shuts a closed account's workflows and dates their removal. The SQL gives them back."
 - note: "okf/architectures/trace-data.md"
   by: "claude/sta-1417-app-removal"
-  at: "2026-12-24T23:50:54.614336Z"
+  at: "2026-12-25T00:42:34.323451Z"
   kind: reread
   status: pass
-  method: "Read the changed passages again after the rebase over #4702: database connections, Retention, a batch under way at a deletion, the Actions menu with Download and the Delete confirmation, Deletion, and the download section, against download_workflow, workflow-manage.tsx, close_trace_folder and remove_trace_folder. The rest was not re-read."
-  details: "A deleted workflow is shut at once and its traces go 30 days later."
+  method: "Read the changed passages again: database connections, Retention, a batch under way at a deletion, the Actions menu with Download and the Delete confirmation, Deletion with an upload not converted yet, and the download section, against download_workflow, workflow-manage.tsx, close_trace_folder, remove_trace_folder and trace_conversion_launch. The rest was not re-read."
+  details: "A deleted workflow is shut at once and its traces go 30 days later. An upload still waiting for its conversion is given up at once."
+- note: "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  by: "claude/sta-1417-app-removal"
+  at: "2026-12-25T00:42:35.626512Z"
+  kind: reread
+  status: pass
+  method: "Read decision 5 against remove_trace_folder and trace_conversion_launch. The rest was not re-read."
+  details: "An upload not converted yet is listed for the sweep at the deletion, not on the date."
