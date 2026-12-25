@@ -113,8 +113,8 @@ resource "google_compute_subnetwork_iam_member" "launcher_network" {
 
 # -------------------------------------------------------------- gateway --
 
-# It faces the internet, so it holds these two roles and its own image repository
-# (registry.tf): no compute, storage, KMS, secret or database role.
+# It faces the internet: these two roles, its image repository (registry.tf) and one
+# secret reader grant for the proxy CA, with no compute, storage, KMS or database role.
 resource "google_service_account" "gateway" {
   account_id   = "se-sandbox-gateway"
   display_name = "Sandbox gateway VM"
@@ -126,6 +126,32 @@ resource "google_project_iam_member" "gateway" {
   project  = var.sandbox_project_id
   role     = each.value
   member   = local.gateway_member
+}
+
+# The proxy's certificate authority lives in the app project with the signing key;
+# the owner adds its one version by hand (README) and Terraform keeps none.
+resource "google_secret_manager_secret" "proxy_ca" {
+  project   = var.project_id
+  secret_id = "ge-sandbox-proxy-ca"
+  labels    = local.labels
+
+  replication {
+    auto {}
+  }
+
+  # A lost key breaks HTTPS in every running sandbox.
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_iam_member" "gateway_proxy_ca" {
+  project   = var.project_id
+  secret_id = google_secret_manager_secret.proxy_ca.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = local.gateway_member
 }
 
 # ------------------------------------------------------ gateway deployer --

@@ -72,6 +72,12 @@ override_resource {
   values          = { writer_identity = "serviceAccount:service-sandbox-build-logs@gcp-sa-logging.iam.gserviceaccount.com" }
 }
 
+override_resource {
+  target          = google_secret_manager_secret.proxy_ca
+  override_during = plan
+  values          = { id = "projects/app-test/secrets/ge-sandbox-proxy-ca" }
+}
+
 # Every rule that lets anything in, so one opened to the internet or to another port fails.
 run "only_the_gateway_subnet_reaches_a_sandbox_and_only_on_ssh" {
   command = plan
@@ -83,11 +89,11 @@ run "only_the_gateway_subnet_reaches_a_sandbox_and_only_on_ssh" {
       if rule.direction == "INGRESS" && length(rule.allow) > 0
       ]) == toset([
       "gateway-to-sandbox-ssh: 10.125.16.0/24 to sandbox, tcp 22",
-      "sandbox-to-gateway: 10.125.0.0/20 to sandbox-gateway, tcp 8443",
+      "sandbox-to-gateway: 10.125.0.0/20 to sandbox-gateway, tcp 8443 8444",
       "load-balancer-to-gateway: 130.211.0.0/22 35.191.0.0/16 to sandbox-gateway, tcp 8080",
       "admin-ssh-to-gateway: 35.235.240.0/20 to sandbox-gateway, tcp 22",
     ])
-    error_message = "Inbound: SSH to a sandbox from the gateway subnet only, and the gateway's three ports from their own sources."
+    error_message = "Inbound: SSH to a sandbox from the gateway subnet only, and the gateway's four ports from their own sources."
   }
 
   assert {
@@ -242,6 +248,7 @@ run "each_grant_has_its_role_member_and_target" {
       [for g in [google_storage_bucket_iam_member.launcher_outputs, google_storage_bucket_iam_member.api_sandbox_secrets] : "${g.member} ${g.role} on ${g.bucket}"],
       [for g in [google_artifact_registry_repository_iam_member.gateway_pull] : "${g.member} ${g.role} on ${g.project} ${g.location} ${g.repository}"],
       [for g in [google_kms_crypto_key_iam_member.api_signs] : "${g.member} ${g.role} on ${g.crypto_key_id}"],
+      [for g in [google_secret_manager_secret_iam_member.gateway_proxy_ca] : "${g.member} ${g.role} on projects/${g.project}/secrets/${g.secret_id}"],
       [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_events] : "${g.member} ${g.role} on ${g.topic}"],
       [for g in google_pubsub_subscription_iam_member.launcher_reads_sandbox_events : "${g.member} ${g.role} on ${g.subscription}"],
       [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_build_logs] : "${g.member} ${g.role} on ${g.topic}"],
@@ -258,6 +265,7 @@ run "each_grant_has_its_role_member_and_target" {
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/monitoring.metricWriter on sandboxes-test, no condition",
       "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/artifactregistry.reader on app-test us-east1 sandbox-gateway",
       "serviceAccount:api@app-test.iam.gserviceaccount.com roles/cloudkms.signerVerifier on projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca",
+      "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/secretmanager.secretAccessor on projects/app-test/secrets/ge-sandbox-proxy-ca",
       "serviceAccount:service-sandbox-events@gcp-sa-logging.iam.gserviceaccount.com roles/pubsub.publisher on se-sandbox-events",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-events-prod",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-events-staging",
@@ -334,8 +342,9 @@ run "what_must_outlive_the_sandbox_project_is_in_the_apps" {
       && google_storage_bucket.sandbox_secrets.name == "app-test-sandbox-secrets"
       && output.sandbox_secrets_bucket == "app-test-sandbox-secrets"
       && google_artifact_registry_repository.gateway.project == "app-test"
+      && google_secret_manager_secret.proxy_ca.project == "app-test"
     )
-    error_message = "The key, the buckets and the gateway's images stay when the sandbox project is suspended."
+    error_message = "The key, the buckets, the proxy CA secret and the gateway's images stay when the sandbox project is suspended."
   }
 }
 
@@ -347,6 +356,7 @@ run "each_project_has_the_services_its_own_resources_need" {
       "app-test artifactregistry.googleapis.com",
       "app-test cloudkms.googleapis.com",
       "app-test iamcredentials.googleapis.com",
+      "app-test secretmanager.googleapis.com",
       "app-test storage.googleapis.com",
       "sandboxes-test compute.googleapis.com",
       "sandboxes-test iam.googleapis.com",
@@ -376,13 +386,14 @@ run "one_project_for_both_plans_each_service_once" {
       "app-test logging.googleapis.com",
       "app-test monitoring.googleapis.com",
       "app-test pubsub.googleapis.com",
+      "app-test secretmanager.googleapis.com",
       "app-test storage.googleapis.com",
-    ]) && length(google_project_service.apis) == 9
+    ]) && length(google_project_service.apis) == 10
     error_message = "With one project for both, no service is enabled twice."
   }
 }
 
-run "gateway_off_creates_no_gateway_resource_grant_or_service" {
+run "gateway_off_creates_no_gateway_machine_resource_or_deployer_grant" {
   command = plan
 
   assert {
@@ -409,10 +420,13 @@ run "gateway_off_creates_no_gateway_resource_grant_or_service" {
       && length(google_service_account_iam_member.deployer_acts_as_gateway) == 0
       && length(google_project_iam_member.deployer_gateway_oslogin) == 0
       && length(google_project_iam_member.deployer_gateway_iap) == 0
+      && google_secret_manager_secret.proxy_ca.secret_id == "ge-sandbox-proxy-ca"
+      && google_secret_manager_secret_iam_member.gateway_proxy_ca.member == "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
+      && output.proxy_ca_secret == "projects/app-test/secrets/ge-sandbox-proxy-ca"
       && output.gateway_public_address == null
       && output.gateway_instance_group == null
     )
-    error_message = "With gateway_enabled false, no gateway resource, service or deployer grant is planned."
+    error_message = "With gateway_enabled false, the proxy CA secret exists but no gateway machine resource, service or deployer grant is planned."
   }
 }
 
@@ -508,8 +522,11 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
       && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "systemctl --no-block poweroff")
       && startswith(google_compute_instance_template.gateway["enabled"].name_prefix, "se-gateway-")
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-audience"] == "https://app.example.com"
+      && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-ca-secret"] == "projects/app-test/secrets/ge-sandbox-proxy-ca"
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "proxy_ca_secret=\"$(metadata se-gateway-proxy-ca-secret)\"")
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "GE_SANDBOX_PROXY_CA_SECRET=$${proxy_ca_secret:?missing se-gateway-proxy-ca-secret}")
     )
-    error_message = "Gateway template uses se-gateway- prefix, host networking, no SuccessAction=, guarded ExecStop, and ExecStopPost poweroff on success only."
+    error_message = "Gateway template uses se-gateway- prefix, host networking, no SuccessAction=, guarded ExecStop, ExecStopPost poweroff on success only, and passes the proxy CA secret from metadata to the container."
   }
 
   assert {

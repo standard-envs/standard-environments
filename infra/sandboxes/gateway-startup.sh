@@ -41,6 +41,7 @@ image="$(metadata se-gateway-image)"
 audience="$(metadata se-gateway-audience)"
 outside_port="$(metadata se-gateway-outside-port)"
 inside_port="$(metadata se-gateway-inside-port)"
+proxy_ca_secret="$(metadata se-gateway-proxy-ca-secret)"
 registry_host="${image%%/*}"
 
 # Stock debian-cloud/debian-12 ships /usr/bin/gcloud (596.0.1 on the probe VM).
@@ -51,6 +52,7 @@ umask 077
 install -d -m 0700 /etc/se-gateway
 printf '%s\n' \
   "GE_SANDBOX_GATEWAY_AUDIENCE=${audience:?missing se-gateway-audience}" \
+  "GE_SANDBOX_PROXY_CA_SECRET=${proxy_ca_secret:?missing se-gateway-proxy-ca-secret}" \
   "GE_SANDBOX_GATEWAY_OUTSIDE_PORT=${outside_port:?missing se-gateway-outside-port}" \
   "GE_SANDBOX_GATEWAY_INSIDE_PORT=${inside_port:?missing se-gateway-inside-port}" \
   >/etc/se-gateway/gateway.env.new
