@@ -608,9 +608,11 @@ version or draft revision whose job succeeded, holding a finished trial of its d
 that raised no error and names a model or is a team's (`team-harness`, whose models are
 on its seats), at any grade. For a saved version a grading retry or regrade job
 (`retry_of_trial_id`) does not count. A `start.sh` run, on `gcpbatch` alone, keeps its
-launcher's digest, so it counts by the task its job names once its trial has a seat in a
-state outside `NEVER_WORKED` (`unassigned`, `startup_failed`); one that succeeded with no
-such seat, a `--preflight` for example, is left out. Otherwise the
+launcher's digest, so it counts by the task its job names once its trial has a seat that
+worked: its state is not `unassigned` or `startup_failed` (`NEVER_WORKED`), its CLI is not
+`script` and it is not marked as unassigned (`assigned` false); a missing CLI or mark counts
+as worked. One that succeeded with no such seat, a `--preflight` for example, is left out.
+Otherwise the
 header reads running while a run is going, else how the run that ended last did
 (cancelled or failed; runs tied for last read cancelled only if all of them were), else not run.
 

@@ -39,11 +39,13 @@ def _by_model_or_team() -> sa.ColumnElement[bool]:
 
 
 def _agent_ran() -> sa.Exists:
-    """A trial with a seat that worked: a launcher's `--preflight` records no seat,
-    and an agent that failed to start or had no work did not run."""
+    """A trial with a seat that worked, by `_worked`'s rule on the stored columns. An
+    exit has none: a seat `not_started` or `not_installed`, stored `unknown`, counts."""
     return sa.exists().where(
         TrialTeamMember.trial_id == Trial.trial_id,
         TrialTeamMember.lifecycle_status.not_in(sorted(NEVER_WORKED)),
+        TrialTeamMember.observed_cli.is_distinct_from("script"),
+        TrialTeamMember.assigned.is_distinct_from(False),
     )
 
 
@@ -164,9 +166,8 @@ async def authored_task_run_status(
                 sa.exists().where(
                     Trial.job_id == JobSubmission.job_id,
                     Trial.task_id == task.task_id,
-                    sa.or_(
-                        Trial.task_digest == task.digest,
-                        sa.and_(launched, _agent_ran()),
+                    sa.case(
+                        (launched, _agent_ran()), else_=Trial.task_digest == task.digest
                     ),
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),

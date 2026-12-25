@@ -70,3 +70,17 @@
   status: pass
   method: "Read the added sentence against NEVER_WORKED and its two readers, _worked and _total, in ge_core/harbor/team_evidence.py and _agent_ran in services/authored_runs.py. The rest of the note was not re-read."
   details: "NEVER_WORKED is public now and the authored-run state reads it; the set itself is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:43:37.065294Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passage against _worked, _classify, _merge_member and the assigned mark in _parse_agent_folder (ge_core/harbor/team_evidence.py) and _agent_ran in services/authored_runs.py, and ran the parser on the three shapes it names. The rest of the note was not re-read."
+  details: "Says which stored columns the authored-run state reads for a start.sh run's seats, and the three shapes where they differ from _worked."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:43:38.593618Z"
+  kind: reread
+  status: pass
+  method: "Read the authored-run paragraph again against _agent_ran and authored_task_run_status in services/authored_runs.py, and ran that query on a local database in nineteen rolled-back cases. The rest of the note was not re-read."
+  details: "A seat counts by its state, its CLI and its assigned mark, no longer by its state alone."

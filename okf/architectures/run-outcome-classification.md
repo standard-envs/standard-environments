@@ -3050,8 +3050,13 @@ published, and the web app needs none: a comparable import that succeeded with a
 `agent_result.metadata.team.seats`. With hub/trace evidence observed, silent seats classify as
 `"unassigned"` (`assigned = false`, `assignment_count = 0`; else `"unknown"`), distinct from
 `"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. `NEVER_WORKED` holds the two states
-of a seat that made no model call, `"unassigned"` and `"startup_failed"`; a `start.sh` run whose seats are
-all in it is no authored run (`services/authored_runs.py`). A task that names its own
+of a seat that made no model call, `"unassigned"` and `"startup_failed"`. The authored-run state
+(`_agent_ran` in `services/authored_runs.py`) asks `_worked`'s rule of a `start.sh` run's stored seats:
+neither of those states, a CLI other than `script`, and `assigned` not false. No column holds an exit, so a seat whose record
+says `not_started` or `not_installed` and that is stored as `"unknown"` counts there, though `_worked` rules
+it out. Two seats do not count there though they may have worked: one that failed to start in one of several
+steps, stored as `"startup_failed"` for the whole trial, and one with no trace, steps or counted calls that
+the hub's message log never names, stored with `assigned` false. A task that names its own
 `terminal` leaves no `messages.json`, on every lane that runs teams, so its seats that worked keep
 `assignment_count = null`, shown as a dash. Per-seat usage prefers `usage.json`
 (Harbor input sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when
