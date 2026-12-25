@@ -204,3 +204,10 @@
   status: pass
   method: "Read the two bullets on a package's start.sh against startShRow in lib/start-sh-picks.ts, unpickedLogin in agent-selector.tsx, picks in team-planner.tsx and the form's state in start-sh-setup.tsx. The rest of the note was not re-read."
   details: "Says that an agent several logins fit keeps Task default, and that a harness whose only list is our gateway's offers no model."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T06:02:23.264646Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on start_sh_picks against _launcher_member and start_sh_picks, and ran the submit route with a stand-in vault for a harness with and without a login and no model. The rest of the note was not re-read."
+  details: "Says when an agent keeps its package's model, and that a harness picked with a login and no model is a 409."
