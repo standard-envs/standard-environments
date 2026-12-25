@@ -48,6 +48,7 @@ def import_label(
 def run_version(meta: Mapping[str, Any] | None, version: int | None) -> int | None:
     """The version a run ran: its task row's *version*, or None for an import that is
     only filed under that row because no version's files matched."""
+    # Review finding shown invalid: every importer so far has written `version`.
     return None if meta is not None and meta["version"] is None else version
 
 

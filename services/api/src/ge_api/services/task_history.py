@@ -37,11 +37,7 @@ from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES
 from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import is_seat_trace
-from ge_core.bundle import (
-    CorruptBundleObject,
-    LegacyTarballBundle,
-    task_reference,
-)
+from ge_core.bundle import task_reference
 from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.team_evidence import (
     TeamEvidence,
@@ -53,7 +49,6 @@ from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     LayerEntry,
-    LayerManifestError,
     digest_bytes,
     encode_layer_manifest,
 )
@@ -410,9 +405,13 @@ class _Versions:
         )
         self._hashed: list[tuple[Task, str, str]] | None = None
 
-    async def executed(self, attempt: Attempt) -> Task | None:
-        """The version stored under *attempt*'s own digest, else one whose files hash as
-        the run's did. None says only that no version's files match."""
+    async def executed(
+        self, attempt: Attempt, source: JobSubmission | None
+    ) -> Task | None:
+        """The version of the run *source* that *attempt* regrades, else the one stored
+        under its digest, else one whose files hash as its did. None proves nothing."""
+        if source and (source.imported_history or {}).get("version") is not None:
+            return await self._session.get(Task, source.task_id)
         digest = attempt.provenance["executed"]
         if digest and (
             stored := await self._session.scalar(
@@ -448,12 +447,7 @@ class _Versions:
                     hashes = await authored_hashes(
                         self._storage, version.archive_digest
                     )
-                except (
-                    CorruptBundleObject,
-                    LegacyTarballBundle,
-                    LayerManifestError,
-                    FileNotFoundError,
-                ):
+                except (ValueError, FileNotFoundError):
                     continue
                 self._hashed.append((version, *hashes))
         return self._hashed
@@ -482,6 +476,8 @@ async def _fill_version(
     saved = job.imported_history or {}
     job.imported_history = {**saved, **_ran(saved, ran)}
     trial = await session.get_one(Trial, trial_id)
+    # Review finding shown invalid: the trigger that guards a trial's identity refuses a
+    # new `task_id` alone only beside `calibration_points` rows, which no code writes.
     job.task_id = trial.task_id = ran.task_id
     await session.execute(
         insert(RunListAsk).values(job_id=job.job_id).on_conflict_do_nothing()
@@ -503,6 +499,8 @@ async def _project(
     trial_id = _identity(owner, task, meta["source"])
     job_id = uuid5(trial_id, "job")
     old = await session.get(JobSubmission, job_id)
+    parent = _identity(owner, task, meta["parent"]) if meta["parent"] else None
+    source = await session.get(JobSubmission, uuid5(parent, "job")) if parent else None
     if old:
         saved = old.imported_history or {}
         if old.submitted_by != owner or saved.get("fingerprint") != meta["fingerprint"]:
@@ -513,15 +511,13 @@ async def _project(
         # its seats.
         if old.purged_at is None:
             if saved.get("version") is None and (
-                version := await versions.executed(attempt)
+                version := await versions.executed(attempt, source)
             ):
                 await _fill_version(session, old, trial_id, version)
             if attempt.evidence.team_members:
                 await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
         return "reused"
-    parent = _identity(owner, task, meta["parent"]) if meta["parent"] else None
     if parent:
-        source = await session.get(JobSubmission, uuid5(parent, "job"))
         if (
             not source
             or not source.imported_history
@@ -531,7 +527,7 @@ async def _project(
             return "incomplete"
         if source.imported_history["executed"] != meta["executed"]:
             return "conflicting"
-    version = await versions.executed(attempt)
+    version = await versions.executed(attempt, source)
     target = version or task
     payload = attempt.payload
     payload.update(id=str(trial_id), task_name=f"{target.org}/{target.name}")

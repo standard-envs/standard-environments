@@ -827,11 +827,13 @@ async def authored_hashes(
 ) -> tuple[str, str]:
     """Harbor's lock digest and `Task.checksum` of a version's task folder as its owner
     has it: without our stamps and the launcher, its overrides back in the task."""
-    patterns = ("task.toml", *DIGEST_FILES)
+    overrides = f"{LAUNCHER}/task/"
+    held = (f"{overrides}{name}" for name in DIGEST_FILES)
+    patterns = ("task.toml", *DIGEST_FILES, *held)
     async with open_bundle(storage, archive_digest, patterns) as opened:
         entries, files = opened.entries, opened.files
     if any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries):
-        overrides = f"{LAUNCHER}/task/"
+        files = {path.removeprefix(overrides): raw for path, raw in files.items()}
         entries = tuple(
             replace(entry, path=entry.path.removeprefix(overrides))
             for entry in entries

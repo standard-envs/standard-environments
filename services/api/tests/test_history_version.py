@@ -27,8 +27,8 @@ from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal, Role
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
-#: A file of the task folder that a package lists under `launcher_files`.
-OVERRIDE = "tests/local.yaml"
+#: Files of the task folder that a package lists under `launcher_files`.
+OVERRIDES = ("tests/local.yaml", ".gitignore")
 #: One uploaded result and the run read it becomes; the web table renders the same file.
 FIXTURE = json.loads(
     (
@@ -38,14 +38,19 @@ FIXTURE = json.loads(
 SOURCE = FIXTURE["result"]["id"]
 
 
-def _folder(root: Path, answer: str = "one") -> Path:
-    """The task folder its owner keeps and runs, with one launcher override."""
+def _folder(root: Path, answer: str = "one", ignored: str | None = None) -> Path:
+    """The task folder its owner keeps and runs, which may ignore one file."""
     task = write_bundle(root, name="team/task")
     (task / "tests/answer.txt").write_text(answer)
-    (task / OVERRIDE).write_text("services: {}\n")
+    (task / OVERRIDES[0]).write_text("services: {}\n")
+    if ignored:
+        (task / ".gitignore").write_text(ignored)
+        (task / ignored).write_text("left out of the digest, counted in the checksum")
     return task
 
 
+# Review finding shown invalid: real folders on disk stay far under a second a test (the
+# slowest took 0.06 s), and only Harbor's own hashing of one can prove ours.
 def _hashes(task: Path) -> tuple[str, str]:
     """What Harbor itself records for a run of *task*: its lock digest and checksum."""
     with pytest.warns(DeprecationWarning, match="Task.checksum"):
@@ -60,9 +65,10 @@ async def _pushed(
     content = task.with_name(f"{task.name}-pushed-{version}")
     shutil.copytree(task, content)
     if launcher is not None:
-        held = content / LAUNCHER / "task" / OVERRIDE
-        held.parent.mkdir(parents=True)
-        (content / OVERRIDE).rename(held)
+        for override in filter(lambda name: (content / name).exists(), OVERRIDES):
+            held = content / LAUNCHER / "task" / override
+            held.parent.mkdir(parents=True, exist_ok=True)
+            (content / override).rename(held)
         (content / LAUNCHER / "start.sh").write_text(launcher)
     prepared = await prepare_bundle(storage, content)
     return Task(
@@ -77,14 +83,24 @@ async def _pushed(
 
 
 async def _upload(
-    storage: LocalFileStorage, digest: str | None, checksum: str | None
+    storage: LocalFileStorage,
+    digest: str | None,
+    checksum: str | None,
+    *,
+    regrades: str | None = None,
 ) -> list[LayerEntry]:
-    """One graded run's files, with the hashes Harbor wrote into them."""
+    """One graded run's files, with the hashes Harbor wrote into them; or those of a
+    regrade of the run *regrades*."""
     documents: dict[str, dict[str, Any]] = {
         "result.json": FIXTURE["result"] | {"task_checksum": checksum}
     }
     if digest:
         documents["lock.json"] = {"task": {"digest": digest}}
+    if regrades:
+        ran = documents.pop("lock.json", {})
+        origin = {"action": "regrade", "trial_id": regrades, **ran}
+        documents["result.json"]["id"] = str(uuid4())
+        documents["lock.json"] = {**ran, "source_trial": origin}
     entries = []
     for name, document in documents.items():
         raw = json.dumps(document).encode()
@@ -107,7 +123,10 @@ class _Rows:
         self.session.add = Mock(
             side_effect=lambda job: self.jobs.update({job.job_id: job})
         )
-        self.session.get.side_effect = lambda _model, key: self.jobs.get(key)
+        filed = {version.task_id: version for version in versions}
+        self.session.get.side_effect = lambda model, key: (
+            filed if model is Task else self.jobs
+        ).get(key)
         self.session.get_one.return_value = self.trial
         self.session.scalar.side_effect = lambda query: next(
             (v for v in versions if v.digest in query.compile().params.values()), None
@@ -149,13 +168,14 @@ class _Rows:
         return await history.import_history(self.session, storage, OWNER, task, entries)
 
 
+@pytest.mark.parametrize("ignored", [None, "tests/run.log"], ids=["", "ignore-file"])
 @pytest.mark.parametrize("launcher", ["#!/bin/sh\n", None], ids=["package", "plain"])
 async def test_a_stored_version_hashes_as_harbor_hashes_the_owners_folder(
-    tmp_path: Path, launcher: str | None
+    tmp_path: Path, launcher: str | None, ignored: str | None
 ) -> None:
     """Harbor's own functions are the oracle, over the folder no push has touched."""
     storage = LocalFileStorage(tmp_path / "cas")
-    task = _folder(tmp_path / "task")
+    task = _folder(tmp_path / "task", ignored=ignored)
     row = await _pushed(storage, task, 1, launcher=launcher)
     assert row.archive_digest is not None
     own = _hashes(task)
@@ -233,21 +253,51 @@ async def test_one_changed_file_leaves_the_version_unknown(
 async def test_a_regrades_own_checksum_names_no_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parent: str | None
 ) -> None:
-    """It is of the task that graded, and that need not be the version that ran. A
-    version whose stored files are gone stops no later one from matching."""
+    """It is of the task that graded, which need not be the version that ran. A version
+    whose stored files are gone or are no file list stops no later one from matching."""
     storage = LocalFileStorage(tmp_path / "cas")
     task = _folder(tmp_path / "a")
     gone = Task(version=1, archive_digest="sha256:" + "0" * 64, digest="gone")
-    version = await _pushed(storage, task, 2, launcher="one")
-    rows = _Rows(monkeypatch, [gone, version])
+    listless = (await storage.put_bytes(b"{}")).digest
+    broken = Task(version=2, archive_digest=listless, digest="broken")
+    version = await _pushed(storage, task, 3, launcher="one")
+    rows = _Rows(monkeypatch, [gone, broken, version])
     attempt = history.Attempt(
         {"task_checksum": _hashes(task)[1]},
         history._TrialEvidence(),
         {"executed": None, "parent": parent},
         b"",
     )
-    found = await history._Versions(rows.session, storage, version).executed(attempt)
+    found = await history._Versions(rows.session, storage, version).executed(
+        attempt, None
+    )
     assert found is (None if parent else version)
+
+
+@pytest.mark.parametrize("locked", [True, False], ids=["lock", "no-lock"])
+async def test_a_regrade_names_the_version_of_the_run_it_regrades(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, locked: bool
+) -> None:
+    """Only the run's own checksum tells these two versions apart; its regrade's is of
+    another task."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    task = _folder(tmp_path / "a")
+    versions = []
+    for number in (1, 2):
+        (task / "team").mkdir(exist_ok=True)
+        (task / "team/plugin.md").write_text(f"plugin {number}")
+        versions.append(await _pushed(storage, task, number, launcher="one"))
+    newest = await _pushed(storage, _folder(tmp_path / "b", "two"), 3, launcher="one")
+    digest, checksum = _hashes(task)
+    lock = digest if locked else None
+    rows = _Rows(monkeypatch, [*versions, newest])
+    await rows.push(storage, newest, await _upload(storage, lock, checksum))
+    regrade = await _upload(storage, lock, "f" * 64, regrades=SOURCE)
+    assert (await rows.push(storage, newest, regrade))["imported"] == 1
+    ran, graded = rows.jobs.values()
+    for job in (ran, graded):
+        assert (job.imported_history or {})["version"] == 2
+        assert job.task_id == versions[1].task_id
 
 
 async def test_a_run_of_the_stored_files_reads_no_file_list(
