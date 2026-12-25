@@ -640,15 +640,22 @@ describe("trial traces", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("asks every page of the list without outputs that way", async () => {
-    const path = `/trials/${TRIAL}/artifacts`;
-    const fetchMock = routed({
-      [`${path}?outputs=false`]: Response.json([], { headers: { "X-Next-Cursor": "abcd" } }),
-      [`${path}?outputs=false&cursor=abcd`]: [],
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    await expect(fetchTrialTraces(TRIAL, { outputs: false })).resolves.toEqual([]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+  // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
+  it.each([true, false])("asks every page of the list without outputs that way (URLSearchParams.size: %s)", async (sized) => {
+    const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+    if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
+    try {
+      const path = `/trials/${TRIAL}/artifacts`;
+      const fetchMock = routed({
+        [`${path}?outputs=false`]: Response.json([], { headers: { "X-Next-Cursor": "abcd" } }),
+        [`${path}?outputs=false&cursor=abcd`]: [],
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(fetchTrialTraces(TRIAL, { outputs: false })).resolves.toEqual([]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(URLSearchParams.prototype, "size", size);
+    }
   });
 
   it("re-reads the list without outputs when the trial's list is re-read", async () => {

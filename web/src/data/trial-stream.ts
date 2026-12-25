@@ -737,7 +737,8 @@ export async function fetchTrialTraces(
   for (;;) {
     const query = new URLSearchParams(outputs ? {} : { outputs: "false" });
     if (cursor) query.set("cursor", cursor);
-    const response = await traceResponse(query.size ? `${path}?${query}` : path);
+    const search = query.toString();
+    const response = await traceResponse(search ? `${path}?${search}` : path);
     if (!response) return [];
     const rows = z.array(artifactSchema).parse(await response.json());
     for (const row of rows) traces.push(toTrace(row));
