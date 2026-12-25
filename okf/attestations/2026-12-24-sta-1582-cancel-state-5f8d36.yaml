@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: Named for the draft workbench and authoring-client.ts. Read the body from Context to Alternative: it is about the retired catalog selector. Did not re-check it against the code."
   details: "The draft workbench's status chip and the authoring client's status list gain cancelled; nothing about the app catalog selector changed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1582-cancel-state"
+  at: "2026-12-25T00:09:40.769357Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against services/authored_runs.py _run_status. The rest of this note was not re-read."
+  details: "STA-1582 review: runs tied for last read cancelled only if all of them were, whatever order the rows come in."

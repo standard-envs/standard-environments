@@ -609,7 +609,7 @@ that raised no error and names a model or is a team's (`team-harness`, whose mod
 on its seats), at any grade. For a saved version a grading retry or regrade job
 (`retry_of_trial_id`) does not count. Otherwise the
 header reads running while a run is going, else how the run that ended last did
-(cancelled or failed), else not run.
+(cancelled or failed; runs tied for last read cancelled only if all of them were), else not run.
 
 ## Gates on a lane-restricted deployment (2026-09-27)
 

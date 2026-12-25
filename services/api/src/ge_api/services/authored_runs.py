@@ -48,7 +48,9 @@ def _run_status(runs: list[_Run]) -> AuthoredRunStatus:
         return AuthoredRunStatus.RUNNING
     if not runs:
         return AuthoredRunStatus.NOT_RUN
-    if max(runs, key=lambda run: run[2])[0] is RunStatus.CANCELLED:
+    # Runs tied for last read cancelled only if all of them were, in any row order.
+    last = max(ended for _, _, ended in runs)
+    if all(status is RunStatus.CANCELLED for status, _, ended in runs if ended == last):
         return AuthoredRunStatus.CANCELLED
     return AuthoredRunStatus.FAILED
 

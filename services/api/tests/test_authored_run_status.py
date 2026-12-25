@@ -141,6 +141,9 @@ def _task(revision: SimpleNamespace) -> SimpleNamespace:
         ),
         ([_ran(RunStatus.CANCELLED, 10), _ran(RunStatus.FAILED, 20)], "failed"),
         ([_ran(RunStatus.CANCELLED, 20), _ran(RunStatus.FAILED, 10)], "cancelled"),
+        ([_ran(RunStatus.CANCELLED, 10), _ran(RunStatus.FAILED, 10)], "failed"),
+        ([_ran(RunStatus.FAILED, 10), _ran(RunStatus.CANCELLED, 10)], "failed"),
+        ([_ran(RunStatus.CANCELLED, 10), _ran(RunStatus.CANCELLED, 10)], "cancelled"),
         (
             [
                 _ran(RunStatus.SUCCEEDED, 0, worked=True),
