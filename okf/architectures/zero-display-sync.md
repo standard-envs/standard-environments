@@ -300,7 +300,8 @@ account's pick: `via_gateway` says whether the pick runs through the gateway
 Settings > Plugins, the Harbor checks tile and form, and the refinement panel
 (while it is open) join those rows into the REST answers
 (`web/src/data/plugin-cards-zero.ts`): an everyone card shows the viewer's own
-picks, a closed card the shared ones, and the Harbor pick is the shared one only
+picks, a closed card the shared ones (the viewer's own when the card has
+`own_picks`), and the Harbor pick is the shared one only
 for an admin while its switch is not Everyone. REST answers while the replica
 gives no answer: no card rows yet, a row the join cannot parse, a failed or
 withdrawn read, or Zero off. Rows already shown stay through a disconnect (Q1),

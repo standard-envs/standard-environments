@@ -28,7 +28,7 @@ export interface PluginRows {
   readonly roles: readonly ZeroRolePick[];
 }
 
-/** Who reads: an admin is shown the shared picks of cards not open to everyone. */
+/** Who reads: an admin is shown the shared picks of cards not open to everyone, unless a card has own picks. */
 export interface PluginViewer {
   readonly userId: string;
   readonly admin: boolean;
@@ -39,7 +39,10 @@ const HARBOR_CARD = "harbor-checks";
 /** `DEFAULT_ROLE` in `ge_core.run_plugins`: the one pick of a plugin that declares no roles. */
 const DEFAULT_ROLE = "default";
 
-const rolesSchema = z.looseObject({ roles: z.array(z.looseObject({ role: z.string(), clis: z.array(z.string()) })) });
+const rolesSchema = z.looseObject({
+  own_picks: z.boolean().default(false),
+  roles: z.array(z.looseObject({ role: z.string(), clis: z.array(z.string()) })),
+});
 const harborSchema = z.object({ clis: z.array(z.string()) });
 
 /** One pick in the REST wire's fields; no row is nothing picked. */
@@ -66,10 +69,10 @@ export function pluginCardsFromRows(rows: PluginRows, viewer: PluginViewer): Plu
   for (const row of listed) {
     const stored = rolesSchema.safeParse(row.card);
     if (!stored.success) return undefined;
-    const everyone = row.launch === "everyone";
+    const own = row.launch === "everyone" || stored.data.own_picks;
     const mine = rows.picks.filter(/** The viewer's own picks for this plugin. */ (pick) => pick.userId === viewer.userId && pick.plugin === row.plugin);
-    const roles = everyone ? mine : rows.roles.filter(/** The shared role picks. */ (pick) => pick.plugin === row.plugin);
-    const picked = everyone
+    const roles = own ? mine : rows.roles.filter(/** The shared role picks. */ (pick) => pick.plugin === row.plugin);
+    const picked = own
       ? mine.find(/** Their one pick. */ (pick) => pick.role === DEFAULT_ROLE)
       : rows.settings.find(/** The shared pick. */ (pick) => pick.plugin === row.plugin);
     wire.push({

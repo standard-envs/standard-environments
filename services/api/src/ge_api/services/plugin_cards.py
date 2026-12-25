@@ -64,6 +64,7 @@ def card_facts(found: Plugin) -> dict[str, Any]:
         "targets": list(found.targets),
         "conversational": manifest.conversational,
         "external": manifest.external,
+        "own_picks": manifest.own_picks,
         "launch_levels": [level.value for level in launch_levels(found)],
         "clis": list(
             plugin_clis(

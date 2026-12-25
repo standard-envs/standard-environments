@@ -69,6 +69,18 @@ describe("plugin cards from the replica", () => {
     });
   });
 
+  it("gives an admin their own picks on an own-picks card that is not open to everyone", () => {
+    const refinement = card("workflow-refinement", "admins", [{ role: "agent", clis: ["codex"] }]);
+    const own = {
+      ...rows(),
+      cards: [{ ...refinement, card: { ...refinement.card, external: true, own_picks: true } }],
+      picks: [{ userId: "me", plugin: "workflow-refinement", role: "agent", ...pick("own") }],
+      roles: [{ plugin: "workflow-refinement", role: "agent", ...pick("shared") }],
+    };
+
+    expect(pluginCardsFromRows(own, { userId: "me", admin: true })?.[0].roles?.[0].model).toBe("own");
+  });
+
   it.each([
     { admin: true, launch: "admins", model: "shared-checker" },
     { admin: false, launch: "admins", model: "own-checker" },

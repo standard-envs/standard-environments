@@ -1,0 +1,13 @@
+# The card in Settings, Plugins for refining a workflow's runs. The refinement service runs
+# it, on the pick of the person whose workflow it is; the app keeps each person's pick.
+name = "workflow-refinement"
+title = "Workflow refinement"
+version = "0.1.0"
+description = "Turns a workflow's finished runs into plans and pull requests. Not the same as Skill refinement, which edits a benchmark's skills from a Task QA chat."
+external = true
+own_picks = true
+
+# One pick for the planner and the builder; a workflow's own settings come first.
+[[roles]]
+name = "agent"
+harnesses = ["claude-code", "codex", "antigravity-cli"]

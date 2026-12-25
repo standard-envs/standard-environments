@@ -131,6 +131,12 @@ class CredentialChoiceWrite(BaseModel):
     credential_id: UUID | None
 
 
+def plugin_of(roles: Mapping[str, RolePick], may_write: bool) -> str:
+    """The plugin a job with these roles is for: only an eval's builder never pushes."""
+    evals = "builder" in roles and not may_write
+    return EVAL_PLUGIN if evals else REFINEMENT_PLUGIN
+
+
 async def choose_credentials(
     session: AsyncSession,
     owner: str,

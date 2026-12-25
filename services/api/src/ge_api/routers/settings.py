@@ -1479,7 +1479,7 @@ async def _plugin_cards(
     found: Sequence[tuple[Plugin, PluginSettings | None]],
 ) -> list[PluginSettingsRead]:
     """Each plugin's card as *principal* sees it: their own pick on a plugin open to
-    everyone, the pick saved on the card otherwise."""
+    everyone or made of own picks, the pick saved on the card otherwise."""
     names = [item.name for item, _ in found]
     saved = await plugin_role_settings(session, names)
     mine = await own_plugin_picks(session, principal.user_id, names)
@@ -1492,7 +1492,8 @@ async def _plugin_cards(
         ]
     ] = []
     for item, row in found:
-        if plugin_launch(item, row) == PluginLaunch.EVERYONE:
+        everyone = plugin_launch(item, row) == PluginLaunch.EVERYONE
+        if everyone or item.manifest.own_picks:
             shown.append(
                 (item, row, mine[item.name], mine[item.name].get(DEFAULT_ROLE))
             )

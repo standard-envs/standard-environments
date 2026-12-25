@@ -40,6 +40,7 @@ from ge_api import deps
 from ge_api.db.tables import (
     CredentialRenewal,
     PluginRunGatewayRoute,
+    PluginSettings,
     RefinementCredentialChoice,
     RefinementJob,
     RefinementJobRole,
@@ -57,11 +58,11 @@ from ge_api.services import (
     jobs,
     plugin_runs,
     refinement_access,
-    refinement_jobs,
 )
 from ge_api.services.compute_accounting import compute_accounting_scope
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
 from ge_api.services.gateway_cleanup_predicates import expired_refinement_route
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     OwnKeyCatalogRetryable,
@@ -81,6 +82,7 @@ from ge_core.credentials.oauth_refresh import (
 from ge_core.harbor.provider_support import provider_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -277,8 +279,8 @@ class App:
         self.refreshed: list[tuple[dict[UUID, str], float]] = []
         #: Whether a request held a connection each time its sign-in was made to last.
         self.held: list[bool] = []
-        #: Whether the owner's account may still sign in.
-        self.active = True
+        #: Whether the owner's account may still sign in, and as what.
+        self.active, self.owner = True, Principal(user_id=OWNER, role=Role.ADMIN)
         #: The lane every job is admitted for, and whether it may push.
         self.lane, self.may_write = "", False
         #: Where a sign-in the owner saves later is kept.
@@ -464,11 +466,12 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> App:
     monkeypatch.setattr(refinement_access, "refresh_due_sign_ins", refresh)
     monkeypatch.setattr(oauth_refresh, "_exchange", built.openai.exchange)
 
-    async def active(session: Store, *user_ids: str) -> bool:
-        """The owner's state as this request first read it."""
-        return session.loaded.setdefault(user_ids, built.active)
+    async def account(session: Store, user_id: str) -> Principal | None:
+        """The owner as this request first read them; None once their account closed."""
+        now = built.owner if built.active else None
+        return session.loaded.setdefault((Principal, user_id), now)
 
-    monkeypatch.setattr(refinement_jobs, "parties_active", active)
+    monkeypatch.setattr(DatabasePrincipalRepository, "read_principal", account)
     return built
 
 
@@ -1058,6 +1061,35 @@ async def test_a_plugins_pick_comes_after_the_workflows_choice(
     app.may_write = may_write
     assert (await app.admit(builder=CODEX)).status_code == 200
     assert app.role("builder").credential_id == saved[wins].credential_id
+
+
+@pytest.mark.parametrize(
+    ("role", "switches", "refused"),
+    [
+        (Role.CONTRIBUTOR, {}, {"refinement", "eval"}),
+        (Role.CONTRIBUTOR, {"workflow-refinement": "everyone"}, {"eval"}),
+        (Role.ADMIN, {}, set()),
+        (Role.ADMIN, {"workflow-refinement": "off"}, {"refinement"}),
+    ],
+    ids=["nobody switched it on", "only refinement is", "an admin", "it is off"],
+)
+async def test_a_job_starts_only_for_whom_its_plugin_is_switched_on(
+    app: App, role: Role, switches: dict[str, str], refused: set[str]
+) -> None:
+    """The switch under Settings, Plugins says whose workflows are refined, and whose
+    evals are built."""
+    await app.codex(is_default=True)
+    app.owner = Principal(user_id=OWNER, role=role)
+    for plugin, launch in switches.items():
+        app.store.rows.append(PluginSettings(plugin=plugin, launch=launch))
+    turned_away = set()
+    for job, kind in ((FIRST, "refinement"), (SECOND, "eval")):
+        app.may_write = kind == "refinement"
+        answer = await app.admit(job, builder=CODEX)
+        if answer.status_code != 200:
+            assert _code(answer) == (409, "plugin_off")
+            turned_away.add(kind)
+    assert turned_away == refused
 
 
 async def test_a_plugins_pick_that_was_removed_is_never_replaced(app: App) -> None:

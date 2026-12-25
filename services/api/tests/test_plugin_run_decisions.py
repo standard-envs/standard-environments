@@ -40,6 +40,7 @@ def _plugin(
     *,
     conversational: bool = False,
     external: bool = False,
+    own_picks: bool = False,
     roles=(),
     name: str = "review",
     version: str = "1.0.0",
@@ -54,6 +55,7 @@ def _plugin(
         manifest=SimpleNamespace(
             conversational=conversational,
             external=external,
+            own_picks=own_picks,
             roles=tuple(roles),
             skill=None,
         ),

@@ -716,6 +716,20 @@ def test_an_external_plugin_has_exactly_one_role(tmp_path: Path, roles: str) -> 
         load_plugins(tmp_path)
 
 
+def test_a_plugin_each_person_picks_for_has_a_role_for_each_agent(
+    tmp_path: Path,
+) -> None:
+    """Its runner takes the pick of whoever it runs for, so it may ask for several."""
+    more = '[[roles]]\nname = "judge"\n[[roles]]\nname = "review"\n'
+    _write_external_plugin(
+        tmp_path, "evals", extra="own_picks = true\n", roles=_EXTERNAL_ROLE + more
+    )
+
+    found = plugin("evals", tmp_path)
+
+    assert found.role_names == ("reviewer", "judge", "review")
+
+
 def test_a_plugin_the_app_runs_still_needs_a_skill_and_a_time_limit(
     tmp_path: Path,
 ) -> None:

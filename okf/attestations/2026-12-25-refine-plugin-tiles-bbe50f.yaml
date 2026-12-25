@@ -1,0 +1,154 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:30:46.085435Z"
+  kind: reread
+  status: pass
+  method: "Read the head table of decision 16, its three paragraphs on picks under Settings, Plugins and the consequence on TM-40 against refinement_jobs._admission, refinement_credentials.plugin_of and _plugin_picks, plugin_runs.launch_options, launch_levels and save_settings, and both manifests. The other decisions were not re-read."
+  details: "Two plugins hold each person's pick and say who may use them; a job with roles is refused with plugin_off for an owner they leave out."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:08.698795Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-40 row and the TM-40 acceptance record against refinement_jobs._admission, plugin_runs.plugin_launch, switch_refusal and launch_options, and the two manifests. The other rows and records were not re-read."
+  details: "TM-40's acceptance rests on the launch setting of the two plugins, which starts at Admins only."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:10.970482Z"
+  kind: reread
+  status: pass
+  method: "Read External plugins up to The order, and Cards stored for Zero, against run_plugins.external_contract, plugin_cards.card_facts, plugin_runs.launch_levels, launch_options, save_settings and external_order, and settings/plugins.tsx. The other sections were not re-read."
+  details: "An external plugin with own_picks has each person's own pick at every launch level, may have several roles and has no order."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:13.285241Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs on plugin cards and saved picks against plugin-cards-zero.ts and its tests. The rest was not re-read."
+  details: "A closed card with own_picks shows the viewer's own picks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:15.603218Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the Plugins guide's Skill refinement and Pick your own sections and on Loop settings against settings-plugins.json and tasks.json. The rest was not re-read."
+  details: "The Plugins guide has a section on Workflow refinement and Eval creator."
+- note: "okf/architectures/run-submission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:18.112348Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on Settings, Plugins (launch switch, tiles, an external plugin's page) against settings/plugins.tsx, plugin_runs.launch_picks and launch_levels. It speaks of launches in the app and of the two reviewers, which are as before. The rest was not re-read."
+  details: "Two external plugins with own picks are described in run-analysis-plugin.md."
+- note: "okf/architectures/task-qa.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:20.513192Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and read the lines found. They speak of Task QA's and Skill refinement's cards and of the picker, which are as before. The notes were not read otherwise."
+  details: "The settings card, its schema and its client gain own_picks, for two new plugins."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:20.513192Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and read the lines found. They speak of Task QA's and Skill refinement's cards and of the picker, which are as before. The notes were not read otherwise."
+  details: "The settings card, its schema and its client gain own_picks, for two new plugins."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/runbooks/incident-response.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:22.660450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for PluginSettingsRead, launch_levels, external plugin, settings/plugins, own_picks and plugin card, and found nothing. The notes were not read otherwise."
+  details: "PluginSettingsRead and the settings router's card gain own_picks."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:25.227439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli_proxy.py gains one comment and no code. Searched both notes for refinement and read the lines found. The notes were not read otherwise."
+  details: "A comment on what ends a refinement job's grant."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:25.227439Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: cli_proxy.py gains one comment and no code. Searched both notes for refinement and read the lines found. The notes were not read otherwise."
+  details: "A comment on what ends a refinement job's grant."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:27.418271Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugin card, plugins.cards, plugins.picks and own_picks, and found nothing. The notes were not read otherwise."
+  details: "zero-display-sync.md says what a card with own_picks shows."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:31:27.418271Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugin card, plugins.cards, plugins.picks and own_picks, and found nothing. The notes were not read otherwise."
+  details: "zero-display-sync.md says what a card with own_picks shows."
