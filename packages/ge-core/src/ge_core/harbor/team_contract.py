@@ -206,6 +206,9 @@ def effective_contract(
     resources: TeamResources | None = None,
 ) -> TeamExecutionContract:
     """Freeze a resolved roster without recomputing its selection-dependent identity."""
+    # Review finding shown invalid (a retry whose stored roster has the withdrawn
+    # `terminal` fails here): only a job with `team_execution` comes here, and none was
+    # written after 2026-12-23, a day before the field. Others use `_plain_team`.
     workflow = _Workflow.model_validate(effective)
     seats = {
         member.name: FrozenSeat.model_validate(member.model_dump(exclude={"name"}))
