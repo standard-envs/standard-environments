@@ -722,6 +722,22 @@ async def test_an_approved_tag_is_not_called_changeable(tmp_path) -> None:
     assert not any("No digest" in line.text or line.fix for line in images)
 
 
+async def test_a_stale_row_does_not_undo_the_other_approvals(tmp_path) -> None:
+    """A refused table still names the digest of each tag it approves."""
+    _team(tmp_path, grader=PINNED, approvals=(PINNED, NODE))
+    (tmp_path / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
+    toml = tmp_path / "task.toml"
+    row = '"alpine:3.22" = "docker.io/library/alpine@sha256:' + "c" * 64 + '"\n'
+    toml.write_text(toml.read_text() + row)
+
+    images = _under(await _sheet(tmp_path), "Images")
+
+    assert [line.fix for line in images if line.fix] == [
+        f"Remove the rows the task does not use: {NODE}."
+    ]
+    assert not any("No digest" in line.text for line in images)
+
+
 async def test_approvals_the_task_no_longer_uses_are_the_only_fault(tmp_path) -> None:
     """A stale `source_images` row alone stops a launch, so it is named to remove."""
     _team(tmp_path, grader=PINNED, approvals=(PINNED, NODE))

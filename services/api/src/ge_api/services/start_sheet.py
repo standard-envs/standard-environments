@@ -468,17 +468,9 @@ def _images(
         fix = "Correct the image or Compose declaration it names."
         return [_line(IMAGES, str(exc), fix)], [], None
     lines = [_line(IMAGES, f"Uses {', '.join(images)}.")] if images else []
-    approved: dict[str, str] = {}
-    refused: list[StartLine] = []
-    if sources is not None:
-        try:
-            approved = _approved_sources(
-                root, sources, ReviewState.DRAFT, GCPBATCH, trusted_runtime=True
-            )
-        except JobSubmissionRefused as exc:
-            refused = [_line(IMAGES, str(exc), _approval_fix(config, sources))]
-    # Launch pins an approved name to its approved digest.
-    if unpinned := [r for r in images if "@sha256:" not in r and r not in approved]:
+    # On demand, launch pins each name with an approval row to that row's digest.
+    pinned = _approvals(config) if sources else {}
+    if unpinned := [r for r in images if "@sha256:" not in r and r not in pinned]:
         text = "No digest, so a later start can get a different image: "
         lines.append(_line(IMAGES, f"{text}{', '.join(unpinned)}."))
     if sources is None:
@@ -492,15 +484,24 @@ def _images(
             else f"Image builds name these hosts: {', '.join(policy.allowed_hosts)}.",
         )
     )
-    return lines + refused, local_images, sources
+    try:
+        _approved_sources(
+            root, sources, ReviewState.DRAFT, GCPBATCH, trusted_runtime=True
+        )
+    except JobSubmissionRefused as exc:
+        lines.append(_line(IMAGES, str(exc), _approval_fix(config, sources)))
+    return lines, local_images, sources
+
+
+def _approvals(config: TaskConfig) -> dict[str, Any]:
+    """The rows of [metadata.ge.source_images], or none for a table that is no table."""
+    declared = (config.metadata.get("ge") or {}).get("source_images")
+    return declared if isinstance(declared, dict) else {}
 
 
 def _approval_fix(config: TaskConfig, sources: ImageSources) -> str:
     """The approval rows to add, ready to paste, and the rows to remove."""
-    declared = (config.metadata.get("ge") or {}).get("source_images")
-    missing, foreign = approval_difference(
-        declared if isinstance(declared, dict) else {}, sources
-    )
+    missing, foreign = approval_difference(_approvals(config), sources)
     parts = []
     if rows := [f'"{r}" = "{pinned_image(r)}"' for r in missing if "@sha256:" in r]:
         parts.append("Add under [metadata.ge.source_images]:\n" + "\n".join(rows))
