@@ -1,0 +1,55 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T16:52:27.579022Z"
+  kind: reread
+  status: pass
+  method: "Read the one sentence added here against the new read-a-trial-grades-void block in read-a-trial.json. The rest of this note was not re-read."
+  details: "STA-1568: the trial guide gains a paragraph on the void verifier panel."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T16:52:30.478867Z"
+  kind: reread
+  status: unknown
+  method: "Read the two passages changed (void panel text, id-less criteria in the retained report) against verifier-panel/module.tsx, trial-stream.ts fetchTrialVerifier, identifyCriteria, trial_projection.trial_read, visibility.viewer_owns, reward_details.parse_reward_details and results._criterion_rows. The rest of this note was not re-read."
+  details: "STA-1568: a void trial shows its recorded reason and no reward-file claim; id-less report criteria are named as ingest names them.\nRetraction: Retracted: its method named results._criterion_rows, which does not exist, and both passages were edited after it."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T16:53:05.018231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for test_reward_details.py, which gained one test of existing ingest ids; searched the note for reward-details.json and test_reward_details and read the Ingest sentence. Ingest is unchanged; the rest was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T17:28:24.798528Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed passages (void panel text, id-less criteria in the retained report) against verifier-panel/module.tsx voided and reason lines, failure-reasons.knownFailureSentence, verifier.ts identifyLeaves and identifyCriteria, trial-stream.ts fetchTrialVerifier, trial_projection.py message redaction, visibility.viewer_owns, reward_details.py detail_leaves and parse_reward_details, and results.storable_criterion_rows. The rest of this note was not re-read."
+  details: "STA-1568: a void trial shows its recorded reason and no reward-file claim; id-less report criteria are named as ingest names them, group components excepted."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T18:44:29.698872Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added after 'lists the name once' against verifier.ts identifyLeaves and reward_details.parse_reward_details, and ran the parser on a report of that shape: refused for one agent, a#2 and a for a team. The rest of this note was not re-read."
+  details: "STA-1568 review: a later retry's id no longer gives two checks of a retained report the same id."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T20:40:24.942925Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence that replaced the components one against verifier.ts isGroup, detailLeaves and identifyCriteria and reward_details.detail_leaves. The rest of this note was not re-read."
+  details: "STA-1568 review: the page takes a dimension's leaf details as ingest does, grouped ones included."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T21:23:56.345631Z"
+  kind: reread
+  status: pass
+  method: "Read the three changed sentences (names only where no stored rows under a recorded score, such a dimension read as written, groups keep their own score) against verifier.ts identifyCriteria, groupDetail, identifyLeaves, rewardDetailsFromCriteria, normalizedDimension, mergeRewardDetails and trial-stream.ts fetchTrialVerifier. The rest of this note was not re-read."
+  details: "STA-1568 review: a dimension with stored rows reads its report as written; ids are given only to report-only dimensions."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-run-page-reasons"
+  at: "2026-12-24T23:05:21.190649Z"
+  kind: reread
+  status: pass
+  method: "Read the void-trial sentence against the voided and label lines of verifier-panel/module.tsx and the failureReason line of trial-stream.ts, and the grouped-report sentence against verifier.ts groupDetail. The rest of this note was not re-read."
+  details: "STA-1568 review: a failed attempt with no score is void even where the trial names no exception; a group names a kind or judge only where its checks share one."

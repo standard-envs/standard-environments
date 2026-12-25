@@ -123,7 +123,7 @@ export default function HintLadder({ config, data }: Props) {
           <p>
             Rungs are stored per task digest and versioned, not recomputed on view. A revised task
             gets fresh diagnostics rather than inheriting stale ones — which is why a fork never
-            shows its parent&rsquo;s numbers (§8.4f, §8.4g).
+            shows its parent&rsquo;s numbers.
           </p>
           <p>
             The ladder is our own design. It is <strong>not</strong> a Tencent methodology and must

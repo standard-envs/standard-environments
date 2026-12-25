@@ -316,7 +316,7 @@ export function analyzeFailures(
       bucket: "task",
       title: "The task carries no ranking information",
       evidence:
-        "Every graded agent got the identical result on every criterion. However well authored, an item that separates nothing cannot contribute to a benchmark (§8.4f).",
+        "Every graded agent got the identical result on every criterion. However well authored, an item that separates nothing cannot contribute to a benchmark.",
       basis: "derived",
     });
   }
@@ -328,7 +328,7 @@ export function analyzeFailures(
       bucket: "undetermined",
       title: "One agent cannot separate a weak model from a broken task",
       evidence:
-        "Cross-model agreement is the discriminator (§8.4d), so attribution needs a spread of models. Run a cheap sweep before promoting this task.",
+        "Cross-model agreement is the discriminator, so attribution needs a spread of models. Run a cheap sweep before promoting this task.",
       basis: "derived",
     });
   }

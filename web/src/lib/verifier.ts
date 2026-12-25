@@ -162,6 +162,99 @@ function isJudgeShaped(value: unknown): boolean {
   return optionalString(judge.agent) && optionalString(judge.model);
 }
 
+/** A plain object: not null and not a list. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A RewardKit 0.2 group detail, whose checks sit under `components[].detail`. */
+function isGroup(value: unknown): value is Record<string, unknown> & { components: unknown[] } {
+  return isRecord(value) && value.kind === "group" && Array.isArray(value.components);
+}
+
+/** One dimension's leaf details, as ingest's `detail_leaves` takes them: a detail, a list
+ *  of them, or a group's `components[].detail`, nested as deep as it goes. */
+function detailLeaves(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value.flatMap(detailLeaves);
+  if (!isGroup(value)) return [value];
+  return value.components.flatMap((component) => isRecord(component) ? detailLeaves(component.detail) : []);
+}
+
+/** A leaf detail's `criteria` list, or null when it has none. */
+function criteriaOf(leaf: unknown): unknown[] | null {
+  return isRecord(leaf) && Array.isArray(leaf.criteria) ? leaf.criteria : null;
+}
+
+/** One dimension's details with each id-less criterion named by `parse_reward_details`' rule. */
+function identifyLeaves(leaves: readonly unknown[], keepRepeatedNames: boolean): unknown[] {
+  const all = leaves.flatMap((leaf) => criteriaOf(leaf) ?? []).filter(isRecord);
+  const declared = new Set(all.map((criterion) => criterion.id).filter((id) => typeof id === "string"));
+  const reserved = new Set<unknown>([...declared, ...all.map((criterion) => criterion.name)]);
+  const occurrences = new Map<string, number>();
+  const seen = new Set<string>();
+  return leaves.map((leaf) => {
+    const criteria = criteriaOf(leaf);
+    if (!criteria) return leaf;
+    const explicit = new Set(criteria.filter(isRecord).map((criterion) => criterion.id));
+    const identified = criteria.flatMap((criterion) => {
+      if (!isRecord(criterion)) return [criterion];
+      const { id, name } = criterion;
+      if (typeof id === "string") seen.add(id);
+      if ((id !== undefined && id !== null) || typeof name !== "string") return [criterion];
+      if (!keepRepeatedNames) {
+        if (explicit.has(name) || seen.has(name)) return [];
+        seen.add(name);
+      }
+      // A name a later leaf declares as an id is suffixed for every agent, so the two stay apart.
+      let index = (occurrences.get(name) ?? 0) + 1;
+      let key = name;
+      if (index > 1 || declared.has(name)) {
+        index = Math.max(index, 2);
+        while (reserved.has(`${name}#${index}`)) index += 1;
+        key = `${name}#${index}`;
+      }
+      occurrences.set(name, index);
+      return [{ ...criterion, id: key }];
+    });
+    return { ...(leaf as object), criteria: identified };
+  });
+}
+
+/** A group as one detail: its own score, its checks, and a kind or judge only where every checked leaf has the same. */
+function groupDetail(group: Record<string, unknown>, leaves: readonly unknown[]): unknown {
+  const judged = leaves.filter((leaf) => criteriaOf(leaf)) as RewardDimension[];
+  const first = judged[0];
+  const oneKind = judged.every((leaf) => leaf.kind === first?.kind);
+  const oneJudge = judged.every(({ judge }) => judge?.agent === first?.judge?.agent && judge?.model === first?.judge?.model);
+  return {
+    ...group,
+    kind: oneKind ? first?.kind : undefined,
+    judge: oneJudge ? first?.judge : undefined,
+    criteria: judged.flatMap((leaf) => criteriaOf(leaf) ?? []),
+  };
+}
+
+/** Name the id-less criteria of a report's dimensions that have no stored rows, so they can be read.
+ *  A dimension with rows is left as written: no name given here is matched against a stored id. */
+export function identifyCriteria(
+  report: RewardDetails | null,
+  agentName: string | null | undefined,
+  stored: RewardDetails | null,
+): RewardDetails | null {
+  if (!report) return report;
+  const keepRepeatedNames = agentName === "team-harness";
+  return Object.fromEntries(Object.entries(report as Record<string, unknown>).map(([dimension, value]) => {
+    if (stored && Object.hasOwn(stored, dimension)) return [dimension, value];
+    const leaves = identifyLeaves(detailLeaves(value), keepRepeatedNames);
+    let next = 0;
+    const details = (Array.isArray(value) ? value : [value]).flatMap((item) => {
+      const own = leaves.slice(next, (next += detailLeaves(item).length));
+      return isGroup(item) ? [groupDetail(item, own)] : own;
+    });
+    return [dimension, Array.isArray(value) ? details : details[0]];
+  })) as RewardDetails;
+}
+
 const EPSILON = 1e-4;
 
 function asRaw(value: string | number | null | undefined): string | null {

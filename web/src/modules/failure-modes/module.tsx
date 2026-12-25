@@ -193,8 +193,8 @@ function Signal({ signal }: { signal: AttributionSignal }) {
           </Glyph>
           <p className="text-[12px] leading-relaxed text-faint">
             Not derivable from artifacts. Naming the mode and proposing a remediation needs the
-            task bundle read alongside the trajectories — the LLM pass described in §8.4i, which
-            is not built. Nothing is guessed here on purpose.
+            task bundle read alongside the trajectories — an LLM pass that is not built. Nothing is
+            guessed here on purpose.
           </p>
         </div>
       ) : (

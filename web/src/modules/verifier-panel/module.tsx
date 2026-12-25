@@ -56,7 +56,10 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     data.verifier.rewardDetails,
     data.verifier.scoreReason ?? null,
   );
-  const notJudged = data.verifier.exceptionType === null &&
+  // A failure read from a step or split-agent record voids a trial that names no exception.
+  const voided = data.verifier.reward === null &&
+    (data.verifier.exceptionType !== null || !!data.verifier.attemptFailure);
+  const notJudged = !voided && data.verifier.exceptionType === null &&
     (verdict.reward === null || verdict.reward === 0) &&
     (verdict.dimensions.length > 0
       ? verdict.dimensions.every((dimension) => dimension.notJudged)
@@ -64,7 +67,6 @@ export default function VerifierPanel({ config, data, actions }: Props) {
   // A no-answer after agent output is the agent's failure, shown as a scored 0.
   const countedZero = notJudged && data.verifier.noAnswerCounts === true;
   const gate = presentGate(data.validityGate);
-  const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
 
   const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
   // A task's own reward-details.json is graded evidence too (Codex P2, PR 415 r4).
@@ -137,9 +139,14 @@ export default function VerifierPanel({ config, data, actions }: Props) {
         <div className="min-w-0 flex-1 font-mono text-[11.5px] leading-[1.7] text-muted">
           {voided ? (
             <span className="text-warn">
-              void — {data.verifier.exceptionType} raised before a reward file was written.
+              void — {data.verifier.exceptionType ?? data.verifier.attemptFailure?.code}
               <br />
-              Not a score. Excluded from metrics (§8.4d).
+              {data.verifier.failureReason ? (
+                <span className="block whitespace-pre-wrap break-words">
+                  {data.verifier.failureReason}
+                </span>
+              ) : null}
+              Not a score. Excluded from metrics.
             </span>
           ) : countedZero ? (
             <>The agent worked but wrote no final answer, so it scores 0.</>

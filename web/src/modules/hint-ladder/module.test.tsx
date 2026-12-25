@@ -106,6 +106,11 @@ describe("the ladder", () => {
   });
 });
 
+it("shows no internal section number", () => {
+  const { container } = renderLadder(REAL_PAIR, PASS_GATE);
+  expect(container).not.toHaveTextContent("§");
+});
+
 describe("real oracle evidence", () => {
   it("shows a passing oracle rung when the task has one", () => {
     renderLadder(

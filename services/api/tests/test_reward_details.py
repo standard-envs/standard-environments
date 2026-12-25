@@ -29,6 +29,19 @@ def _parse_reward_details(document, *, scrub):
     return parse_reward_details(document, scrub=scrub)
 
 
+@pytest.mark.parametrize("team", [False, True], ids=["agent", "team"])
+def test_criterion_ids_match_the_shared_cases_the_web_reads(team: bool) -> None:
+    """The run page names id-less criteria as ingest does; a web test reads this too."""
+    from ge_core.harbor.reward_details import parse_reward_details
+
+    cases = Path(__file__).parent / "fixtures" / "criterion_ids_cases.json"
+    case = json.loads(cases.read_text())
+    rows = parse_reward_details(case["report"], keep_repeated_names=team)
+
+    expected = case["team" if team else "agent"]
+    assert [[row.dimension, row.criterion_id] for row in rows] == expected
+
+
 def _details(
     *, criterion_id: str = "ver_alpha", reasoning: str = "kept"
 ) -> dict[str, object]:

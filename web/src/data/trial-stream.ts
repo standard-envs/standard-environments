@@ -18,7 +18,8 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
-import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
+import { identifyCriteria, mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
+import { knownFailureSentence } from "@/data/failure-reasons";
 import {
   consumeSseFrames,
   DEFAULT_MAX_SSE_FRAME_BYTES,
@@ -1201,6 +1202,7 @@ const trialExceptionSchema = z
   .object({
     task_id: z.string().uuid().nullable().optional(),
     job_id: z.string().uuid().nullable().optional(),
+    agent_name: z.string().nullable().optional(),
     grading_retry_job_id: z.string().uuid().nullable().optional(),
     grading_retry_trial_id: z.string().uuid().nullable().optional(),
     exception_type: z.string().nullable().optional(),
@@ -1484,6 +1486,7 @@ export async function fetchTrialVerifier(
     (row) => row.status === "scored" && row.value !== null,
   );
   const taskId = trialExceptionSchema.safeParse(detailPayload).data?.task_id;
+  const attemptFailure = trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null;
   const [details, gradingType] = await Promise.all([
     report ?? fetchRecordedGrading(trialId),
     // Only a replacement that left no grading asks again, and only for a task's label.
@@ -1498,15 +1501,16 @@ export async function fetchTrialVerifier(
     scored.length > 0
       ? Object.fromEntries(scored.map((row) => [row.dimension, row.value as number]))
       : null;
+  const stored = rewardDetailsFromCriteria(
+    storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [], reward,
+  );
   return {
     trialId,
     gradingType,
     reward,
     rewardDetails: mergeRewardDetails(
-      details.details,
-      rewardDetailsFromCriteria(
-        storedCriteriaSchema.safeParse(detailPayload).data?.criterion_results ?? [], reward,
-      ),
+      identifyCriteria(details.details, trialExceptionSchema.safeParse(detailPayload).data?.agent_name, stored),
+      stored,
     ),
     detailsError: details.error ?? (regradeUnread ? DETAILS_UNREAD : null),
     evidenceInvalid: details.invalid,
@@ -1516,8 +1520,8 @@ export async function fetchTrialVerifier(
       trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
     noAnswerCounts:
       trialExceptionSchema.safeParse(detailPayload).data?.no_answer_counts ?? false,
-    attemptFailure:
-      trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
+    attemptFailure,
+    failureReason: attemptFailure?.message || knownFailureSentence(attemptFailure?.code),
     machineResultRole:
       retry?.human_preference?.machine_result_role ?? null,
     reviewEnabled: retry?.human_preference?.review_enabled ?? false,

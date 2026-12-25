@@ -99,6 +99,14 @@ describe("attribution over the real pair", () => {
   });
 });
 
+it.each([
+  ["one agent", { ...REAL_PAIR, trials: REAL_PAIR.trials.slice(0, 1) }],
+  ["identical results", { ...REAL_PAIR, trials: [REAL_PAIR.trials[1], { ...REAL_PAIR.trials[1], trialId: "again", agent: "other" }] }],
+])("shows no internal section number for %s", (_case, trials) => {
+  const { container } = renderModule(trials);
+  expect(container).not.toHaveTextContent("§");
+});
+
 describe("honesty about what is derived", () => {
   it("marks the analyzer's half as pending, with no invented prose", () => {
     // The flagship case: both agents fail and the oracle passes, so the
@@ -129,7 +137,8 @@ describe("honesty about what is derived", () => {
       ],
     };
 
-    renderModule(bothFail, PASS_GATE);
+    const { container } = renderModule(bothFail, PASS_GATE);
+    expect(container).not.toHaveTextContent("§");
     expect(screen.getByText("mode_and_remediation")).toBeInTheDocument();
     expect(screen.getByText(/Not derivable from artifacts/)).toBeInTheDocument();
     expect(screen.getByText(/Nothing is guessed here on purpose/)).toBeInTheDocument();
