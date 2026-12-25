@@ -186,6 +186,7 @@ def test_inspect_by_id_reads_it_at_once(monkeypatch: pytest.MonkeyPatch) -> None
         "hosts": ["a.io", "b.io"],
     }
     row = _row(org=ORG, repo="o/r", branch="main", privileged=False, access=access)
+    row["revision"]["manifest"]["on_timeout"] = "delete"
     seen = _serve(monkeypatch, row, image=None, ready=False)
     res = _template("inspect", MINE)
     assert res.exit_code == 0, res.output
@@ -193,6 +194,7 @@ def test_inspect_by_id_reads_it_at_once(monkeypatch: pytest.MonkeyPatch) -> None
     assert shown["Owner"] == f"organization {ORG}"
     assert shown["Repo"] == "o/r, branch main"
     assert shown["Privileged"] == "no"
+    assert shown["At expiry"] == "delete"
     assert shown["Network"] == "list (a.io, b.io)"
     assert (shown["Secrets"], shown["MCP"]) == ("GITHUB", "linear")
     assert shown["Build"] == "none" and "Build error" not in shown

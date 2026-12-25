@@ -107,7 +107,7 @@ def template_inspect(target: _TargetArgument, as_json: _JsonOption = False) -> N
         typer.echo(json.dumps(setup, indent=2))
         return
     # Review (bare field reads), invalid: a stored manifest is a dumped
-    # `SandboxSection` with every field, and a build's `error` key is always sent.
+    # `SandboxSection` (no `on_timeout` if unset), and a build always sends `error`.
     revision = setup["revision"]
     manifest = revision["manifest"]
     access = manifest["access"]
@@ -129,6 +129,7 @@ def template_inspect(target: _TargetArgument, as_json: _JsonOption = False) -> N
         ("Dockerfile", manifest["dockerfile"]),
         ("Repo", _sandbox._repo_text(manifest)),
         ("Stops after", manifest["stop_after"]),
+        *([("At expiry", manifest["on_timeout"])] if "on_timeout" in manifest else []),
         ("Privileged", "yes" if manifest["privileged"] else "no"),
         ("Network", network),
         ("Secrets", ", ".join(access["secrets"]) or "none"),

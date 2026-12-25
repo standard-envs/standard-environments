@@ -2378,7 +2378,7 @@ KEYED = (
 )
 _LAUNCH_KEYS = {"setup_id", "revision_id", "size", "disk_gb", "stop_after", "name"}
 _LAUNCH_KEYS |= {"prompt", "network", "privileged", "secrets", "mcp", "tailnet"}
-_LAUNCH_KEYS |= {"repo", "branch"}
+_LAUNCH_KEYS |= {"repo", "branch", "on_timeout"}
 
 
 class _LaunchServer(_BuildServer):
@@ -2555,6 +2555,8 @@ def test_create_builds_launches_once_and_prints_ssh(
             },
         ),
         ("--no-privileged", {"privileged": False}),
+        ("--on-timeout stop", {"on_timeout": "stop"}),
+        ("--on-timeout delete", {"on_timeout": "delete"}),
         # Taken by the server, though the file itself could not say either.
         ("--name My_Team", {"name": "My_Team"}),
         ("--branch ghp_" + "a1B2" * 9, {"branch": "ghp_" + "a1B2" * 9}),
@@ -2576,7 +2578,14 @@ def test_create_sends_only_the_options_given(
 
 
 @pytest.mark.parametrize(
-    "flags", ["--ttl 1d", "--type huge", "--network invalid", "--repo nodir"]
+    "flags",
+    [
+        "--ttl 1d",
+        "--type huge",
+        "--network invalid",
+        "--repo nodir",
+        "--on-timeout pause",
+    ],
 )
 def test_create_refuses_a_bad_option_before_any_call(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, flags: str
@@ -2931,6 +2940,11 @@ def test_run_path_creates_then_opens_the_shell_unless_detached(
     res = CliRunner().invoke(app, ["sandbox", "run", str(folder)])
     assert res.exit_code == 1 and opened == [SANDBOX]
 
+    argv = ["sandbox", "run", "-d", "--on-timeout", "delete", str(folder)]
+    res = CliRunner().invoke(app, argv)
+    assert res.exit_code == 0, res.output
+    assert server.launch_calls[-1]["on_timeout"] == "delete"
+
     server.paths.clear()
     res = CliRunner().invoke(app, ["sandbox", "run", "--json", str(folder)])
     assert res.exit_code == 2 and server.paths == []
@@ -2976,3 +2990,264 @@ def test_404_keeps_the_reason_an_existing_route_writes(
     res = CliRunner().invoke(app, ["sandbox", *argv, *extra])
     assert res.exit_code == 2, res.output
     assert said in res.stderr
+
+
+KEPT = "2027-02-22 13:10 UTC"
+
+
+def _stopped_row(**changes: Any) -> dict[str, Any]:
+    """A stopped row: `expires_at` is the day it is kept to, and storage is charged."""
+    row = _sandbox_row(
+        state="stopped", expires_at=datetime(2027, 2, 22, 13, 10, tzinfo=UTC)
+    )
+    server = {"on_timeout": "stop", "attempt_hourly_price_micros": 20_000}
+    return {**row, "keep_until": None, **server, **changes}
+
+
+def _serve_moves(
+    monkeypatch: pytest.MonkeyPatch, **answers: httpx.Response | BaseException
+) -> list[str]:
+    """Sandboxes `a` and `b`, each answering its stop or start; return the POSTs."""
+    rows = [
+        _sandbox_row(sandbox_id=FIRST, name="a"),
+        _sandbox_row(sandbox_id=SECOND, name="b"),
+    ]
+    posts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the list, and the answer kept for the sandbox a POST names."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandboxes":
+            return httpx.Response(200, json=rows)
+        posts.append(path)
+        answer = answers["a" if FIRST in path else "b"]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    _mock_http(monkeypatch, handler)
+    return posts
+
+
+def _moved(name: str, state: str) -> httpx.Response:
+    """The server's 202, with the sandbox's row."""
+    return httpx.Response(202, json=_sandbox_row(name=name, state=state))
+
+
+@pytest.mark.parametrize(
+    ("command", "route", "state"),
+    [("stop", "stop", "stopping"), ("resume", "start", "running")],
+)
+def test_stop_and_resume_ask_for_each_name(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    route: str,
+    state: str,
+) -> None:
+    """`stop` posts `/stop` and `resume` posts `/start`, once a name."""
+    posts = _serve_moves(monkeypatch, a=_moved("a", state), b=_moved("b", state))
+    res = CliRunner().invoke(app, ["sandbox", command, "a", SECOND])
+    assert res.exit_code == 0, res.output
+    assert posts == [f"/sandboxes/{FIRST}/{route}", f"/sandboxes/{SECOND}/{route}"]
+    assert res.stdout.splitlines() == [
+        f"{command} requested; a: {state}",
+        f"{command} requested; b: {state}",
+    ]
+    res = CliRunner().invoke(app, ["sandbox", command, "a", "b", "--json"])
+    assert res.exit_code == 0, res.output
+    assert [(row["name"], row["state"]) for row in json.loads(res.stdout)] == [
+        ("a", state),
+        ("b", state),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "code"), [(409, 202, 2), (402, 202, 3), (409, 402, 3)]
+)
+def test_stop_goes_on_past_a_refusal_and_exits_with_the_worst(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    first: int,
+    second: int,
+    code: int,
+) -> None:
+    """Each refusal is printed with its name, and the next sandbox is still asked."""
+
+    def answer(name: str, status: int) -> httpx.Response:
+        """A 202, or the server's sentence under *status*."""
+        if status == 202:
+            return _moved(name, "stopping")
+        return httpx.Response(status, json={"detail": f"Sentence {status}."})
+
+    posts = _serve_moves(monkeypatch, a=answer("a", first), b=answer("b", second))
+    res = CliRunner().invoke(app, ["sandbox", "stop", "a", "b"])
+    assert res.exit_code == code, res.output
+    assert len(posts) == 2
+    assert f"error: a: Sentence {first}." in res.stderr
+    if second == 202:
+        assert res.stdout == "stop requested; b: stopping\n"
+    else:
+        assert f"error: b: Sentence {second}." in res.stderr
+
+
+def test_stop_of_an_unknown_name_still_stops_the_others(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name that matches nothing costs the other names nothing."""
+    posts = _serve_moves(monkeypatch, b=_moved("b", "stopping"))
+    res = CliRunner().invoke(app, ["sandbox", "stop", "nope", "b"])
+    assert res.exit_code == 2, res.output
+    assert "no sandbox named nope" in res.stderr
+    assert posts == [f"/sandboxes/{SECOND}/stop"]
+
+
+@pytest.mark.parametrize(
+    ("status", "detail"), [(404, "Not Found"), (405, "Method Not Allowed")]
+)
+def test_resume_on_a_server_without_the_route_says_so_once(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, status: int, detail: str
+) -> None:
+    """The route is the server's, so one sentence stands for every name."""
+    old = httpx.Response(status, json={"detail": detail})
+    posts = _serve_moves(monkeypatch, a=old, b=old)
+    res = CliRunner().invoke(app, ["sandbox", "resume", "a", "b"])
+    assert res.exit_code == 2, res.output
+    assert res.stderr == "error: This server cannot stop or resume sandboxes.\n"
+    assert posts == [f"/sandboxes/{FIRST}/start"]
+
+
+def test_stop_of_a_sandbox_the_server_lost_keeps_its_sentence(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 for the sandbox is the server's own, and the next name is asked."""
+    gone = httpx.Response(404, json={"detail": "no such sandbox"})
+    posts = _serve_moves(monkeypatch, a=gone, b=gone)
+    res = CliRunner().invoke(app, ["sandbox", "stop", "a", "b"])
+    assert res.exit_code == 2, res.output
+    assert "error: a: no such sandbox" in res.stderr
+    assert "error: b: no such sandbox" in res.stderr
+    assert len(posts) == 2
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        httpx.ReadTimeout("timed out"),
+        httpx.Response(500, json={"detail": "boom"}),
+        httpx.Response(202, content=b"<html>"),
+    ],
+)
+def test_a_lost_resume_says_where_to_look(
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: httpx.Response | BaseException,
+) -> None:
+    """A resume that may have landed charges, so the person is told where to look."""
+    _serve_moves(monkeypatch, a=lost)
+    res = CliRunner().invoke(app, ["sandbox", "resume", "a"])
+    assert res.exit_code == 2, res.output
+    assert "may have been resumed, check `se sandbox ls`" in res.stderr
+
+
+def test_stop_and_resume_help_say_what_is_kept_and_charged() -> None:
+    """The help names what a stop keeps, its cost and the several-name exit codes."""
+
+    def said(command: str) -> str:
+        """The command's help without its wrapping."""
+        res = CliRunner().invoke(app, ["sandbox", command, "--help"])
+        assert res.exit_code == 0, res.output
+        return " ".join(res.output.replace("\u2502", " ").split())
+
+    stop = said("stop")
+    for words in ("memory and disk are kept", "still costs a little"):
+        assert words in stop
+    assert "stay stopped; exit 3" in stop and "else 2 if any failed" in stop
+    assert "memory and disk" in said("resume")
+
+
+def test_a_stopped_sandbox_is_shown_paused_kept_and_at_its_stopped_price(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`ls`, `inspect` and `ttl` print the server's facts for a stopped one."""
+    row = _stopped_row()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the list and the one sandbox."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandboxes":
+            return httpx.Response(200, json=[row])
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        return httpx.Response(200, json=row)
+
+    _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(app, ["sandbox", "ls"])
+    assert res.exit_code == 0, res.output
+    header, line = res.stdout.splitlines()
+    assert "AT EXPIRY" in header
+    assert re.split(r"  +", line)[1:] == [
+        "stopped",
+        "large",
+        "0.02",
+        f"paused, kept until {KEPT}",
+        "stop",
+        "you",
+    ]
+
+    res = CliRunner().invoke(app, ["sandbox", "inspect", "my-team"])
+    assert res.exit_code == 0, res.output
+    shown = dict(re.split(r"  +", line, maxsplit=1) for line in res.stdout.splitlines())
+    assert (shown["State"], shown["Price"]) == ("stopped", "$0.02 per hour")
+    assert (shown["Clock"], shown["Kept until"]) == ("paused", KEPT)
+    assert shown["At expiry"] == "stop"
+    assert "Expires" not in shown and "Latest expiry" not in shown
+
+    res = CliRunner().invoke(app, ["sandbox", "ttl", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert res.stdout.splitlines() == [
+        "State stopped",
+        f"Clock paused; kept until {KEPT}",
+        "At expiry stop",
+    ]
+
+
+@pytest.mark.parametrize("state", ["stopping", "resuming"])
+def test_ttl_names_a_sandbox_on_its_way_to_or_from_stopped(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """Both still have an expiry, and the state says why it cannot be used yet."""
+    row = _stopped_row(state=state, on_timeout="delete")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the list and the one sandbox."""
+        path = request.url.path.removeprefix("/api/ge")
+        return httpx.Response(200, json=[row] if path == "/sandboxes" else row)
+
+    _mock_http(monkeypatch, handler)
+    res = CliRunner().invoke(app, ["sandbox", "ttl", "my-team"])
+    assert res.exit_code == 0, res.output
+    first, expires, last = res.stdout.splitlines()
+    assert (first, last) == (f"State {state}", "At expiry delete")
+    assert expires.startswith(f"Expires {KEPT} (")
+
+
+def test_a_server_that_sends_no_action_adds_no_line(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without `on_timeout`, `ls` has no column and `inspect` and `ttl` no line."""
+    row = _sandbox_row()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve the list and the one sandbox."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        return httpx.Response(200, json=[row] if path == "/sandboxes" else row)
+
+    _mock_http(monkeypatch, handler)
+    for argv in (["ls"], ["inspect", "my-team"], ["ttl", "my-team"]):
+        res = CliRunner().invoke(app, ["sandbox", *argv])
+        assert res.exit_code == 0, res.output
+        assert "AT EXPIRY" not in res.stdout and "At expiry" not in res.stdout
+        assert "State stopped" not in res.stdout and "Clock" not in res.stdout
