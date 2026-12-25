@@ -17,6 +17,10 @@ _LIVE_DEFAULT = "is_default IS TRUE AND revoked_at IS NULL"
 
 #: Nothing records which mark came last, so an owner's marks at one provider all go,
 #: except the only one that can run: that one is picked today.
+# Review (a NULL `display_health` may hide an expired key) does not hold: NULL counts as
+# able to run on purpose, so both marks go and one press sets one again, where keeping
+# the other could spend on a key nobody chose. Every write since #3200 stores the health
+# in its own transaction, and the worker fills a NULL as soon as the trigger leaves one.
 _SETTLE = f"""
 WITH marked AS (
     SELECT credential_id, user_id, provider,
