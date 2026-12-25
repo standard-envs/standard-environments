@@ -1673,5 +1673,109 @@
       "tokens": "—",
       "cost": "Not recorded"
     }
+  },
+  {
+    "name": "a team whose agents' efforts are not known names no default",
+    "run": {
+      "job_id": "00000000-0000-4000-8000-000000000013",
+      "kind": "harbor_run",
+      "status": "succeeded",
+      "stage": null,
+      "terminal_status": null,
+      "cancel_requested_at": null,
+      "task_id": "11111111-1111-4111-8111-111111111111",
+      "task_org": "acme",
+      "task_name": "fixture",
+      "task_version": 1,
+      "task_title": null,
+      "task_visibility": null,
+      "dataset_id": null,
+      "dataset_name": null,
+      "agents": [
+        "team-harness"
+      ],
+      "models": [],
+      "reasoning_efforts": [],
+      "model_quantization": null,
+      "model_reasoning": null,
+      "model_sampling": null,
+      "model_load_settings": {},
+      "model_parallel_slots": null,
+      "continuation": null,
+      "skill_overlay": null,
+      "submitted_by": null,
+      "submitted_at": "2026-10-01T12:00:00Z",
+      "started_at": "2026-10-01T12:00:00Z",
+      "finished_at": "2026-10-01T12:05:00Z",
+      "purged_at": null,
+      "attempts": 0,
+      "last_error": null,
+      "failure_stage": null,
+      "failure_reason": null,
+      "failure_retryable": null,
+      "can_retry_agent": false,
+      "retry_of_job_id": null,
+      "retry_of_trial_id": null,
+      "replaced_by_job_id": null,
+      "replaced_by_job_status": null,
+      "estimated_usd": null,
+      "retained_metrics": null,
+      "cost_usd": null,
+      "n_input_tokens": null,
+      "n_cache_tokens": null,
+      "n_output_tokens": null,
+      "n_total_trials": null,
+      "n_completed_trials": null,
+      "n_errored_trials": null,
+      "n_running_trials": null,
+      "n_pending_trials": null,
+      "n_cancelled_trials": null,
+      "best_reward": null,
+      "solved": null,
+      "human_preference": null,
+      "trial_ids": [
+        "00000000-0000-4000-8000-000000000113"
+      ],
+      "trial_rewards": {
+        "00000000-0000-4000-8000-000000000113": 0.5
+      },
+      "trial_summaries": {},
+      "trial_summaries_deferred": false,
+      "evaluation_configurations": [
+        {
+          "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "model_provider": "team-harness",
+          "model_name": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+          "model_quantization": null,
+          "model_parameters": null,
+          "model_load_settings": null,
+          "harness": "team-harness",
+          "harness_version": "1",
+          "reasoning_effort": "provider_default",
+          "agent_options": {},
+          "credential_source": "unknown",
+          "judge": {
+            "backend": "none",
+            "model": "none",
+            "effort": "none",
+            "model_quantization": null,
+            "credential_source": null
+          }
+        }
+      ],
+      "evaluation_configuration_unresolved_count": 0,
+      "external_ref": null,
+      "env": {},
+      "refused_env_names": [],
+      "refused_env_count": 0,
+      "redacted": false
+    },
+    "expected": {
+      "model": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+      "harness": "team-harness 1",
+      "reasoning": "—",
+      "tokens": "—",
+      "cost": "Not recorded"
+    }
   }
 ]

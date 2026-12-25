@@ -669,7 +669,7 @@ on its seats), at any grade. For a saved version a grading retry or regrade job
 launcher's digest, so it counts by the task its job names once its trial has a seat that
 worked: its state is not `unassigned` or `startup_failed` (`NEVER_WORKED`), its CLI is not
 `script` and it is not marked as unassigned (`assigned` false); a missing CLI or mark counts
-as worked. One that succeeded with no such seat, a `--preflight` for example, is left out.
+as worked, except for a seat known only from its plan (`recorded_agent`, STA-1591). One that succeeded with no such seat, a `--preflight` for example, is left out.
 Otherwise the
 header reads running while a run is going, else how the run that ended last did
 (cancelled or failed; runs tied for last read cancelled only if all of them were), else not run.

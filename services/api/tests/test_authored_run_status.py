@@ -22,7 +22,12 @@ from ge_api.db.tables import (
 from ge_api.schemas import JobSubmitRequest
 from ge_api.services import authored_runs
 from ge_cli_core.team import TEAM_HARNESS
-from ge_core.harbor.team_evidence import _worked, parse_team_evidence
+from ge_core.harbor.team_evidence import (
+    PlannedSeatSpec,
+    _worked,
+    merge_team_member_evidence,
+    parse_team_evidence,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import AuthoredRunStatus
 from ge_core.models.task import TaskProvenance
@@ -207,7 +212,11 @@ async def test_a_start_sh_run_counts_by_its_job_once_an_agent_ran() -> None:
         "(trial_team_members.lifecycle_status "
         "NOT IN ('startup_failed', 'unassigned')) AND "
         "trial_team_members.observed_cli IS DISTINCT FROM 'script' AND "
-        "trial_team_members.assigned IS DISTINCT FROM false)"
+        "trial_team_members.assigned IS DISTINCT FROM false AND "
+        "(trial_team_members.planned_cli IS NULL OR "
+        "trial_team_members.observed_cli IS NOT NULL OR "
+        "trial_team_members.assigned IS NOT NULL OR "
+        "trial_team_members.lifecycle_status != 'unknown'))"
     )
     assert (
         f"CASE WHEN {launched} THEN {agent_ran} "
@@ -265,6 +274,38 @@ def test_a_stored_seat_counts_by_the_rule_its_parser_uses(
     assert _worked({}, record, seat.lifecycle_status) is worked
     assert bool(selected_rows(read, [trial, stored])) is counts
     assert not selected_rows(read, [trial])
+
+
+@pytest.mark.parametrize(
+    ("seats", "ran"),
+    [
+        ({}, False),
+        ({"agent1": {"cli": "codex"}}, True),
+        ({"agent1": {"steps": 3}}, True),
+    ],
+    ids=["preflight", "named-its-cli", "took-steps"],
+)
+def test_an_agent_known_only_from_its_plan_did_not_work(
+    seats: dict[str, object], ran: bool
+) -> None:
+    """A passed preflight stores the agents its version plans, and none of them ran."""
+    result = {"agent_result": {"metadata": {"team": {"seats": seats}}}}
+    planned = {"agent1": PlannedSeatSpec(cli="codex", reasoning="high")}
+    (seat,) = merge_team_member_evidence(
+        (), planned_seats=planned, result_payload=result
+    )
+    trial = Trial(trial_id=uuid4())
+    stored = TrialTeamMember(
+        trial_id=trial.trial_id,
+        seat_name=seat.seat_name,
+        lifecycle_status=seat.lifecycle_status,
+        planned_cli=seat.planned_cli,
+        observed_cli=seat.observed_cli,
+        assigned=seat.assigned,
+    )
+    read = sa.select(Trial).where(authored_runs._agent_ran())
+
+    assert bool(selected_rows(read, [trial, stored])) is ran
 
 
 @pytest.mark.parametrize(

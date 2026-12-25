@@ -220,7 +220,11 @@ from ge_api.services.retained_metrics import (
     estimate_retained_cost,
 )
 from ge_api.services.runs import runs_team
-from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
+from ge_api.services.trial_policy import (
+    agent_step_count,
+    recorded_agent,
+    timeout_grade_evidence,
+)
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.harbor.reward_errors import (
     collect_reward_errors,
@@ -3203,13 +3207,18 @@ async def ingest_trial_result(
     if efforts_ran:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)
     merged_members: tuple[TeamMemberEvidence, ...] = ()
-    if harness == TEAM_HARNESS and team_sidecars_allowed:
+    team_evidence_authoritative = (
+        team_sidecars_allowed and evidence.team_evidence_authoritative
+    )
+    if harness == TEAM_HARNESS:
+        record = (
+            evidence.agent_record if evidence.agent_record is not None else trial_result
+        )
+        # The plan is the job's own, so it is kept when the run's files are not trusted.
         merged_members = merge_team_member_evidence(
-            evidence.team_members if evidence.team_evidence_authoritative else (),
+            evidence.team_members if team_evidence_authoritative else (),
             planned_seats=planned_team_seats,
-            result_payload=evidence.agent_record
-            if evidence.agent_record is not None
-            else trial_result,
+            result_payload=record if team_sidecars_allowed else {},
         )
     # A lineup's rows on the leaderboards and boards are labelled by its agents' levels.
     label_efforts = (
@@ -3595,12 +3604,12 @@ async def ingest_trial_result(
             scrub=scrub,
         )
 
-    if harness == TEAM_HARNESS and team_sidecars_allowed:
+    if harness == TEAM_HARNESS:
         await _ingest_team_members(
             session,
             trial_id,
             merged_members,
-            authoritative=evidence.team_evidence_authoritative,
+            authoritative=team_evidence_authoritative,
             scrub=scrub,
         )
 
@@ -4163,7 +4172,7 @@ async def _ingest_team_members(
         has_existing = (
             await session.scalar(
                 sa.select(TrialTeamMember.seat_name)
-                .where(TrialTeamMember.trial_id == trial_id)
+                .where(TrialTeamMember.trial_id == trial_id, recorded_agent())
                 .limit(1)
             )
             is not None

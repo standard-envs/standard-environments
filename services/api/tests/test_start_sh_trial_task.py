@@ -20,7 +20,11 @@ from ge_api.services import results
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
-from ge_core.harbor.batch_evidence import tree_digest
+from ge_core.harbor.batch_evidence import (
+    _CANCELLATION_PAYLOAD,
+    _CANCELLATION_PREFIX,
+    tree_digest,
+)
 from ge_core.models.market import CredentialSource
 
 #: The launcher's copy of the task, whose added files give it a digest no task has.
@@ -34,7 +38,9 @@ def _write(path: Path, document: Any) -> None:
     path.write_text(json.dumps(document))
 
 
-def _launcher_run(root: Path, job_id: UUID, trial_id: UUID) -> Path:
+def _launcher_run(
+    root: Path, job_id: UUID, trial_id: UUID, *, cancelled: bool = False
+) -> Path:
     """The shipped tree of a run its launcher finished and graded on one machine."""
     phase = root / str(job_id) / "agent"
     output = phase / "jobs" / str(job_id)
@@ -78,6 +84,9 @@ def _launcher_run(root: Path, job_id: UUID, trial_id: UUID) -> Path:
     state = phase / "evidence" / (".harbor-state-" + "a" * 32)
     _write(state / "child-exit.json", {})
     (state / "hmac.key").write_bytes(b"k")
+    if cancelled:
+        receipt = f"{_CANCELLATION_PREFIX}{trial_id}.json"
+        (state / receipt).write_bytes(_CANCELLATION_PAYLOAD)
     handle = GcpBatchHandle(
         job_id=job_id,
         project="p",
@@ -189,11 +198,20 @@ def stored_version(monkeypatch: pytest.MonkeyPatch) -> str:
     return ran
 
 
-@pytest.mark.parametrize("picked", [False, True], ids=["authored", "picked"])
+@pytest.mark.parametrize(
+    ("picked", "cancelled"),
+    [(False, False), (True, False), (True, True)],
+    ids=["authored", "picked", "cancelled"],
+)
 async def test_a_job_with_no_seat_rows_stores_the_roster_of_the_version_it_ran(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored_version: str, picked: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_version: str,
+    picked: bool,
+    cancelled: bool,
 ) -> None:
-    """Each agent keeps its version's role, harness, model and effort, or its pick's."""
+    """Each agent keeps its version's role, harness, model and effort, or its pick's,
+    and a run whose files are not trusted keeps no more than that."""
     job_id, trial_id = uuid4(), uuid4()
     picks = {"agent1": {"model": "gpt-6.3-astra", "reasoning": "max"}}
     config = {
@@ -216,7 +234,7 @@ async def test_a_job_with_no_seat_rows_stores_the_roster_of_the_version_it_ran(
         job_id,
         {"id": str(uuid4()), "n_total_trials": 1},
         credential_source=CredentialSource.OWNER_KEYS,
-        output_dir=_launcher_run(tmp_path, job_id, trial_id),
+        output_dir=_launcher_run(tmp_path, job_id, trial_id, cancelled=cancelled),
         task_storage=cast(Any, object()),
         resolve_task_by_digest=False,
         slot_task_id=uuid4(),
@@ -232,6 +250,11 @@ async def test_a_job_with_no_seat_rows_stores_the_roster_of_the_version_it_ran(
         if picked
         else (None, "codex", "gpt-6-luna", "xhigh"),
     }
+    known = {
+        (row["observed_cli"], row["assigned"], row["n_steps"])
+        for row in session.team_members[trial_id]
+    }
+    assert known == {(None, None, None) if cancelled else ("codex", True, 1)}
 
 
 async def test_only_the_one_version_a_run_named_gives_its_roster(
