@@ -17,8 +17,10 @@ import {
   parseRecordedTrajectoryText,
   streamTrial,
   traceDownloadName,
+  tracesQueryKey,
   type TrialStreamEvent,
 } from "./trial-stream";
+import { QueryClient } from "@tanstack/react-query";
 import { deriveVerdict } from "@/lib/verifier";
 import { API_BASE, apiUrl } from "./test-support";
 import { trialDetail } from "./trial.test-support";
@@ -636,6 +638,26 @@ describe("trial traces", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect((await fetchTrialTraces(TRIAL)).map((trace) => trace.name)).toEqual([name]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks every page of the list without outputs that way", async () => {
+    const path = `/trials/${TRIAL}/artifacts`;
+    const fetchMock = routed({
+      [`${path}?outputs=false`]: Response.json([], { headers: { "X-Next-Cursor": "abcd" } }),
+      [`${path}?outputs=false&cursor=abcd`]: [],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchTrialTraces(TRIAL, { outputs: false })).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads the list without outputs when the trial's list is re-read", async () => {
+    const client = new QueryClient();
+    client.setQueryData(tracesQueryKey(TRIAL, "dev", false), []);
+    client.setQueryData(tracesQueryKey("another-trial", "dev", false), []);
+    await client.invalidateQueries({ queryKey: tracesQueryKey(TRIAL, "dev") });
+    expect(client.getQueryState(tracesQueryKey(TRIAL, "dev", false))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(tracesQueryKey("another-trial", "dev", false))?.isInvalidated).toBe(false);
   });
 
   it("lists traces and maps the wire shape to camel case", async () => {

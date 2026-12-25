@@ -67663,7 +67663,7 @@
     },
     "/trials/{trial_id}/artifacts": {
       "get": {
-        "description": "Return visible trace groups. Pass X-Next-Cursor as cursor for the next page,\nincluding after an empty page. Trial-wide artifacts appear on the first page.",
+        "description": "Visible trace groups; follow X-Next-Cursor as `cursor`, even past an empty page.\nTrial-wide files are on the first page; `outputs=false` skips the output files.",
         "operationId": "listTrialArtifacts",
         "parameters": [
           {
@@ -67684,6 +67684,16 @@
               "default": "",
               "title": "Cursor",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outputs",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Outputs",
+              "type": "boolean"
             }
           }
         ],

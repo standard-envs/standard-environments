@@ -91,7 +91,10 @@ The CLI, Git importer and playback reader share the path matcher. A retained
 root, step or member trajectory can identify an incomplete trial by itself.
 The artifact API pages local and stored catalogs by step or member. Each request
 checks visibility, selects at most 1,000 groups plus one lookahead by path digest
-and stats only the selected groups and first-page trial files. A step's files
+and stats only the selected groups and first-page trial files. For the first page the
+API reads each output archive it lists from start to end, to name its members. With
+`outputs=false` (default true) it lists no output file and reads no output manifest or
+archive (2026-12-25, STA-1602). A step's files
 travel together. The cursor contains a digest so it does not echo masked paths.
 The caller sends the X-Next-Cursor header value as the next cursor query parameter,
 even after an empty page. A missing header ends the listing. The browser joins

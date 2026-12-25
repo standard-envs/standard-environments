@@ -24,8 +24,8 @@ export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities }:
   capabilities: ModuleCapabilities;
 }) {
   const traces = useQuery({
-    queryKey: tracesQueryKey(trialId, devUserId),
-    queryFn: () => fetchTrialTraces(trialId),
+    queryKey: tracesQueryKey(trialId, devUserId, false),
+    queryFn: () => fetchTrialTraces(trialId, { outputs: false }),
   });
   const [chosen, setChosen] = useState<string | null>(null);
   const seats = useMemo(() => seatTraces(traces.data ?? []), [traces.data]);

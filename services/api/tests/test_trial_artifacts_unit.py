@@ -1085,3 +1085,58 @@ def test_a_step_seat_listing_walks_the_retained_tree_once():
     )
     assert sorted(ta.trajectory_paths(team)) == _STEP_SEATS
     assert entries.visits == 1
+
+
+@pytest.mark.parametrize("cursor", ["", "0"], ids=["first-page", "later-page"])
+async def test_the_list_asked_without_outputs_never_opens_an_archive(
+    monkeypatch, cursor
+):
+    """STA-1602: an archive is read whole to name its files, and traces skip that."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from fastapi import Response
+
+    from ge_api.routers import trials
+
+    trace = "agent/lead/trajectory.json"
+    manifest = [{"status": "ok", "type": "file", "destination": "artifacts/out.tar.gz"}]
+    resolved, store = _stored_resolved(
+        "j/t",
+        {
+            f"j/t/{trace}": b"{}",
+            "j/t/artifacts/manifest.json": json.dumps(manifest).encode(),
+            "j/t/artifacts/out.tar.gz": _build_tar(
+                [("notes.txt", b"n", "file")], gzipped=True
+            ),
+        },
+    )
+
+    async def found(*_args, **_kwargs):
+        """The resolve and its permission check have their own tests."""
+        return replace(resolved, agent_name="team-harness")
+
+    monkeypatch.setattr(trials, "_resolve_trial_artifacts", found)
+
+    async def listed(**asked):
+        """The route's answer for one query string."""
+        return await trials.list_trial_artifacts(
+            principal=None,
+            session=None,
+            services=SimpleNamespace(secrets=None),
+            artifact_storage=None,
+            original_artifact_storage=None,
+            lane_outputs=None,
+            trial_id=resolved.trial_id,
+            response=Response(),
+            cursor=cursor,
+            **asked,
+        )
+
+    traces = await listed(outputs=False)
+    assert [row.name for row in traces] == [trace]
+    assert store.opened == []
+    if not cursor:
+        everything = await listed(outputs=True)
+        assert [row.name for row in everything] == [trace, "artifacts/out.tar.gz"]
+        assert [member.name for member in everything[1].members] == ["notes.txt"]

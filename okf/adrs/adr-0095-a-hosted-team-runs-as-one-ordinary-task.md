@@ -132,7 +132,9 @@ All agents of a team run as the same user. An agent can therefore read another a
 
 A team stores a transcript for each agent, `agent/<name>/trajectory.json`, and none for the run as a whole.
 Since 2026-12-25 the task page's Transcript tab has a button for each agent and shows the chosen one's
-([STA-1588](https://linear.app/standard-environments/issue/STA-1588)). They are not joined into one, as the
+([STA-1588](https://linear.app/standard-environments/issue/STA-1588)). The buttons are named from the trial's
+file list asked without its outputs, so they do not wait for an output archive to be read
+([STA-1602](https://linear.app/standard-environments/issue/STA-1602)). They are not joined into one, as the
 steps of a multi-step run are: the agents work at the same time, and a joined transcript would load all of
 them for a reader who opens one. On one run of 11 agents the files were 3 KB to 602 KB each. The trial page
 lists the same files under Traces. No new API route was needed.

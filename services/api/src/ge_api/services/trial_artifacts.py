@@ -1517,7 +1517,7 @@ _ARTIFACT_PAGE_SIZE = 1_000
 
 
 def artifact_page(
-    resolved: ResolvedTrialArtifacts, cursor: str
+    resolved: ResolvedTrialArtifacts, cursor: str, outputs: bool = True
 ) -> tuple[list[TrialArtifactRead], str | None]:
     """Select the next step and member groups without retaining the whole inventory."""
     keys: list[str] = []
@@ -1559,7 +1559,9 @@ def artifact_page(
     catalog = _catalog(resolved, trajectories, sequential=has_steps)
     if cursor:
         catalog = [entry for entry in catalog if entry.name.startswith("steps/")]
-    rows = list_artifacts(resolved, chain(members, catalog), outputs=not cursor)
+    rows = list_artifacts(
+        resolved, chain(members, catalog), outputs=outputs and not cursor
+    )
     return rows, keys[-1] if more else None
 
 
