@@ -1521,6 +1521,26 @@ def _sandboxes_guide_text() -> str:
     return "\n".join(_text(block) for block in walk_blocks(guide["blocks"]))
 
 
+def _se_sandbox_group() -> TyperGroup:
+    """The `se sandbox` command group, as the CLI builds it."""
+    root = get_command(se_app)
+    assert isinstance(root, TyperGroup)
+    sandbox = root.commands["sandbox"]
+    assert isinstance(sandbox, TyperGroup)
+    return sandbox
+
+
+def _option_names(group: TyperGroup) -> set[str]:
+    """Every option name the group's commands register, nested groups included."""
+    names: set[str] = set()
+    for command in group.commands.values():
+        for param in command.params:
+            names.update(param.opts, getattr(param, "secondary_opts", []))
+        if isinstance(command, TyperGroup):
+            names |= _option_names(command)
+    return names
+
+
 def test_sandboxes_guide_toml_example_parses_with_the_real_reader():
     """The guide's [sandbox] example is a table the CLI's own reader accepts."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
@@ -1536,11 +1556,14 @@ def test_every_se_sandbox_command_the_sandboxes_guide_shows_is_registered():
     """Each `se sandbox <command>` the guide shows is one the CLI registers.
     Prose counts too, so no sentence may put a word after `se sandbox`."""
     shown = set(re.findall(r"\bse sandbox ([a-z]+)", _sandboxes_guide_text()))
-    root = get_command(se_app)
-    assert isinstance(root, TyperGroup)
-    sandbox = root.commands["sandbox"]
-    assert isinstance(sandbox, TyperGroup)
-    assert shown and shown <= set(sandbox.commands)
+    assert shown and shown <= set(_se_sandbox_group().commands)
+
+
+def test_every_option_the_sandboxes_guide_shows_is_one_the_cli_registers():
+    """Each `--flag` the guide shows is an option of some `se sandbox` command.
+    Prose and code blocks both count, so a flag the CLI lacks fails the guide."""
+    shown = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", _sandboxes_guide_text()))
+    assert shown and shown <= _option_names(_se_sandbox_group())
 
 
 def test_sandboxes_guide_sizes_are_the_reader_sizes_with_their_disks():
