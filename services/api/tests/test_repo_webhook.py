@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from httpx import ASGITransport, AsyncClient, Response
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
 from ge_api.deps import get_api_config, get_repo_snapshot_starter, get_session
@@ -85,8 +85,8 @@ def _deliver(
     *,
     delivery_id: str | None = None,
     secret: str = "secret",
-) -> Response:
-    """Post one delivery signed with *secret*, as the relay forwards it."""
+) -> int:
+    """Post one delivery signed with *secret*, as the relay forwards it; its status."""
     body = json.dumps(payload).encode()
     headers = {
         "x-hub-signature-256": _signature(secret, body),
@@ -94,7 +94,9 @@ def _deliver(
     }
     if delivery_id is not None:
         headers["x-github-delivery"] = delivery_id
-    return client.post("/repo-sources/github/webhook", content=body, headers=headers)
+    return client.post(
+        "/repo-sources/github/webhook", content=body, headers=headers
+    ).status_code
 
 
 @pytest.mark.anyio
@@ -308,7 +310,7 @@ def test_a_listener_hears_every_signed_delivery_after_the_commit() -> None:
         forged = _deliver(client, "issues", payload, secret="wrong")
         named = _deliver(client, "issues", payload, delivery_id="72d3162e")
         unnamed = _deliver(client, "issues", payload)
-    assert [r.status_code for r in (forged, named, unnamed)] == [401, 202, 202]
+    assert [forged, named, unnamed] == [401, 202, 202]
     assert listener.await_args_list == [
         call("issues", "72d3162e", payload),
         call("issues", "", payload),
@@ -330,7 +332,7 @@ def test_a_listener_and_the_refreshes_do_not_stop_each_other(
     listener, start = AsyncMock(), AsyncMock()
     {"listener": listener, "refresh": start}[failing].side_effect = RuntimeError("down")
     with _listening_client(listener, start) as client:
-        response = _deliver(client, "push", {}, delivery_id="72d3162e")
-    assert response.status_code == 500
+        answered = _deliver(client, "push", {}, delivery_id="72d3162e")
+    assert answered == 500
     assert [c.args[0] for c in start.await_args_list] == source_ids
     listener.assert_awaited_once_with("push", "72d3162e", {})
