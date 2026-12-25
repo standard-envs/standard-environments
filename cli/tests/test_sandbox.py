@@ -2396,6 +2396,7 @@ class _LaunchServer(_BuildServer):
         self.start: httpx.Response | None = None
         self.starts: list[str] = []
         self.paths: list[str] = []
+        self.ended_rows: list[dict[str, Any]] = []
 
     def row(self, state: str = "starting", **changes: Any) -> dict[str, Any]:
         """One sandbox row, one hour long, not yet ready unless a change says so."""
@@ -2403,7 +2404,8 @@ class _LaunchServer(_BuildServer):
         row = _sandbox_row(
             sandbox_id=SANDBOX, state=state, expires_at=now + timedelta(hours=1)
         )
-        return {**row, "created_at": now.isoformat(), "ready_at": None, **changes}
+        changes.setdefault("ready_at", None)
+        return {**row, "created_at": now.isoformat(), **changes}
 
     def ready(self) -> dict[str, Any]:
         """A running row whose start command is ready."""
@@ -2433,7 +2435,12 @@ class _LaunchServer(_BuildServer):
                 raise self.launch
             return self.launch or httpx.Response(201, json=self.row())
         if path == "/sandboxes":
-            return httpx.Response(200, json=self.rows)
+            rows = (
+                [*self.rows, *self.ended_rows]
+                if request.url.params.get("ended")
+                else self.rows
+            )
+            return httpx.Response(200, json=rows)
         if path == f"/sandboxes/{SANDBOX}/start" and request.method == "POST":
             self.starts.append(path)
             return self.start or httpx.Response(202, json=self.row("resuming"))
@@ -3126,6 +3133,68 @@ def test_attach_follows_a_sandbox_that_is_still_starting(
     assert res.exit_code == 2, res.output
     assert "saving" in res.stderr
     assert opened == [SANDBOX]
+
+
+def test_attach_of_an_ended_name_says_why_it_ended(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ended row is hidden from the live list, so the lookup asks for it."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    ended = server.row("ended", end_reason="time_up")
+    server.rows = []
+    server.ended_rows = [ended]
+    server.reads = [ended]
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "has ended" in res.stderr
+    assert "time_up" in res.stderr
+
+
+def test_attach_of_a_running_error_needs_no_live_stream(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A running sandbox with an error is settled: no stream, and its shell opens."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    broken = server.row("running", error="The start command failed.", ready_at=None)
+    server.rows = [server.row("starting")]
+    server.reads = [broken]
+    server.stream_steps = [httpx.Response(200, content=_sse_body(("ready", [])))]
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert "The start command failed." in res.output
+    assert opened == [SANDBOX]
+    assert not any("/live/stream" in path for path in server.paths)
+
+
+def test_a_stop_that_ends_while_followed_exits_2(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stopping row that ends kept its ready time, and the command exits 2."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    stopping = server.row("stopping", ready_at=kept)
+    ended = server.row("ended", end_reason="time_up", ready_at=kept)
+    server.rows = [stopping]
+    server.reads = [stopping, ended]
+    _wakes(server, 1)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "has ended" in res.stderr
+
+
+def test_a_start_the_stream_drops_still_names_the_sandbox(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start the server accepted is named when the stream is not enabled."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped")]
+    server.stream_steps = [httpx.Response(200, content=_sse_body(("ready", [])))]
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    assert "may still be running" in res.stderr
 
 
 def test_a_start_that_fails_while_followed_opens_no_shell(

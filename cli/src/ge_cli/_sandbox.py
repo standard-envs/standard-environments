@@ -667,7 +667,7 @@ def _named_existing(target: str) -> dict[str, Any] | None:
     """The stopped or stopping sandbox *target* names, for `run --detach`."""
     if Path(target).name != target or target == "..":
         return None
-    rows = request("GET", "/sandboxes")
+    rows = _listed(ended=True)
     named = _matches(target, rows)
     if named and named[0]["state"] in (*_STARTABLE, "stopping"):
         return find(target, rows=named)
@@ -680,7 +680,7 @@ def _named_running(target: str) -> dict[str, Any] | None:
         return None
     # Review (a failed list stops `run NAME`), invalid: taking that for "not running"
     # would start a second paid sandbox, and `./NAME` asks for no list.
-    rows = request("GET", "/sandboxes")
+    rows = _listed(ended=True)
     named = _matches(target, rows)
     # The server lets the owner in once it is ready, or to look at its error.
     running = [
@@ -857,6 +857,17 @@ def request(
         raise InvalidResponse(
             f"invalid JSON from server: {exc}", response.status_code
         ) from exc
+
+
+def _listed(
+    *,
+    ended: bool = False,
+    login: _push.Login | None = None,
+    client: httpx.Client | None = None,
+) -> list[dict[str, Any]]:
+    """The sandboxes the server lists, including the ended ones when asked."""
+    params = {"ended": "true"} if ended else None
+    return request("GET", "/sandboxes", login=login, client=client, params=params)
 
 
 def find(
@@ -1271,13 +1282,22 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
         if state in ("ended", "failed"):
             reason = _cell(current.get("error") or current.get("end_reason") or state)
             raise _push.PushRefused(f"{_cell(current['name'])} has ended: {reason}")
-        if state == "stopping":
+        was_stopping = state == "stopping"
+        if was_stopping:
             # The server refuses a start until the row has stopped.
             _follow_start(current, user_id=user_id, login=login, client=http)
             state = current["state"]
         if state in _STARTABLE:
             _ask_move(current, "start", login=login, client=http)
-            _follow_start(current, user_id=user_id, login=login, client=http)
+            try:
+                _follow_start(current, user_id=user_id, login=login, client=http)
+            except _push.PushRefused as exc:
+                if as_json:
+                    _emit_row(current)
+                raise _push.PushRefused(
+                    f"{exc}; {_cell(current['name'])} may still be running, delete "
+                    f"it with `{COMMAND} sandbox rm {_cell(sandbox_id)}`"
+                ) from exc
             if current["state"] in (*_STARTABLE, "stopping"):
                 raise _push.PushRefused(
                     f"{_cell(current['name'])} is {_cell(current['state'])}"
@@ -1285,7 +1305,13 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
         elif state == "saving":
             raise _push.PushRefused(f"{_cell(current['name'])} is saving")
         elif state in ("starting", "running") and not _connectable(current):
-            _follow_start(current, user_id=user_id, login=login, client=http)
+            # A running row with an error has settled: there is nothing to follow.
+            if not current.get("error"):
+                _follow_start(current, user_id=user_id, login=login, client=http)
+    # A row that ended while it was stopping was never started by this command.
+    if was_stopping and current["state"] in ("ended", "failed"):
+        reason = _cell(current.get("error") or current.get("end_reason") or state)
+        raise _push.PushRefused(f"{_cell(current['name'])} has ended: {reason}")
     code = _report_start(current, as_json=as_json)
     # Only a running sandbox gets a shell: a failed or ended one has nothing to open.
     if not detach and current["state"] == "running":
@@ -1393,7 +1419,7 @@ def attach(
 ) -> None:
     """Open a sandbox's shell, starting it first when it is stopped."""
     with _errors():
-        code = _open_existing(find(name), detach=False)
+        code = _open_existing(find(name, rows=_listed(ended=True)), detach=False)
     raise typer.Exit(code)
 
 
