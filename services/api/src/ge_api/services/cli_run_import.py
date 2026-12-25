@@ -926,6 +926,8 @@ def _submission(
     principal: Principal,
     status: RunStatus,
 ) -> JobSubmission:
+    """The finished run row of one import, submitted now: it waited in no queue here,
+    and its own start may be missing."""
     started_at = _timestamp(payload.get("started_at"))
     finished_at = _timestamp(payload.get("finished_at"))
     return JobSubmission(
@@ -942,7 +944,7 @@ def _submission(
         max_attempts=1,
         started_at=started_at,
         finished_at=finished_at,
-        submitted_at=started_at or datetime.now(UTC),
+        submitted_at=datetime.now(UTC),
         last_error=(
             str(payload.get("exception_info")) if status is RunStatus.FAILED else None
         ),

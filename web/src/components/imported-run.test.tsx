@@ -17,7 +17,7 @@ const trial = (n: number) => `55555555-5555-4555-8555-00000000000${n}`;
 /** An owner's imported attempt as `RunRead` carries it, newest first by `n`. */
 function wire(n: number, imported: object = {}, run: object = {}) {
   return {
-    job_id: `3990fc52-2a51-4a02-9a8a-00000000000${n}`, task_id: TASK, task_name: "user-model-1", task_version: 3, task_org: "rex",
+    job_id: `3990fc52-2a51-4a02-9a8a-00000000000${n}`, task_id: TASK, task_name: "user-model-1", task_version: 2 as number | null, task_org: "rex",
     agents: ["claude-code"], models: ["unknown"], status: "succeeded", cost_usd: null, submitted_at: "2026-12-20T02:15:00Z",
     submitted_by: "viewer", evaluation_configurations: [], trial_ids: [trial(n)], best_reward: 1, solved: true,
     trial_rewards: { [trial(n)]: 1 } as Record<string, number>,
@@ -41,7 +41,7 @@ const RECORDS = [
   wire(5, { comparison: "sha256:lineup-b", models: ["haiku"] }),
   failing(6, 0, { label: "control", comparison: null }),
   wire(7, { label: "partial", comparison: null, earned: null, available: null }, { best_reward: null, solved: null, trial_rewards: {} }),
-  wire(8, { version: null, comparison: null, label: "ungraded", earned: null, usage_usd: null }, { best_reward: null, solved: null, trial_rewards: {} }),
+  wire(8, { version: null, comparison: null, label: "ungraded", earned: null, usage_usd: null }, { task_version: null, best_reward: null, solved: null, trial_rewards: {} }),
   wire(9, { earned: null, available: null }, { status: "failed", best_reward: null, solved: null, trial_rewards: {} }),
 ];
 
@@ -124,17 +124,28 @@ it("shows the best attempt's points and spend from REST before the page that lis
     : { tasks: [{ task_id: TASK, items: RECORDS.slice(1, 3), has_more: true, limit: 2, offset: 0, configurations: TOTALS }] }))));
   const page = (await fetchTaskRunBatch([TASK], 2))!.get(TASK)!;
   const [lineupA] = rows(page.items, new Map(page.configurations.map((total) => [configurationTotalKey(total.taskId, total.configurationDigest), total])));
+  // No attempt recorded its start, and none is dated by its upload while the best one loads.
+  expect(lineupA.querySelector("time")).toBeNull();
   expect(await within(lineupA).findByText("5/5")).toBeInTheDocument();
   expect(lineupA).toHaveTextContent("$1.25 · partial");
   expect(lineupA.textContent).toBe(fromZero()[0].textContent);
 });
 
-it.each([["proven", "v1"], ["unknown", "Version unknown"]] as const)("shows the %s version the API reads from an uploaded run", (kind, shown) => {
+it.each([
+  ["proven", "v1", "2026-01-05T09:00:00Z", "30:00"],
+  ["unknown", "Version unknown", "2026-01-05T09:00:00Z", "30:00"],
+  ["untimed", "v1", null, null],
+] as const)("shows the version and times the API reads from an uploaded run: %s", (kind, version, ran, elapsed) => {
   const { imported, ...run } = uploaded[kind];
   const { runs, totals } = familyTotals([stored(wire(1, imported, run))]);
   const [row] = rows(runs, totals);
-  expect(within(row).getByText(shown)).toBeInTheDocument();
+  expect(within(row).getByText(version)).toBeInTheDocument();
   expect(row).toHaveTextContent("1/1");
+  // An upload with no start says so rather than showing the day it was uploaded.
+  const [date, , runtime] = within(row).getAllByRole("cell");
+  expect(date.querySelector("time")?.getAttribute("datetime") ?? null).toBe(ran);
+  expect(date).toHaveTextContent(ran ? "2026-01-05" : /^—$/);
+  expect(runtime.textContent).toBe(elapsed ?? "—");
 });
 
 it("links a regrade to its original, and keeps the original's own run open", async () => {
@@ -159,6 +170,8 @@ it("renders a hosted run the same whether its row says imported null or leaves i
   };
   const [explicit] = await read(hosted);
   expect(explicit).toHaveTextContent("v3");
+  // It was submitted here, so with no start yet it shows when.
+  expect(explicit.querySelector("time")).toHaveAttribute("datetime", hosted.submitted_at);
   expect(explicit).toHaveTextContent("1.00");
   expect(explicit).not.toHaveTextContent("5/5");
   expect((await read(without))[0].innerHTML).toBe(explicit.innerHTML);

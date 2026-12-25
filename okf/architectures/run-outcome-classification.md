@@ -2999,12 +2999,16 @@ without inferring credentials. Uploaded grades never enter community
 rankings, even if the task becomes public. Hosted jobs keep their existing
 eligibility rules.
 
-The common REST and Zero run reader takes the execution version from
-`imported.version` when present. A missing match displays the start of the execution
+The common REST and Zero run reader shows an import's `task_version` as it does any run's. A
+missing match displays the start of the execution
 digest, or Version unknown when the import recorded none.
 The task used to store the evidence cannot supply its execution version, so `task_version` on the
 run row and in the trial list is null for an import that matched none (`run_version` in
 `services/imported_runs.py`, 2026-12-25, STA-1589). Runs launched here keep their version on every lane.
+
+"Date ran" in the graded-runs table is an import's own start, and a dash when it recorded none, since the
+time it was submitted is that of its upload (2026-12-25, STA-1589). A run launched here with no start
+still shows when it was submitted, on every lane.
 
 Since 2026-12-22 (STA-1077) an owner's graded lists and counts include their imports.
 `listed_graded_run()` in `trial_policy.py` is `completed_graded_run()` or a stored

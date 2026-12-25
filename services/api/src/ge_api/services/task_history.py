@@ -510,8 +510,10 @@ async def _project(
     attempt: Attempt,
     revision: str | None,
     versions: _Versions,
+    added: list[JobSubmission],
 ) -> str:
-    """Reconcile one immutable execution or grade under the owning task lock."""
+    """Reconcile one immutable execution or grade under the owning task lock, adding a
+    new run to *added*."""
     meta = attempt.provenance
     owner = principal.user_id
     trial_id = _identity(owner, task, meta["source"])
@@ -592,6 +594,7 @@ async def _project(
         }
     await _set_one_trial_stats(session, job_id, submission.status, trial_id)
     await session.flush()
+    added.append(submission)
     return "incomplete" if meta["partial"] else "imported"
 
 
@@ -621,6 +624,7 @@ async def import_history(
     locks = {e.path: e for e in entries if e.digest and e.path.endswith("/lock.json")}
     deferred: list[tuple[str, str]] = []
     versions = _Versions(session, storage, task)
+    added: list[JobSubmission] = []
 
     async def process(job: str, name: str, *, defer_grades: bool) -> None:
         """Keep only paths until originals are saved. Read each result once."""
@@ -647,7 +651,14 @@ async def import_history(
         try:
             async with session.begin_nested():
                 outcome = await _project(
-                    session, storage, principal, task, attempt, revision, versions
+                    session,
+                    storage,
+                    principal,
+                    task,
+                    attempt,
+                    revision,
+                    versions,
+                    added,
                 )
             counts[outcome] += 1
         except ValueError:
@@ -658,4 +669,11 @@ async def import_history(
             await process(job, name, defer_grades=True)
     for job, name in deferred:
         await process(job, name, defer_grades=False)
+    # Of two regrades of a run the one submitted later counts, so these runs take their
+    # moments in the order they ran, not the order of their folders.
+    moments = sorted(job.submitted_at for job in added)
+    ran = sorted(added, key=lambda job: job.started_at or job.submitted_at)
+    for submission, moment in zip(ran, moments, strict=True):
+        submission.submitted_at = moment
+    await session.flush()
     return counts

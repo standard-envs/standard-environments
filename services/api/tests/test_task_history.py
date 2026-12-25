@@ -266,6 +266,7 @@ async def test_regrade_parent_is_visible_during_ingest(monkeypatch):
         ),
         None,
         history._Versions(session, store, task),
+        [],
     )
 
 
@@ -387,6 +388,7 @@ async def test_foreign_regrade_source_is_not_linked():
             attempt,
             None,
             history._Versions(session, AsyncMock(), task),
+            [],
         )
         == "incomplete"
     )
@@ -481,7 +483,9 @@ async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatc
             events.append("read")
         return blobs[key]
 
-    async def project(session, storage, principal, task, attempt, revision, versions):
+    async def project(
+        session, storage, principal, task, attempt, revision, versions, added
+    ):
         """Record writes at the database boundary."""
         events.append("grade" if attempt.provenance["parent"] else "original")
         return "imported"
@@ -835,6 +839,7 @@ async def _import_again(session, attempt):
         attempt,
         None,
         history._Versions(session, AsyncMock(), task),
+        [],
     )
 
 

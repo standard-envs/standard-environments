@@ -388,7 +388,8 @@ export function CompletedRunsTable({
               const grades = gradeCounts[child ? trialId : !grouped && trialIds.length === 1 ? trialIds[0] : ""];
               const costTitle = [runCostLabel(usage), usage.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ");
               const missingVersion = row.imported ? "Version unknown" : "—";
-              const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
+              // An import was submitted when it was uploaded, which says nothing of when it ran.
+              const date = child || first.imported ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
               const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
               return <Fragment key={trialId ?? "summary"}><tr data-trial-row={child ? trialId : undefined}

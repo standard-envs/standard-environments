@@ -427,6 +427,42 @@ async def test_apply_creates_run_and_analysis_from_ingested_rows(
     )
 
 
+@pytest.mark.parametrize("started", ["2026-08-20T09:00:00+00:00", None])
+async def test_a_run_and_its_analysis_are_submitted_when_they_are_imported(
+    started: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start is when each ran, before it reached us, so none of them waited here."""
+    fixture = _replay_fixture(existing=False)
+    _stub_ingest(monkeypatch)
+    imported_at = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+
+    class Clock(datetime):
+        """The importer's clock, stopped at the import."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """The moment of the import."""
+            return imported_at
+
+    monkeypatch.setattr(cli_run_import, "datetime", Clock)
+
+    def ran(artifact):
+        """The artifact with the start its result file recorded."""
+        payload = {**artifact.trial_candidate.result, "started_at": started}
+        return replace(artifact, trial_candidate=_candidate(payload))
+
+    artifact = ran(replace(fixture.artifact, analysis=ran(fixture.artifact.analysis)))
+    item = replace(fixture.item, artifact=artifact)
+    session = cast(AsyncSession, fixture.session)
+    await cli_run_import._create_run(session, item, ADMIN)
+    await cli_run_import._create_analysis(session, item, ADMIN)
+
+    ran_at = datetime.fromisoformat(started) if started else None
+    for job_id in (item.run_job_id, item.analysis_job_id):
+        job = fixture.session.jobs[job_id]
+        assert (job.submitted_at, job.started_at) == (imported_at, ran_at)
+
+
 async def test_apply_replays_existing_rows_and_keeps_matching_report_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

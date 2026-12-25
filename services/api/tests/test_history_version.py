@@ -1,9 +1,11 @@
-"""An uploaded run names the version its own files match, by the hashes Harbor wrote."""
+"""An uploaded run names the version its own files match, by the hashes Harbor wrote,
+and says when it ran and when it was uploaded."""
 
 from __future__ import annotations
 
 import json
 import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +18,7 @@ from harbor.publisher.packager import Packager
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import JobSubmission, Task
-from ge_api.services import runs
+from ge_api.services import cli_run_import, runs
 from ge_api.services import task_history as history
 from ge_api.services.bundles import authored_hashes, prepare_bundle
 from ge_api.services.imported_runs import imported_run_read
@@ -36,6 +38,26 @@ FIXTURE = json.loads(
     ).read_text()
 )
 SOURCE = FIXTURE["result"]["id"]
+UPLOADED = datetime.fromisoformat(FIXTURE["uploaded_at"])
+
+
+class _Clock(datetime):
+    """The importer's clock, a second later each time it is read."""
+
+    reads = 0
+
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        """The moment of the upload, then each second after it."""
+        cls.reads += 1
+        return UPLOADED + timedelta(seconds=cls.reads - 1)
+
+
+@pytest.fixture(autouse=True)
+def _uploaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Import at the moment the shared fixture says its result was uploaded."""
+    monkeypatch.setattr(_Clock, "reads", 0)
+    monkeypatch.setattr(cli_run_import, "datetime", _Clock)
 
 
 def _folder(root: Path, answer: str = "one", ignored: str | None = None) -> Path:
@@ -88,11 +110,13 @@ async def _upload(
     checksum: str | None,
     *,
     regrades: str | None = None,
+    folder: str = "t",
+    result: dict[str, Any] | None = None,
 ) -> list[LayerEntry]:
     """One graded run's files, with the hashes Harbor wrote into them; or those of a
-    regrade of the run *regrades*."""
+    regrade of the run *regrades*. *result* changes what Harbor wrote."""
     documents: dict[str, dict[str, Any]] = {
-        "result.json": FIXTURE["result"] | {"task_checksum": checksum}
+        "result.json": FIXTURE["result"] | {"task_checksum": checksum, **(result or {})}
     }
     if digest:
         documents["lock.json"] = {"task": {"digest": digest}}
@@ -106,7 +130,7 @@ async def _upload(
         raw = json.dumps(document).encode()
         stored = await storage.put_bytes(raw)
         entries.append(
-            LayerEntry(f"jobs/j/t/{name}", stored.digest, len(raw), mode=0o644)
+            LayerEntry(f"jobs/j/{folder}/{name}", stored.digest, len(raw), mode=0o644)
         )
     return entries
 
@@ -397,8 +421,39 @@ async def test_a_repeated_import_fills_in_the_version_an_older_one_missed(
     assert rows.asked == ([] if purged else [rows.job.job_id])
 
 
-@pytest.mark.parametrize("case", ["proven", "unknown"])
-async def test_the_files_the_rows_and_the_run_read_say_one_version(
+async def test_of_two_regrades_in_one_upload_the_later_one_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The regrade submitted last decides the grade, and the folders' order says nothing
+    of when each ran. One that recorded no start comes last."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    version = await _pushed(storage, _folder(tmp_path / "a"), 1, launcher="one")
+    days = {"a": "2026-01-05T11:00:00Z", "b": None, "c": "2026-01-05T10:00:00Z"}
+    entries = await _upload(storage, None, None, folder="d")
+    for folder, started in days.items():
+        entries += await _upload(
+            storage,
+            None,
+            None,
+            regrades=SOURCE,
+            folder=folder,
+            result={"started_at": started},
+        )
+    rows = _Rows(monkeypatch, [version])
+    assert (await rows.push(storage, version, entries))["imported"] == 4
+    submitted = sorted(rows.jobs.values(), key=lambda job: job.submitted_at)
+    ran = [FIXTURE["result"]["started_at"], days["c"], days["a"], None]
+    assert [job.started_at for job in submitted] == [
+        start and datetime.fromisoformat(start) for start in ran
+    ]
+    # Each keeps a moment of this upload, none of them shared.
+    assert [job.submitted_at for job in submitted] == [
+        UPLOADED + timedelta(seconds=n) for n in range(4)
+    ]
+
+
+@pytest.mark.parametrize("case", ["proven", "unknown", "untimed"])
+async def test_the_files_the_rows_and_the_run_read_say_one_version_and_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """One uploaded result, read back through the API as the shared fixture has it."""
@@ -408,7 +463,9 @@ async def test_the_files_the_rows_and_the_run_read_say_one_version(
     if case == "unknown":
         (task / "tests/answer.txt").write_text("changed")
     rows = _Rows(monkeypatch, [version])
-    await rows.push(storage, version, await _upload(storage, None, _hashes(task)[1]))
+    lacks = {"started_at": None} if case == "untimed" else None
+    entries = await _upload(storage, None, _hashes(task)[1], result=lacks)
+    await rows.push(storage, version, entries)
     imported = imported_run_read(rows.job, uuid4(), "gpt-6", None)
     read = runs.run_read(
         runs.RunRow(

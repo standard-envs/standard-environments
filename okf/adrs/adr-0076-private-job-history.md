@@ -74,6 +74,18 @@ when the files hold any of them (2026-12-25,
 fills in a version the first import could not name, and files the run and its trial under it. It changes
 no total, grade or status. A deleted run is left alone, and a regrade reads none of these seat files.
 
+An import is submitted at the moment it is imported (2026-12-25, STA-1589). Its start and end are the
+ones its `result.json` records, and one the file lacks stays empty. Until then `_submission` stored the
+start as the submitted time too, for these imports and for an admin's run import, so the graded-runs
+table said each had queued for 0 ms. Of two regrades of one run the one submitted later counts, so
+the runs of one upload take their moments in the order they started, and those that recorded no
+start come last. Between two uploads the later upload counts, whichever regrade ran first.
+
+The migration `20261225_uploaded_runs_submitted.py` moves the imports stored before to their upload. It
+leaves the runs and analyses an admin imported before as they are, still submitted at their start: a
+public benchmark row takes its date and elapsed time from the run submitted last, and a changed
+submitted time withdraws the run's public Analyze results.
+
 List an import beside the owner's hosted runs (2026-12-22,
 [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). Two rules decide what is graded.
 `completed_graded_run()` refuses every import and still decides rankings, what a visitor

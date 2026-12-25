@@ -4725,6 +4725,8 @@ The `trial_team_members` ask (2026-12-25, STA-1591) names the run of a team's ag
 planned harness, planned effort or effort it ran at (`observed_reasoning`) changes. Its
 migration (`c4a7e19d35f2`) installs the ask's triggers and that empty column, and asks for no
 run already stored.
+The next migration (`9d27f5b8c3e4`, 2026-12-25, STA-1589) asks once for each run uploaded with a task, so a
+row stored before its version was read from the upload gains it.
 Version 8 asks again at worker start so completed receipt replays also show their measured
 cost in stored run rows on Docker, GKE and GCP Batch. REST uses the live calculation until
 the new shape is built. Zero receives the corrected rows as the worker commits them.

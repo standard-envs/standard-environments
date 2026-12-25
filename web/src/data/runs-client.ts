@@ -163,7 +163,6 @@ const importedRunWireSchema = z.object({
   source_trial_id: z.string().uuid().nullable().default(null),
   // Text, not an enum: a label this bundle does not know still shows.
   label: z.string().nullable().default(null),
-  version: z.number().int().nullable().default(null),
   executed: z.string().nullable().default(null),
   earned: z.number().nullable().default(null),
   available: z.number().nullable().default(null),
@@ -617,8 +616,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     jobId: wire.job_id,
     taskId: wire.task_id,
     taskName: wire.task_name,
-    // An import is filed under the pushed task, so only its own record says which version ran.
-    taskVersion: imported ? imported.version : wire.task_version,
+    taskVersion: wire.task_version,
     org: wire.task_org,
     /* Group by the human name, fall back to the id — a run whose task left
        its dataset still lands in a bucket rather than vanishing. */
