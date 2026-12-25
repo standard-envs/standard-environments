@@ -114,3 +114,10 @@
   status: pass
   method: "Read the start.sh launch subsection of run-submission and the start.sh sentences of docs-authoring against StartShSetup, sandbox._resolve_sandbox and _start_sh_machine, and gcp_batch/client.py's retry count. The rest of each note was not re-read."
   details: "The task page offers the start.sh launch and names no machine; the guide names the default machine and why it is not Spot (STA-1585)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T00:22:51.636622Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against web/rest-inventory.json's new row, web/src/data/start-env-client.ts and StartShSetup, and the Kinds section's rule 4; pnpm rest-inventory wrote the row. The rest of the note was not re-read."
+  details: "Names the new GET /tasks/{task_id}/start-env row (STA-1585)."
