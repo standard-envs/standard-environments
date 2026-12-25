@@ -678,8 +678,11 @@ the one own-key route whose key is marked default. A row with `credential_choice
 on nothing, and no card starts on the owner's key: it is picked in the route list. No model is
 taken from a CLI API proxy's list or the owner's, which are sorted by letter
 (`defaultNativeModel`), so such a card has no model until one is picked. A card with no
-credential and no model reads "choose a credential", and `runTargetRefusal` answers "Choose a
-credential for <harness>."; a gateway card with no model answers "Pick a model to start the run."
+credential and no model reads "choose a credential". `runTargetRefusal` answers "Choose a
+credential for <harness>." when the CLI has a maker, or its row asks for a credential or offers
+credential choices, as opencode's does for a saved proxy (2026-12-25). It answers "Pick a model to
+start the run." for a gateway card with no model, and for a CLI with none of those, such as
+opencode with two API keys and no proxy, where picking a model sets the key.
 Before this a card fell through to the first route that had a model, the owner's included.
 
 The same absence rule covers the platform gateway's list (2026-10-07). A row's
