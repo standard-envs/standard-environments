@@ -438,6 +438,14 @@ async def remove_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
         )
     )
     await _remember_group_roots(session, groups)
+    # Its own readers were told when it was closed. The runs that refinement's workflow
+    # keeps of it go now, and the admins still read that one.
+    for keeps in await session.scalars(
+        sa.select(TraceRun.workflow_id)
+        .where(TraceRun.source_workflow_id == folder_id)
+        .distinct()
+    ):
+        await notify_trace_folder(session, keeps)
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
     )

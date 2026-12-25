@@ -1677,14 +1677,19 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
   the workflow's Actions menu.
 - **Nothing kept:** the route answers 204, before it reads the body, when no workflow is marked,
   when the job works on the marked one, or when another was marked after the job's first batch.
+  The first batch of a session also gets 204 when the job ended while it was sent.
 - **Lane and run:** `<workflow's name> <first 8 of its id>`, with ` evals` behind it for an eval,
   and the run `<first 8 of the round>-<first 8 of the job>`. A `/`, a `\` or a character that
   doesn't print becomes `-`, and the name is cut so that the lane fits 255 bytes.
-- **End:** `finish_job` ends the run, which saves its files. No run-ended event is written.
+- **End:** `finish_job` ends the run, which saves its files. No run-ended event is written. The
+  transaction that makes a run or a session holds the job's row (`FOR SHARE`) until it commits,
+  so a job never ends beside a run it can't see yet, which would stay open. It locks the job's
+  workflow before the job, as a workflow's deletion does.
 - **Deletion:** such a run can go while the workflow it is kept in stays. The trigger
   `kept_session_run_deletion_ask` then queues a 4-element `workflow` row
   `[owner, workflow, lane, folder]`, and the control worker deletes that run's folder alone. A
-  worker older than this fails on the row and leaves it queued.
+  worker older than this fails on the row and leaves it queued. `remove_trace_folder` calls
+  `notify_trace_folder` for the workflow the runs were kept in, whose admins still read it.
 
 ### Downloading a workflow (STA-1417)
 

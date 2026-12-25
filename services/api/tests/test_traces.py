@@ -207,6 +207,17 @@ async def test_only_admins_read_the_workflow_with_everybodys_refinement_sessions
             await trace_service.require_owned_folder(session, reader, FOLDER_ID)
 
 
+async def test_removing_a_workflow_tells_the_one_its_kept_runs_go_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An admin's open list of refinement's sessions would keep runs that are gone."""
+    monkeypatch.setattr(trace_service, "notify_trace_folder", tell := AsyncMock())
+    session, kept_in = AsyncMock(spec=AsyncSession), UUID(int=9)
+    session.scalars.side_effect = [[], [kept_in]]
+    await trace_service.remove_trace_folder(session, FOLDER_ID)
+    tell.assert_awaited_once_with(session, kept_in)
+
+
 async def test_a_workflow_that_keeps_refinements_sessions_is_shared_with_nobody(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -434,7 +445,7 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
     session = AsyncMock(spec=AsyncSession)
     lane_rows = [_lane(), _lane(CHILD_ID, LEAD_ID, 1, atif_digest=None)]
     if delete_folder:
-        session.scalars.side_effect = [[_group()], lane_rows]
+        session.scalars.side_effect = [[_group()], lane_rows, []]
         await trace_service.remove_trace_folder(session, FOLDER_ID)
         table, key, row_id = "trace_folders", "folder_id", FOLDER_ID
     else:

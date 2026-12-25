@@ -31,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    RefinementJob,
     TraceFolder,
     TraceRun,
     TraceSession,
@@ -63,7 +64,8 @@ _NO_CURSOR = LiveTailCursor(
 
 
 class WorkflowGone(Exception):
-    """The workflow does not exist, or was deleted while the request ran."""
+    """The workflow does not exist, or it was deleted, or the job whose run this is
+    ended, while the request ran."""
 
 
 class RunNotFound(Exception):
@@ -565,6 +567,24 @@ async def _ensure_run(
     return made is not None
 
 
+async def _hold_job(db: AsyncSession, source: RunSource) -> None:
+    """Keep the run's job from ending until the caller commits, so that `finish_job`
+    sees the run it has to end; raise `WorkflowGone` when it ended already."""
+    # The workflow first, as its deletion does, or each could wait for the other.
+    await db.execute(
+        sa.select(TraceFolder.folder_id)
+        .where(TraceFolder.folder_id == source.workflow_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    job = await db.scalar(
+        sa.select(RefinementJob)
+        .where(RefinementJob.job_id == source.job_id)
+        .with_for_update(read=True)
+    )
+    if job is None or job.ended_at is not None:
+        raise WorkflowGone
+
+
 async def _make_place(
     sessions: async_sessionmaker[AsyncSession],
     workflow_id: UUID,
@@ -579,6 +599,8 @@ async def _make_place(
     sent = batch.started_at
     started = sent if sent and _EPOCH <= sent <= now else now
     async with sessions() as db, db.begin():
+        if source.job_id is not None:
+            await _hold_job(db, source)
         lead = batch.parent_session or batch.session
         made_run = await _ensure_run(
             db, workflow_id, batch.lane, batch.run, now, lead, started, source

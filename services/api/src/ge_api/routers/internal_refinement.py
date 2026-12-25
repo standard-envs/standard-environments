@@ -279,7 +279,7 @@ async def keep_session(
     job_id: UUID, key: JobKey, request: Request, store: WorkflowTraceStore
 ) -> BatchReceipt | Response:
     """Keep a batch of a session that a running job's agents ran, for the admins; 204
-    when nothing is kept of this job, which it learns before its body is read."""
+    when nothing is kept of it, before its body is read unless the job just ended."""
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     nothing = Response(status_code=status.HTTP_204_NO_CONTENT)
     try:

@@ -47,6 +47,7 @@ from ge_api.services.trace_ingest import (
     BatchRefused,
     RunEnd,
     RunNotFound,
+    RunSource,
     SessionBatch,
     WorkflowGone,
     run_folder,
@@ -1951,6 +1952,23 @@ async def test_a_jobs_sessions_are_kept_in_the_workflow_an_admin_marked(
     assert (run.workflow_id, run.source_workflow_id) == (COLLECTING, WORKFLOW)
     assert run.lane == f"api-tests {str(WORKFLOW)[:8]}"
     assert [one.seat for one in refined.rows["trace_sessions"]] == ["builder"] * 2
+
+
+async def test_a_job_that_ends_while_it_sends_its_first_batch_keeps_no_run(
+    refined: Database, store: LocalNamedObjectStore
+) -> None:
+    """Nothing else would end that run, so it would stay open and save no files."""
+    refined.rows["refinement_jobs"][0].ended_at = datetime.now(UTC)
+    with pytest.raises(WorkflowGone):
+        await trace_ingest.add_batch(
+            refined,  # type: ignore[arg-type]
+            store,
+            COLLECTING,
+            _batch(1, 1),
+            n_bytes=100,
+            source=RunSource(WORKFLOW, job_id=WORKFLOW),
+        )
+    assert refined.rows["trace_runs"] == []
 
 
 async def test_a_finished_job_ends_the_run_that_was_kept_of_it(
