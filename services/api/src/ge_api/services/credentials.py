@@ -105,7 +105,6 @@ from ge_cli_core.models.model_providers import (
 from ge_cli_core.scrubber import (
     CredentialTooShort,
     fingerprint,
-    has_credential_shape,
     hint,
     require_credential_shape,
     without_stray_whitespace,
@@ -156,7 +155,7 @@ from ge_core.models.credential import (
     sign_in_is_file,
 )
 from ge_core.models.saved_key_routes import saved_key_name
-from ge_core.models.start_env import LoginPart, SavedLogin, StartEnv, env_quoted
+from ge_core.models.start_env import LoginPart, SavedLogin, StartEnv, login_texts
 from ge_core.models.task_secrets import provider_for_env
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.model_gateway import (
@@ -2754,18 +2753,7 @@ async def current_secrets(
             raise read
         else:
             secrets.append(read)
-    # A start.sh run gets an old key cleaned, and its `.env` line can escape a login for
-    # a shell, so a log can show those texts of it too.
-    for secret in tuple(secrets):
-        cleaned = without_stray_whitespace(secret)
-        held = env_quoted(cleaned)
-        escaped = cleaned if cleaned in held else held[1:-1]
-        secrets.extend(
-            text
-            for text in dict.fromkeys((cleaned, escaped))
-            if text != secret and has_credential_shape(text)
-        )
-    return secrets
+    return [*secrets, *(text for secret in secrets for text in login_texts(secret))]
 
 
 async def resolve_for_run(

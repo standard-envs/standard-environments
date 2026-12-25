@@ -413,11 +413,14 @@ removed login and a revoked or expired one raise `TaskSecretMissing` naming the 
 `login_parts` says what a login can fill: an API proxy its address and its key, another
 login its key or token, and an admin key or a sign-in kept as a file (`sign_in_is_file`)
 nothing. Each value is cleaned as a save cleans it (`without_stray_whitespace`), since a key
-saved before 2026-11-08 can end in a line break, and `current_secrets` gives the log maskers
-that text beside the stored one. It also gives them the escaped text of a login whose `.env`
-line does not hold it as it is (`env_quoted`: an apostrophe beside `\`, `"`, `$` or a
-backtick). A break the cleaning leaves, inside a JSON secret, is refused
-by the name it was picked for, since `.env` holds one line a name.
+saved before 2026-11-08 can end in a line break. A break the cleaning leaves, inside a JSON
+secret, is refused by the name it was picked for, since `.env` holds one line a name.
+
+A log can so show a login in another text than the saved one: cleaned, or escaped when its
+`.env` line does not hold it as it is (`env_quoted`: an apostrophe beside `\`, `"`, `$` or a
+backtick). `login_texts` in `ge_core/models/start_env.py` names those texts, and both lists of
+exact values that mask such a run add them: `current_secrets`, for what the API and the worker
+mask, and `run_phase` on the machine, for the live steps and the log tail it publishes.
 
 A public proxy gives its saved address and key. A proxy on a private network gives the
 platform's `/api/cli-proxy/<credential id>` and a key signed for this job

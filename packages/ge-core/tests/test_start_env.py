@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from ge_cli_core.scrubber import Scrubber
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -18,6 +19,7 @@ from ge_core.models.start_env import (
     DeclaredName,
     StartEnv,
     declared_names,
+    login_texts,
     start_env_text,
 )
 
@@ -141,6 +143,32 @@ def test_a_sourced_value_with_an_apostrophe_stays_text(
 
     assert sourced.stdout == value
     assert not (tmp_path / "ran").exists()
+
+
+@pytest.mark.parametrize(
+    ("login", "added"),
+    [
+        ("made-up's-$old-`key`", [r"made-up's-\$old-\`key\`"]),
+        ("made-up-old-key\n", ["made-up-old-key"]),
+        # The line holds these as they are, the last with its end doubled.
+        ("made-up-$old-`key`", []),
+        ("made-up's", []),
+        ("made-up's-key\\", []),
+    ],
+)
+def test_a_masker_knows_each_text_a_login_can_show(
+    login: str, added: list[str]
+) -> None:
+    """A printed `.env` line and the login itself are both masked, whichever text is
+    named first, with none of the longer one's end left over."""
+    line = start_env_text({"KEY": {"credential": "id"}}, {"KEY": login.strip()})
+
+    assert login_texts(login) == added
+    for known in ([login, *added], [*added, login]):
+        masked = Scrubber(known)(f"{line.strip()} read {login.strip()}.")
+        assert masked.replace('"', "").replace("'", "") == (
+            "KEY=[redacted:credential] read [redacted:credential]."
+        )
 
 
 def test_a_run_that_names_nothing_gets_no_env() -> None:

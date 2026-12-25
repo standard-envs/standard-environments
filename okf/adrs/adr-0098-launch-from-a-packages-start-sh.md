@@ -65,7 +65,7 @@ A login is resolved by the worker for the person who submitted, travels in the r
 secret payload beside the task's own secrets, and is written to `.env` at mode 0600 on
 the machine. No table was added and no typed secret is accepted: a secret comes only
 from a saved credential. What the launcher prints is masked by the exact text of the
-submitter's saved secrets.
+submitter's saved secrets, as saved and as `.env` holds them.
 
 ## Who may launch
 

@@ -296,6 +296,45 @@ mkdir "{trial}/agent"
 
 
 @pytest.mark.parametrize(
+    "login",
+    ["made-up-ordinary-key", "made-up's-$old-`key`", 'made-up\'s-"old"-key\\'],
+)
+async def test_a_login_the_launcher_prints_is_masked_in_the_live_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, login: str
+) -> None:
+    """The machine masks a login both as its `.env` line escapes it and as a launcher
+    that sources the file reads it, with nothing of either left over."""
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0)
+    trial = "jobs/its-own-name/task__one"
+    then = f"""\
+mkdir "{trial}/agent"
+  echo '{{"agent": {{"name": "antigravity-cli"}}}}' > "{trial}/config.json"
+  tail -n +2 {tmp_path}/state/dotenv > {tmp_path}/state/env
+  . {tmp_path}/state/env
+  {{ cat {tmp_path}/state/env; printf 'read %s.\\n' "$KEY"; }} \\
+    > "{trial}/agent/antigravity-cli.txt"
+  exit 0"""
+    state = _docker(tmp_path, monkeypatch, folder="its-own-name", then=then)
+    named = LocalNamedObjectStore(tmp_path / "named")
+    manifest, done, _ = await _phase(
+        tmp_path,
+        args=[],
+        named=named,
+        env={"KEY": {"credential": str(uuid4()), "part": "key"}},
+        secret=SecretPayload(task_secrets={"KEY": login}),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    assert "made-up" in (state / "env").read_text()
+    reader = LiveRelayReader(named, job_id=manifest.job_id, phase="agent")
+    steps, _ = await reader.steps("task__one", after_sequence=0, after_step=0)
+    line, read = str(steps[-1]["message"]).splitlines()
+    assert line.replace('"', "") == "KEY=[redacted:credential]"
+    assert read == "read [redacted:credential]."
+    for file in (tmp_path / "named").rglob("*"):
+        assert file.is_dir() or b"made-up" not in file.read_bytes(), file.name
+
+
+@pytest.mark.parametrize(
     ("launcher", "phase", "error"),
     [
         (False, BatchPhase.AGENT, ValueError),

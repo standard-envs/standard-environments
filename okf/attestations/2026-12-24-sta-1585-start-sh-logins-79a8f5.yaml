@@ -191,3 +191,24 @@
   status: pass
   method: "Read the start-env paragraph against read_start_env, read_bundle_files, get_task_start_env and the tree and file routes' errors in task_tree.py, with test_start_env_route.py. The rest of the note was not re-read."
   details: "A missing stored object answers 409, a tarball stays 404 (STA-1585)."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T03:21:58.218243Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh logins section's two paragraphs on cleaning and masking against env_quoted and login_texts in start_env.py, current_secrets and resolve_start_env in credentials.py, and run_phase's live publication in gcp_batch/runner.py. The rest of the note was not re-read."
+  details: "Both lists of exact values that mask a start.sh run add a login's other texts from login_texts, the machine's live steps included (STA-1585)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T03:21:59.704674Z"
+  kind: reread
+  status: pass
+  method: "Read the live publication paragraph's sentence on what the scrubber is built from against run_phase in gcp_batch/runner.py, scrub_materials and login_texts. The rest of the note was not re-read."
+  details: "Adds login_texts to what the VM's live scrubber is built from (STA-1585)."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T03:22:01.232740Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on what masks a launcher's output against login_texts, current_secrets and run_phase's live publication. The rest of the ADR was not re-read."
+  details: "Says a login is masked as saved and as .env holds it (STA-1585)."

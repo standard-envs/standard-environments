@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, PlainSerializer, StringConstraints
 
 from ge_cli_core.repo_manifest import LAUNCHER
+from ge_cli_core.scrubber import has_credential_shape, without_stray_whitespace
 
 __all__ = [
     "ENV_EXAMPLES",
@@ -22,6 +23,7 @@ __all__ = [
     "StartEnv",
     "declared_names",
     "env_quoted",
+    "login_texts",
     "start_env_text",
 ]
 
@@ -91,6 +93,19 @@ def env_quoted(value: str) -> str:
     # `shlex` splits at a single quote, which a parser that strips one pair cannot join.
     # It keeps these backslashes too: where no form suits both readers, sourcing wins.
     return '"' + re.sub(r'([\\"$`])', r"\\\1", value) + '"'
+
+
+def login_texts(secret: str) -> list[str]:
+    """What else a log can show of the login *secret*, for every masker: its text as a
+    start.sh run gets it, cleaned, and as that run's `.env` escapes it for a shell."""
+    cleaned = without_stray_whitespace(secret)
+    held = env_quoted(cleaned)
+    escaped = cleaned if cleaned in held else held[1:-1]
+    return [
+        text
+        for text in dict.fromkeys((cleaned, escaped))
+        if text != secret and has_credential_shape(text)
+    ]
 
 
 def start_env_text(env: Mapping[str, Any] | None, secrets: Mapping[str, str]) -> str:
