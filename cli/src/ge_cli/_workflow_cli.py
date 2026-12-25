@@ -1754,7 +1754,8 @@ def _grok_count(
     """Add to *piece* the tokens and model of the turns not counted before it."""
     row = session.row
     tokens = _grok_tokens(session, row["session"])
-    # A fork's file opens with its parent's turns, as its log does.
+    # A fork's file opens with its parent's turns. With no parent's file those count
+    # too, as the copied text is sent when the parent's log is missing.
     parent = _grok_parent(session) if tokens else None
     copied = _grok_tokens(session, parent) if parent else {}
     counted = (row.get("carried") or {}).get("counted", [])
