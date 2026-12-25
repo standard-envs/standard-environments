@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/lane-row"
+  at: "2026-12-25T12:11:29.777876Z"
+  kind: reread
+  status: pass
+  method: "Read the note's paragraphs on the Agent traces guide's workflow page against the five edited paragraphs of tasks.json, and added the lane heading and its hide setting. The rest of the note was not re-read."
+  details: "LANE-ROW: the workflow's page has the list's lane heading; three sentences reworded."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/lane-row"
+  at: "2026-12-25T12:11:31.577271Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow page paragraph against workflow-page.tsx, workflow-page-run.tsx and workflow-lane-controls.tsx on this branch. The rest of the note was not re-read."
+  details: "LANE-ROW: a run with no record reads differently, and the page has each lane's heading and Hide the lanes that are off."

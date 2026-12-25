@@ -58,7 +58,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
         {runFigures(run)}
         {record && record.traceFiles > 0 ? ` · ${counted(record.traceFiles, "trace file")}` : ""}
       </p>
-      {unsent ? <p className="text-[11px] text-muted">This run&apos;s end hasn&apos;t reached Trace to Skill yet.</p> : null}
+      {unsent ? <p className="text-[11px] text-muted">Trace to Skill has no report from the workflow that this run ended.</p> : null}
       {record?.waiting ? <p className="text-[11px] text-muted">{reasonText(record.waiting, linked)}</p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}

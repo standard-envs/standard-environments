@@ -797,8 +797,10 @@ the text. The workflow's page lists them under Custom refinements and
 Where the folder's `refinement` is set, its name on the list links to the workflow's own
 page, `/tasks/workflows/{id}` (STA-1395). The page lists the ended runs of
 `GET /workflows/{id}/runs` by lane and joins each to the service's record by lane and run
-folder; a run with no record says its end hasn't reached the service, unless the service holds
-nothing about the workflow at all. It reads the folder, its runs and
+folder; a run with no record says the service has no report from the workflow that it ended,
+unless the service holds nothing about the workflow at all. Each lane's heading is the list's
+(`LaneHeading`), with "Hide the lanes that are off" (`HideOffLanes`, one saved setting for both
+pages), so its owner turns a lane on and picks its grouping here too. It reads the folder, its runs and
 `GET /refinement/workflows/{id}`, each under the rules above, re-reads the last on
 `refinement:<id>` and the other two on `trace_folder:<id>`. Only its owner gets buttons, drawn
 from the records' actions (STA-1440); a finished run with no record has Refine too. An owner

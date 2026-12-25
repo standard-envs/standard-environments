@@ -132,7 +132,7 @@ it("says what came of each event and how far its delivery got", async () => {
 it("links what an event started to that round's plan, and nothing where no round is named", async () => {
   app(() => page([
     event("started"),
-    event("off", { result: { outcome: "workflow_off", summary: "This workflow is off.", round: null } }),
+    event("off", { result: { outcome: "workflow_off", summary: "The lane is off, so nothing started.", round: null } }),
   ]));
   renderLog();
 
