@@ -96,7 +96,7 @@ and trace-to-skill without slowing the single-process API.
      `last_event_at`, `ended_at`. `<id8>` is the first 8 characters of the lead session id.
      It is the first 8 of `run_id` instead when the lead id has characters other than
      letters, digits and `-`, when another run in the lane already has that folder, or when
-     the run has no session yet. A first batch makes its run, or a server makes it earlier
+     the run has no session yet. A first batch makes its run, or a server can make it earlier
      with a link back to what started it (`trace_ingest.start_run`, the one writer of
      `source_url`); such a run has no session until an agent sends one.
    - `trace_sessions`: `session_id`, `run_id` (`ON DELETE CASCADE`), `cli` (open text,

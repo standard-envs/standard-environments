@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     WorkflowRunEventCall,
 )
 from ge_api.db.tables.gateway_routes import GatewayCallWork
+from ge_api.db.tables.traces import SOURCE_URL_PATTERN
 from ge_api.services.live_changes import notify_refinement, notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT
@@ -279,7 +280,7 @@ async def start_run(
     lane, run = clean_lane(lane), clean_name(run)
     require_indexable(lane=lane, run=run)
     # The database's `source_url_is_web_link`, said before it has to.
-    if source_url is not None and not source_url.startswith(("http://", "https://")):
+    if source_url is not None and not re.match(SOURCE_URL_PATTERN, source_url):
         raise ValueError("source_url must be an http or https link")
     owner = await session.scalar(
         sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)

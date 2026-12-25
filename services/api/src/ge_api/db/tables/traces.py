@@ -245,6 +245,10 @@ class TraceLane(Base):
     depth: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
 
+#: What a run's `source_url` must match; `trace_ingest.start_run` checks it first.
+SOURCE_URL_PATTERN = "^https?://"
+
+
 class TraceRun(Base):
     """One named run of a workflow, which is a trace folder, as its agents send it."""
 
@@ -252,7 +256,9 @@ class TraceRun(Base):
     __table_args__ = (
         sa.UniqueConstraint("workflow_id", "lane", "name"),
         sa.UniqueConstraint("workflow_id", "lane", "folder"),
-        sa.CheckConstraint("source_url ~ '^https?://'", name="source_url_is_web_link"),
+        sa.CheckConstraint(
+            f"source_url ~ '{SOURCE_URL_PATTERN}'", name="source_url_is_web_link"
+        ),
         sa.Index(
             "ix_trace_runs_workflow_id_started_at",
             "workflow_id",

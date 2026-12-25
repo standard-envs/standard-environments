@@ -185,10 +185,11 @@ much goes unnoticed. [`infra/sandboxes`](../../infra/sandboxes/README.md) declar
 
 ### Runs
 
-A sandbox launched from a setup shows as one run of a
+A sandbox launched from a setup is to show as one run of a
 [live workflow](adr-0079-live-agent-tracing.md): the service starts the run with a link back
 to the sandbox's page and ends it when the sandbox ends. The agents' steps appear if the
-image sends them, and no platform key goes into the sandbox.
+image sends them, and no platform key goes into the sandbox. So far only the server function
+that starts such a run, `trace_ingest.start_run`, exists, and nothing calls it.
 
 ### Release placement
 
