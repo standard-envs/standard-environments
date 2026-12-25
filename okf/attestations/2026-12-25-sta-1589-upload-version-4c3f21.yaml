@@ -68,3 +68,10 @@
   status: pass
   method: "Read the whole note. Checked the new version paragraphs, the repeated-import sentences and the comparison sentence against services/task_history.py (_Versions, _ran, _fill_version, _project), services/bundles.py (authored_hashes, _folder_checksum, _unstamped, version_plugins) and Harbor 0.28's Packager and Task.checksum. The seat, listing, score and package paragraphs were read, not re-checked against their code."
   details: "An import's version is found from the hashes in its files, a regrade takes that of the run it regrades, and a repeated import fills it in (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T15:35:30.554770Z"
+  kind: reread
+  status: pass
+  method: "Read the repeated-import paragraph, where a rebase joined this PR's sentences with STA-1592's, against services/task_history.py (_project's reused branch, _fill_version, _fill_team_seats and _SEAT_FIGURES). The rest of the note was not read again."
+  details: "A repeated import fills in the version, and replaces a seat's figures together (STA-1589, STA-1592)."
