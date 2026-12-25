@@ -172,8 +172,9 @@ two ([run outcomes](../architectures/run-outcome-classification.md#hosted-team-h
 
 ## Limits
 
-- A gateway agent on the task's own command, with no place in it for the effort, runs the
-  bare model. The key does not serve a name that ends in an effort. When Harbor's class
-  takes that effort, the seat row still names it.
+- A gateway agent on the task's own command, with no `{reasoning}` in it, runs at its CLI's
+  default effort. The key does not serve a name that ends in an effort, unless its list
+  holds that name whole and the command takes `{model}`
+  ([ADR-0082](adr-0082-team-credentials.md#the-effort-of-a-seat-left-on-its-tasks-default)).
 - One of our own harnesses on a raw OpenRouter key gets no prompt-cache marks from the
   platform, which an ordinary run sends (`GE_PROMPT_CACHE_MODELS`).

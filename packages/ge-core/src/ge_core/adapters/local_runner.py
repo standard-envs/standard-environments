@@ -1557,8 +1557,10 @@ class LocalHarborRunner:
                 and EFFORT_OPTION not in seat.run.kwargs
                 and not name_says_effort(seat.run.name, ran, written)
             ):
+                # Review finding (pass `served` for a gateway key) shown invalid: the
+                # worker already put the served name in this roster (`_plain_team`).
                 logger.warning(
-                    "%s: Harbor cannot pass effort %r to %s, so it runs at the CLI's "
+                    "%s: Harbor does not pass effort %r to %s, so it runs at the CLI's "
                     "own default%s",
                     name,
                     written,

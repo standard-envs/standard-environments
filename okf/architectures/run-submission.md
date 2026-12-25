@@ -5994,14 +5994,16 @@ listed model by its id or by its Harbor name (`by_id`). So does the check of a r
 ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)), whose CLI is told the list's id. An ordinary launch's
 bare id stays refused, because Harbor runs that name as sent.
 
-Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row and into
+Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row, its grant and
 the team the VM runs. The row holds the model that was admitted (`admitted_model`): a level written after it
 (`gpt-x-high`) is left out, and a name the list holds whole stays. So a retry of the row resolves as the launch did,
 also when the list has since dropped that level. The row's effort is what the seat launched with
-(`launched_reasoning`), and pages show "default effort" when it has none. A level Harbor cannot take counts when the
-seat's own command passes it and its CLI runs that command. In the team, a level in the name that runs moves to the
+(`launched_reasoning`), and pages show "default effort" when it has none. A CLI that runs the task's own command starts
+with the effort that command passes, also one Harbor cannot take, and else with none; the grant then holds none either.
+On a gateway key the command gets the served name, so a level that is only in the model's name needs `{reasoning}`
+there, unless the key's list holds that name whole. In the team, a level in the name that runs moves to the
 effort, but the name is kept when the seat's own command has a `{model}` and no `{reasoning}`, as `agy` and
-`cursor-agent` commands do: there the name is the only place the effort is passed. The team can also still name a
+`cursor-agent` commands do: there the name is the only place the effort is passed. The team also names a
 level Harbor cannot take, for the command that fills it in.
 
 A catalog seat that picks the gateway and names no saved key runs as an ordinary platform gateway run does

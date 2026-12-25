@@ -1039,11 +1039,18 @@ def test_a_seat_keeps_its_tier_where_its_command_can_pass_it(
         ("byok", "pi {model}", {"model": "sol-ultra"}, None),
         ("byok", "pi {model}", {"model": "sol-ultra", "reasoning": "ultra"}, None),
         ("byok", "pi {reasoning}", {"model": "sol", "reasoning": "ultra"}, "ultra"),
+        ("native", None, {"model": "sol", "reasoning": "ultra"}, None),
     ],
-    ids=["its own key", "a gateway key", "written twice", "a place for the level"],
+    ids=[
+        "its own key",
+        "a gateway key",
+        "written twice",
+        "a place for the level",
+        "no command",
+    ],
 )
 def test_a_gateway_seat_claims_no_level_that_only_its_models_name_holds(
-    route: str, command: str, written: dict[str, str], level: str | None
+    route: str, command: str | None, written: dict[str, str], level: str | None
 ) -> None:
     """There the worker gives the task's command the served name, which has no level."""
     binding = {"route": route, "kind": "api_key", "model": "openai/sol", "effort": None}
@@ -1097,6 +1104,7 @@ PI = "pi --model {model} --thinking {reasoning}"
         (None, "sol-low", "high", ("sol-low", "high"), ("sol", "high"), "high"),
         ("codex -m {model}", "sol", "high", ("sol", None), ("sol", None), None),
         ("x {model}", "sol-low", "high", ("sol-low", "low"), ("sol", "low"), "low"),
+        ("pi {model}", "sol-low", "high", ("sol-low", "low"), ("sol", "low"), "low"),
         (
             "x {model}",
             "sol-high",
@@ -1117,6 +1125,7 @@ PI = "pi --model {model} --thinking {reasoning}"
         (None, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", None), None),
         (PI, "sol", "bogus", *[("sol", "bogus")] * 2, None),
         (PI, "sol-bogus", "bogus", ("sol-bogus", "bogus"), ("sol", "bogus"), None),
+        (PI, "sol-low", "bogus", *[("sol", "low")] * 2, "low"),
         (
             "pi {model}",
             "sol-bogus",
@@ -1143,8 +1152,15 @@ PI = "pi --model {model} --thinking {reasoning}"
         ),
         (PASSES, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
         (None, "sol-ultra", None, ("sol-ultra", None), ("sol", None), None),
-        (PI, "sol-ultra", None, ("sol-ultra", None), ("sol", "ultra"), None),
-        ("pi {model}", "sol-ultra", None, ("sol-ultra", None), ("sol", "ultra"), None),
+        (PI, "sol-ultra", None, ("sol-ultra", "ultra"), ("sol", "ultra"), None),
+        (
+            "pi {model}",
+            "sol-ultra",
+            None,
+            ("sol-ultra", "ultra"),
+            ("sol", "ultra"),
+            None,
+        ),
     ],
     ids=[
         "unlisted",
@@ -1153,12 +1169,14 @@ PI = "pi --model {model} --thinking {reasoning}"
         "one in the name and another written, with no command",
         "no place in the command",
         "no place, one in the name",
+        "no place, one in the name its command passes",
         "no place, the same one in the name and unlisted",
         "not taken, filled into the name",
         "not taken, in the name, on a CLI whose command never runs",
         "not taken, in the name, with no command",
         "not taken, passed by its command",
         "not taken, in the name and passed by its command",
+        "not taken, beside one in the name that is",
         "not taken, in the name its command passes",
         "not taken, filled into the name its command passes",
         "filled into a name the list holds whole",
@@ -1469,6 +1487,148 @@ async def test_a_retry_prices_new_seat_routes(
     assert {r.run_id for r in routes} == {replacement.job_id}
     assert {r.key_alias for r in routes}.isdisjoint(r.key_alias for r in old)
     assert all(r.input_cost_per_token is None for r in routes)
+
+
+def _pi_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    kind: CredentialKind,
+    command: str,
+    model: str,
+    reasoning: str | None,
+) -> Callable[..., None]:
+    """Give the first Pi worker this seat on a key of this *kind*, whose list has two
+    levels; the result lists the model with other ones."""
+    key = saved(WORKER_KEY, "deepseek", kind)
+    monkeypatch.setitem(SAVED, WORKER_KEY, key)
+    launch.session.get = AsyncMock(return_value=key)
+    team = TEAM.decode().replace("codex", "pi").replace('"sol"', f'"{DEEPSEEK}"')
+    old = f'model = "{DEEPSEEK}"\ncommand = "pi -m {{model}}"'
+    assert old in team
+    wrote = f'model = "{model}"\ncommand = "{command}"'
+    if reasoning is not None:
+        wrote += f'\nreasoning = "{reasoning}"'
+    files = {"task.toml": team.replace(old, wrote, 1).encode()}
+    monkeypatch.setattr(
+        team_submission, "read_bundle_files", AsyncMock(return_value=files)
+    )
+
+    def lists(*levels: str) -> None:
+        """The key's list names these levels, and one model whose name ends in one."""
+        catalog = listing(key, {DEEPSEEK: levels, f"{DEEPSEEK}-max": ()})
+        monkeypatch.setattr(
+            team_submission,
+            "credential_models_catalog",
+            AsyncMock(return_value=catalog),
+        )
+        launch.catalogs.own_key_catalog = AsyncMock(return_value=catalog)
+
+    lists("high", "bogus")
+    return lists
+
+
+GATEWAY_KEY, PROXY_KEY = CredentialKind.API_KEY, CredentialKind.API_PROXY
+
+
+@pytest.mark.parametrize(
+    "kind, command, model, reasoning, member, seat, granted",
+    [
+        (GATEWAY_KEY, "pi {model}", "-high", None, ("-high", None), ("", None), None),
+        (
+            GATEWAY_KEY,
+            "pi {model}",
+            "-{reasoning}",
+            "high",
+            ("-{reasoning}", None),
+            ("", None),
+            None,
+        ),
+        (GATEWAY_KEY, "pi", "-high", None, ("-high", None), ("", None), None),
+        (PROXY_KEY, "pi", "-high", None, ("-high", None), ("", None), None),
+        (
+            PROXY_KEY,
+            "pi {model}",
+            "-high",
+            None,
+            ("-high", "high"),
+            ("", "high"),
+            "high",
+        ),
+        (GATEWAY_KEY, PI, "-high", None, *[("", "high")] * 2, "high"),
+        (GATEWAY_KEY, "pi {model}", "-max", "max", *[("-max", "max")] * 2, "max"),
+        (GATEWAY_KEY, PI, "-bogus", None, ("-bogus", "bogus"), ("", "bogus"), None),
+        (PROXY_KEY, PI, "-bogus", None, ("-bogus", "bogus"), ("", "bogus"), None),
+        (
+            PROXY_KEY,
+            "pi {model}",
+            "-bogus",
+            "high",
+            ("-bogus", "bogus"),
+            ("", "bogus"),
+            None,
+        ),
+    ],
+    ids=[
+        "gateway: only in the name",
+        "gateway: filled into the name",
+        "gateway: a command that takes neither",
+        "proxy: a command that takes neither",
+        "proxy: in the name its command passes",
+        "gateway: moved to the place its command has",
+        "gateway: a name the list holds whole",
+        "gateway: one Harbor cannot take moves to that place",
+        "proxy: one Harbor cannot take moves to that place",
+        "proxy: one Harbor cannot take, and a written one with no place",
+    ],
+)
+async def test_a_seat_and_its_grant_say_only_a_level_its_own_command_passes(
+    monkeypatch: pytest.MonkeyPatch,
+    pi_launch: Launch,
+    kind: CredentialKind,
+    command: str,
+    model: str,
+    reasoning: str | None,
+    member: tuple[str, str | None],
+    seat: tuple[str, str | None],
+    granted: str | None,
+) -> None:
+    """A gateway key's command gets the served name, which holds no level. A retry gives
+    the same row and grant, also when the list has no level left."""
+    lists = _pi_worker(
+        monkeypatch, pi_launch, kind, command, f"{DEEPSEEK}{model}", reasoning
+    )
+    want = (
+        (f"{DEEPSEEK}{member[0]}", member[1]),
+        (f"{DEEPSEEK}{seat[0]}", seat[1]),
+        granted,
+    )
+    source = await pi_launch.submit(_body())
+    assert _ran(pi_launch.session) == want
+    pi_launch.services.model_gateway = None
+    for levels in (("high", "bogus"), ()):
+        lists(*levels)
+        session = _retried(monkeypatch, pi_launch, source)
+        await _retry(pi_launch, session, source)
+        assert _ran(session) == want
+
+
+async def test_a_gateway_seat_stored_with_a_level_it_never_got_still_retries(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
+) -> None:
+    """Rows from before this rule name the level in the row and in the grant."""
+    _pi_worker(
+        monkeypatch, pi_launch, GATEWAY_KEY, "pi {model}", f"{DEEPSEEK}-high", None
+    )
+    source = await pi_launch.submit(_body())
+    [row] = [s for s in pi_launch.session.of(JobTeamSeat) if s.seat_name == "worker-1"]
+    [grant] = [
+        g for g in pi_launch.session.of(JobSeatCredential) if g.seat_name == "worker-1"
+    ]
+    row.reasoning, grant.binding = "high", {**grant.binding, "effort": "high"}
+    pi_launch.services.model_gateway = None
+    session = _retried(monkeypatch, pi_launch, source)
+    await _retry(pi_launch, session, source)
+    assert _ran(session)[1:] == ((DEEPSEEK, "high"), "high")
 
 
 @pytest.fixture
@@ -2281,6 +2441,21 @@ async def test_a_self_hosted_model_named_like_an_effort_launches_and_retries_who
         assert _bindings(rows)["worker-1"]["model"] == model
         [route] = rows.of(PluginRunGatewayRoute)
         assert (route.model, route.deployment_alias) == (model, entry)
+
+
+async def test_a_harness_picked_on_the_platform_keeps_the_effort_picked_with_it(
+    monkeypatch: pytest.MonkeyPatch, owner_launch: Launch
+) -> None:
+    """The pick replaces the task's command, which has no place for an effort, so the
+    roster, the seat row and the grant name the picked one, and the retry's do too."""
+    pick = _owner_seats()["seats"]["lead"]
+    pick["options"] = {"reasoning_effort": "high"}
+    seats = {"lead": {"credential_id": str(LEAD_KEY)}, **WORKERS, "worker-1": pick}
+    source = await owner_launch.submit(_body({"seats": seats}))
+    session = _retried(monkeypatch, owner_launch, source)
+    await _retry(owner_launch, session, source)
+    for rows in (owner_launch.session, session):
+        assert _ran(rows) == ((OWNER_MODEL, "high"), (OWNER_MODEL, "high"), "high")
 
 
 @pytest.mark.parametrize(
