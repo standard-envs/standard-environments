@@ -54,3 +54,66 @@
   status: pass
   method: "Read the paragraph on a team's reasoning against team_levels, effective_effort and _rekey_recent_trials after the review. The rest of the note was not read."
   details: "An unknown recorded level, an unset agent's default and a re-key."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:21.302659Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort and the team evidence section's first paragraph and its sentences on metadata-only replays against runReasoningLabel, reasoning_label, merge_team_member_evidence, _ingest_team_members, recorded_agent and _agent_ran. The rest of the note was not read."
+  details: "The plan of a run whose files are not trusted, and an agent known only from its plan."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:23.048417Z"
+  kind: reread
+  status: pass
+  method: "Read the Team table paragraph and the authored run paragraph against trial-team-members.tsx, trial-review.tsx and _agent_ran, and opened a made-up cancelled run's page. The rest of the note was not read."
+  details: "When the Team table is absent, and an agent known only from its plan."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:24.711491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for run_list_rows, CALCULATION_VERSION, team_members, trialWireSchema and observed_reasoning; none is named. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:24.711491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for run_list_rows, CALCULATION_VERSION, team_members, trialWireSchema and observed_reasoning; none is named. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:24.711491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for run_list_rows, CALCULATION_VERSION, team_members, trialWireSchema and observed_reasoning; none is named. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:26.463743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for run_list_rows, CALCULATION_VERSION, team_members and observed_reasoning; read its one paragraph on the stored run row consumer, whose words on rows of another shape still hold for version 11. The rest was not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:28.134158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for team_members, trialWireSchema, observed_reasoning, run_list_rows and CALCULATION_VERSION; none is named. The notes were not re-read."
+  details: "Named only because web/src/data/client.ts reads one more field of a team's agent, and run-submission.md changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:28.134158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for team_members, trialWireSchema, observed_reasoning, run_list_rows and CALCULATION_VERSION; none is named. The notes were not re-read."
+  details: "Named only because web/src/data/client.ts reads one more field of a team's agent, and run-submission.md changed."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:57:32.913622Z"
+  kind: reread
+  status: pass
+  method: "Read the note's body in full against trial_policy.py's new recorded_agent and the ingest of a team's agents: its four decisions stand, and what a team's reasoning is stays in ADR-0063."
+  details: "trial_policy.py gained the rule on an agent known only from its plan."
