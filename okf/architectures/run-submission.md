@@ -682,7 +682,8 @@ credential and no model reads "choose a credential". `runTargetRefusal` answers 
 credential for <harness>." when the CLI has a maker, or its row asks for a credential or offers
 credential choices, as opencode's does for a saved proxy (2026-12-25). It answers "Pick a model to
 start the run." for a gateway card with no model, and for a CLI with none of those, such as
-opencode with two API keys and no proxy, where picking a model sets the key.
+opencode with two API keys and no proxy, where picking a model sets the key. A plugin's card, which
+only saves, shows that one as "Pick a model to save this pick." (2026-12-25).
 Before this a card fell through to the first route that had a model, the owner's included.
 
 The same absence rule covers the platform gateway's list (2026-10-07). A row's
