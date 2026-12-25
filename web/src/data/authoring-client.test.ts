@@ -476,6 +476,7 @@ it("carries the raw task.toml and its parsed config for the task.toml panel", as
         task_toml: codeReviewTask.task_toml,
         config: codeReviewTask.config,
         verifier_modes: codeReviewTask.verifier_modes,
+        live_log: "agent/team.log",
         criteria: { aggregation: "weighted_mean", criteria: [] },
         can_edit: true,
         can_save_private: true,
@@ -485,6 +486,7 @@ it("carries the raw task.toml and its parsed config for the task.toml panel", as
 
   const { task } = await loadTaskPreviewWorkspace(TASK_ID);
 
+  expect(task.liveLog).toBe("agent/team.log");
   expect(task.taskToml).toBe(codeReviewTask.task_toml);
   expect(task.config).toEqual(codeReviewTask.config);
   expect(task.verifierModes).toEqual(codeReviewTask.verifier_modes);
@@ -518,6 +520,7 @@ it("loads a workspace whose task.toml no longer parses, or an API that predates 
     expect(task.taskToml).toBe("[task\nname = 1");
     expect(task.config).toBeNull();
     expect(task.verifierModes).toBeNull();
+    expect(task.liveLog).toBeNull();
   }
 });
 

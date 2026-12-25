@@ -1172,6 +1172,7 @@ export async function loadTaskPreviewWorkspace(
       task_toml: z.string(),
       config: z.record(z.string(), jsonValue).nullable().default(null),
       verifier_modes: verifierModesWireSchema.nullable().default(null),
+      live_log: z.string().nullable().default(null),
     })
     .parse(await authoringJson(`/tasks/${taskId}/workspace`));
   const task = wire.task;
@@ -1207,6 +1208,7 @@ export async function loadTaskPreviewWorkspace(
       taskToml: wire.task_toml,
       config: wire.config,
       verifierModes: wire.verifier_modes,
+      liveLog: wire.live_log,
       isFork: task.forked_from_digest != null,
       forkOrigin: forkOriginFromWire(task.fork_origin),
     },

@@ -4,7 +4,10 @@ final trajectory."""
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
+import json
+import shutil
+from contextlib import asynccontextmanager
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -16,6 +19,7 @@ from trial_stream_support import (
     FINISHES,
     LOCAL_LANE,
     LOCATED,
+    REMOTE_LANE,
     STEPS,
     TRIAL,
     UNOWNED_FAILURE,
@@ -34,10 +38,13 @@ from trial_stream_support import (
 )
 
 from ge_api.db.tables import JobSubmission, Trial
+from ge_api.routers import trials as trials_router
 from ge_api.services import trial_stream
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
+    JobOutputReference,
     LaneOutputUnavailable,
+    live_trial_refs,
 )
 from ge_api.services.trial_stream import (
     ResolvedTrialStream,
@@ -50,11 +57,14 @@ from ge_api.services.trial_stream import (
     current_attempt_failure,
     relay_final_trajectory,
 )
+from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+from ge_core.layer_manifest import put_run_tree
 from ge_core.live_trajectory import (
     LiveStreamState,
     TrajectoryAvailability,
     make_stream_ref,
+    write_meta,
 )
 from ge_core.ports.runner import RunStatus
 
@@ -627,3 +637,112 @@ async def test_a_document_that_cannot_be_scrubbed_never_leaves_and_the_tree_clos
     assert result == (availability, None, None)
     session.commit.assert_not_awaited()
     artifacts.aclose.assert_awaited_once()
+
+
+async def _shipped_run(tmp_path: Path) -> tuple[JobSubmission, JobOutputReference]:
+    """A cancelled local run of two trials, one of them streamed, whose folder is in
+    storage and gone from this host, as the worker leaves it."""
+    job = _stored_job(status=RunStatus.CANCELLED, lane=LOCAL_LANE)
+    folder = tmp_path / str(job.job_id)
+    output = folder / "jobs" / str(job.job_id)
+    (output / TRIAL).mkdir(parents=True)
+    write_meta(output / TRIAL, _meta(job.job_id))
+    (output / "other__abc1234" / "agent").mkdir(parents=True)
+    (output / "other__abc1234" / "config.json").write_text("{}")
+    job.output_dir = str(output)
+    storage = LocalFileStorage(tmp_path / "blobs")
+    stored = await put_run_tree(storage, folder)
+    shutil.rmtree(folder)
+    subpath = PurePosixPath("jobs") / str(job.job_id)
+    return job, JobOutputReference(None, storage, stored.digest, subpath)
+
+
+async def test_a_shipped_local_run_with_no_trial_row_still_names_its_stream(
+    tmp_path: Path,
+) -> None:
+    """A run cancelled before a trial was stored keeps its text on the page: the job
+    names the streamed trial from the stored folder (STA-1581)."""
+    job, located = await _shipped_run(tmp_path)
+
+    refs = await live_trial_refs(job, None, AsyncMock(return_value=located))
+
+    assert refs == [make_stream_ref(job.job_id, TRIAL)]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        AsyncMock(return_value=None),
+        AsyncMock(return_value=JobOutputReference(Path("gone"), None)),
+        AsyncMock(side_effect=LaneOutputUnavailable("bucket down")),
+    ],
+    ids=["no output", "no stored copy", "bucket out"],
+)
+async def test_a_shipped_local_run_with_no_readable_copy_names_no_stream(
+    tmp_path: Path, stored: Any
+) -> None:
+    """A stored folder that cannot be read never fails the job's read."""
+    job, _ = await _shipped_run(tmp_path)
+
+    assert await live_trial_refs(job, None, stored) == []
+
+
+async def test_a_local_run_whose_folder_is_here_never_opens_storage(
+    tmp_path: Path,
+) -> None:
+    """A run that is still going costs no storage read on each job read."""
+    job, _ = await _shipped_run(tmp_path)
+    Path(str(job.output_dir)).mkdir(parents=True)
+    stored = AsyncMock()
+
+    assert await live_trial_refs(job, None, stored) == []
+    stored.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("status", "lane"),
+    [
+        (RunStatus.PENDING, LOCAL_LANE),
+        (RunStatus.RUNNING, LOCAL_LANE),
+        (RunStatus.RUNNING, REMOTE_LANE),
+        (RunStatus.FAILED, REMOTE_LANE),
+    ],
+)
+async def test_only_an_ended_local_run_is_looked_up_in_storage(
+    tmp_path: Path, status: RunStatus, lane: str
+) -> None:
+    """A run with no folder here yet, or one of a batch lane, whose bucket already
+    lists its streams, costs no storage read on each job read."""
+    job, _ = await _shipped_run(tmp_path)
+    job.status, job.environment = status, lane
+    stored = AsyncMock()
+
+    assert await live_trial_refs(job, None, stored) == []
+    stored.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("status", "state"), FINISHES)
+async def test_a_folder_that_goes_mid_stream_closes_with_the_jobs_own_end(
+    monkeypatch: pytest.MonkeyPatch, status: RunStatus, state: LiveStreamState
+) -> None:
+    """The stored stream may not be sealed, so the job's row says how it ended."""
+    job = _stored_job(status=status, lane=LOCAL_LANE)
+    replayed = _resolved(job.job_id, meta=_meta(job.job_id), trial_name=TRIAL)
+    monkeypatch.setattr(
+        trials_router, "resolve_trial_stream", AsyncMock(return_value=replayed)
+    )
+
+    @asynccontextmanager
+    async def sessions() -> Any:
+        """A session that knows only the job's status."""
+        yield _db(
+            scalar={"job_submissions.status": status}, scalars={"trials.trial_id": []}
+        )
+
+    [closing] = await trials_router._shipped_closing_events(
+        sessions, VIEWER, make_stream_ref(job.job_id, TRIAL), None, {}
+    ) or [""]
+
+    event, data = closing.strip().split("\n")
+    assert event == f"event: {state.value}"
+    assert json.loads(data.removeprefix("data: "))["state"] == state.value

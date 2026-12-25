@@ -363,12 +363,16 @@ async def _shipped_closing_events(
         )
     if refallback is None or refallback.trial_dir is not None:
         return None
-    failure = await _closing_failure(
-        refallback.meta, refallback, stream_sessionmaker, principal
-    )
-    return _closing_events(
-        refallback.meta, None, TrajectoryAvailability.ABSENT, failure
-    )
+    async with stream_sessionmaker() as meta_session:
+        # The stored meta may predate the end, which the job's row always holds.
+        meta = await relay_stream_meta(
+            meta_session,
+            refallback.job_id,
+            refallback.meta.trial_name,
+            refallback.meta,
+        )
+    failure = await _closing_failure(meta, refallback, stream_sessionmaker, principal)
+    return _closing_events(meta, None, TrajectoryAvailability.ABSENT, failure)
 
 
 class EventStreamResponse(StreamingResponse):

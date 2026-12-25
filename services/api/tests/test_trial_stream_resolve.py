@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -32,6 +33,7 @@ from trial_stream_support import (
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services import trial_stream
 from ge_api.services.results import AGENT_TRIAL_NAME_KEY
+from ge_api.services.run_outputs import LaneOutputUnavailable
 from ge_api.services.trial_stream import (
     ResolvedTrialStream,
     resolve_trial_stream,
@@ -290,10 +292,11 @@ async def test_a_batch_trial_with_nothing_pushed_closes_from_its_row(
 async def test_a_local_trial_whose_folder_is_gone_closes_from_its_row(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A local lane whose folder is already shipped is read from the database."""
+    """A local lane whose folder and stored copy are gone is read from the database."""
     job = _stored_job(status=RunStatus.SUCCEEDED, lane=LOCAL_LANE)
     trial = _trial(submitted_by=VIEWER.user_id)
     _folder(monkeypatch, tmp_path / "shipped")
+    _located(monkeypatch, SimpleNamespace(local=tmp_path / "shipped"))
 
     resolved = await _resolve(
         _world(job, named=trial), make_stream_ref(job.job_id, TRIAL)
@@ -302,6 +305,60 @@ async def test_a_local_trial_whose_folder_is_gone_closes_from_its_row(
     assert resolved is not None
     assert resolved.meta.state is LiveStreamState.COMPLETE
     assert resolved.relay is not None
+
+
+@pytest.mark.parametrize(("status", "state"), FINISHES)
+async def test_a_shipped_local_trial_replays_the_steps_of_its_stored_tree(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    status: RunStatus,
+    state: LiveStreamState,
+) -> None:
+    """A finished local run with a trial row keeps the text it streamed (STA-1581)."""
+    job = _stored_job(status=status, lane=LOCAL_LANE)
+    trial = _trial(submitted_by=VIEWER.user_id)
+    meta = _meta(job.job_id).model_copy(
+        update={"state": state, "trial_id": trial.trial_id}
+    )
+    _folder(monkeypatch, tmp_path / "shipped")
+    _located(monkeypatch, LOCATED)
+    _stored_tree(
+        monkeypatch, meta=meta, steps=STEPS, opens_for=(trial.trial_id, TRIAL, "codex")
+    )
+
+    resolved = await _resolve(
+        _world(job, named=trial), make_stream_ref(job.job_id, TRIAL)
+    )
+
+    assert resolved is not None and resolved.relay is not None
+    steps, _ = await resolved.relay.reader.steps(TRIAL, after_sequence=0, after_step=0)
+    assert [step["step_id"] for step in steps] == [1, 2]
+    assert (resolved.meta.state, resolved.meta.trial_id) == (state, trial.trial_id)
+
+
+async def test_a_shipped_local_trial_whose_bucket_is_out_closes_from_its_row(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An unreadable stored tree still ends the stream of a trial with a row."""
+    job = _stored_job(status=RunStatus.SUCCEEDED, lane=LOCAL_LANE)
+    trial = _trial(submitted_by=VIEWER.user_id)
+    _folder(monkeypatch, tmp_path / "shipped")
+    _located(monkeypatch, LOCATED)
+    monkeypatch.setattr(
+        trial_stream,
+        "open_job_trial",
+        AsyncMock(side_effect=LaneOutputUnavailable("bucket down")),
+    )
+
+    resolved = await _resolve(
+        _world(job, named=trial), make_stream_ref(job.job_id, TRIAL)
+    )
+
+    assert resolved is not None
+    assert (resolved.meta.state, resolved.meta.trial_id) == (
+        LiveStreamState.COMPLETE,
+        trial.trial_id,
+    )
 
 
 async def test_a_local_trial_whose_folder_is_still_here_reads_the_folder(

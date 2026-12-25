@@ -32488,6 +32488,17 @@
             "title": "Instruction",
             "type": "string"
           },
+          "live_log": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live Log"
+          },
           "task": {
             "$ref": "#/components/schemas/TaskRead"
           },

@@ -275,7 +275,15 @@ does not require the tailer to own the file or its directories, and neither does
 `verifier/reward-details.json` (`live/publisher.py`): Harbor runs the agent as a task's
 `[agent] user` (the code-review tasks use `reviewer`) and chowns its logs only after the agent
 exits, so before 2026-10-11 a non-root agent's preview read "native log is not a safe regular
-file" until the run ended. Most harness logs never echo the prompt they were started
+file" until the run ended.
+
+A task that sets `[metadata.ge] live_log` names one file in its trial's folder, and the publisher then tails
+that file as raw text for every harness, codex's rollout tree included, in place of the agent's own
+output (2026-12-24, [ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). It reads the setting
+from the trial's `task.toml` at each publication (`read_task_live_log`). The rest of the path is that
+of any raw log: the same scrubbing, stream limit and move to the grader's output.
+
+Most harness logs never echo the prompt they were started
 with, so the preview used to open on the agent's first message. Since ticket 446
 the watcher reads `task.path` from the trial `config.json` it already validates
 and the publisher puts that task's `instruction.md` first, as `user` step 1,

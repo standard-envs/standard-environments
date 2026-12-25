@@ -104,6 +104,7 @@ from ge_api.services.task_workspace import parsed_task_toml
 from ge_api.services.task_workspace import read_task_workspace as load_task_workspace
 from ge_cli_core.models.job_env import safe_job_env_selectors
 from ge_core.harbor.authoring_schema import task_authoring_schema
+from ge_core.live.task_log import task_live_log
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy
 from ge_core.ports.meter import SpendRefused
@@ -301,6 +302,7 @@ async def read_task_workspace(
             if verifier_modes is None
             else TaskVerifierModesRead.model_validate(verifier_modes)
         ),
+        live_log=task_live_log(config or {}),
         criteria=TaskCriteriaRead.model_validate(workspace.criteria),
         can_edit=workspace.can_edit,
         can_save_private=workspace.can_save_private,

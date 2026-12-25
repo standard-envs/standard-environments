@@ -732,7 +732,10 @@ with an empty listing. CLI-imported snapshots keep their older rule that an
 unavailable store leaves the unavailable path. The job read is the one
 deliberate exception: `live_trial_refs` logs a listing failure and lists no live
 trials for that read, since the page re-reads it on each change to the job. The docker lane reads
-the worker's files while this host holds the folder. The worker ships the folder
+the worker's files while this host holds the folder. For an ended job of a local
+lane with no stored trial, whose folder is gone from this host, `live_trial_refs` names the trials whose shipped
+folder holds a `.ge-live/meta.json` (STA-1581): a run cancelled before a trial was stored
+has no other record of the name, and its page opens the stream by it. The worker ships the folder
 (ticket 457, `_ship_local_output`) and, once that upload is verified and the row
 committed, removes it; on a host without it, the `job_provider_phases` row lets
 `job_output_reference` fall through to `default_storage` exactly as a batch job's
@@ -743,15 +746,18 @@ local-lane trial: a materialised copy is a real `shutil.copyfile`, never a
 hardlink, but the layer manifest only ever records `0644` or `0755`
 (`REGULAR_MODE`/`EXECUTABLE_MODE`), so the live writer's `0600`
 self-ownership check (`_open_control_file`) never matches it and every read
-silently failed. Instead, once a trial row exists (looked up by job id and
-trial name when the reference is a stream ref, not only by trial id) and the
-job is terminal with the folder gone, it answers a synthesized terminal
-`LiveStreamMeta` from the database, the same shape the batch-lane "nothing
-pushed under this name" branch already returned. An SSE connection already open
+silently failed. Instead, for a terminal job with the folder gone it replays the
+steps the run had streamed out of the stored tree (`_stored_stream`, STA-1581), with or
+without a trial row, and the stream closes with the state the database holds. When the
+stored tree names no such stream, cannot be read or is gone, a trial that has a row
+(looked up by job id and trial name when the reference is a stream ref, not only by
+trial id) gets a synthesized terminal `LiveStreamMeta` from the database and no steps,
+the same shape the batch-lane "nothing pushed under this name" branch already returned. An SSE connection already open
 when the folder disappears mid-poll hits the same wall inside `unleased_events`;
 `_shipped_closing_events` (`routers/trials.py`) re-resolves through
-`resolve_trial_stream` and closes with the database's terminal state and no
-trajectory, rather than ending the stream `failed`.
+`resolve_trial_stream` and closes with the state the job's row holds
+(`relay_stream_meta`), not the one the stored meta was left with, and no trajectory,
+rather than ending the stream `failed`.
 
 A CLI import records `output_dir` as `cas:<digest>` (SN-U9); an older row keeps the
 importer host's absolute cache path, whose leaf decodes to the same digest. After

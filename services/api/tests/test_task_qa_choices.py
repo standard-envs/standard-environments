@@ -93,7 +93,10 @@ async def test_recorder_only_reads_selected_trials(monkeypatch):
     monkeypatch.setattr("ge_api.plugin_inputs.get_job", get_job)
     monkeypatch.setattr("ge_api.plugin_inputs.load_trial_detail", load_trial_detail)
     monkeypatch.setattr("ge_api.plugin_inputs.trial_preferences", trial_preferences)
-    recorder = _Recorder(None, SimpleNamespace(live_relays=None, services=None), None)
+    reads = SimpleNamespace(
+        live_relays=None, artifact_storage=None, lane_outputs=None, services=None
+    )
+    recorder = _Recorder(None, reads, None)
     body = await recorder.job(job_id, {first})
     assert body == {
         "job_id": job_id,

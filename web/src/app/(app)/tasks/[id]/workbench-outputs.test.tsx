@@ -224,6 +224,7 @@ function WorkbenchDocs({ children }: { children: ReactNode }) {
 async function renderActiveWorkbench(options: {
   retryState?: Record<string, unknown>;
   job?: Partial<api.PlatformJob>;
+  task?: Partial<Task>;
   transcript?: Partial<Transcript>;
   identity?: Identity;
   gcTime?: number;
@@ -232,7 +233,7 @@ async function renderActiveWorkbench(options: {
   withDocs?: boolean;
 } = {}) {
   vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
-    task: TASK,
+    task: { ...TASK, ...options.task },
     criteria: { aggregation: "weighted_mean", criteria: [] },
   });
   vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
@@ -1071,3 +1072,67 @@ it("does not reuse a different viewer's detail for the same retained trial", /**
   expect(screen.queryAllByRole("heading", { name: /folder$/ })).toHaveLength(0);
   expect(runFolderReads(urls)).toHaveLength(1);
 });
+
+/** A live reference whose stream sends the run's state, then one update of its log. */
+function liveLogStream(streamRef: string): typeof trialStream.streamTrial {
+  const publish = liveStatePublisher(streamRef);
+  return async (reference, onEvent) => {
+    const open = publish(reference, onEvent);
+    void onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: "10:00:01  planner  says  Start.\n" } });
+    return open;
+  };
+}
+
+it("opens a running run on the log its task names, with the page's Cancel beside it", async () => {
+  const user = userEvent.setup();
+  const ref = `${JOB_ID}:hello__abc1234`;
+  const cancel = vi.spyOn(api, "cancelRun").mockReturnValue(new Promise(() => undefined));
+  await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: liveLogStream(ref),
+  });
+
+  expect(screen.getByRole("tab", { name: "Live log" })).toHaveAttribute("aria-selected", "true");
+  const log = screen.getByRole("region", { name: "Live log" });
+  await waitFor(() => expect(log).toHaveTextContent("planner says Start."));
+  expect(trialStream.streamTrial, "one stream serves the transcript and the log").toHaveBeenCalledOnce();
+
+  await user.click(within(log).getByRole("button", { name: "Cancel" }));
+  expect(cancel.mock.calls[0]?.[0]).toBe(JOB_ID);
+  await waitFor(() => {
+    const controls = screen.getAllByRole("button", { name: "Cancelling…" });
+    expect(controls).toHaveLength(2);
+    controls.forEach((control) => expect(control).toBeDisabled());
+  });
+});
+
+it("leaves the page as it was for a task that names no log", async () => {
+  const ref = `${JOB_ID}:hello__abc1234`;
+  await renderActiveWorkbench({
+    task: { liveLog: null },
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: liveLogStream(ref),
+  });
+
+  expect(screen.queryByRole("tab", { name: "Live log" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+});
+
+it.each([["succeeded", "Transcript"], ["failed", "Logs"]] as const)(
+  "opens a %s run on %s as before, and replays its log in its own tab", async (status, opensOn) => {
+    const user = userEvent.setup();
+    const streamImpl = vi.fn(liveLogStream(TRIAL_ID));
+    await renderActiveWorkbench({ task: { liveLog: "agent/team.log" }, job: { status }, streamImpl });
+
+    expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true");
+    expect(streamImpl).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("tab", { name: "Live log" }));
+    const log = screen.getByRole("region", { name: "Live log" });
+    await waitFor(() => expect(log).toHaveTextContent("planner says Start."));
+    expect(streamImpl.mock.calls[0]?.[0]).toBe(TRIAL_ID);
+    expect(within(log).queryByRole("button", { name: "Cancel" })).toBeNull();
+  },
+);

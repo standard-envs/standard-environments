@@ -34,6 +34,7 @@ from ge_core.live.native_tail import (
     validate_live_file,
     verifier_stdout_matches_cursor,
 )
+from ge_core.live.task_log import read_task_live_log
 from ge_core.live_trajectory import (
     MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
@@ -232,6 +233,9 @@ class LiveTrialPublisher:
             return previous  # the stream file only grows, so a retry cannot fit
         safe_agent_name = _safe_label(agent_name, scrub) or "unknown"
         safe_configured_model = _safe_label(model_name, scrub)
+        # Read each time: the folder is a bundle named by its digest and never changes.
+        live_log = read_task_live_log(task_dir)
+        live_tier = LiveTier.RAW if live_log else _live_tier(agent_name)
         self._retry_trials.discard(trial)
 
         try:
@@ -242,6 +246,7 @@ class LiveTrialPublisher:
                 model_name=safe_configured_model,
                 scrub=scrub,
                 final=final,
+                live_log=live_log,
             )
             if result.has_unread_input:
                 # Consume known bytes; a fully read unfinished turn needs another event.
@@ -343,7 +348,7 @@ class LiveTrialPublisher:
                 last_step_id=next_last_step_id,
                 estimated_cost_usd=estimated_cost,
                 total_tokens=total_tokens,
-                live_tier=_live_tier(agent_name),
+                live_tier=live_tier,
             )
             return write_meta(trial, meta)
         except TailLimitError as exc:
@@ -376,7 +381,7 @@ class LiveTrialPublisher:
                     else None
                 ),
                 detail=str(exc),
-                live_tier=_live_tier(agent_name),
+                live_tier=live_tier,
             )
             return write_meta(trial, meta)
         except Exception:
@@ -394,6 +399,7 @@ class LiveTrialPublisher:
         model_name: str | None = None,
         scrub: Scrub,
         final: bool = False,
+        live_log: str | None = None,
     ) -> NativeTailResult:
         """Pin Codex to its first durable shape, with a raw-text floor."""
         published = read_latest_step_batch(trial)
@@ -416,6 +422,7 @@ class LiveTrialPublisher:
             model_name=model_name,
             scrub=scrub,
             final=final,
+            live_log=live_log,
         )
         # Every byte read but a last record with no end yet counts as exhausted here:
         # once the phase has ended, the fold takes that record as it stands.
@@ -447,6 +454,7 @@ class LiveTrialPublisher:
                 model_name=model_name,
                 scrub=scrub,
                 final=True,
+                live_log=live_log,
             )
             if folded.projection.steps or folded.cursor != agent_result.cursor:
                 # The verifier has started, so the agent phase is over: what the agent
@@ -467,10 +475,11 @@ class LiveTrialPublisher:
         model_name: str | None = None,
         scrub: Scrub,
         final: bool = False,
+        live_log: str | None = None,
     ) -> NativeTailResult:
-        """Tail the agent's structured source, else its `agent/<name>.txt`; *final*
-        folds what the agent-txt tail still holds."""
-        profile = live_profile_for(agent_name)
+        """Tail the *live_log* its task names, else the agent's structured source, else
+        its `agent/<name>.txt`; *final* folds what the agent-txt tail still holds."""
+        profile = None if live_log else live_profile_for(agent_name)
         if profile is not None and profile.source is LiveSource.SESSIONS_DIR:
             # The rollout tree is the structured source; `agent/<name>.txt` is
             # the declared fallback and, once chosen, stays chosen.
@@ -521,6 +530,7 @@ class LiveTrialPublisher:
             model_name=model_name,
             scrub=scrub,
             final=final,
+            live_log=live_log,
         )
 
     def publish_terminal(

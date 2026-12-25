@@ -192,10 +192,11 @@ def test_the_campaign_rule_is_asked_where_a_page_links_and_not_for_logs() -> Non
 
 
 @pytest.mark.parametrize(
-    ("route", "board"), [(job_routes.get_job, True), (job_routes.get_job_logs, False)]
+    ("route", "stores", "board"),
+    [(job_routes.get_job, 3, True), (job_routes.get_job_logs, 1, False)],
 )
 async def test_a_jobs_page_asks_with_the_campaign_rule_and_its_logs_without(
-    route: Callable[..., Awaitable[Any]], board: bool
+    route: Callable[..., Awaitable[Any]], stores: int, board: bool
 ) -> None:
     """Each route sends its own statement for a run someone else submitted."""
     session = SimpleNamespace(
@@ -203,7 +204,7 @@ async def test_a_jobs_page_asks_with_the_campaign_rule_and_its_logs_without(
     )
     session.get.return_value = _job(uuid4(), submitted_by="someone")
     with pytest.raises(HTTPException):
-        await route(CONTRIBUTOR, session, None, uuid4())
+        await route(CONTRIBUTOR, session, *[None] * stores, uuid4())
     statement, _ = session.execute.await_args.args
     assert statement is viewer_statement(
         job_routes._job_granted, BoundViewer(is_admin=False), board

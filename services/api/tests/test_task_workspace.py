@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import pytest
 
@@ -169,3 +171,44 @@ async def test_failed_display_rechecks_access_and_source_before_storing(
         ):
             await pending
         session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("task_toml", "expected"),
+    [
+        ('[metadata.ge]\nlive_log = "agent/team.log"\n', "agent/team.log"),
+        ('[metadata.ge]\nlive_log = "team.log"\n', None),
+        ('version = "1.0"\n', None),
+        ("[metadata.ge\n", None),
+    ],
+    ids=["named", "no plain file name", "not named", "does not parse"],
+)
+async def test_the_workspace_read_says_which_log_the_task_names(
+    monkeypatch: pytest.MonkeyPatch, task_toml: str, expected: str | None
+) -> None:
+    """The task page shows a Live log tab for exactly the file a run streams."""
+    from ge_api.routers import authoring
+    from ge_api.schemas import TaskRead
+    from ge_api.services.task_workspace import TaskWorkspace
+
+    workspace = TaskWorkspace(
+        task=MagicMock(),
+        validity_gate=None,
+        instruction="Do it.",
+        task_toml=task_toml,
+        criteria={"aggregation": "weighted_mean", "criteria": []},
+        can_edit=False,
+    )
+    for name, answer in (
+        ("load_task_workspace", workspace),
+        ("serialize_task", TaskRead.model_construct()),
+        ("authored_task_run_status", "not_run"),
+        ("read_task_validity_gate", None),
+    ):
+        monkeypatch.setattr(authoring, name, AsyncMock(return_value=answer))
+
+    read = await authoring.read_task_workspace(
+        MagicMock(), MagicMock(), MagicMock(), MagicMock(), uuid4()
+    )
+
+    assert read.live_log == expected

@@ -20,7 +20,9 @@ This is the opposite direction, and the two are deliberately not the same verb.
 
 from __future__ import annotations
 
+import functools
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any, cast
 from uuid import UUID
 
@@ -40,12 +42,14 @@ from ge_api.db.tables import (
 from ge_api.deps import (
     Admin,
     ApiConfig,
+    ArtifactStorage,
     CoreServices,
     CurrentUser,
     DbSession,
     HarnessRegistry,
     ImageLivenessDep,
     ImagePublisher,
+    LaneOutputs,
     LiveRelays,
     ModelCatalogs,
 )
@@ -95,7 +99,12 @@ from ge_api.services.owner_trust import start_sh_refusal
 from ge_api.services.run_group_lanes import remote_lane_reasons, team_lane_refusal
 from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.run_groups import RunGroupRefused
-from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
+from ge_api.services.run_outputs import (
+    JobOutputReference,
+    LiveRelayStore,
+    job_output_reference,
+    live_trial_refs,
+)
 from ge_api.services.runs import viewer_owns
 from ge_api.services.sandbox import (
     ImagePublishPending,
@@ -164,6 +173,7 @@ async def _read(
     principal: Principal,
     *,
     live_relay_store: LiveRelayStore | None = None,
+    stored_output: Callable[[], Awaitable[JobOutputReference | None]] | None = None,
 ) -> JobSubmissionRead:
     """Project job evidence with the run list's owner-only operational fields."""
     owns = viewer_owns(job, principal)
@@ -178,7 +188,11 @@ async def _read(
         )
     )
     # 445: the page prefers an ingested trial, so the bucket is asked only before one.
-    live_trial_ids = await live_trial_refs(job, None if trial_ids else live_relay_store)
+    live_trial_ids = await live_trial_refs(
+        job,
+        None if trial_ids else live_relay_store,
+        None if trial_ids else stored_output,
+    )
     replacement = (
         await session.execute(
             sa.select(JobSubmission.job_id, JobSubmission.status).where(
@@ -611,6 +625,8 @@ async def get_job(
     principal: CurrentUser,
     session: DbSession,
     live_relays: LiveRelays,
+    artifact_storage: ArtifactStorage,
+    lane_outputs: LaneOutputs,
     job_id: UUID,
     include_navigation_task: bool = False,
 ) -> JobSubmissionRead:
@@ -619,7 +635,19 @@ async def get_job(
     # `run_read` shows it on every public run row by the principal's 2026-08-27 ruling,
     # and a campaign's tasks are public; `contributor_ref` keeps it off the tile only.
     job = await _readable_job(session, principal, job_id, board=True)
-    read = await _read(session, job, principal, live_relay_store=live_relays)
+    read = await _read(
+        session,
+        job,
+        principal,
+        live_relay_store=live_relays,
+        stored_output=functools.partial(
+            job_output_reference,
+            session,
+            job,
+            default_storage=artifact_storage,
+            lane_output_storage=lane_outputs,
+        ),
+    )
     if not include_navigation_task:
         return read
     task_id = (

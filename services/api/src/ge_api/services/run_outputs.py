@@ -27,7 +27,8 @@ from ge_core.layer_manifest import (
     read_layer_manifest,
 )
 from ge_core.live_relay import LiveRelayReader
-from ge_core.live_trajectory import list_live_streams, make_stream_ref
+from ge_core.live_trajectory import LIVE_DIR, list_live_streams, make_stream_ref
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -52,13 +53,16 @@ LOCAL_SHIP_LANES = WORKER_LOCAL_ENVIRONMENTS
 LOCAL_SHIP_PHASE = "grader"
 #: The agent phase is the only one that publishes a live stream (414).
 LIVE_RELAY_PHASE = "agent"
+_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 async def live_trial_refs(
-    job: JobSubmission, live_relay_store: LiveRelayStore | None
+    job: JobSubmission,
+    live_relay_store: LiveRelayStore | None,
+    stored_output: Callable[[], Awaitable[JobOutputReference | None]] | None = None,
 ) -> list[str]:
-    """445: a job's live streams; a batch lane's are listed from its bucket, and a
-    bucket this estate cannot open lists none rather than failing the job read."""
+    """445: a job's live streams, from a batch lane's bucket or a local lane's folder,
+    once that is shipped its *stored_output*; what cannot be opened lists none."""
     if not job.output_dir or task_reference_digest(job.output_dir) is not None:
         return []  # a stored snapshot (a CLI import) was never a live run
     try:
@@ -85,7 +89,37 @@ async def live_trial_refs(
     streams = await asyncio.to_thread(
         list_live_streams, Path(job.output_dir), job.job_id
     )
-    return [meta.stream_ref for meta in streams]
+    folder = local_run_folder(job)
+    shipped = job.status in _TERMINAL and job.environment in LOCAL_SHIP_LANES
+    if not shipped or stored_output is None or folder is None or folder.is_dir():
+        return [meta.stream_ref for meta in streams]
+    return await _stored_trial_refs(job, stored_output)
+
+
+async def _stored_trial_refs(
+    job: JobSubmission,
+    stored_output: Callable[[], Awaitable[JobOutputReference | None]],
+) -> list[str]:
+    """The live streams in a shipped run folder: a run cancelled before a trial was
+    stored has no other record of their names (STA-1581)."""
+    try:
+        located = await stored_output()
+        if located is None:
+            return []
+        try:
+            tree = await load_stored_tree(located)
+        finally:
+            await located.close()
+    except Exception as exc:  # noqa: BLE001 -- the job's read outlives a bucket blip
+        logger.warning("stored live trial listing failed (%s)", type(exc).__name__)
+        return []
+    refs = []
+    for name in sorted(tree.entries if tree else ()):
+        parts = PurePosixPath(name).parts
+        streamed = parts[3:] == (LIVE_DIR, "meta.json")
+        if streamed and parts[:2] == (_JOBS_SUBDIR, str(job.job_id)):
+            refs.append(make_stream_ref(job.job_id, parts[2]))
+    return refs
 
 
 #: A phase tree holds Harbor's job directory here (`LOCAL_JOBS_SUBDIR`).

@@ -49,6 +49,8 @@ from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.harbor.reviewed_hosts import REVIEWED_HOSTS
 from ge_core.harbor.team_contract import FrozenSeat
 from ge_core.lanes import LANES
+from ge_core.live.native_tail import MAX_SOURCE_BYTES
+from ge_core.live.task_log import task_live_log
 from ge_core.metering.payer import (
     OUTCOME_PAYERS,
     PAYER_ROWS,
@@ -1451,6 +1453,14 @@ def _detail(row: str) -> tuple[str, set[str]]:
     """The Upload requirements bullet that explains *row*: its text and code words."""
     spans = _block("upload-requirements", f"upload-requirements-{row}")["content"]
     return _inline(spans), {s["text"] for s in spans if s.get("styles", {}).get("code")}
+
+
+def test_task_format_names_a_live_log_as_the_live_reader_takes_it():
+    """The example names its log, and the size is where the live view stops."""
+    example = _text(_block("task-format", "task-format-live-log-toml"))
+    assert task_live_log(tomllib.loads(example)) == "agent/team.log"
+    rules = _text(_block("task-format", "task-format-live-log-rules"))
+    assert f"passes {MAX_SOURCE_BYTES >> 20} MiB" in rules
 
 
 def test_upload_requirements_names_the_files_a_push_packs(tmp_path):
