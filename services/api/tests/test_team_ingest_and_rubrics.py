@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from harbor.models.job.config import JobConfig
 from harbor.models.trial.config import TrialConfig
 from score_projection_support import NOON, SCORED, A, B, C, D, family_row, reward_row
+from selected_reads_support import selected_rows
 from session_reads_support import Rows
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,6 +61,10 @@ from ge_core.gcp_batch.operator_exec import OperatorLaunch
 from ge_core.harbor import provider_support
 from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.harbor.team_contract import effective_contract
+from ge_core.harbor.team_evidence import (
+    PlannedSeatSpec,
+    merge_team_member_evidence,
+)
 from ge_core.harbor.trajectory_metrics import METRIC_FIELDS
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.market import CredentialSource
@@ -1730,8 +1735,9 @@ class _MockIngestSession:
             return self.trials[tid]["credential_source"]
         if "FROM trial_team_members" in sql:
             tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
-            existing = self.team_members.get(tid, []) if tid is not None else []
-            return existing[0]["seat_name"] if existing else None
+            stored = self.team_members.get(tid, []) if tid is not None else []
+            found = selected_rows(stmt, [TrialTeamMember(**row) for row in stored])
+            return found[0][0] if found else None
         if "FROM job_submissions" in sql:
             return self.job_submission
         return None
@@ -2831,6 +2837,31 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     assert set(report.projected_trial_ids) == {t_direct.trial_id, t_regrade.trial_id}
     assert report.unresolved_trial_ids == [t_missing.trial_id]
     assert report.unresolved_reasons == {UnrecordedReason.NO_MODEL_INFO.value: 1}
+
+
+async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
+    """A run's own record replaces a bare plan, never the other way round."""
+    session, trial_id = _MockIngestSession(), uuid4()
+    planned = {"agent1": PlannedSeatSpec(cli="codex", reasoning="high")}
+    result = {
+        "agent_result": {
+            "metadata": {"team": {"seats": {"agent1": {"cli": "codex", "exit": 0}}}}
+        }
+    }
+    states = []
+    for payload in ({}, result, {}):
+        await results._ingest_team_members(
+            cast(AsyncSession, session),
+            trial_id,
+            merge_team_member_evidence(
+                (), planned_seats=planned, result_payload=payload
+            ),
+            authoritative=False,
+            scrub=results.shape_scrub,
+        )
+        states += [row["lifecycle_status"] for row in session.team_members[trial_id]]
+
+    assert states == ["unknown", "completed", "completed"]
 
 
 async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_delete(

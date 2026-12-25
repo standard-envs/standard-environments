@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     TrialTeamMember,
     ValidityGateRun,
 )
+from ge_api.services.trial_policy import recorded_agent
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.team_evidence import NEVER_WORKED
@@ -40,12 +41,13 @@ def _by_model_or_team() -> sa.ColumnElement[bool]:
 
 def _agent_ran() -> sa.Exists:
     """A trial with a seat that worked, by `_worked`'s rule on the stored columns. An
-    exit has none: a seat `not_started` or `not_installed`, stored `unknown`, counts."""
+    exit has none: a recorded seat `not_started` or `not_installed` counts."""
     return sa.exists().where(
         TrialTeamMember.trial_id == Trial.trial_id,
         TrialTeamMember.lifecycle_status.not_in(sorted(NEVER_WORKED)),
         TrialTeamMember.observed_cli.is_distinct_from("script"),
         TrialTeamMember.assigned.is_distinct_from(False),
+        recorded_agent(),
     )
 
 
