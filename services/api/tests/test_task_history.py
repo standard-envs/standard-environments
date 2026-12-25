@@ -892,7 +892,7 @@ async def test_a_repeated_import_writes_nothing(purged, seats):
     session.add.assert_not_called()
 
 
-async def _first_import(monkeypatch, attempt):
+async def _first_import(monkeypatch, attempt, roster=None):
     """Ingest one read attempt as a new trial: the mock session and the trial's id."""
     from unittest.mock import AsyncMock
     from uuid import UUID, uuid4
@@ -914,27 +914,57 @@ async def _first_import(monkeypatch, attempt):
         attempt.payload,
         job_id=uuid4(),
         _evidence=attempt.evidence,
+        _job_roster=roster,
         **_direct_ingest_kwargs(),
     )
     return session, UUID(attempt.payload["id"])
 
 
-async def test_a_repeated_import_gains_the_seats_only_its_result_names(monkeypatch):
-    """A first import stores these seats, so one made before it did gains the same."""
-    from ge_api.services.task_history import read_attempt
+@pytest.mark.parametrize("planned", [False, True], ids=["no-plan", "plan"])
+@pytest.mark.parametrize("files", [{}, _TEAM_FILES], ids=["result-only", "hub-files"])
+async def test_a_repeated_import_gains_the_seats_a_first_one_stores(
+    monkeypatch, files, planned
+):
+    """A first import stores these seats and the plan of the version that ran, so one
+    made before it did gains the same."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-    storage, entries = _stored({"result.json": _team_result()})
-    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
-    first, trial_id = await _first_import(monkeypatch, attempt)
-    session, _, _ = _reimport(None)
-    session.get.return_value.imported_history = dict(
-        fingerprint=attempt.provenance["fingerprint"]
+    from ge_api.db.tables import Task
+    from ge_api.services import task_history as history
+    from ge_core.harbor.team_evidence import PlannedSeatSpec
+
+    storage, entries = _stored({"result.json": _team_result(), **files})
+    attempt = await history.read_attempt(storage, entries, "j", "t", ("t",))
+    roster = {
+        "orchestrator": PlannedSeatSpec("lead", "claude", "m", "high"),
+        "agent1": PlannedSeatSpec(None, "codex", "gpt-6", "max"),
+        "idle": PlannedSeatSpec(None, "codex", "gpt-6"),
+    }
+    first, trial_id = await _first_import(
+        monkeypatch, attempt, roster if planned else None
     )
+    session, _, _ = _reimport(None)
+    job = session.get.return_value
+    job.imported_history = dict(
+        fingerprint=attempt.provenance["fingerprint"], version=1 if planned else None
+    )
+    job.task_id = "ran"
+    version = SimpleNamespace(archive_digest="sha256:ran")
+    session.get.side_effect = lambda model, key: (
+        {"ran": version}[key] if model is Task else job
+    )
+    read = AsyncMock(side_effect=lambda _, digest: {"sha256:ran": roster}[digest])
+    monkeypatch.setattr(history, "stored_roster", read)
     session.scalars.return_value = []
     assert await _import_again(session, attempt) == "reused"
     added = [c.args[0] for c in session.add.call_args_list]
     columns = [c for c in first.team_members[trial_id][0] if c != "trial_id"]
-    assert [s.seat_name for s in added] == ["agent1", "orchestrator"]
+    seats = (
+        ["agent1", "idle", "orchestrator"] if planned else ["agent1", "orchestrator"]
+    )
+    assert [s.seat_name for s in added] == seats
+    assert added[0].planned_reasoning == ("max" if planned else None)
     assert [{c: getattr(s, c) for c in columns} for s in added] == [
         {c: row[c] for c in columns} for row in first.team_members[trial_id]
     ]

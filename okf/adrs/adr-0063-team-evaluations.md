@@ -132,7 +132,7 @@ running trial, because seats are stored when the trial's results are. Since STA-
 seat's recorded error and files and the hub's messages, to viewers who may read the run folder. That page and the planner write
 `default effort` for a planned model seat with no level, on every lane that takes a team launch. Since STA-1591
 (2026-12-25) the page shows the level a seat ran at first, and names the planned one beside it when they differ.
-A script seat has no effort, and a seat with no plan, such as an imported one, shows only a level its run
+A script seat has no effort, and a seat with no plan, such as an imported one whose version is unknown, shows only a level its run
 recorded (`seatEffortLabel`, `web/src/lib/effort-label.ts`). The planner writes no
 `default effort` for a pick whose line is Run setup's `needs a reasoning effort` (`seatLine`,
 `web/src/components/team-planner.tsx`). The normalized persistence schema (`run_group_team_target_seats`,

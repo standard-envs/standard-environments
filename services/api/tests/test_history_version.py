@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -15,7 +16,7 @@ from harbor.models.task.task import Task as HarborTask
 from harbor.publisher.packager import Packager
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import JobSubmission, Task
+from ge_api.db.tables import JobSubmission, Task, TrialTeamMember
 from ge_api.services import runs
 from ge_api.services import task_history as history
 from ge_api.services.bundles import authored_hashes, prepare_bundle
@@ -23,6 +24,7 @@ from ge_api.services.imported_runs import imported_run_read
 from ge_api.testing import write_bundle
 from ge_cli_core.repo_manifest import LAUNCHER
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.harbor.team_evidence import PlannedSeatSpec
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal, Role
 
@@ -88,11 +90,12 @@ async def _upload(
     checksum: str | None,
     *,
     regrades: str | None = None,
+    ran: Mapping[str, Any] = MappingProxyType({}),
 ) -> list[LayerEntry]:
-    """One graded run's files, with the hashes Harbor wrote into them; or those of a
-    regrade of the run *regrades*."""
+    """One graded run's files, with the hashes Harbor wrote into them and what *ran*; or
+    those of a regrade of the run *regrades*."""
     documents: dict[str, dict[str, Any]] = {
-        "result.json": FIXTURE["result"] | {"task_checksum": checksum}
+        "result.json": FIXTURE["result"] | {"task_checksum": checksum} | ran
     }
     if digest:
         documents["lock.json"] = {"task": {"digest": digest}}
@@ -117,6 +120,7 @@ class _Rows:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, versions: list[Task]) -> None:
         """Hold *versions*, and stand in for the shared result ingest."""
         self.jobs: dict[UUID, JobSubmission] = {}
+        self.rosters: list[Any] = []
         self.trial = SimpleNamespace(task_id=None, artifacts_digest=None)
         self.session = AsyncMock()
         self.session.begin_nested = Mock(return_value=AsyncMock())
@@ -140,8 +144,9 @@ class _Rows:
         monkeypatch.setattr(history, "_set_one_trial_stats", AsyncMock())
 
     async def _ingest(self, *_: Any, **kwargs: Any) -> SimpleNamespace:
-        """Keep the version the trial row is filed under."""
+        """Keep the version the trial row is filed under, and the plan handed over."""
         [self.trial.task_id] = kwargs["_task_id_overrides"].values()
+        self.rosters.append(kwargs["_roster"])
         return SimpleNamespace(n_trials=1, n_quarantined=0)
 
     @property
@@ -348,6 +353,95 @@ async def test_a_repeated_import_fills_in_the_version_an_older_one_missed(
     filed = versions[1 if purged else ran - 1].task_id
     assert rows.job.task_id == rows.trial.task_id == filed
     assert rows.asked == ([] if purged else [rows.job.job_id])
+
+
+#: What Harbor records of a team run that names no effort.
+TEAM_RUN = {
+    "agent_info": {"name": "team-harness", "version": "1"},
+    "agent_result": {"metadata": {"team": {"seats": {"lead": {"cli": "claude"}}}}},
+}
+
+
+def _team_folder(root: Path, effort: str) -> Path:
+    """A task folder whose one agent starts at *effort*."""
+    task = _folder(root)
+    with (task / "task.toml").open("a") as file:
+        file.write(
+            '\n[[metadata.team.members]]\nname = "lead"\nrole = "orchestrator"\n'
+            f'cli = "claude"\nmodel = "m"\nreasoning = "{effort}"\n'
+        )
+    return task
+
+
+async def test_an_uploaded_team_run_takes_the_plan_of_the_version_that_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not the newest version's. A regrade, a single agent's run and a run of files no
+    push stored take none."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    ran, newest = (
+        _team_folder(tmp_path / "a", "high"),
+        _team_folder(tmp_path / "b", "low"),
+    )
+    versions = [
+        await _pushed(storage, task, number, launcher="one")
+        for number, task in enumerate((ran, newest), 1)
+    ]
+    hashes = _hashes(ran)
+    team = await _upload(storage, *hashes, ran=TEAM_RUN)
+    regrade = await _upload(storage, *hashes, regrades=SOURCE, ran=TEAM_RUN)
+    rows = _Rows(monkeypatch, versions)
+    for entries in (team, regrade):
+        assert (await rows.push(storage, versions[1], entries))["imported"] == 1
+    plan = {"lead": PlannedSeatSpec("orchestrator", "claude", "m", "high")}
+    assert rows.rosters == [plan, {}]
+    stranger = await _upload(storage, None, "f" * 64, ran=TEAM_RUN)
+    for entries in (await _upload(storage, *hashes), stranger):
+        rows = _Rows(monkeypatch, versions)
+        assert (await rows.push(storage, versions[1], entries))["imported"] == 1
+        assert rows.rosters == [{}]
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["version-stored", "no-version"])
+async def test_a_repeated_import_fills_in_the_plan_an_older_one_missed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """Whether the first import had named the version that ran or this one does."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    ran, newest = (
+        _team_folder(tmp_path / "a", "high"),
+        _team_folder(tmp_path / "b", "low"),
+    )
+    versions = [
+        await _pushed(storage, task, number, launcher="one")
+        for number, task in enumerate((ran, newest), 1)
+    ]
+    entries = await _upload(storage, *_hashes(ran), ran=TEAM_RUN)
+    rows = _Rows(monkeypatch, versions)
+    if not named:
+        unread = AsyncMock(return_value=("", ""))
+        monkeypatch.setattr(history, "authored_hashes", unread)
+    await rows.push(storage, versions[1], entries)
+    assert (rows.job.imported_history or {})["version"] == (1 if named else None)
+    monkeypatch.setattr(history, "authored_hashes", authored_hashes)
+
+    seat = TrialTeamMember(seat_name="lead", observed_cli="claude")
+    stored = rows.session.scalars.side_effect
+    rows.session.scalars.side_effect = lambda query: (
+        [seat] if "trial_team_members" in str(query) else stored(query)
+    )
+    assert (await rows.push(storage, versions[1], entries))["reused"] == 1
+    assert (
+        seat.role,
+        seat.planned_cli,
+        seat.planned_model,
+        seat.planned_reasoning,
+    ) == (
+        "orchestrator",
+        "claude",
+        "m",
+        "high",
+    )
 
 
 @pytest.mark.parametrize("case", ["proven", "unknown"])

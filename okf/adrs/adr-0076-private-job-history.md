@@ -69,6 +69,12 @@ the stored seat rows the same way without emptying a value. It also fills in a v
 import could not name, and files the run and its trial under it. It changes no recorded reward or
 status. A deleted run is left alone, and a regrade reads none of these seat files.
 
+Each seat's planned role, harness, model and effort come from the roster in the `task.toml` of the version
+that ran (`_roster`, 2026-12-25, [STA-1591](https://linear.app/standard-environments/issue/STA-1591)), on a
+first import and on a repeated one. A launcher that changes the roster before Harbor starts changes the
+task's digest and checksum, so such a run matches no version. A run whose version is unknown gets no plan, and a regrade keeps
+no seats.
+
 List an import beside the owner's hosted runs (2026-12-22,
 [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). Two rules decide what is graded.
 `completed_graded_run()` refuses every import and still decides rankings, what a visitor
