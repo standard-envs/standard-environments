@@ -207,6 +207,22 @@ async def test_the_judge_is_offered_the_logins_its_verifier_can_reach(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("held", [b"[verifier", b"[verifier]\ntimeout_sec = 'x'\n"])
+async def test_a_task_toml_harbor_cannot_read_offers_the_judge_no_login(
+    bundle_storage: Any, held: bytes
+) -> None:
+    """The rest of the page's answer does not need the verifier's network."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n", "task.toml": held})
+
+    answer = await _ask(
+        PageSession(task, stored_key(secret_ref="vault-key")), bundle_storage
+    )
+
+    assert answer["judge_logins"] == []
+    assert len(answer["logins"]) == len(answer["agent_logins"]) == 1
+
+
+@pytest.mark.anyio
 async def test_a_package_with_no_example_still_offers_the_logins(
     bundle_storage: Any,
 ) -> None:

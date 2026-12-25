@@ -189,8 +189,29 @@ CODEX = "codex --model {model} -c 'effort=\"{reasoning}\"'"
                 "command": "agy --model {model}",
             },
         ),
+        (
+            {
+                "cli": "agy",
+                "model": "gem-high",
+                "reasoning": "high",
+                "command": "agy --model {model}",
+            },
+            {"cli": "antigravity-cli", "model": "gem-high", "reasoning": "low"},
+            {
+                "cli": "agy",
+                "model": "gem-low",
+                "reasoning": "low",
+                "command": "agy --model {model}",
+            },
+        ),
     ],
-    ids=["effort left unpicked", "another CLI", "provider in command", "level in name"],
+    ids=[
+        "effort left unpicked",
+        "another CLI",
+        "provider in command",
+        "level in name",
+        "only the level in name",
+    ],
 )
 def test_a_picked_agent_starts_the_way_its_package_starts_it(
     stored: dict[str, Any], picked: dict[str, Any], expected: dict[str, Any]

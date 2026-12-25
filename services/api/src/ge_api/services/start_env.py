@@ -164,8 +164,11 @@ def _judge_logins(
     keys: list[UserCredential], task_toml: bytes
 ) -> list[StartEnvJudgeLoginRead]:
     """The logins of *keys* that can be written as names and whose host the task's
-    verifier may call."""
-    reaches = verifier_reaches(task_toml)
+    verifier may call; none when Harbor cannot read its network."""
+    try:
+        reaches = verifier_reaches(task_toml)
+    except ValueError:
+        return []
     offered = []
     for key in keys:
         env = judge_login_env(key)

@@ -1277,7 +1277,7 @@ def _launcher_member(
         # Its command has no other place for a level than the model's name.
         level = f"-{member['reasoning'] or ''}"
         if level != "-" and not member["model"].endswith(level):
-            member["model"] += level
+            member["model"] = member["model"].removesuffix(f"-{effort}") + level
     else:
         member["reasoning"] = member["reasoning"] or effort
     # A command that names the provider before the model would name it twice.
