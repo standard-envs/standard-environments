@@ -1330,7 +1330,7 @@ describe("a team run", () => {
 describe("a reader at the newest step", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  /** A transcript in its own 400 px panel of 1000 px, with each scroll made as a browser would. */
+  /** A transcript 1000 px tall in its own 400 px panel, with each scroll made as a browser would. */
   function openInPanel(status: Transcript["status"]) {
     const size = { scrollHeight: 1000, clientHeight: 400 };
     const panel = document.createElement("div");
@@ -1339,6 +1339,7 @@ describe("a reader at the newest step", () => {
     for (const name of ["scrollHeight", "clientHeight"] as const) {
       Object.defineProperty(panel, name, { configurable: true, get: () => size[name] });
     }
+    /** The viewer showing *count* tool steps, in state *now*. */
     const view = (count: number, now: Transcript["status"]) => (
       <TranscriptViewer
         instanceId="tv"
@@ -1352,7 +1353,9 @@ describe("a reader at the newest step", () => {
     const { rerender } = render(view(1, status), { container: panel });
     /** The view is at *top* and the page reads that scroll. */
     const scrolled = (top: number) => act(() => { panel.scrollTop = top; fireEvent.scroll(panel); });
-    return { panel, size, scrolled, steps: (count: number, now = status) => rerender(view(count, now)) };
+    /** Draw it again with *count* steps. */
+    const steps = (count: number, now = status) => rerender(view(count, now));
+    return { panel, size, scrolled, steps };
   }
 
   it("is put back on it when the run ends and the panel gets shorter", () => {

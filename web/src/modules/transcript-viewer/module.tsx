@@ -226,6 +226,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   useEffect(() => {
     const scroller = scrollParent(root.current);
     if (!scroller) return;
+    /** Keep or drop following; a following reader has no unseen steps. */
     const onScroll = () => {
       follow.current = followsAfterScroll(scroller, follow.current, lastTop);
       if (follow.current) setUnseen(0);
@@ -257,8 +258,10 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     else setUnseen((count) => count + Math.max(added, 1));
   }, [steps.length, revision, running]);
 
-  // A view that has run keeps its reader at the end when the panel changes size; an ended one opened later stays put.
-  useEffect(() => stayAtEnd(scrollParent(root.current), () => ran.current && follow.current, lastTop), []);
+  useEffect(/** Keep a view that has run on the end when its panel changes size; one opened ended stays put. */ () => {
+    const scroller = scrollParent(root.current);
+    return stayAtEnd(scroller, /** Whether it ran and its reader still follows. */ () => ran.current && follow.current, lastTop);
+  }, []);
 
   const jump = useCallback(() => {
     const scroller = scrollParent(root.current);

@@ -109,8 +109,9 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
   useLayoutEffect(() => {
     if (follow.current && box.current) toEnd(box.current, lastTop);
   }, [blocks]);
-  // The box also gets shorter, at run end for one, when the row above it grows.
-  useEffect(() => stayAtEnd(box.current, () => follow.current, lastTop), []);
+  useEffect(/** Stay on the end when the box gets shorter, as when the row above it grows at run end. */ () => {
+    return stayAtEnd(box.current, /** Whether the reader still follows. */ () => follow.current, lastTop);
+  }, []);
 
   return (
     <section aria-label="Live log" className="flex h-full min-h-0 flex-col">
@@ -143,7 +144,7 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
         ref={box}
         data-testid="live-log-text"
         className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11.5px] leading-relaxed"
-        onScroll={({ currentTarget }) => {
+        onScroll={/** Keep or drop following. */ ({ currentTarget }) => {
           follow.current = openedLive.current && followsAfterScroll(currentTarget, follow.current, lastTop);
         }}
       >

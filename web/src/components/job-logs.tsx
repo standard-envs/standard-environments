@@ -26,7 +26,7 @@ function LogText({ text, running }: { text: string; running: boolean }) {
   }, [text]);
   return (
     <pre ref={box}
-      onScroll={({ currentTarget }) => {
+      onScroll={/** Keep or drop following. */ ({ currentTarget }) => {
         follow.current = running && followsAfterScroll(currentTarget, follow.current, lastTop);
       }}
       className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-panel p-3 text-xs">
