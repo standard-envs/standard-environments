@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from pydantic import ValidationError
+from selected_reads_support import selected_rows
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
@@ -15,10 +17,12 @@ from ge_api.db.tables import (
     Job,
     JobSubmission,
     Trial,
+    TrialTeamMember,
 )
 from ge_api.schemas import JobSubmitRequest
 from ge_api.services import authored_runs
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.team_evidence import _worked, parse_team_evidence
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import AuthoredRunStatus
 from ge_core.models.task import TaskProvenance
@@ -176,6 +180,91 @@ async def test_a_team_trial_counts_in_both_queries() -> None:
         assert "length(trim(trials.model_name)) >" in str(query)
         assert "OR trials.agent_name = " in str(query)
         assert TEAM_HARNESS in query.params.values()
+
+
+async def test_a_start_sh_run_counts_by_its_job_once_an_agent_ran() -> None:
+    """Its trial keeps the launcher's digest, and one with no seat that worked, such
+    as a preflight's, neither passes the task nor reads as a failed run of it."""
+    revision = SimpleNamespace(revision_id=uuid4(), harbor_digest="sha256:d")
+    session = _session(revision, [], [])
+
+    await authored_runs.authored_task_run_status(session, _task(revision))
+
+    drafted, ran = [
+        " ".join(
+            str(
+                call.args[0].compile(
+                    dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+                )
+            ).split()
+        )
+        for call in session.execute.await_args_list
+    ]
+    launched = "(job_submissions.harbor_job_config ? 'start_sh')"
+    agent_ran = (
+        "EXISTS (SELECT * FROM trial_team_members "
+        "WHERE trial_team_members.trial_id = trials.trial_id AND "
+        "(trial_team_members.lifecycle_status "
+        "NOT IN ('startup_failed', 'unassigned')) AND "
+        "trial_team_members.observed_cli IS DISTINCT FROM 'script' AND "
+        "trial_team_members.assigned IS DISTINCT FROM false)"
+    )
+    assert (
+        f"CASE WHEN {launched} THEN {agent_ran} "
+        "ELSE trials.task_digest = 'sha256:d' END" in ran
+    )
+    assert (
+        f"NOT ({launched} AND job_submissions.status = 'succeeded' AND NOT "
+        "(EXISTS (SELECT * FROM trials WHERE trials.job_id = job_submissions.job_id "
+        f"AND ({agent_ran}))))" in ran
+    )
+    assert "start_sh" not in drafted
+
+
+@pytest.mark.parametrize(
+    ("record", "worked", "counts"),
+    [
+        ({"cli": "claude", "exit": 0}, True, True),
+        ({}, True, True),
+        ({"cli": "claude", "exit": 1}, True, True),
+        ({"cli": "script", "exit": 0}, False, False),
+        ({"cli": "claude", "assigned": False}, False, False),
+        ({"cli": "claude", "startup_error": "no key"}, False, False),
+        ({"cli": "claude", "status": "unassigned"}, False, False),
+        ({"cli": "claude", "exit": "not_started"}, False, True),
+        ({"cli": "claude", "exit": "not_installed"}, False, True),
+    ],
+    ids=[
+        "completed",
+        "unknown-with-nulls",
+        "errored",
+        "script",
+        "never-assigned",
+        "startup-failed",
+        "unassigned",
+        "not-started-has-no-column",
+        "not-installed-has-no-column",
+    ],
+)
+def test_a_stored_seat_counts_by_the_rule_its_parser_uses(
+    record: dict[str, object], worked: bool, counts: bool
+) -> None:
+    """The query reads `_worked` off the row ingest stores; no column holds an exit."""
+    result = {"agent_result": {"metadata": {"team": {"seats": {"agent1": record}}}}}
+    (seat,) = parse_team_evidence(None, result).members
+    trial = Trial(trial_id=uuid4())
+    stored = TrialTeamMember(
+        trial_id=trial.trial_id,
+        seat_name=seat.seat_name,
+        lifecycle_status=seat.lifecycle_status,
+        observed_cli=seat.observed_cli,
+        assigned=seat.assigned,
+    )
+    read = sa.select(Trial).where(authored_runs._agent_ran())
+
+    assert _worked({}, record, seat.lifecycle_status) is worked
+    assert bool(selected_rows(read, [trial, stored])) is counts
+    assert not selected_rows(read, [trial])
 
 
 @pytest.mark.parametrize(

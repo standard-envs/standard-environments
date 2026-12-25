@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-12-22"
+timestamp: "2026-12-24"
 status: stable
 verified:
   - by: "codex/harbor-analyze"
@@ -3511,6 +3511,22 @@ saved in its own transaction while the worker holds the job row. It has no forei
 because that lock was `FOR UPDATE` until #1227. See
 the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 `read_handle`, `provider_metadata` and `discard_secrets` when they are coroutines.
+
+## A start.sh run's trial and its task (2026-12-24, STA-1585)
+
+A job whose config holds `start_sh` runs the package's own launcher, which adds files to
+its copy of the task, so the digest in the trial's `lock.json` names no task row. For a
+`harbor_run` job with that key the worker skips the digest lookup and passes ingest the
+job's own `task_id` (`_finish_terminal` in `ge_worker/service.py`, `slot_task_id`), as it
+does for a draft run. The trial keeps the digest it ran. The dataset and benchmark
+leaderboards count a trial only when that digest is a task version's or its group's
+recorded draft (`_member_trials` in `dataset_leaderboard.py`, `ran_in_slot` in
+`leaderboard_groups.py`), so a start.sh run, which runs on `gcpbatch` alone, is on neither.
+
+Its score is in no per-setup total either: the job names no key, so the worker ingests its
+trial with the credential source `unknown`, and `evaluate_configuration` records no setup
+for it. Its trial and reward are readable by whoever reads an ordinary run of that version,
+on the trial and in the runs lists, and the task's graded run and trial counts can include it.
 
 ## Where run files live (2026-10-05, #710)
 

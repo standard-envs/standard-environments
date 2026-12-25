@@ -232,6 +232,35 @@ async def test_a_failed_judge_spend_read_still_lets_ingest_run(
     }
 
 
+@pytest.mark.parametrize(
+    ("config", "own_task"),
+    [({"start_sh": {"args": []}}, True), ({"agents": [{"name": "codex"}]}, False)],
+    ids=["start-sh", "ordinary"],
+)
+async def test_only_a_start_sh_run_names_its_own_task_to_ingest(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], own_task: bool
+) -> None:
+    """Its launcher ran a changed copy, so the digest finds no task for its trial."""
+    gateway = Meter({})
+    route = _route(gateway, uuid4(), judge_key=False)
+    service, job, session, handle = _terminal_case(
+        gateway, route, status=RunStatus.SUCCEEDED
+    )
+    monkeypatch.setattr(gateway, "usage", AsyncMock(return_value=None))
+    job.harbor_job_config = config
+    job.task_id = uuid4()
+    ingest = AsyncMock()
+    monkeypatch.setattr(worker_service, "ingest_job_result", ingest)
+    monkeypatch.setattr(worker_service, "record_job_serving_providers", AsyncMock())
+
+    await service._finish_terminal(session, job, handle, handle)
+
+    assert ingest.await_args is not None
+    sent = ingest.await_args.kwargs
+    assert sent["slot_task_id"] == (job.task_id if own_task else None)
+    assert sent["resolve_task_by_digest"] is not own_task
+
+
 @pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.CANCELLED])
 @pytest.mark.parametrize(
     ("agent", "judge"),

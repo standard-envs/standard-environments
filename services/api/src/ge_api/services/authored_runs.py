@@ -16,9 +16,12 @@ from ge_api.db.tables import (
     JobSubmission,
     Task,
     Trial,
+    TrialTeamMember,
     ValidityGateRun,
 )
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.gcp_batch.start_sh import START_SH_KEY
+from ge_core.harbor.team_evidence import NEVER_WORKED
 from ge_core.models.review import AuthoredRunStatus
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.runner import RunStatus
@@ -32,6 +35,17 @@ def _by_model_or_team() -> sa.ColumnElement[bool]:
     return sa.or_(
         sa.func.length(sa.func.trim(Trial.model_name)) > 0,
         Trial.agent_name == TEAM_HARNESS,
+    )
+
+
+def _agent_ran() -> sa.Exists:
+    """A trial with a seat that worked, by `_worked`'s rule on the stored columns. An
+    exit has none: a seat `not_started` or `not_installed`, stored `unknown`, counts."""
+    return sa.exists().where(
+        TrialTeamMember.trial_id == Trial.trial_id,
+        TrialTeamMember.lifecycle_status.not_in(sorted(NEVER_WORKED)),
+        TrialTeamMember.observed_cli.is_distinct_from("script"),
+        TrialTeamMember.assigned.is_distinct_from(False),
     )
 
 
@@ -143,6 +157,8 @@ async def authored_task_run_status(
                 [(revision.revision_id, revision.harbor_digest, task.contributor_id)],
             )
             runs += drafted[revision.revision_id]
+    # A package's launcher runs a changed copy, so its trial keeps another digest.
+    launched = JobSubmission.harbor_job_config.has_key(START_SH_KEY)
     rows = (
         await session.execute(
             sa.select(
@@ -150,7 +166,9 @@ async def authored_task_run_status(
                 sa.exists().where(
                     Trial.job_id == JobSubmission.job_id,
                     Trial.task_id == task.task_id,
-                    Trial.task_digest == task.digest,
+                    sa.case(
+                        (launched, _agent_ran()), else_=Trial.task_digest == task.digest
+                    ),
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),
                     _by_model_or_team(),
@@ -162,6 +180,14 @@ async def authored_task_run_status(
                 JobSubmission.submitted_by == task.contributor_id,
                 JobSubmission.retry_of_trial_id.is_(None),
                 ~sa.exists().where(ValidityGateRun.job_id == JobSubmission.job_id),
+                # A passed run with no agent, a preflight, says nothing of the task.
+                ~sa.and_(
+                    launched,
+                    JobSubmission.status == RunStatus.SUCCEEDED,
+                    ~sa.exists().where(
+                        Trial.job_id == JobSubmission.job_id, _agent_ran()
+                    ),
+                ),
             )
         )
     ).all()

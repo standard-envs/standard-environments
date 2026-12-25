@@ -1,0 +1,86 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:17:49.035685Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 'A start.sh run's trial and its task' against _finish_terminal in ge_worker/service.py (5955-5997), the task lookup in results.py ingest_trial_result (2603-2609), _member_trials in dataset_leaderboard.py (246-268), ran_in_slot in leaderboard_groups.py (307-324) and the gcpbatch refusal in sandbox.py (554). That the launcher adds files to its copy comes from the approved START-SH plan, not from launcher code read here. The rest of the note was not read."
+  details: "New section: a harbor_run job with start_sh gives its trial the job's own task, and such a run is on neither the dataset nor the benchmark leaderboards."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:17:51.073459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:17:51.073459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:17:51.073459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:17:51.073459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-24T23:17:51.073459Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T01:40:39.247497Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against tasks-new-task-review-run-p in docs_seed/tasks.json and authored_task_run_status in services/authored_runs.py. The rest of the note was not re-read."
+  details: "The Tasks guide says when a start.sh run counts as the authored run."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T01:40:41.067972Z"
+  kind: reread
+  status: pass
+  method: "Read the authored-run paragraph against authored_task_run_status, _seated and _run_status in services/authored_runs.py, and ran that query on a local database in eight rolled-back cases. The rest of the note was not re-read."
+  details: "A start.sh run counts by the task its job names once a seat is on record; one that succeeded with no seat is left out."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T01:40:42.735793Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh trial section's new paragraph against the source fallback in ge_worker/service.py (5748), evaluate_configuration (evaluation_config.py 1566), the per-setup totals in run_totals.py (95-108), _graded_counts_select in run_visibility.py and completed_graded_run and counted_trial in trial_policy.py. The rest of the note was not re-read."
+  details: "Says which totals leave a start.sh run out and where its reward can be read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:11:02.528002Z"
+  kind: reread
+  status: pass
+  method: "Read the authored-run paragraph again against _agent_ran and authored_task_run_status in services/authored_runs.py and NEVER_WORKED in ge_core/harbor/team_evidence.py, and ran that query on a local database in thirteen rolled-back cases. The rest of the note was not re-read."
+  details: "A start.sh run counts only once a seat of its trial worked; seats that are all unassigned or startup_failed do not count."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:11:53.394642Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against NEVER_WORKED and its two readers, _worked and _total, in ge_core/harbor/team_evidence.py and _agent_ran in services/authored_runs.py. The rest of the note was not re-read."
+  details: "NEVER_WORKED is public now and the authored-run state reads it; the set itself is unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:43:37.065294Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passage against _worked, _classify, _merge_member and the assigned mark in _parse_agent_folder (ge_core/harbor/team_evidence.py) and _agent_ran in services/authored_runs.py, and ran the parser on the three shapes it names. The rest of the note was not re-read."
+  details: "Says which stored columns the authored-run state reads for a start.sh run's seats, and the three shapes where they differ from _worked."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:43:38.593618Z"
+  kind: reread
+  status: pass
+  method: "Read the authored-run paragraph again against _agent_ran and authored_task_run_status in services/authored_runs.py, and ran that query on a local database in nineteen rolled-back cases. The rest of the note was not re-read."
+  details: "A seat counts by its state, its CLI and its assigned mark, no longer by its state alone."
