@@ -7,12 +7,14 @@ resource "google_pubsub_topic" "sandbox_build_logs" {
   depends_on = [google_project_service.apis]
 }
 
+# Review (pre-push), kept: each deployment's subscription gets every builder's lines, as with VM
+# events. One launcher account reads them all, so a worker must drop images it does not hold.
 resource "google_pubsub_subscription" "sandbox_build_logs" {
   for_each = var.event_deployments
   name     = "${google_pubsub_topic.sandbox_build_logs.name}-${each.key}"
   topic    = google_pubsub_topic.sandbox_build_logs.id
   labels   = local.labels
-  # As the VM events (events.tf).
+  # Review (pre-push), kept: as in events.tf, but these are this stream's own and may differ.
   ack_deadline_seconds       = 60
   message_retention_duration = "604800s"
   expiration_policy {

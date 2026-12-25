@@ -436,8 +436,8 @@ per-deployment subscriptions. No worker reads them yet, so the metric and alert 
 A second one, `se-sandbox-build-logs`, is declared in
 [`infra/sandboxes/build_events.tf`](../../infra/sandboxes/build_events.tf) (STA-1189) for what a
 sandbox image build prints. A log sink passes it the serial port 1 lines of `se-sbx-build-` VMs that
-start with `se-build:`, and the launcher account reads its per-deployment subscriptions. The main VM
-is not given `GE_SANDBOX_BUILD_LOGS_SUBSCRIPTION`, so no deployed worker reads them yet.
+start with `se-build:`, and the launcher account may read its per-deployment subscriptions. Nothing
+passes those subscriptions to the main VM, so no deployed worker reads them yet.
 
 Eleven other `infra/sandboxes` outputs reach the main VM's `api` and `worker` containers through
 `data.terraform_remote_state.sandboxes`, main VM metadata (`ge-sandbox-*`), `/etc/ge/release.conf`,

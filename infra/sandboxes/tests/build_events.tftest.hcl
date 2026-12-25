@@ -68,7 +68,8 @@ run "the_sink_lets_out_only_marked_lines_of_builders" {
   }
 }
 
-# The patterns are taken from the sink's own filter. Terraform and Logging both use RE2.
+# The patterns are taken from the sink's own filter. Terraform and Logging both use RE2, and a real
+# serial entry's text is the bare console line, so ^ is the line's start (read 2026-12-25).
 run "the_sinks_patterns_keep_boot_output_and_other_machines_out" {
   command = plan
 

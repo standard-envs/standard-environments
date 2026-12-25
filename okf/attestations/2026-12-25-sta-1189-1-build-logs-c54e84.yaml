@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for sandbox, Pub/Sub, subscription, log sink, serial, se-sbx and build log: the one match, in compute-usage-metering, is about the spend alert's log line. Neither note was read through."
   details: "STA-1189 adds a paragraph on a new topic to gcp-control-plane.md, which both list as a source."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1189-1-build-logs"
+  at: "2026-12-25T05:54:15.946411Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new paragraph after rewording its last two sentences: the launcher subscriber grant in infra/sandboxes/build_events.tf, and no subscription in main_vm.tf's sandbox_metadata. The rest of the note was not re-read."
+  details: "STA-1189: the paragraph no longer names a setting this repository does not define."

@@ -64,8 +64,9 @@ account: `api_service_account` and `launcher_token_creators` mint the launcher's
 [`build_events.tf`](build_events.tf) declares a log sink, a topic and one subscription per
 deployment for what a sandbox image build prints. The sink passes a serial port 1 line only when it
 comes from an `se-sbx-build-` VM and starts with `se-build:`, because other console lines name the
-zone and project. So a builder's output passes only if it writes each line to the serial port with
-that marker first.
+zone and project. So a builder's output passes only if its VM has serial port logging on and it
+writes each line to the serial port with that marker first. Each deployment's subscription gets
+every builder's lines.
 
 ## An alarm on what a sandbox VM sends
 
