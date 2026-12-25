@@ -26,3 +26,17 @@
   status: pass
   method: "Read the Loop settings paragraph against tasks-agent-traces-loop-settings-signin-p in docs_seed/tasks.json; test_docs_seed_content and test_docs_seed_guides pass. The rest of the note was not re-read."
   details: "Loop settings: the guide says what a public proxy sends to the refinement's machine."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:38:55.129253Z"
+  kind: reread
+  status: pass
+  method: "Read row TM-40 and the Risk acceptance section against refinement_access.role_access, api_proxy.proxy_key, cli_proxy._active, refinement_jobs._admission and deps.require_refinement, and the acceptance against the question the principal answered on 2026-12-24. The scores were left as they are. The other rows were not re-read."
+  details: "TM-40: what a role on a public and on a private CLI proxy holds, what ends it, what stays open, and the principal's acceptance for a person's own sign-in."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:39:07.385369Z"
+  kind: reread
+  status: pass
+  method: "Read the Consequences paragraph on a sign-in in a job's machine against row TM-40 and its acceptance record. The other consequences were not re-read."
+  details: "The principal's acceptance of TM-40 for a person's own sign-in, and what it leaves out."
