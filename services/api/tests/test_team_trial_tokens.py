@@ -57,10 +57,12 @@ def _candidate(
     untraced: Collection[str] = (),
     harbor: tuple[int | None, ...] | None = _SEATS["orchestrator"],
     without_tokens: str | None = None,
+    hub_off: int = 0,
     idle: bool = False,
     cost: float | None = None,
 ) -> results._TrialCandidate:
-    """Read one team trial: *counted* seats' traces hold counts, *hub* saw its seats."""
+    """Read one team trial: *counted* seats' traces hold counts, *hub* saw its seats,
+    with *hub_off* more input than the trace of each one whose trace holds counts."""
     if idle:
         hub, harbor = None, (0, 0, 0)
     trial = root / "team" / "roll-call__t1"
@@ -99,6 +101,7 @@ def _candidate(
         def usage(seats: Collection[str]) -> dict[str, Any]:
             """The hub's entry for *seats*, whose calls it could not price."""
             prompt, cached, output = _sum([s for s in seats if s != without_tokens])
+            prompt += hub_off * len(set(seats) & set(counted))
             tokens = {"input": prompt - cached, "cache_read": cached, "output": output}
             calls = 7 * len(seats)
             return {"requests": calls, "usd": 0.0, "unpriced": calls, "tokens": tokens}
@@ -140,6 +143,8 @@ def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
         ),
         ({"hub": None, "untraced": ("agent8",)}, None, _TRACED, 2),
         ({"without_tokens": "agent8"}, None, _TRACED, 2),
+        ({"hub_off": 30}, _ALL, _ALL, 3),
+        ({"hub_off": -30}, _ALL, _ALL, 3),
         ({"counted": (), "hub": ("agent8",)}, None, _SEATS["orchestrator"], 0),
         ({"harbor": (900, 300, 60)}, None, (900, 410, 85), 2),
         (
@@ -162,6 +167,8 @@ def _tokens(row: dict[str, Any]) -> tuple[Any, tuple[Any, ...], set[Any]]:
         "login-seat-without-a-trace",
         "silent-seat-and-no-hub",
         "calls-without-tokens",
+        "hub-logged-calls-no-trace-has",
+        "hub-missed-calls-a-trace-has",
         "hub-saw-one-seat",
         "harbor-counted-more",
         "harbor-counted-more-than-every-trace",
@@ -228,6 +235,59 @@ async def test_a_replay_that_shows_no_whole_count_keeps_the_most_known(
     assert tuple(row[field] for field in _FIELDS) == (None, None, None)
     summary = row["harbor_payload"][RETAINED_METRICS_KEY]
     assert tuple(summary[f"known_{kind}"] for kind in _KINDS) == known
+
+
+@pytest.mark.parametrize(
+    ("again", "total", "known", "covered"),
+    [
+        ({}, _ALL, _ALL, 3),
+        ({"hub": ("orchestrator", "agent10")}, None, (800, 400, 95), 2),
+        (
+            {"hub": ("orchestrator", "agent10"), "untraced": ("agent8",)},
+            None,
+            (800, 400, 95),
+            2,
+        ),
+        ({"harbor": (900, 300, 60)}, None, (900, 410, 95), 2),
+    ],
+    ids=["every-seat", "one-without-counts", "one-not-seen", "harbor-counted-more"],
+)
+async def test_only_a_read_of_every_seat_lowers_a_stored_total(
+    tmp_path: Path,
+    again: dict[str, Any],
+    total: tuple[int, ...] | None,
+    known: tuple[int, ...],
+    covered: int,
+) -> None:
+    """A row from when the hub's total counted holds calls that are in no trace. A read
+    that misses a seat, or that Harbor counted more in, keeps the larger amounts."""
+    candidate = _candidate(tmp_path / "a")
+    session = _ReplaySession()
+    await _ingest_row(candidate, session)
+    [stored] = session.trials.values()
+    larger = (800, 400, 95)
+    stored.update(zip(_FIELDS, larger, strict=True))
+    stored["harbor_payload"][RETAINED_METRICS_KEY].update(
+        zip((f"known_{kind}" for kind in _KINDS), larger, strict=True)
+    )
+    read = _candidate(tmp_path / "b", **again)
+    result = {**cast(dict[str, Any], read.result), "id": candidate.result["id"]}
+    row = await _ingest_row(replace(read, result=result), session)
+    expected = total or (None, None, None)
+    assert _tokens(row) == (expected, known, {(covered, 3)})
+
+
+async def test_an_upload_of_traces_alone_has_its_seats_added_up(tmp_path: Path) -> None:
+    """An upload gives ingest the seats' figures and no summary of the traces."""
+    candidate = _candidate(tmp_path, counted=tuple(_SEATS), hub=None)
+    read = candidate.evidence
+    evidence = results._TrialEvidence(
+        team_members=read.team_members,
+        team_usage=read.team_usage,
+        team_evidence_authoritative=True,
+    )
+    row = await _ingest_row(candidate, evidence=evidence)
+    assert tuple(row[field] for field in _FIELDS) == _ALL
 
 
 @pytest.mark.parametrize(

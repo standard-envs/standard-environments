@@ -447,8 +447,8 @@ a purged run, an unreadable trial and server errors answer as before (`prepared-
 Since STA-1077 the trial guide's section table has a Team row. Two paragraphs explain that table:
 `read-a-trial-team-seats` says when it shows and what each seat state means, and
 `read-a-trial-team-seat-figures` says how each column is filled, which files an imported trial's
-seats are read from, how an older import gains them and why its seats can then add up to more
-tokens than the header. `test_docs_seed_content.py` holds the states to those of
+seats are read from, how an older import gains them and why its seats can then add up to a
+different token count than the header. `test_docs_seed_content.py` holds the states to those of
 `TrialTeamMemberRead`. Since STA-1073 (2026-12-24) both also say how a task with several steps fills a
 seat's one row, `read-a-trial-team-traces` names a step's trace path, and `read-a-trial-imported` says a
 seat's trace may be in any step.

@@ -57,7 +57,12 @@ describe("retained usage labels", () => {
     expect(seatCostLabel(0, null)).toBe("$0.00");
     expect(seatCostLabel(0, 3)).toBe("—");
     expect(seatCostLabel(null, null)).toBe("—");
-    expect(seatCostLabel(0.12, 1)).toBe("$0.12 recorded · partial");
+  });
+
+  it("shows no cost for a seat that has a price for only some of its calls", () => {
+    expect(seatCostLabel(0.12, 1)).toBe("—");
+    expect(seatCostLabel(0.12, 0)).toBe("$0.12");
+    expect(seatCostLabel(0.12, null)).toBe("$0.12");
   });
 });
 

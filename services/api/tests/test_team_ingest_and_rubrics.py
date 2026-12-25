@@ -2071,7 +2071,8 @@ async def test_non_authoritative_replay_preserves_grade_status_and_rubric_metada
 async def test_incomplete_trajectory_coverage_retains_hub_tokens_and_cost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Missing seat traces never clear independently measured hub token/cost totals."""
+    """A seat without a trace has the hub's tokens beside the other's own, and the hub's
+    cost, which has every call, stays the trial's."""
     trial_id = uuid4()
     job_id = uuid4()
     job_dir = tmp_path / "incomplete_cov"
@@ -2150,18 +2151,18 @@ async def test_incomplete_trajectory_coverage_retains_hub_tokens_and_cost(
         **_direct_ingest_kwargs(),
     )
     stored_trial = session.trials[trial_id]
-    assert stored_trial["n_input_tokens"] == 300
-    assert stored_trial["n_cache_tokens"] == 200
-    assert stored_trial["n_output_tokens"] == 50
+    assert stored_trial["n_input_tokens"] == 120 + (50 + 100)
+    assert stored_trial["n_cache_tokens"] == 40 + 100
+    assert stored_trial["n_output_tokens"] == 15 + 30
     assert stored_trial["cost_usd"] == 0.42
-    assert session.costs[trial_id]["n_input_tokens"] == 300
-    assert session.costs[trial_id]["n_cache_tokens"] == 200
-    assert session.costs[trial_id]["n_output_tokens"] == 50
+    assert session.costs[trial_id]["n_input_tokens"] == 270
+    assert session.costs[trial_id]["n_cache_tokens"] == 140
+    assert session.costs[trial_id]["n_output_tokens"] == 45
     assert session.costs[trial_id]["cost_usd"] == 0.42
     retained_out = stored_trial["harbor_payload"]["_ge_retained_metrics"]
-    assert retained_out["known_prompt_tokens"] == 300
-    assert retained_out["known_cached_tokens"] == 200
-    assert retained_out["known_completion_tokens"] == 50
+    assert retained_out["known_prompt_tokens"] == 270
+    assert retained_out["known_cached_tokens"] == 140
+    assert retained_out["known_completion_tokens"] == 45
 
     # Partial Harbor tokens (input/output present, cache None) must NOT mix hub cache.
     partial_tid = uuid4()

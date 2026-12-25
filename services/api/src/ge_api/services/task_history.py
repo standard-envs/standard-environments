@@ -55,6 +55,15 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_tree import LazyFiles, ManifestTree, StoredTreeCorrupt
 
+#: What `_seat_tokens` and `_seat_cost` pick together for one seat.
+_SEAT_FIGURES = (
+    "n_input_tokens",
+    "n_cache_tokens",
+    "n_output_tokens",
+    "cost_usd",
+    "unpriced_requests",
+)
+
 
 def _tree(entries: Sequence[LayerEntry], prefix: str) -> list[LayerEntry]:
     """Rebase regular files and reconstruct the canonical directory entries."""
@@ -362,7 +371,8 @@ async def read_attempt(
 async def _fill_team_seats(
     session: AsyncSession, trial_id: UUID, members: Sequence[TeamMemberEvidence]
 ) -> None:
-    """Add what an imported run's files hold to its seat rows, emptying nothing."""
+    """Add what an imported run's files hold to its seat rows. A seat's figures come
+    from one source, so new ones replace all of them, and nothing else is emptied."""
     stored = {
         row.seat_name: row
         for row in await session.scalars(
@@ -379,10 +389,12 @@ async def _fill_team_seats(
         if seat is None:
             session.add(TrialTeamMember(**row))
             continue
+        counted = any(row[column] is not None for column in _SEAT_FIGURES)
         for column, value in row.items():
             # "unknown" is stored only where nothing is, never over a stored value.
-            if value is not None and (
-                value != "unknown" or getattr(seat, column) is None
+            if (counted and column in _SEAT_FIGURES) or (
+                value is not None
+                and (value != "unknown" or getattr(seat, column) is None)
             ):
                 setattr(seat, column, value)
 

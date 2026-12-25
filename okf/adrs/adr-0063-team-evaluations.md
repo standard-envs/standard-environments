@@ -5,7 +5,7 @@ description: "A workflow declares its roster. An experiment varies the runtime o
 resource: "packages/ge-cli-core/src/ge_cli_core/team.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
-timestamp: "2026-12-24"
+timestamp: "2026-12-25"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
   - "cli/src/ge_cli/_team_run.py"
@@ -127,6 +127,11 @@ An implicit command takes a model. Preserve original fields on unchanged seats. 
 linked group membership. Build full rosters only when streaming CLI targets.
 `--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
 and grade display can be checked independently of a hosted run.
+A seat's tokens and its cost come from its own transcript, as an ordinary run's do, and from the hub only
+where the transcript has none (2026-12-25, [STA-1592](https://linear.app/standard-environments/issue/STA-1592)).
+The hub's cost counts for a seat only when it priced every call, because a sum of some calls is not the seat's
+cost. The trial's and the run's tokens are the seats' added up, and their cost keeps its own rule.
+[Run outcome classification](../architectures/run-outcome-classification.md) states both.
 The trial page lists each stored seat's state, assignment and usage (STA-1077). It shows no seat of a
 running trial, because seats are stored when the trial's results are. Since STA-1568 it also shows a failed
 seat's recorded error and files and the hub's messages, to viewers who may read the run folder. That page and the planner write
