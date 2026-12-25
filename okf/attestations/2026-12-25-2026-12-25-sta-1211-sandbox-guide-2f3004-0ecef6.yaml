@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1211-sandbox-guide"
+  at: "2026-12-25T06:25:29.905211Z"
+  kind: reread
+  status: pass
+  method: "Reread the Agent Control Plane paragraph in full after review finding 1 (receipt 2eb1c4f360). Checked its coverage list against the guide's headings and bodies in docs_seed/sandboxes.json (146 blocks): launch form, browser terminal, webhook and Linear triggers, Setups tab and builds, lost-machine row. Checked its leave-out list absent from the guide by grep (stop, resume, on_timeout, schedul, port, attach: no hits). Checked the CLI facts it leans on: _confirm accepts y and yes (cli/src/ge_cli/_sandbox.py), finish when values (packages/ge-cli-core sandbox_manifest.py). Not read: the site pages' code for the launch form, terminal, triggers and Setups were not re-walked; those descriptions come from the code and docs at the refs in the Stop 2 file. Not checked: ticket ids for ports, schedules, setup editing and triggers that launch."
+  details: "Rewrote the coverage sentence and leave-out list to match the guide: launch form, browser terminal, triggers (webhook and Linear), Setups tab and builds, lost-machine row now covered; ports, setup editing, triggers that launch, MCP servers inside a sandbox and schedules left out. Fixed review finding 1."
