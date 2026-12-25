@@ -61,3 +61,17 @@
   status: pass
   method: "Read the paragraph on 'Run a package's own start.sh' against import-from-github.json at this change. The rest of the note was not re-read."
   details: "Names the new section 'Pick its agents and judge' and the code that changes it."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:00:03.424924Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on what the team panel leaves out against lib/start-sh-picks.ts, team-planner.tsx, useJudgeSetup in run-setup.tsx and _judge_logins in services/start_env.py; ran the page in a test with a login marked default, picked before and after the option went on. The rest of the note was not re-read."
+  details: "Says which login a harness or judge picked before the option keeps, and that an unreadable task.toml offers the judge none."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:00:05.185625Z"
+  kind: reread
+  status: pass
+  method: "Read the start_sh_picks paragraph against _launcher_member in services/team_submission.py. The rest of the note was not re-read."
+  details: "Says where a picked effort goes when the package keeps it in the model's name."
