@@ -21,6 +21,7 @@ from ge_api.db.tables import (
 )
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.gcp_batch.start_sh import START_SH_KEY
+from ge_core.harbor.team_evidence import NEVER_WORKED
 from ge_core.models.review import AuthoredRunStatus
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.runner import RunStatus
@@ -37,9 +38,13 @@ def _by_model_or_team() -> sa.ColumnElement[bool]:
     )
 
 
-def _seated() -> sa.Exists:
-    """A trial with a seat on record: a launcher's `--preflight` starts no agent."""
-    return sa.exists().where(TrialTeamMember.trial_id == Trial.trial_id)
+def _agent_ran() -> sa.Exists:
+    """A trial with a seat that worked: a launcher's `--preflight` records no seat,
+    and an agent that failed to start or had no work did not run."""
+    return sa.exists().where(
+        TrialTeamMember.trial_id == Trial.trial_id,
+        TrialTeamMember.lifecycle_status.not_in(sorted(NEVER_WORKED)),
+    )
 
 
 def _ended_at() -> sa.ColumnElement[datetime]:
@@ -160,7 +165,8 @@ async def authored_task_run_status(
                     Trial.job_id == JobSubmission.job_id,
                     Trial.task_id == task.task_id,
                     sa.or_(
-                        Trial.task_digest == task.digest, sa.and_(launched, _seated())
+                        Trial.task_digest == task.digest,
+                        sa.and_(launched, _agent_ran()),
                     ),
                     Trial.finished_at.is_not(None),
                     Trial.exception_type.is_(None),
@@ -173,11 +179,13 @@ async def authored_task_run_status(
                 JobSubmission.submitted_by == task.contributor_id,
                 JobSubmission.retry_of_trial_id.is_(None),
                 ~sa.exists().where(ValidityGateRun.job_id == JobSubmission.job_id),
-                # A passed preflight ran no agent, so it says nothing of the task.
+                # A passed run with no agent, a preflight, says nothing of the task.
                 ~sa.and_(
                     launched,
                     JobSubmission.status == RunStatus.SUCCEEDED,
-                    ~sa.exists().where(Trial.job_id == JobSubmission.job_id, _seated()),
+                    ~sa.exists().where(
+                        Trial.job_id == JobSubmission.job_id, _agent_ran()
+                    ),
                 ),
             )
         )

@@ -56,3 +56,17 @@
   status: pass
   method: "Read the start.sh trial section's new paragraph against the source fallback in ge_worker/service.py (5748), evaluate_configuration (evaluation_config.py 1566), the per-setup totals in run_totals.py (95-108), _graded_counts_select in run_visibility.py and completed_graded_run and counted_trial in trial_policy.py. The rest of the note was not re-read."
   details: "Says which totals leave a start.sh run out and where its reward can be read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:11:02.528002Z"
+  kind: reread
+  status: pass
+  method: "Read the authored-run paragraph again against _agent_ran and authored_task_run_status in services/authored_runs.py and NEVER_WORKED in ge_core/harbor/team_evidence.py, and ran that query on a local database in thirteen rolled-back cases. The rest of the note was not re-read."
+  details: "A start.sh run counts only once a seat of its trial worked; seats that are all unassigned or startup_failed do not count."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T02:11:53.394642Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against NEVER_WORKED and its two readers, _worked and _total, in ge_core/harbor/team_evidence.py and _agent_ran in services/authored_runs.py. The rest of the note was not re-read."
+  details: "NEVER_WORKED is public now and the authored-run state reads it; the set itself is unchanged."

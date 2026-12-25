@@ -37,7 +37,7 @@ _WORST_FIRST: tuple[LifecycleStatus, ...] = (
     "unassigned",
 )
 #: States of a seat that made no model call.
-_NEVER_WORKED = frozenset({"unassigned", "startup_failed"})
+NEVER_WORKED = frozenset({"unassigned", "startup_failed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,7 +274,7 @@ def _worked(
     never started or assigned, and a failed start did not."""
     return (
         _text(life.get("cli"), res.get("cli")) != "script"
-        and status not in _NEVER_WORKED
+        and status not in NEVER_WORKED
         and life.get("exit", res.get("exit")) not in ("not_started", "not_installed")
         and life.get("assigned", res.get("assigned")) is not False
     )
@@ -360,7 +360,7 @@ def _total(rows: Sequence[Any], field: str) -> Any:
         value
         for row in rows
         if (value := getattr(row, field)) is not None
-        or getattr(row, "lifecycle_status", None) not in _NEVER_WORKED
+        or getattr(row, "lifecycle_status", None) not in NEVER_WORKED
     ]
     return None if not values or None in values else sum(values)
 
