@@ -406,7 +406,7 @@ const UNLIMITED_POST_UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/se
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, live workflow
  *  batches, harness, MCP server and sandbox setup archives, and documentation images and videos. */
-const UPLOAD_ROUTES = [...UNLIMITED_POST_UPLOAD_ROUTES, /^bundles$/, /^docs\/images$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^workflows\/[^/]+\/batches$/];
+const UPLOAD_ROUTES = [...UNLIMITED_POST_UPLOAD_ROUTES, /^bundles$/, /^bundles\/start-sheet$/, /^docs\/images$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^workflows\/[^/]+\/batches$/];
 // No replacement upload cap: the old 2-per-identity and 6-total counts had no dated
 // incident (STA-499, 2026-12-12). Harness and MCP pushes have no API slot either (STA-489).
 

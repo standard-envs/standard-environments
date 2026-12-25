@@ -2721,6 +2721,20 @@ class TrustRead(ORMModel):
     trusted_at: datetime
 
 
+class StartLine(BaseModel):
+    """One start sheet line; `fix` is set only where something is missing."""
+
+    heading: str
+    text: str
+    fix: str | None = None
+
+
+class StartSheetRead(BaseModel):
+    """What will start on the site for a task and what is missing."""
+
+    lines: list[StartLine]
+
+
 class BundleIngestResponse(BaseModel):
     task: TaskRead
     #: Harbor's content digest for the bundle.
@@ -2731,6 +2745,8 @@ class BundleIngestResponse(BaseModel):
     #: thing (201 vs 200); this makes it readable without inspecting it.
     created: bool
     validity_gate: ValidityGateRead
+    #: The uploaded task's start sheet; a lookup by digest leaves it empty.
+    start_sheet: list[StartLine] = Field(default_factory=list)
 
 
 class UploadFileRef(BaseModel):

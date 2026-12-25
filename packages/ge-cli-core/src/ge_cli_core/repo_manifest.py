@@ -179,6 +179,13 @@ class Scan(BaseModel):
 
 
 LAUNCHER = "team/launcher"
+#: The start sheet's launcher line, said by the server and by `se` for a file not sent.
+LAUNCHER_LINE = {
+    "heading": "Launcher",
+    "text": "`start.sh` is not run here.",
+    "fix": "Put the containers it starts in environment/docker-compose.yaml and its "
+    "preparation in [environment.healthcheck].",
+}
 
 
 def authored_package_task(task: bytes) -> bytes:

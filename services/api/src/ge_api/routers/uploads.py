@@ -200,7 +200,7 @@ async def finalize_upload(
         return result
     if isinstance(result, TraceUploadResult):
         return TraceGroupRead.model_validate(result.group)
-    return await ingest_response(session, result, principal)
+    return await ingest_response(session, result, principal, storage)
 
 
 @router.delete(
