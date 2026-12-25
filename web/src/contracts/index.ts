@@ -163,7 +163,7 @@ export interface Credential {
    *  mapping. Rendered disabled-with-a-reason rather than hidden: "why can I
    *  not run this?" has to be answerable (SPEC §8.4a). */
   readonly usable: boolean;
-  /** Owner-designated selection for this exact provider and kind. */
+  /** The owner's one default for this provider, whatever its kind. */
   readonly isDefault: boolean;
   readonly unusableReason?: string;
   /** The launcher's pre-filled cap when this subscription is the judge (442);
