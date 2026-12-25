@@ -1538,6 +1538,9 @@ export function AgentSelector({
           // stands only where there is no list.
           const ownerKeysPickFor = (provider: string): string | undefined =>
             (targetProvider === provider && currentUsable ? target.providerModelId : undefined) ??
+            // Else the one a peer already has from that list: it was picked, and the cards share it.
+            targets.find((item) => item.gateway === "litellm" && ownerKeysRows(provider).some(
+              (model) => model.available && model.providerModelId === item.providerModelId))?.providerModelId ??
             (provider === OWNER_KEYS_PROVIDER && ownerKeysRows(provider).length === 0 ? gatewayModel : undefined);
           // Every ordered target moves to that model, so a peer that cannot run
           // it disables the entry (Codex P1/P2, PR 413 r3).

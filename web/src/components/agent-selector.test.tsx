@@ -4315,6 +4315,24 @@ describe("Studio load form (studio-load layer 2)", () => {
     ]);
   });
 
+  it("moves a card with no route onto the model its peer already has on that provider (2026-12-24)", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const picked = "cheaperinference/gpt-4.1-nano";
+    render(
+      <AgentSelector
+        {...selectorRoster([twoProviderAgent("aider"), twoProviderAgent("goose")])}
+        targets={[{ harness: "aider" }, { harness: "goose", providerModelId: picked, gateway: "litellm" }]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "aider route" }), "owner_keys:cheaperinference");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: picked, gateway: "litellm" },
+      { harness: "goose", providerModelId: picked, gateway: "litellm" },
+    ]);
+  });
+
   it("hides a provider entry an ordered peer cannot run, judged by that provider's model (Codex P1, PR 413 r3)", () => {
     const gooseWithoutCheaper: AgentRosterEntry = {
       ...twoProviderAgent("goose"),
