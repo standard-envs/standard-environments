@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as analysesApi from "@/data/analyses-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
@@ -44,6 +45,7 @@ const type = (name: string, text: string) => fireEvent.change(screen.getByLabelT
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: null });
   push.mockClear();
 });
 

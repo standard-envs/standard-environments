@@ -8,6 +8,13 @@ import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from 
 
 import { WorkflowSettingsView } from "./workflow-settings";
 
+/** The viewer's own picks as the app's live rows hold them. */
+const live = vi.hoisted(() => ({ picks: undefined as object[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginPicks: () => live.picks,
+}));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 const CREDENTIALS = `/refinement/workflows/${WF}/credentials`;
@@ -23,11 +30,11 @@ const TEAM = saved(2, "team_key", "api_key");
 const CODEX = saved(3, "codex_account", "oauth_subscription");
 
 /** The agent setting's record as the service writes it, its CLI by the service's own name. */
-function agent(cli: string, lane: string | null = null) {
+function agent(cli: string, lane: string | null = null, over: Record<string, unknown> = {}) {
   return {
     workflow: WF, lane, name: "agent", type: "agent", label: "Agent", help: "Made up.",
     choices: ["claude", "codex", "new-cli"].map((value) => ({ value, label: `Name of ${value}`, models: [] })),
-    value: { cli, model: "", effort: "" }, set: true, inherited_from: "workflow", withheld: null,
+    value: { cli, model: "", effort: "" }, set: true, inherited_from: "workflow", withheld: null, ...over,
   };
 }
 
@@ -52,6 +59,7 @@ function app({
   settings = [agent("claude")],
   clis = [canRun("claude-code", [WORK, TEAM])],
   choices = [] as ReturnType<typeof choice>[],
+  picks = [] as object[],
 } = {}) {
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
     folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z", groups: [],
@@ -60,6 +68,7 @@ function app({
   const made = {
     clis,
     choices,
+    picks,
     /** Every read of the credential route. */
     reads: [] as string[],
     saves: [] as { path: string; body: unknown }[],
@@ -82,7 +91,7 @@ function app({
       made.reads.push(path);
       if (made.status !== 200) return new Response(JSON.stringify({ detail: "Made up." }), { status: made.status });
     }
-    return new Response(JSON.stringify({ clis: made.clis, choices: made.choices }));
+    return new Response(JSON.stringify({ clis: made.clis, choices: made.choices, picks: made.picks }));
   }));
   return made;
 }
@@ -104,6 +113,7 @@ async function select(role: "Planner" | "Builder") {
 
 beforeEach(() => {
   installFakeEventSource();
+  live.picks = undefined;
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
@@ -320,4 +330,55 @@ it("reads again when another tab saves a choice", async () => {
   act(() => emitChange([`refinement:${WF}`]));
 
   await waitFor(async () => expect((await select("Planner")).shows).toContain("work_account"));
+});
+
+it("shows what Settings, Plugins picked where neither the lane nor the workflow saved an agent", async () => {
+  const pick = { plugin: "workflow-refinement", agent: { cli: "codex", model: "made-up-codex", effort: "high" } };
+  app({
+    settings: [agent("claude", null, { inherited_from: "default" })],
+    clis: [canRun("codex", [CODEX])],
+    picks: [
+      { ...pick, role: "planner", credential: CODEX, problem: null },
+      { ...pick, role: "builder", credential: TEAM, problem: "choice_removed" },
+    ],
+  });
+  renderPage();
+
+  expect((await select("Planner")).shows).toBe("From Settings, Plugins: codex_account");
+  const picked = screen.getByRole("group", { name: "Agent" });
+  expect(within(picked).getByLabelText("Harness")).toHaveValue("codex");
+  expect(within(picked).getByLabelText("Effort")).toHaveValue("high");
+  expect(picked).toHaveTextContent("made-up-codex");
+  expect((await select("Builder")).shows).toBe("From Settings, Plugins: team_key (removed)");
+  expect(screen.getByText("The one picked under Settings, Plugins was removed. The next refinement won't start until you choose another.")).toBeVisible();
+});
+
+it("says that the picked key was removed when it was the only one for its CLI", async () => {
+  const removed = { plugin: "workflow-refinement", agent: { cli: "codex", model: "made-up-codex", effort: "high" }, credential: CODEX, problem: "choice_removed" };
+  app({
+    settings: [agent("codex", null, { inherited_from: "default" })],
+    clis: [canRun("codex", [])],
+    picks: ["planner", "builder"].map((role) => ({ ...removed, role })),
+  });
+  renderPage();
+
+  expect((await select("Planner")).shows).toBe("From Settings, Plugins: codex_account (removed)");
+  expect(screen.getAllByText("The one picked under Settings, Plugins was removed. The next refinement won't start until you choose another.")).toHaveLength(2);
+});
+
+it("reads again when another tab saves a pick under Settings, Plugins", async () => {
+  /** The planner's pick, on *credential*. */
+  const picked = (credential: Saved) => [{
+    plugin: "workflow-refinement", role: "planner", agent: { cli: "claude-code", model: "made-up", effort: "" }, credential, problem: null,
+  }];
+  const made = app({ picks: picked(TEAM) });
+  live.picks = [{ credentialId: TEAM.credential_id }];
+  const view = renderPage();
+  expect((await select("Planner")).shows).toBe("From Settings, Plugins: team_key");
+
+  made.picks = picked(WORK);
+  live.picks = [{ credentialId: WORK.credential_id }];
+  view.rerender(<WorkflowSettingsView workflowId={WF} lane={undefined} />);
+
+  await waitFor(async () => expect((await select("Planner")).shows).toBe("From Settings, Plugins: work_account"));
 });

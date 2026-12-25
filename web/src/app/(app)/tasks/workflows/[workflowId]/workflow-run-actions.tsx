@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { MachineCost } from "@/components/machine-cost";
-import { refusalOf } from "@/components/workflow-refinement";
+import { refusalOf, useSwitchedOn } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   markRun,
@@ -59,7 +59,9 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   // Review note: a run the service has no record of offers nothing, and can be refined all the same:
   // also where it holds nothing of the workflow, which a click makes known to it, and with no
   // repository linked, as the service offers Refine then and the run's row says why not.
-  const offer = record ? record.refine : { label: "Refine this run", enabled: true, whyNot: null };
+  const starts = useSwitchedOn("workflow-refinement");
+  const unknown = starts ? { label: "Refine this run", enabled: true, whyNot: null } : null;
+  const offer = record ? record.refine : unknown;
   const marking = record?.mark;
   if (!offer && !marking) return null;
   const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter(Boolean);

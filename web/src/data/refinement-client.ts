@@ -529,6 +529,30 @@ export interface WorkflowRecords {
   readonly rounds: readonly RefinementRound[] | null;
 }
 
+/** *records* with nothing that starts a job; an owner may still turn off a lane that is on. */
+export function withoutStarts(records: WorkflowRecords): WorkflowRecords {
+  return {
+    workflow: records.workflow && { ...records.workflow, masterNow: null, replan: null },
+    lanes: records.lanes.map((lane) => (lane.on ? lane : { ...lane, switchAction: null })),
+    runs: records.runs && records.runs.map((run) => ({ ...run, refine: null })),
+    rounds: records.rounds && records.rounds.map((round) => ({ ...round, retryBuild: null, retryPullRequest: null })),
+  };
+}
+
+/** *plan* to read, with none of its buttons. */
+export function withoutPresses(plan: RoundPlan): RoundPlan {
+  return {
+    ...plan,
+    commentAction: null,
+    reviseAction: null,
+    editAction: null,
+    approveAction: null,
+    sendAction: null,
+    retryBuild: null,
+    retryPullRequest: null,
+  };
+}
+
 /** Round statuses of the record format under which work is still going. */
 const LIVE_ROUNDS: ReadonlySet<string> = new Set([
   "starting", "plan_queued", "planning", "build_queued", "building", "pr_opening",
@@ -656,6 +680,8 @@ export const refinementKeys = {
   settings: (userId: string, workflowId: string) => ["refinement-settings", userId, workflowId] as const,
   /** Every search of one workflow's event log, so one notice re-reads whichever is shown. */
   events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
+  /** Every workflow's saved sign-ins and keys, which also say what is picked under Settings, Plugins. */
+  allCredentials: (userId: string) => ["refinement-credentials", userId] as const,
   /** Every level's saved sign-ins and keys, since a lane shows the workflow's choice too. */
   credentials: (userId: string, workflowId: string) => ["refinement-credentials", userId, workflowId] as const,
   /** A workflow's database connections, every lane's at once. */
@@ -735,15 +761,34 @@ const credentialsSchema = z.object({
       problem: z.string().nullable(),
     }),
   ),
+  // Absent from an API one release older than this page.
+  picks: z.array(
+    z.object({
+      plugin: z.string(),
+      role: z.string(),
+      agent: z.object({ cli: z.string(), model: z.string(), effort: z.string() }),
+      credential: credentialSchema.nullable(),
+      problem: z.string().nullable(),
+    }),
+  ).default([]),
 });
 const refusalSchema = z.object({ detail: z.object({ message: z.string() }) });
 
 export type RefinementCredentials = z.infer<typeof credentialsSchema>;
 export type CredentialChoice = RefinementCredentials["choices"][number];
+export type PluginPick = RefinementCredentials["picks"][number];
+
+/** The plugins under Settings that say who may start a refinement or an eval, and what each runs on. */
+export type JobPlugin = "workflow-refinement" | "eval-creator";
 
 /** The app's name for the CLI a record calls *name*; undefined for one the app can't name. */
 export function appCli(name: string): string | undefined {
   return APP_CLIS.get(name);
+}
+
+/** What is picked under Settings, Plugins for *role* in a job for *plugin*, the nearest first. */
+export function picksFor(read: RefinementCredentials | undefined, plugin: JobPlugin, role: string): PluginPick[] {
+  return read?.picks.filter((pick) => pick.plugin === plugin && pick.role === role) ?? [];
 }
 
 /** What the owner chose for a workflow, and for *lane* when one is named, and what there is to choose from. */

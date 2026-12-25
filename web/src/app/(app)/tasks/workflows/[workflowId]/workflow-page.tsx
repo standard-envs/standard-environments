@@ -9,6 +9,7 @@ import { WorkflowDownloadButton } from "@/components/workflow-download";
 import { counted, Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import type { WorkflowRecords } from "@/data/refinement-client";
 import { fetchTraceFolder, type TraceFolderDetail, traceKeys } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
@@ -31,6 +32,7 @@ export function WorkflowFolder({ workflowId, children }: {
   const key = traceKeys.folder(identity.userId, workflowId);
   const folder = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(workflowId, signal) });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
+  useFollowPlugins(folder.data?.owner_id === identity.userId);
   const retry = () => void folder.refetch();
   // The app shell clips what overflows, so every state scrolls in here.
   const scroller = (page: ReactNode) => <div className="h-full overflow-y-auto">{page}</div>;

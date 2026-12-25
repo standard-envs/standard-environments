@@ -7,7 +7,7 @@ import { useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
 import { Chip } from "@/components/ui/chip";
-import { counted, Failure } from "@/components/workflow-refinement";
+import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
 import { reasonText, RoundChip } from "@/components/workflow-round";
 import { type CustomRefinement, fetchCustomRefinements, refinementKeys, startCustomRefinement } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -28,6 +28,7 @@ interface Place {
 /** The refinements a person asked for in one workflow, newest first. */
 export function CustomRefinements(place: Place) {
   const { workflowId, userId, owned } = place;
+  const starts = useSwitchedOn("workflow-refinement", owned) === true;
   const key = refinementKeys.custom(userId, workflowId);
   const list = useQuery({ queryKey: key, queryFn: /** Read the ones on show. */ ({ signal }) => fetchCustomRefinements(workflowId, undefined, signal) });
   useLiveSubjects([liveSubject.refinement(workflowId)], key);
@@ -50,7 +51,7 @@ export function CustomRefinements(place: Place) {
     <section aria-label="Custom refinements" className="surface-card overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
         <h2 className="font-mono text-[11.5px] font-medium">Custom refinements</h2>
-        {owned ? (
+        {starts ? (
           <Link className="button-secondary ml-auto" href={workflowRefineHref(workflowId)}>
             Start a refinement
           </Link>
@@ -67,7 +68,7 @@ export function CustomRefinements(place: Place) {
         ) : (
           <ul aria-label="Refinements" className="divide-y divide-border-soft">
             {[...shown, ...(opened ? rest : [])].map((row) => (
-              <Row key={row.id} row={row} {...place} />
+              <Row key={row.id} row={row} starts={starts} {...place} />
             ))}
           </ul>
         )}
@@ -106,7 +107,11 @@ const TYPED = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"
 const REPLACE = "Start again replaces what you typed in the form. Continue?";
 
 /** One refinement: how it stands, what was asked, and what can be done with it. */
-function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRefinement }) {
+function Row({ row, starts, workflowId, userId, owned, linked }: Place & {
+  row: CustomRefinement;
+  /** Whether the reader may start another. */
+  starts: boolean;
+}) {
   const router = useRouter();
   const number = row.pullRequest?.split("/").at(-1);
   /** Open the form filled from this row: a new refinement, under an id of its own. */
@@ -145,7 +150,7 @@ function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRe
             Open plan
           </Link>
         ) : null}
-        {owned && row.roundStatus === "plan_failed" ? (
+        {starts && row.roundStatus === "plan_failed" ? (
           <button type="button" className="button-secondary" onClick={again}>
             Start again
           </button>
@@ -156,13 +161,11 @@ function Row({ row, workflowId, userId, owned, linked }: Place & { row: CustomRe
           </a>
         ) : null}
       </div>
-      {row.tryAgain ? <TryAgain row={row} workflowId={workflowId} userId={userId} /> : null}
+      {starts && row.tryAgain ? <TryAgain row={row} workflowId={workflowId} userId={userId} /> : null}
     </li>
   );
 }
 
-// Review note: no owner check here. The service sends someone it is shared with no action, so their
-// rows carry no `tryAgain` and nothing is drawn.
 /** Ask again for a refinement that has not started, under its own id so it starts once. */
 function TryAgain({ row, workflowId, userId }: { row: CustomRefinement; workflowId: string; userId: string }) {
   const client = useQueryClient();

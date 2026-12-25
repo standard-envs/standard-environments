@@ -292,7 +292,8 @@ finished runs by lane, each status a run reads, its round's steps and grade coun
 page says when it holds nothing or the service does not answer. Its actions paragraph
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
 finished run and on a failed or unstarted build, what a pressed run reads until its round shows
-or while a new sign-in's models are being read, and what the page says when a press gets no answer.
+or while a new sign-in's models are being read, what the page says when a press gets no answer,
+and what is left for an owner whom Settings → Plugins leaves out.
 Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a
 round's plan with Open the plan, its versions and what Compare with marks, who may comment and
 when a comment is saved, what happens to words not yet saved, and what an approved plan and a
@@ -303,7 +304,7 @@ Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401) covers
 the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
 retry buttons, what Not published means and the change's download. Its eval paragraph
 (`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
-asks, when Start eval stays off and what an eval costs.
+asks, what each role starts on, when Start eval stays off and what an eval costs.
 Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402) shows only
 where the refinement service is turned on. It covers Group, Group after review and
 Separate, the card's lists of the gathering group, the owner's two buttons and the pick

@@ -15,7 +15,7 @@ import {
 } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 
-import { counted, refusalOf } from "./workflow-refinement";
+import { counted, refusalOf, useSwitchedOn } from "./workflow-refinement";
 import { reasonText } from "./workflow-round";
 
 /** A lane's status in its own color; an off lane has none, the switch says it. */
@@ -98,8 +98,9 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   // The press's answer, shown below only while the records held now still give the same sentence.
   const said = flip.isSuccess && flip.variables && on ? doing(recordsOf([flip.data], workflowId), name, runs, linked) : null;
   const [label, tone] = record && record.status !== "off" ? (LANE_CHIPS[record.status] ?? [record.status, "neutral"]) : [];
+  const starts = useSwitchedOn("workflow-refinement", owned);
   // A lane the service has no record of has no buttons to offer, and its owner may still turn it on.
-  const switchable = owned && (!record || record.switchAction !== null);
+  const switchable = owned && (record ? record.switchAction !== null : starts);
   const grouping = record?.groupAction;
   const choices = grouping ? [...new Set([...grouping.choices, record.grouping])] : [];
   return (

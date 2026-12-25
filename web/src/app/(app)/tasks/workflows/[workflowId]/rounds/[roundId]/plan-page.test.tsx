@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Profiler } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as analysesApi from "@/data/analyses-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
@@ -629,4 +630,16 @@ it("links a lane's plan to the master plan once it went into one, and not before
   app({ body: roundDoc({ status: "plan_in_master" }) });
   renderPlan();
   expect(await screen.findByRole("link", { name: "See the master plan" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+});
+
+it("shows an owner whom Settings, Plugins leaves out the plan and its comments, and no button", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: "off" });
+  const offered = [["revise", "Send comments"], ["edit", "Edit the text"], ["approve", "Approve and build"]]
+    .map(([id, label]) => ({ id, label, enabled: true, why_not: null, input: [] }));
+  app({ body: roundDoc({ actions: [commentAction(), ...offered], comments: [{ id: "C1", state: "sent", item: "R1", text: "Keep the log line." }] }) });
+  renderPlan();
+
+  expect(await screen.findByText("Keep the log line.")).toBeVisible();
+  expect(screen.getByText("Text of R2.")).toBeVisible();
+  expect(screen.queryAllByRole("button", { name: /Comment|Send|Edit|Approve/ })).toEqual([]);
 });

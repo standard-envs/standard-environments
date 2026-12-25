@@ -14,11 +14,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
-import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
 import { useAgentRoster, useRemovedCredential, useVault } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
-import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
+import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, rereadPluginAnswers, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
 import {
   fetchPluginRunArchive,
   fetchPluginRunFile,
@@ -547,7 +546,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
         queryClient.setQueryData(pluginCardsKey(identity.userId, admin), withSavedCard(cards, saved));
       }
       void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY });
-      void queryClient.invalidateQueries({ queryKey: launchOptionsKey(identity.userId, identity.role) });
+      rereadPluginAnswers(queryClient, identity.userId, identity.role);
     },
   });
   const setUp = isSetUp(plugin);

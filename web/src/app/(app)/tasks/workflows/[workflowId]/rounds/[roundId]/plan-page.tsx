@@ -4,10 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
+import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
 import { RoundChip } from "@/components/workflow-round";
 import { DatasetRequestError } from "@/data/dataset-client";
-import { fetchRoundPlan, type PlanVersion, refinementKeys, type RoundPlan } from "@/data/refinement-client";
+import { fetchRoundPlan, type PlanVersion, refinementKeys, type RoundPlan, withoutPresses } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useTypedComments } from "@/lib/plan-draft";
 import { formatRelative } from "@/lib/utils";
@@ -62,9 +62,12 @@ function RoundView({
 }) {
   const { userId, workflowId, roundId } = place;
   const key = refinementKeys.round(userId, workflowId, roundId);
+  const starts = useSwitchedOn("workflow-refinement", owned);
   const round = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchRoundPlan(workflowId, roundId, signal),
+    // Review note: comments and edits go too, as decided: they are only for a revision or a build, which are jobs.
+    select: starts ? undefined : withoutPresses,
     // A round's document holds every version's text, so only its own notices read it again. A page opened
     // again subscribes anew, and a newly ready stream re-reads what it newly hears.
     staleTime: Infinity,

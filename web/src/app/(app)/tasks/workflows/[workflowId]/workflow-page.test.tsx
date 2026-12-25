@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AgentTraces } from "@/components/agent-traces";
+import * as analysesApi from "@/data/analyses-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { recordsOf, refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
@@ -13,6 +14,13 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { WorkflowPageView } from "./workflow-page";
+
+/** The plugin cards the reader is shown as the app's live rows hold them. */
+const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginCards: (enabled: boolean) => (enabled ? live.cards : undefined),
+}));
 
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
@@ -168,6 +176,7 @@ function steps(within_: HTMLElement) {
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  live.cards = undefined;
 });
 
 afterEach(() => {
@@ -526,11 +535,15 @@ it("lists a lane the service knows that has no finished run loaded, with its cou
 
 it("gives someone the workflow is shared with the same statuses and counts", async () => {
   app({ owner: "someone-else" });
+  const switched = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: null });
   service(doc(refinedBy("pr_opened")));
   renderPage();
   expect(await within(await row("nightly")).findByText("PR opened")).toBeInTheDocument();
   expect(screen.getByText("12 runs · 3 not refined yet")).toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  // The page's records ask the switch for every reader, and its yes to them makes them no owner.
+  await waitFor(() => expect(switched).toHaveResolved());
+  expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
 });
 
 it("reads the rounds when the list had cached the workflow without them", async () => {
@@ -776,4 +789,45 @@ it("links each round whose planner has started to its plan", async () => {
     `/tasks/workflows/${WF}/rounds/r3`,
     `/tasks/workflows/${WF}/rounds/r1`,
   ]);
+});
+
+it("draws nothing that starts a job for an owner whom Settings, Plugins leaves out, and keeps the rest", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: "admins_only" });
+  app({ runs: [run("mac", "nightly"), run("mac", "unknown")] });
+  const failed = refinedBy("build_failed", {
+    stages: [stage("plan", 1, "done"), stage("build", 2, "failed"), stage("pull_request", 3, "waiting")],
+    actions: [action("retry_build", "Retry the build")],
+  });
+  const group = { number: 1, asked: false, picked: [], note: null, waits_for_button: true, done: [], waiting: [], review: [], failed: [], missing: [], last: null };
+  service(doc({
+    workflows: [workflowRecord({ group, actions: [action("master_now", "Plan the master now"), action("replan", "Plan")] })],
+    rounds: failed.rounds,
+    runs: [{ ...failed.runs[0], actions: buttons("Refine again") }],
+  }));
+  renderPage();
+
+  const nightly = within(await refinedRow("nightly"));
+  expect(nightly.getByRole("link", { name: "Open the plan" })).toBeVisible();
+  expect(nightly.getByRole("button", { name: "Mark as not refined" })).toBeEnabled();
+  expect(screen.getByRole("region", { name: "Master plan" })).toBeVisible();
+  expect(screen.queryAllByRole("button", { name: /Refine|Retry|Plan the master/ })).toEqual([]);
+  expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
+});
+
+it("draws its owner's buttons once an admin lets them in from another tab", async () => {
+  const options = { plugin: "", version: "", targets: [] };
+  const asked = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ ...options, refusal: "off" });
+  app();
+  service(doc({ runs: [record("nightly", { actions: buttons() })] }));
+  live.cards = [];
+  const view = renderPage();
+  await refinedRow("nightly");
+  await waitFor(() => expect(asked).toHaveResolved());
+  expect(screen.queryByRole("button", { name: "Refine this run" })).toBeNull();
+
+  asked.mockResolvedValue({ ...options, refusal: null });
+  live.cards = [{ plugin: "workflow-refinement", launch: "everyone" }];
+  view.rerender(<WorkflowPageView workflowId={WF} />);
+
+  expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
 });

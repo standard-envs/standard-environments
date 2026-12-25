@@ -3,7 +3,7 @@ chose, from this one eval's to all their workflows', else a launch's (ADR-0092).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Annotated, Literal, get_args
 from uuid import UUID
 
@@ -61,6 +61,11 @@ SettingsRole = Literal["planner", "builder"]
 REFINEMENT_PLUGIN, REFINEMENT_ROLE = "workflow-refinement", "agent"
 EVAL_PLUGIN = "eval-creator"
 _TITLES = {REFINEMENT_PLUGIN: "Workflow refinement", EVAL_PLUGIN: "Eval creator"}
+#: The roles of each plugin's jobs, by the names their admission has them under.
+_JOB_ROLES = {
+    REFINEMENT_PLUGIN: get_args(SettingsRole),
+    EVAL_PLUGIN: ("builder", "solver", "judge", "review"),
+}
 #: Why a saved choice runs nothing, by its code in the refusals.
 Problem = Literal["choice_removed", "choice_unusable"]
 
@@ -96,22 +101,35 @@ class CredentialChoiceRead(BaseModel):
     problem: Problem | None
 
 
-class WorkflowCredentialsRead(BaseModel):
-    """The choices saved for a workflow and one of its lanes, and what there is to
-    choose from."""
-
-    clis: list[CliCredentialsRead]
-    choices: list[CredentialChoiceRead]
-
-
 class PickedAgent(BaseModel):
-    """What a person picked to refine their workflows with."""
+    """What a person picked under Settings, Plugins."""
 
     cli: str
     #: By the name its CLI takes.
     model: str
     #: Empty when none is picked.
     effort: str
+
+
+class PluginPickRead(BaseModel):
+    """What the caller picked under Settings, Plugins for one role of a job."""
+
+    #: The plugin the job is for, which need not be the one the pick was made in.
+    plugin: str
+    role: str
+    agent: PickedAgent
+    credential: CredentialRead | None
+    problem: Problem | None
+
+
+class WorkflowCredentialsRead(BaseModel):
+    """The choices saved for a workflow and one of its lanes, and what there is to
+    choose from."""
+
+    clis: list[CliCredentialsRead]
+    choices: list[CredentialChoiceRead]
+    #: What a role without a choice runs on: its first pick here for its CLI.
+    picks: list[PluginPickRead]
 
 
 class WorkflowAgent(BaseModel):
@@ -188,32 +206,71 @@ async def _plugin_picks(
     if not roles:
         return {}
     saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN, EVAL_PLUGIN))
-    refines = saved[REFINEMENT_PLUGIN].get(REFINEMENT_ROLE)
     picks: dict[str, UserPluginPick] = {}
     for role, cli in roles.items():
-        # The solver has no pick of its own: the eval form signs it in as the builder.
-        of = "builder" if role == "solver" else role
-        evals = saved[EVAL_PLUGIN].get(of) if plugin == EVAL_PLUGIN else None
-        both = (evals, refines if of in get_args(SettingsRole) else None)
-        for pick in both:
-            if pick is not None and pick.agent == cli:
+        for pick in _picks_for(saved, plugin, role):
+            if pick.agent == cli:
                 picks[role] = pick
                 break
-    if not picks:
+    credentials = await _picked_credentials(session, owner, picks.values())
+    return {
+        role: (pick.plugin, credentials.get(pick.credential_id))
+        for role, pick in picks.items()
+    }
+
+
+def _picks_for(
+    saved: Mapping[str, Mapping[str, UserPluginPick]], plugin: str, role: str
+) -> list[UserPluginPick]:
+    """*role*'s picks in a job for *plugin*, the nearest first."""
+    # The solver has no pick of its own: the eval form signs it in as the builder.
+    of = "builder" if role == "solver" else role
+    evals = saved[EVAL_PLUGIN].get(of) if plugin == EVAL_PLUGIN else None
+    refines = saved[REFINEMENT_PLUGIN].get(REFINEMENT_ROLE)
+    both = (evals, refines if of in get_args(SettingsRole) else None)
+    return [pick for pick in both if pick is not None]
+
+
+async def _picked_credentials(
+    session: AsyncSession, owner: str, picks: Iterable[UserPluginPick]
+) -> dict[UUID | None, UserCredential]:
+    """The credentials *picks* name that are still *owner*'s, by their ids."""
+    named = {pick.credential_id for pick in picks if pick.credential_id}
+    if not named:
         return {}
-    named = {pick.credential_id for pick in picks.values() if pick.credential_id}
     found = await session.scalars(
         sa.select(UserCredential).where(
             UserCredential.credential_id.in_(named), UserCredential.user_id == owner
         )
     )
-    credentials: dict[UUID | None, UserCredential] = {
-        credential.credential_id: credential for credential in found
-    }
-    return {
-        role: (pick.plugin, credentials.get(pick.credential_id))
-        for role, pick in picks.items()
-    }
+    return {credential.credential_id: credential for credential in found}
+
+
+async def _read_picks(session: AsyncSession, owner: str) -> list[PluginPickRead]:
+    """Each role's picks in both plugins' jobs, the nearest first."""
+    saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN, EVAL_PLUGIN))
+    picks = [
+        (plugin, role, pick)
+        for plugin, roles in _JOB_ROLES.items()
+        for role in roles
+        for pick in _picks_for(saved, plugin, role)
+    ]
+    credentials = await _picked_credentials(session, owner, [each[2] for each in picks])
+    read = []
+    for plugin, role, pick in picks:
+        credential = credentials.get(pick.credential_id)
+        agent = _agent_of(pick, credential)
+        if agent is not None:
+            read.append(
+                PluginPickRead(
+                    plugin=plugin,
+                    role=role,
+                    agent=agent,
+                    credential=None if credential is None else _shown(credential),
+                    problem=_problem(credential, agent.cli),
+                )
+            )
+    return read
 
 
 async def workflow_agent(session: AsyncSession, workflow_id: UUID) -> WorkflowAgent:
@@ -225,14 +282,23 @@ async def workflow_agent(session: AsyncSession, workflow_id: UUID) -> WorkflowAg
         raise RefinementRefused("workflow_missing", "the app has no such workflow")
     saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN,))
     pick = saved[REFINEMENT_PLUGIN].get(REFINEMENT_ROLE)
-    if pick is None or not pick.agent or not pick.model:
+    if pick is None:
         return WorkflowAgent(agent=None)
     credential = await _credential_of(session, pick, owner)
+    return WorkflowAgent(agent=_agent_of(pick, credential))
+
+
+def _agent_of(
+    pick: UserPluginPick, credential: UserCredential | None
+) -> PickedAgent | None:
+    """The agent *pick* names, on the key it is for; None when it names none."""
+    if not pick.agent or not pick.model:
+        return None
     model = pick.picked_model or pick.model
     if credential is not None:
         model = picked_model(pick.model, pick.picked_model, credential).cli_model
     effort = _effort(pick.agent_options) or ""
-    return WorkflowAgent(agent=PickedAgent(cli=pick.agent, model=model, effort=effort))
+    return PickedAgent(cli=pick.agent, model=model, effort=effort)
 
 
 def _nearest(
@@ -341,6 +407,7 @@ async def read_choices(
             for cli in plugin_harnesses_for(())
         ],
         choices=choices,
+        picks=await _read_picks(session, principal.user_id),
     )
 
 

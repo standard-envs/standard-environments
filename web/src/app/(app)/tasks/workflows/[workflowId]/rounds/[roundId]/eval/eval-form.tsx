@@ -6,14 +6,15 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
-import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
+import { useRefinementCredentials } from "@/components/workflow-credential-field";
+import { Failure, SwitchedOn, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   fetchEvalForm,
-  fetchRefinementCredentials,
   fetchRefinementSettings,
   fetchRoundPlan,
+  picksFor,
   refinementKeys,
   startEval,
   type AgentPick,
@@ -22,6 +23,7 @@ import {
   type EvalFormRole,
   type EvalStartRequest,
   type EvalTeam,
+  type PluginPick,
   type RefinementCredentials,
   type RefinementSetting,
 } from "@/data/refinement-client";
@@ -97,7 +99,9 @@ export function EvalFormView({ workflowId, roundId }: { workflowId: string; roun
         <div className="mx-auto w-full max-w-3xl">
           {failed}
           {folder.owner_id === userId ? (
-            <EvalLoad key={`${userId} ${roundId}`} userId={userId} workflowId={workflowId} roundId={roundId} workflowName={folder.name} />
+            <SwitchedOn plugin="eval-creator">
+              <EvalLoad key={`${userId} ${roundId}`} userId={userId} workflowId={workflowId} roundId={roundId} workflowName={folder.name} />
+            </SwitchedOn>
           ) : (
             <div className="p-4">
               <Failure text="This refinement was not found." />
@@ -133,13 +137,8 @@ function EvalLoad(place: Place) {
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane || undefined, signal),
     enabled: Boolean(round.data),
   });
-  const credentials = useQuery({
-    queryKey: [...refinementKeys.credentials(userId, workflowId), lane],
-    queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane || undefined, signal),
-    enabled: Boolean(round.data),
-  });
+  const credentials = useRefinementCredentials(userId, workflowId, lane || undefined, Boolean(round.data));
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], formKey);
-  useLiveSubjects([liveSubject.credentials(userId), liveSubject.refinement(workflowId)], refinementKeys.credentials(userId, workflowId));
   useLiveSubjects([liveSubject.refinement(workflowId)], refinementKeys.settings(userId, workflowId));
 
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
@@ -201,12 +200,19 @@ function onCli(role: EvalFormRole, cli: string): RoleAgent {
   return { cli: offered?.value ?? "", model: offered?.model ?? null, effort: offered?.effort ?? "" };
 }
 
-/** The builder starts as the workflow's agent; another role as its default, on the workflow's model
- * if it has none for that CLI. A role with no default CLI, the judge, starts unpicked. */
-function firstAgent(role: EvalFormRole, saved: RefinementSetting | undefined): RoleAgent {
+/** The agent saved for the lane or workflow (the builder's alone), then the role's pick under Settings, Plugins,
+ * then its default, on the workflow's model if that names none. The judge has no default and starts unpicked. */
+function firstAgent(role: EvalFormRole, saved: RefinementSetting | undefined, picks: readonly PluginPick[]): RoleAgent {
   const pick = saved?.value as AgentPick | undefined;
   const theirs = pick && role.clis.find((each) => appCli(each.value) === appCli(pick.cli));
-  if (role.role === "builder" && theirs) return { cli: theirs.value, model: pick.model || theirs.model, effort: pick.effort };
+  const builds = role.role === "builder" && theirs ? { cli: theirs.value, model: pick.model || theirs.model, effort: pick.effort } : null;
+  if (builds && saved?.inheritedFrom !== "default") return builds;
+  // Review note: a pick names its CLI as the app does (`claude-code`), and only the service's own name needs `appCli`.
+  for (const { agent } of picks) {
+    const cli = role.clis.find((each) => appCli(each.value) === agent.cli);
+    if (cli) return { cli: cli.value, model: agent.model || cli.model, effort: agent.effort };
+  }
+  if (builds) return builds;
   const start = onCli(role, role.default ?? "");
   return { ...start, model: start.model ?? (theirs?.value === start.cli ? pick?.model || null : null) };
 }
@@ -274,7 +280,8 @@ function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSett
     .filter((role) => (maps ? role.role === "builder" : role.role !== "review" || reviewed))
     .map((role) => {
       /** What a role holds: what was picked here, else what it starts with. */
-      const own = (each: EvalFormRole) => kept.agents[each.role] ?? firstAgent(each, agentSetting);
+      const own = (each: EvalFormRole) =>
+        kept.agents[each.role] ?? firstAgent(each, agentSetting, picksFor(credentials, "eval-creator", each.role));
       const builds = builder ? own(builder) : null;
       const sameable = role.role === "solver" && builds !== null && role.clis.some((cli) => cli.value === builds.cli);
       const same = sameable && kept.sameSolver;

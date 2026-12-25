@@ -17,6 +17,9 @@ import {
 /** The types whose value is what a person typed. */
 const TYPED: ReadonlySet<string> = new Set(["long_text", "text", "folders"]);
 
+/** Where a value comes from that the level shown did not save. */
+const ORIGINS: Readonly<Record<string, string>> = { default: "Default", plugins: "Settings, Plugins" };
+
 /** Where one setting is shown: the workflow's own, or a lane's. */
 export interface SettingPlace {
   readonly workflowId: string;
@@ -180,7 +183,7 @@ export function SettingRow({ setting, inherited, place }: {
 
   let origin = null;
   if (!own) {
-    if (setting.set) origin = <Chip>{setting.inheritedFrom === "default" ? "Default" : "Workflow's"}</Chip>;
+    if (setting.set) origin = <Chip>{ORIGINS[setting.inheritedFrom] ?? "Workflow's"}</Chip>;
   } else if (controlled && clearable) {
     origin = (
       <button

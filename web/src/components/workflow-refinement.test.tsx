@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as analysesApi from "@/data/analyses-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
@@ -627,4 +628,19 @@ it("keeps an off lane listed while the group holds its plan or an unfinished mas
     rounds: [master("m1", "plan_ready", "docs"), master("m0", "pr_opened", "mobile")],
   };
   expect(["billing", "docs", "mobile"].map((name) => hideable({ name, runs: [] }, records))).toEqual([false, false, true]);
+});
+
+it("leaves an owner whom Settings, Plugins leaves out only the way to turn a lane off", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: "admins_only" });
+  folders([FIRST], { runs: [run("mac", "nightly"), run("cloud", "weekly"), run("new", "daily")] });
+  answering({ lanes: [lane("mac", { on: true, status: "waiting" }), lane("cloud")] });
+
+  renderSection();
+
+  expect(await within(await laneSection("mac")).findByRole("checkbox", { name: "On" })).toBeChecked();
+  for (const name of ["cloud", "new"]) {
+    const off = within(await laneSection(name));
+    expect(off.getByText("Off")).toBeVisible();
+    expect(off.queryByRole("checkbox")).toBeNull();
+  }
 });

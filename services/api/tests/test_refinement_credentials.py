@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     TraceFolder,
     TraceFolderShare,
     UserCredential,
+    UserPluginPick,
 )
 from ge_api.routers import refinement
 from ge_api.services import credentials
@@ -346,6 +347,55 @@ async def test_the_page_says_what_runs_when_nothing_is_chosen(page: Page) -> Non
         ("Second", "api_key"),
     }
     assert await default("codex") == (None, "no_credential")
+
+
+async def test_the_page_names_what_is_picked_under_plugins(page: Page) -> None:
+    """The planner and the builder take the refinement's pick. An eval's builder and
+    solver take the eval creator's before it, and a judge without one has none."""
+    work, key = page.save("Work"), page.save("Key", OPENAI, CredentialKind.API_KEY)
+    gone = page.save("Gone", revoked_at=NOW)
+    for plugin, role, cli, credential in (
+        ("workflow-refinement", "agent", "codex", key),
+        ("eval-creator", "builder", "claude-code", work),
+        ("eval-creator", "review", "claude-code", gone),
+    ):
+        page.store.rows.append(
+            UserPluginPick(
+                user_id="owner",
+                plugin=plugin,
+                role=role,
+                agent=cli,
+                model=f"{cli}-model",
+                credential_id=credential.credential_id,
+                agent_options={"reasoning_effort": "high"},
+            )
+        )
+
+    picks = (await page.read()).json()["picks"]
+
+    assert [
+        (
+            each["plugin"],
+            each["role"],
+            each["agent"]["cli"],
+            each["credential"]["label"],
+        )
+        for each in picks
+    ] == [
+        ("workflow-refinement", "planner", "codex", "Key"),
+        ("workflow-refinement", "builder", "codex", "Key"),
+        ("eval-creator", "builder", "claude-code", "Work"),
+        ("eval-creator", "builder", "codex", "Key"),
+        ("eval-creator", "solver", "claude-code", "Work"),
+        ("eval-creator", "solver", "codex", "Key"),
+        ("eval-creator", "review", "claude-code", "Gone"),
+    ]
+    assert picks[0]["agent"] == {
+        "cli": "codex",
+        "model": "codex-model",
+        "effort": "high",
+    }
+    assert [each["problem"] for each in picks] == [None] * 6 + ["choice_removed"]
 
 
 async def test_a_cli_the_app_cannot_place_does_not_break_the_page(

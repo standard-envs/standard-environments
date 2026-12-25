@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { useApiKeys, useCreateApiKey } from "@/data/api-keys-hooks";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import {
   createTraceFolder,
   fetchTraceFolder,
@@ -81,6 +82,7 @@ export function AgentTraces() {
   const apiKeys = useApiKeys(identity.userId);
   const createKey = useCreateApiKey(identity.userId, apiKeys.data);
   useLiveSubjects([liveSubject.traceFolders(identity.userId)], key);
+  useFollowPlugins(folders.data?.some((folder) => folder.owner_id === identity.userId) ?? false);
   useMarkContent(queryView(folders, { keepsData: true }) === "content");
   const [createdWorkflow, setCreatedWorkflow] = useState<TraceFolder | null>(null);
   const [slot, setSlot] = useState<KeySlot>({ step: "idle" });

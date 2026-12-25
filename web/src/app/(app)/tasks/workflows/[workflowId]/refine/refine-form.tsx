@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
-import { Failure, refusalOf } from "@/components/workflow-refinement";
+import { Failure, refusalOf, SwitchedOn } from "@/components/workflow-refinement";
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { refinementKeys, startCustomRefinement } from "@/data/refinement-client";
@@ -40,7 +40,9 @@ export function RefineFormView({ workflowId }: { workflowId: string }) {
           <div className="space-y-3 p-4">
             {failed}
             {folder.owner_id === userId ? (
-              <Form key={`${userId} ${workflowId}`} userId={userId} workflowId={workflowId} repository={folder.refinement?.repository ?? null} />
+              <SwitchedOn plugin="workflow-refinement">
+                <Form key={`${userId} ${workflowId}`} userId={userId} workflowId={workflowId} repository={folder.refinement?.repository ?? null} />
+              </SwitchedOn>
             ) : (
               <Failure text="Only the workflow's owner can start a refinement." />
             )}
