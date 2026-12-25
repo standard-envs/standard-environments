@@ -120,6 +120,8 @@ still applies to the Harbor view. The version stamp includes all package files
 except task.toml itself, which Harbor already hashes. CLI push and the API
 derive the same `se-team-package-sha256` comment from sorted paths and their
 content digests. Pull removes that stamp and any following plugin stamp.
+An imported run of the folder without the stamp still finds its version
+([ADR-0076](../adrs/adr-0076-private-job-history.md)).
 The CLI reads the manifest and the blobs from one revision. The importer keeps
 only the manifest and an empty tree in `repo_import_trees`. Reuse also requires the
 same manifest digest so changing the mapping takes effect.

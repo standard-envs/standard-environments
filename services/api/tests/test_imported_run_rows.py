@@ -122,6 +122,18 @@ def _row(job: JobSubmission, trial_ids: tuple = (), **changes: Any) -> runs.RunR
     return replace(row, **changes)
 
 
+@pytest.mark.parametrize(
+    ("meta", "version"),
+    [(_meta(version=3), 3), (_meta(version=None), None), (None, 3)],
+    ids=["proven", "unknown", "hosted"],
+)
+def test_a_run_row_names_no_version_for_an_import_that_proved_none(meta, version):
+    """An unproven import is only filed under the task it was pushed with."""
+    task = Task(task_id=uuid4(), org="team", name="task", version=3)
+    read = runs.run_read(_row(_job(meta, task_id=task.task_id), task=task), OWNER)
+    assert (read.task_id, read.task_version) == (task.task_id, version)
+
+
 def test_the_viewer_lists_and_counts_admit_imports():
     """The live list, the by-tasks list, the stored flag and the counts agree."""
     filters = runs.RunFilters(graded_only=True)

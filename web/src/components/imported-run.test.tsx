@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { CompletedRunsTable } from "@/app/(app)/benchmarks/completed-runs-table";
+import uploaded from "@/data/__fixtures__/uploaded-run.json";
 import { familyTotals } from "@/data/run-family-totals";
 import { configurationTotalKey, fetchTaskRunBatch, type ConfigurationTotal, type Run } from "@/data/runs-client";
 import type { ZeroRunRow } from "@/lib/zero-run-types";
@@ -126,6 +127,14 @@ it("shows the best attempt's points and spend from REST before the page that lis
   expect(await within(lineupA).findByText("5/5")).toBeInTheDocument();
   expect(lineupA).toHaveTextContent("$1.25 · partial");
   expect(lineupA.textContent).toBe(fromZero()[0].textContent);
+});
+
+it.each([["proven", "v1"], ["unknown", "Version unknown"]] as const)("shows the %s version the API reads from an uploaded run", (kind, shown) => {
+  const { imported, ...run } = uploaded[kind];
+  const { runs, totals } = familyTotals([stored(wire(1, imported, run))]);
+  const [row] = rows(runs, totals);
+  expect(within(row).getByText(shown)).toBeInTheDocument();
+  expect(row).toHaveTextContent("1/1");
 });
 
 it("links a regrade to its original, and keeps the original's own run open", async () => {
