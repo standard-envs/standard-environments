@@ -3175,7 +3175,8 @@ does not count. The order is: the seats' own tokens added up when `TeamUsageSumm
 (at least one seat worked, had calls or tokens in the hub's count or left a trace, and each that did has
 input and output tokens); the traces' totals when `untraced_seats` is 0; the gateway's when it metered the run, which
 has no cached count. So the total is the sum of the seat rows (STA-1592), and it leaves out the hub's calls
-that are in no trace, for each seat whose tokens come from its trace. A source with a total below an amount
+that are in no trace, for each seat whose tokens come from its trace. Where a counted seat has no cached
+count, the cached column is null and the others' sum stays known (`counts_cached`). A source with a total below an amount
 already known is passed over. For the seats' sum that is what this read knows, so a read that counted every
 seat replaces a larger total stored before; for the other two it is also what an earlier read of the trial
 stored. When none is left, all three columns are null and `_ge_retained_metrics.known_*` keeps the largest of

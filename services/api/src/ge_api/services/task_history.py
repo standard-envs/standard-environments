@@ -389,6 +389,9 @@ async def _fill_team_seats(
         if seat is None:
             session.add(TrialTeamMember(**row))
             continue
+        # Review finding shown invalid: a lone unpriced count of 0 would empty a stored
+        # cost. These are the files read before (one fingerprint), and the hub lists a
+        # seat only after a call of its own, so a 0 there comes with a cost.
         counted = any(row[column] is not None for column in _SEAT_FIGURES)
         for column, value in row.items():
             # "unknown" is stored only where nothing is, never over a stored value.

@@ -33,3 +33,10 @@
   status: pass
   method: "Read the paragraph on the trial guide's Team row and checked its sentence on an older import against read-a-trial-team-seat-figures in read-a-trial.json. The rest of the note was not re-read."
   details: "An older import's seats can add up to more or fewer tokens than its header (STA-1592)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1592-team-cost-tokens"
+  at: "2026-12-25T14:49:59.219946Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades' again after the review fix. Checked it against _added_tokens, counts_tokens and counts_cached in team_evidence.py and _team_tokens in results.py. The rest of the note was not re-read."
+  details: "Where a counted seat has no cached count, the cached total is empty and the others' sum stays known (STA-1592)."

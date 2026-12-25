@@ -58,11 +58,12 @@ def _candidate(
     harbor: tuple[int | None, ...] | None = _SEATS["orchestrator"],
     without_tokens: str | None = None,
     hub_off: int = 0,
+    uncached: str | None = None,
     idle: bool = False,
     cost: float | None = None,
 ) -> results._TrialCandidate:
     """Read one team trial: *counted* seats' traces hold counts, *hub* saw its seats,
-    with *hub_off* more input than the trace of each one whose trace holds counts."""
+    with *hub_off* more input than each counted trace. *uncached*'s lacks cached."""
     if idle:
         hub, harbor = None, (0, 0, 0)
     trial = root / "team" / "roll-call__t1"
@@ -88,7 +89,7 @@ def _candidate(
         counts = {
             f"total_{kind}": 0 if idle else value
             for kind, value in zip(_KINDS, _SEATS[name], strict=True)
-            if name in counted
+            if name in counted and (name, kind) != (uncached, "cached_tokens")
         }
         document = {
             "agent": {"name": _CLIS[name], "version": "1", "model_name": "m"},
@@ -277,9 +278,17 @@ async def test_only_a_read_of_every_seat_lowers_a_stored_total(
     assert _tokens(row) == (expected, known, {(covered, 3)})
 
 
-async def test_an_upload_of_traces_alone_has_its_seats_added_up(tmp_path: Path) -> None:
-    """An upload gives ingest the seats' figures and no summary of the traces."""
-    candidate = _candidate(tmp_path, counted=tuple(_SEATS), hub=None)
+@pytest.mark.parametrize(
+    ("uncached", "cached", "known"),
+    [(None, 410, 410), ("agent8", None, 310)],
+    ids=["every-count", "one-without-a-cached-count"],
+)
+async def test_an_upload_of_traces_alone_has_its_seats_added_up(
+    tmp_path: Path, uncached: str | None, cached: int | None, known: int
+) -> None:
+    """An upload gives ingest the seats' figures and no summary of the traces. What the
+    other seats cached stays known when one names no cached count."""
+    candidate = _candidate(tmp_path, counted=tuple(_SEATS), hub=None, uncached=uncached)
     read = candidate.evidence
     evidence = results._TrialEvidence(
         team_members=read.team_members,
@@ -287,7 +296,7 @@ async def test_an_upload_of_traces_alone_has_its_seats_added_up(tmp_path: Path) 
         team_evidence_authoritative=True,
     )
     row = await _ingest_row(candidate, evidence=evidence)
-    assert tuple(row[field] for field in _FIELDS) == _ALL
+    assert _tokens(row)[:2] == ((740, cached, 85), (740, known, 85))
 
 
 @pytest.mark.parametrize(

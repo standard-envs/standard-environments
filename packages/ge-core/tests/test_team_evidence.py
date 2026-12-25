@@ -958,14 +958,17 @@ def test_a_seats_figures_are_its_own_traces_and_the_hubs_only_without_them(
 @pytest.mark.parametrize(
     ("dev", "tokens", "whole"),
     [
-        (_seat_trace(200, 50, 20), (310, 110, 32), True),
-        (_seat_trace(None, None, None), (110, 60, 12), False),
-        (_seat_trace(200, None, 20), (310, None, 32), True),
+        (_seat_trace(200, 50, 20), (310, 110, 32), (True, True)),
+        (_seat_trace(None, None, None), (110, 60, 12), (False, False)),
+        (_seat_trace(200, None, 20), (310, 60, 32), (True, False)),
     ],
     ids=["every-seat-counted", "one-seat-uncounted", "no-cached-count"],
 )
 def test_a_teams_tokens_are_its_seats_added_up(
-    tmp_path: Path, dev: dict[str, Any], tokens: tuple[int | None, ...], whole: bool
+    tmp_path: Path,
+    dev: dict[str, Any],
+    tokens: tuple[int, ...],
+    whole: tuple[bool, bool],
 ) -> None:
     """The lead has the hub's count alone and dev a trace alone. The hub's own total,
     which holds calls that no seat's row has, is not the team's."""
@@ -984,7 +987,7 @@ def test_a_teams_tokens_are_its_seats_added_up(
         usage.n_cache_tokens,
         usage.n_output_tokens,
     ) == tokens
-    assert usage.counts_tokens is whole
+    assert (usage.counts_tokens, usage.counts_cached) == whole
 
 
 def test_a_trace_no_one_can_read_leaves_the_teams_tokens_short(tmp_path: Path) -> None:

@@ -91,6 +91,8 @@ class TeamUsageSummary:
     covers_trial: bool = False
     #: Every seat that worked has a count of its own, with input and output.
     counts_tokens: bool = False
+    #: Each of those counts also says how much of the input was cached.
+    counts_cached: bool = False
     #: Seats that worked but neither left nor declared a trace.
     untraced_seats: int = 0
 
@@ -337,17 +339,14 @@ def _seat_cost(
 
 
 def _added_tokens(
-    rows: Sequence[TeamMemberEvidence | TeamUsageSummary], whole: bool
+    rows: Sequence[TeamMemberEvidence | TeamUsageSummary],
 ) -> tuple[int | None, int | None, int | None]:
-    """Input, cached and output tokens of *rows* added up. A *whole* sum has no figure
-    for a count that one row lacks; any other adds up what is known."""
+    """The input, cached and output tokens that *rows* know of, added up."""
 
     def added(field: str) -> int | None:
         """One count over all rows."""
-        values = [getattr(row, field) for row in rows]
-        known = [value for value in values if value is not None]
-        short = whole and len(known) < len(values)
-        return _count(sum(known)) if known and not short else None
+        known = [n for row in rows if (n := getattr(row, field)) is not None]
+        return _count(sum(known)) if known else None
 
     return added("n_input_tokens"), added("n_cache_tokens"), added("n_output_tokens")
 
@@ -456,16 +455,16 @@ def _merge_steps(steps: Sequence[TeamEvidence]) -> TeamEvidence:
     usage = [step.usage or TeamUsageSummary() for step in steps]
     # A step without usage had no seat that worked, so it has no tokens to miss.
     worked = [step.usage for step in steps if step.usage]
-    counts_tokens = all(part.counts_tokens for part in worked)
     return TeamEvidence(
         members=tuple(_merge_member(seats[seat]) for seat in sorted(seats)),
         usage=TeamUsageSummary(
-            *_added_tokens(worked, counts_tokens),
+            *_added_tokens(worked),
             _total(usage, "cost_usd"),
             _int32(_total(usage, "unpriced_requests")),
             _int32(_total(usage, "requests")),
             covers_trial=all(part.covers_trial for part in usage),
-            counts_tokens=counts_tokens,
+            counts_tokens=all(part.counts_tokens for part in worked),
+            counts_cached=all(part.counts_cached for part in worked),
             untraced_seats=sum(part.untraced_seats for part in usage),
         )
         if worked
@@ -627,7 +626,9 @@ def _parse_agent_folder(
         counts_tokens = 0 < len(rows) == len(counted) and all(
             None not in (row.n_input_tokens, row.n_output_tokens) for row in rows
         )
-        n_in, n_cache, n_out = _added_tokens(rows, counts_tokens)
+        # Review finding shown invalid: the hub's total is no fallback without rows. It
+        # adds up the same file's `agents`, so it has no tokens where they have none.
+        n_in, n_cache, n_out = _added_tokens(rows)
         total_usage = replace(
             total_usage,
             n_input_tokens=n_in,
@@ -637,6 +638,8 @@ def _parse_agent_folder(
             and total_usage.cost_usd is not None
             and total_usage.unpriced_requests == 0,
             counts_tokens=counts_tokens,
+            counts_cached=counts_tokens
+            and all(row.n_cache_tokens is not None for row in rows),
             untraced_seats=len(untraced),
         )
     has_artifact_evidence = bool(life_seats or usage_map or msg_present or traj_facts)

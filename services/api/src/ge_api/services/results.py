@@ -3894,10 +3894,11 @@ def _team_tokens(
     seats = (hub.n_input_tokens, hub.n_cache_tokens, hub.n_output_tokens)
     read = most(*amounts, seats)
     known = most(read, earlier)
-    # Only the seats' own counts, when this read has all, may lower an *earlier* total.
-    whole: list[tuple[tuple[int | None, ...], tuple[int | None, ...]]] = (
-        [(seats, read)] if hub.counts_tokens else []
-    )
+    whole: list[tuple[tuple[int | None, ...], tuple[int | None, ...]]] = []
+    if hub.counts_tokens:
+        # Only the seats' own counts, when this read has all, may lower *earlier* ones.
+        cached = hub.n_cache_tokens if hub.counts_cached else None
+        whole.append(((hub.n_input_tokens, cached, hub.n_output_tokens), read))
     if not hub.untraced_seats:
         # `complete_metrics` made these, so a count one trace lacks is None here.
         totals = tuple(atif_count(traces, total) for total, _ in METRIC_FIELDS[:3])
