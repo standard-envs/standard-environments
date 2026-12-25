@@ -1011,6 +1011,8 @@ def list_sandboxes(
             sender = "you" if uid == me else _cell(uid or "-")
         else:
             sender = _cell(row.get("launched_by") or "-")
+        # Review (no `expires_at` while stopping), invalid: the server's column is not
+        # null and nothing clears it; a finished stop sets it to the day it is kept to.
         if row["state"] == "stopped":
             left = f"paused, kept until {_format_timestamp(row['expires_at'])}"
         else:
@@ -1259,6 +1261,8 @@ def _move(
         login = _push.load_login()
         with _push.client() as http:
             rows = request("GET", "/sandboxes", login=login, client=http)
+            # Review (a name given twice), invalid: the server's stop and start answer
+            # a repeat with the state the sandbox is in, not with a refusal.
             for name in names:
                 try:
                     row = find(name, rows=rows)
@@ -1273,6 +1277,8 @@ def _move(
                     _print_error(f"{_cell(name)}: {exc}")
                     code = max(code, 3 if isinstance(exc, CreditRefused) else 2)
                     continue
+                # Review (bare field reads), invalid: the route's one 2xx is the
+                # server's row, whose `name` and `state` are required, as `rm` reads.
                 answered.append(answer)
                 if not as_json:
                     said = f"{_cell(answer['name'])}: {_cell(answer['state'])}"
@@ -1289,20 +1295,23 @@ _EachJsonOption = Annotated[
 ]
 
 
-@app.command()
+@app.command(
+    help="Stop sandboxes without removing them: memory and disk are kept.\n\n"
+    "A stopped one still costs a little. Each name is asked on its own, so those that "
+    "stopped stay stopped; exit 3 if any lacked credit, else 2 if any failed."
+)
 def stop(names: _NamesArgument, as_json: _EachJsonOption = False) -> None:
-    """Stop sandboxes without removing them: memory and disk are kept.
-
-    A stopped one still costs a little. Each name is asked on its own, so those that
-    stopped stay stopped; exit 3 if any lacked credit, else 2 if any failed."""
+    """Stop each named sandbox."""
     _move(names, "stop", route="stop", done="stopped", as_json=as_json)
 
 
-@app.command()
+@app.command(
+    help="Start stopped sandboxes again, with their memory and disk and a new time "
+    "limit.\n\nEach name is asked on its own; exit 3 if any lacked credit, else 2 if "
+    "any failed."
+)
 def resume(names: _NamesArgument, as_json: _EachJsonOption = False) -> None:
-    """Start stopped sandboxes again, with their memory and disk and a new time limit.
-
-    Each name is asked on its own; exit 3 if any lacked credit, else 2 if any failed."""
+    """Start each named sandbox."""
     _move(names, "resume", route="start", done="resumed", as_json=as_json)
 
 
