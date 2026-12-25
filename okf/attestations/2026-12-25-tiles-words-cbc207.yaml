@@ -1,0 +1,44 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/tiles-words"
+  at: "2026-12-25T07:09:17.512948Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passage on a card with no model and its two refusals against run-setup.tsx runTargetRefusal and settings/plugins.tsx PickSelector, and added the plugin card's wording. The rest of the note was not re-read."
+  details: "TILES-WORDS: a plugin card says 'Pick a model to save this pick.'"
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/tiles-words"
+  at: "2026-12-25T07:09:18.999795Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note's Plugins guide sentences against the edited settings-plugins.json. The rest of the note was not re-read."
+  details: "TILES-WORDS: a paragraph under the plugins table says refinement and the eval creator differ."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/tiles-words"
+  at: "2026-12-25T07:09:20.511493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note's text for 'Pick a model', 'pick to save', PickSelector, runTargetRefusal, NO_MODEL_REFUSAL, run-setup.tsx and settings/plugins.tsx. The only hit is one run-setup.tsx mention in campaigns.md, which this wording does not touch. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/tiles-words"
+  at: "2026-12-25T07:09:20.511493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note's text for 'Pick a model', 'pick to save', PickSelector, runTargetRefusal, NO_MODEL_REFUSAL, run-setup.tsx and settings/plugins.tsx. The only hit is one run-setup.tsx mention in campaigns.md, which this wording does not touch. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/tiles-words"
+  at: "2026-12-25T07:09:20.511493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note's text for 'Pick a model', 'pick to save', PickSelector, runTargetRefusal, NO_MODEL_REFUSAL, run-setup.tsx and settings/plugins.tsx. The only hit is one run-setup.tsx mention in campaigns.md, which this wording does not touch. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/tiles-words"
+  at: "2026-12-25T07:09:20.511493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note's text for 'Pick a model', 'pick to save', PickSelector, runTargetRefusal, NO_MODEL_REFUSAL, run-setup.tsx and settings/plugins.tsx. The only hit is one run-setup.tsx mention in campaigns.md, which this wording does not touch. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/tiles-words"
+  at: "2026-12-25T07:09:20.511493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note's text for 'Pick a model', 'pick to save', PickSelector, runTargetRefusal, NO_MODEL_REFUSAL, run-setup.tsx and settings/plugins.tsx. The only hit is one run-setup.tsx mention in campaigns.md, which this wording does not touch. Not re-read."
