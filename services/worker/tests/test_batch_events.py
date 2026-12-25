@@ -445,15 +445,13 @@ async def test_a_batch_of_non_relay_paths_opens_no_session_and_logs_nothing(
     caplog, monkeypatch
 ) -> None:
     """The recorded notice is a real `jobs/` object that is not a relay name; with the
-    job-level and phase files it is dropped before any database work: no session, no
+    phase files it is dropped before any database work: no session, no
     JSON decode of `data`, no log line, and one ack for the whole pull."""
     job_id = uuid4()
     prefix = f"jobs/{job_id}/agent"
     pull = [_notice(ack_id="recorded")] + [
         _notice(name, ack_id=name)
         for name in (
-            f"{prefix}/live/trials.json",
-            f"{prefix}/live/harbor.log.tail",
             f"{prefix}/manifest.json",
             f"jobs/{job_id}/grader/done.json",
         )
@@ -481,6 +479,45 @@ async def test_a_batch_of_non_relay_paths_opens_no_session_and_logs_nothing(
     assert sorted(subscription.acked) == sorted(m.ack_id for m in pull)
     assert subscription.nacked == []
     assert [r for r in caplog.records if r.name == "ge_worker.batch_events"] == []
+
+
+async def test_each_live_write_is_announced_where_its_readers_listen() -> None:
+    """A log line and a new trial wake the job's pages; a trial's batch wakes its open
+    streams. Two writes of the log in one pull are one notice (START-SH-LIVELOG)."""
+    job_id = uuid4()
+    live = f"jobs/{job_id}/agent/live"
+    names = ("harbor.log.tail", "harbor.log.tail", "trials.json")
+    pull = [
+        _notice(f"{live}/{name}", ack_id=str(n))
+        for n, name in enumerate((*names, "task__trial/batches/00000001.jsonl"))
+    ]
+    session = AsyncMock()
+
+    @asynccontextmanager
+    async def sessions():
+        """Hand the consumer the recording session."""
+        yield session
+
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions,  # type: ignore[arg-type]
+        DEPLOYMENT,
+        Waker(),
+        [(RELAY_EVENTS, subscription)],
+    )
+    await consumer.handle(RELAY_EVENTS, subscription, pull)
+
+    sent = sorted(
+        tuple(call.args[0].compile(dialect=postgresql.dialect()).params.values())
+        for call in session.execute.await_args_list
+    )
+    assert sent == [
+        ("ge_live_changes", f"job:{job_id}"),
+        ("ge_live_changes", f"job_log:{job_id}"),
+        ("ge_worker_queues", f"live_relay:{job_id}:task__trial"),
+    ]
+    session.commit.assert_awaited_once()
+    assert sorted(subscription.acked) == ["0", "1", "2", "3"]
 
 
 def test_the_recorded_notice_carries_the_attributes_the_parse_reads() -> None:

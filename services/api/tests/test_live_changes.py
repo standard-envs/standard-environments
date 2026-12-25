@@ -391,3 +391,23 @@ def test_verdict_writes_wake_siblings_and_the_origin_issue(
         )
         == 2
     )
+
+
+async def test_a_jobs_log_subject_is_heard_by_the_jobs_readers_only(
+    monkeypatch,
+) -> None:
+    """`job_log:` follows the job's own read rule, so a stranger never learns that a
+    run's log moved (START-SH-LIVELOG)."""
+    mine, theirs = uuid4(), uuid4()
+
+    async def readable(_session, _principal, asked):
+        """Admit the viewer's own job."""
+        return [r for r in asked if (r.kind, r.id) == ("job", mine)]
+
+    monkeypatch.setattr(live_changes, "readable_resources", readable)
+    heard = await live_changes.readable_subjects(
+        Mock(spec=AsyncSession),
+        Principal(user_id="alice", role=Role.CONTRIBUTOR),
+        [f"job_log:{mine}", f"job_log:{theirs}", "job_log:not-an-id"],
+    )
+    assert heard == {f"job_log:{mine}"}

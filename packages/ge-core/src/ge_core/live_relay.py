@@ -53,6 +53,9 @@ MAX_BATCHES_PER_READ = 64
 MAX_READ_BYTES = 32 * 1024 * 1024
 MAX_DISCOVERY_NAMES = 4096
 TRIAL_INDEX_NAME = "trials.json"
+#: The job's own live files, and the page subject a write to each names: the index
+#: moves what the job's read lists, the tail its log alone.
+_JOB_SUBJECTS = {TRIAL_INDEX_NAME: "job", LOG_TAIL_NAME: "job_log"}
 #: Create-only per-channel discovery markers (`-trials/<channel>`): `-` (ASCII 45)
 #: never matches `_TRIAL_NAME` and sorts before every `[A-Za-z0-9]` channel's batches.
 TRIAL_MARKERS_PREFIX = "-trials/"
@@ -135,31 +138,49 @@ def relay_subject(job_id: UUID | str, trial: str) -> str:
     return f"live_relay:{UUID(str(job_id))}:{trial}"
 
 
-def relay_notice(object_name: str) -> tuple[UUID, str] | None:
-    """The job and trial a bucket object name belongs to when it is a live-relay
-    object (a batch, a boundary batch, `meta.json` or `restart.json`), else None."""
+def _agent_live_name(object_name: str) -> tuple[UUID, str] | None:
+    """The job a name under `live_prefix(job, "agent")` belongs to and the rest of the
+    name, else None."""
     head, _, rest = object_name.partition("/")
     job, _, rest = rest.partition("/")
     phase, _, rest = rest.partition("/")
     live, _, rest = rest.partition("/")
+    if head != "jobs" or phase != BatchPhase.AGENT.value or live != "live":
+        return None
+    try:
+        job_id = UUID(job)
+    except ValueError:
+        return None
+    return (job_id, rest) if str(job_id) == job else None
+
+
+def job_notice(object_name: str) -> str | None:
+    """The page subject a write to one of a job's own live files names (its trial index
+    or its log tail), else None."""
+    named = _agent_live_name(object_name)
+    kind = _JOB_SUBJECTS.get(named[1]) if named else None
+    return f"{kind}:{named[0]}" if named and kind else None
+
+
+def relay_notice(object_name: str) -> tuple[UUID, str] | None:
+    """The job and trial a bucket object name belongs to when it is a live-relay
+    object (a batch, a boundary batch, `meta.json` or `restart.json`), else None."""
+    named = _agent_live_name(object_name)
+    if named is None:
+        return None
+    job_id, rest = named
     # Review note: `partition` splits at the first "/" only, so a batch's `name` is
     # `batches/NNNNNNNN.jsonl`, which `_BATCH_NAME` matches in full. The test
     # `test_every_name_the_writer_produces_maps_to_one_subject` runs the real
     # writer's names through here, and every batch is accepted.
     trial, _, name = rest.partition("/")
-    if head != "jobs" or phase != BatchPhase.AGENT.value or live != "live":
-        return None
     if not _TRIAL_NAME.fullmatch(trial):
         return None
     if name not in ("meta.json", RESTART_POINTER_NAME) and not _BATCH_NAME.fullmatch(
         name
     ):
         return None
-    try:
-        job_id = UUID(job)
-    except ValueError:
-        return None
-    return (job_id, trial) if str(job_id) == job else None
+    return job_id, trial
 
 
 @dataclass(slots=True)

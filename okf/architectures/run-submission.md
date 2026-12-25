@@ -3787,7 +3787,8 @@ The import records that store's scope beside its private snapshot digest; the co
   (`infra/gcpbatch/relay_events.tf`, `OBJECT_FINALIZE` under `jobs/`) only observes writes: the
   worker's event consumer keeps those under `jobs/<job_id>/agent/live/<trial>/` (a batch, a
   boundary batch, `meta.json`, `restart.json`; `live_relay.relay_notice`) and announces them to
-  open trial streams. `LiveRelayReader` stays the reader, and nothing writes or deletes
+  open trial streams. It announces the job's own `trials.json` and `harbor.log.tail` beside those
+  folders to the job's open pages (`live_relay.job_notice`). `LiveRelayReader` stays the reader, and nothing writes or deletes
   through the notification.
   An enrolled GCP Batch canary writes through its own service account and
   managed-folder grant at `jobs/<job_id>/`. Retiring that grant preserves the
@@ -3849,8 +3850,7 @@ as recognized token patterns before returning its final 256 KiB, so
 truncation cannot expose credentials spanning the preview boundary and late
 errors remain visible. Larger sources return an explicit `too_large` state, decided from the
 manifest's recorded sizes before any byte is fetched (SN-U8); each stored log is then read
-through the verifying reader and scrubbed whole, at most `LOG_READS` (two) at a time per
-process, and the in-process `_LOG_CACHE` is gone, so every request reads the store. A
+through the verifying reader and scrubbed whole, and the in-process `_LOG_CACHE` is gone, so every request reads the store. A
 windowed scrub of the tail alone was tried and refused: the keyed-JSON pass pairs quotes across
 the whole text, and a registered composite secret can straddle any newline. Excess companion-file counts
 fall back to the root log when present, or a capped companion set otherwise,
@@ -3991,17 +3991,19 @@ Logs are streamed while execution runs (414 layer 3): the docker lane's growing
 there (`relayed_log_tail`, ticket 445; no worker copy), are returned with
 `streaming: true`, scrubbed like every other read, and cut at the last newline
 so a partially written credential cannot escape through a live snapshot; a
-batch job whose tail has not arrived answers `agent: pending`.
+batch job whose tail has not arrived answers `agent: pending`. An open page reads the tail
+again when its write is announced (`job_log:<id>`, [live events](live-events.md)).
 The VM relay's native wake, failure retry and final flush contract is described
 in [Live publication from the agent VM](two-vm-gcp-batch.md#live-publication-from-the-agent-vm-414).
 Cloud cleanup
 failures affect only their own phase and do not discard other phase
 diagnostics.
 
-Per-process request admission bounds expensive reads globally and per principal.
-No cache retains previews: every request reads the store, local or remote, and
-`LOG_READS` is the only per-process state. Cancellation does not release
-an admission slot while its background read or scrubbing work is still active.
+No cache retains previews and no read is refused for following or joining another: every
+request reads the store, local or remote. The limiter that did (`LOG_READS`, one read per person
+in two seconds and two per process) went on 2026-12-25: it had no recorded incident and refused
+a log that moves every second. The route closes its database session before the store is read, so an
+open log holds no connection meanwhile. A cancelled request still drains its read before it ends.
 
 GCP reads act as the configured worker account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`),
 impersonated through `factory.gcp_worker_credentials`; no key or vault read is involved.

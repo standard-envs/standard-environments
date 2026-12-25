@@ -8,8 +8,6 @@ import json
 import logging
 import os
 import stat
-import time
-from collections import OrderedDict
 from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
@@ -21,7 +19,6 @@ import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import (
     JobGatewayRoute,
     JobProviderPhase,
@@ -91,39 +88,6 @@ class JobLogRead(BaseModel):
     content: str | None = None
     truncated: bool = False
     streaming: bool = False  # read while the job runs; it will grow (414)
-
-
-class LogReadBusy(Exception):
-    pass
-
-
-class LogReadAdmission:
-    """Bound heavy requests and principal bookkeeping within this API process."""
-
-    def __init__(self) -> None:
-        self.active: set[str] = set()
-        self.started: OrderedDict[str, float] = OrderedDict()
-
-    async def run[T](
-        self, principal: str, read: Callable[[], Coroutine[Any, Any, T]]
-    ) -> T:
-        now = time.monotonic()
-        if len(self.active) >= 2 or principal in self.active:
-            raise LogReadBusy()
-        if now - self.started.get(principal, float("-inf")) < 2:
-            raise LogReadBusy()
-        self.started.pop(principal, None)
-        self.started[principal] = now
-        while len(self.started) > 1024:
-            self.started.popitem(last=False)
-        self.active.add(principal)
-        try:
-            return await await_without_cancelling(asyncio.create_task(read()))
-        finally:
-            self.active.remove(principal)
-
-
-LOG_READS = LogReadAdmission()
 
 
 async def plugin_gateway_secret_refs(

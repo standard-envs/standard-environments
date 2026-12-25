@@ -1,0 +1,68 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:23.621869Z"
+  kind: reread
+  status: pass
+  method: "Read the job-log bullet and the job_log subject row against job_notice, relay_announcement, LIVE_KINDS, SAME_RULE, JobLogs and afterCurrentQueryReads. The rest of the note was not re-read."
+  details: "START-SH-LIVELOG: a write of a running GCP Batch job's log or trial index now reaches its open pages, and the log-read limiter is gone."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:25.353002Z"
+  kind: reread
+  status: pass
+  method: "Read the relay-notice, job-log read and no-cache paragraphs against relay_object_name, job_notice, get_job_logs, read_job_logs and relayed_log_tail, and searched the note for LOG_READS. The rest of the note was not re-read."
+  details: "START-SH-LIVELOG: a write of a running GCP Batch job's log or trial index now reaches its open pages, and the log-read limiter is gone."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:26.883617Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on what the worker announces when a live object lands against relay_notice and job_notice. The rest of the note was not re-read."
+  details: "START-SH-LIVELOG: a write of a running GCP Batch job's log or trial index now reaches its open pages, and the log-read limiter is gone."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:28.526201Z"
+  kind: reread
+  status: pass
+  method: "Read the Logs tab bullet against JobLogs, LogText and read_job_logs. The Live log bullet beside it is main's, and the rest of the note was not re-read."
+  details: "START-SH-LIVELOG: a write of a running GCP Batch job's log or trial index now reaches its open pages, and the log-read limiter is gone."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:30.291963Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs guide lines of Initial guides against the runs-list-live-log block of docs_seed/runs.json. The rest of the note was not re-read."
+  details: "START-SH-LIVELOG: the note names the Runs guide's new Execution logs paragraph."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:32.137204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed. Searched for live-events, job-logs, JobLogs, job log and /logs: only the sources entry names it. The note was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:34.131852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it covers job-logs.tsx. Searched for live-events, job-logs, JobLogs, Refresh logs, harbor.log and /logs, and read the opening of 'Logs are job evidence': none of the matches says when a running job's log is re-read. The rest of the note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:14:35.857689Z"
+  kind: reread
+  status: pass
+  method: "Read the event-consumer sentence on live-relay objects against relay_object_name, relay_announcement and _commit in batch_events.py. The rest of the note was not re-read."
+  details: "START-SH-LIVELOG: a write of a running GCP Batch job's log or trial index now reaches its open pages, and the log-read limiter is gone."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:51:35.403413Z"
+  kind: reread
+  status: pass
+  method: "Read the no-cache paragraph, with the sentence added on the closed session, against get_job_logs and read_job_logs. The rest of the note was not re-read."
+  details: "START-SH-LIVELOG: the job-log route closes its database session before it reads the store (PR 4751 review)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:54:39.280917Z"
+  kind: reread
+  status: pass
+  method: "Read what the TM-15, TM-25, TB12 and live-relay rows say of job-log reads against get_job_logs, read_job_logs and relayed_log_tail. Their other claims and the rest of the note were not re-checked."
+  details: "START-SH-LIVELOG: TM-15 lists concurrent job-log reads per viewer as not bounded, since their limiter is gone."

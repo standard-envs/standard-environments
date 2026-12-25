@@ -1333,7 +1333,8 @@ Roll back to a schema-7 worker only after all live Batch jobs with schema-8 hand
 The agent VM's live-relay writes arrive the same way (2026-11-07): the Batch bucket's
 `OBJECT_FINALIZE` notification on `jobs/` (`infra/gcpbatch/relay_events.tf`, topic
 `ge-batch-relay-events`) lets the worker wake the open trial streams of a trial the moment a
-batch, `meta.json` or `restart.json` lands (`live_relay.relay_notice`), so the API no longer rereads
+batch, `meta.json` or `restart.json` lands (`live_relay.relay_notice`), and the job's open pages when
+its `trials.json` or `harbor.log.tail` does (`live_relay.job_notice`), so the API no longer rereads
 the bucket on a timer. It observes the bucket and changes nothing in it.
 
 With `GE_GCPBATCH__EVENTS_TOPIC` set, `client._build` gives every Batch job a

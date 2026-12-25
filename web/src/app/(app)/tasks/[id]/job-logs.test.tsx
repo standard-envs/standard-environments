@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "@/data/client";
 import { JobLogs } from "@/components/job-logs";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("shows retained pretrial failure text without a trial", async () => {
   vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{ phase: "agent", path: "harbor.log",
@@ -32,7 +33,7 @@ it("explains oversized preview refusal", async () => {
 
 it.each([
   ["withheld", "Subscription-run logs are withheld until capture-time credential redaction is available."],
-  ["pending", "Waiting for the first log lines; this refreshes when the job moves, or use Refresh logs."],
+  ["pending", "Waiting for the first log lines. Refresh logs asks again."],
 ] as const)("explains %s previews", async (status, message) => {
   vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
     phase: "execution", path: "harbor.log", status, content: null, truncated: false,
@@ -63,4 +64,75 @@ it("marks a log that is still being written as streaming", async () => {
   render(<QueryClientProvider client={new QueryClient()}><JobLogs jobId="job" terminal={false} /></QueryClientProvider>);
   expect(await screen.findByText("vm boot")).toBeInTheDocument();
   expect(screen.getByText("streaming")).toBeInTheDocument();
+});
+
+/** One read of a log that is still being written. */
+const running = (content: string) => [{
+  phase: "agent", path: "harbor.log", status: "available" as const, content, truncated: false, streaming: true,
+}];
+
+/** Mount a running job's log under the tab's live stream, once its first text is shown. */
+async function mountRunning(): Promise<void> {
+  installFakeEventSource();
+  const { Wrapper } = liveWrapper();
+  render(<JobLogs jobId="job" terminal={false} />, { wrapper: Wrapper });
+  await screen.findByText("line 1");
+  await waitFor(() => expect(streamSubjects()).toEqual(["job:job", "job_log:job"]));
+  await act(async () => { markReady(); });
+}
+
+it("shows new lines when the run's log moves, though the job itself did not", async () => {
+  const read = vi.spyOn(api, "fetchJobLogs").mockResolvedValue(running("line 1"));
+  await mountRunning();
+  read.mockResolvedValue(running("line 1 and 2"));
+  await act(async () => { emitChange(["job_log:job"]); });
+  expect(await screen.findByText("line 1 and 2")).toBeInTheDocument();
+});
+
+it("reads once more after the read in flight, however often the log moved during it", async () => {
+  const read = vi.spyOn(api, "fetchJobLogs").mockResolvedValue(running("line 1"));
+  await mountRunning();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refresh logs" })).toBeEnabled());
+  read.mockClear();
+  const answers: Array<(logs: ReturnType<typeof running>) => void> = [];
+  read.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+  await act(async () => { emitChange(["job_log:job"]); });
+  expect(read).toHaveBeenCalledTimes(1);
+  for (let n = 0; n < 5; n += 1) await act(async () => { emitChange(["job_log:job"]); });
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => { answers[0]!(running("line 2")); });
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(async () => { answers[1]!(running("line 7")); });
+  expect(await screen.findByText("line 7")).toBeInTheDocument();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the log's text on the page when one re-read fails", async () => {
+  const read = vi.spyOn(api, "fetchJobLogs").mockResolvedValue(running("line 1"));
+  await mountRunning();
+  read.mockRejectedValue(new Error("storage unavailable"));
+  await act(async () => { emitChange(["job_log:job"]); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load execution logs");
+  expect(screen.getByText("line 1")).toBeInTheDocument();
+});
+
+it("keeps a running log at its newest line until the reader scrolls up", async () => {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+  const read = vi.spyOn(api, "fetchJobLogs").mockResolvedValue(running("line 1"));
+  await mountRunning();
+  const box = screen.getByText("line 1");
+  expect(box.scrollTop).toBe(900);
+  box.scrollTop = 100;
+  fireEvent.scroll(box);
+  read.mockResolvedValue(running("line 2"));
+  await act(async () => { emitChange(["job_log:job"]); });
+  expect(await screen.findByText("line 2")).toBe(box);
+  expect(box.scrollTop).toBe(100);
+  box.scrollTop = 600;
+  fireEvent.scroll(box);
+  read.mockResolvedValue(running("line 3"));
+  await act(async () => { emitChange(["job_log:job"]); });
+  expect(await screen.findByText("line 3")).toBe(box);
+  expect(box.scrollTop).toBe(900);
 });

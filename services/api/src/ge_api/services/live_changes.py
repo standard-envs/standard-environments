@@ -76,6 +76,7 @@ LIVE_KINDS: dict[
 ] = {
     "job": "sync",
     "job_stage": "sync",
+    "job_log": "sync",
     "trial": "sync",
     "run_group": "sync",
     "run_group_retry": "sync",
@@ -475,10 +476,11 @@ REST_READS: dict[
 PARTED = frozenset({"refinement"})
 
 
-#: Kinds decided by another kind's read rule: `job_stage:` is readable when its job is,
-#: retry and verdict notices when their group is.
+#: Kinds decided by another kind's read rule: `job_stage:` and `job_log:` are readable
+#: when their job is, retry and verdict notices when their group is.
 SAME_RULE: dict[str, str] = {
     "job_stage": "job",
+    "job_log": "job",
     "run_group_retry": "run_group",
     "run_group_verdicts": "run_group",
 }
