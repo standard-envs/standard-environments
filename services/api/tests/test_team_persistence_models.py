@@ -31,6 +31,7 @@ _GRADE_STATUSES = frozenset({"complete", "incomplete", "withheld", "errored"})
 #: Added to a table of `_MIGRATION` by its own later migration (STA-1073).
 _BINDING_MIGRATION = _MIGRATION.with_name("20261222_job_seat_binding.py")
 _OWNER_PAID_MIGRATION = _MIGRATION.with_name("20261223_owner_paid_team_seats.py")
+_EFFORTS_MIGRATION = _MIGRATION.with_name("20261225_team_member_efforts.py")
 _BINDING_CHECK = "ck_job_seat_credentials_binding_is_object"
 
 
@@ -234,6 +235,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
         "observed_cli",
         "observed_model",
         "observed_version",
+        "observed_reasoning",
         "lifecycle_status",
         "assigned",
         "assignment_count",
@@ -408,6 +410,15 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
         ),
     )
     _load_migration(_OWNER_PAID_MIGRATION).upgrade()
+    # The effort an agent ran at came later still (STA-1591).
+    with monkeypatch.context() as later_op:
+        later_op.setattr(alembic.op, "execute", lambda _statement: None)
+        later_op.setattr(
+            alembic.op,
+            "add_column",
+            lambda table, col: scratch.tables[table].append_column(col),
+        )
+        _load_migration(_EFFORTS_MIGRATION).upgrade()
     assert created_tables == [
         "run_group_team_target_seats",
         "job_team_lineups",

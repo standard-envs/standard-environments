@@ -1,0 +1,56 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:03.473706Z"
+  kind: reread
+  status: pass
+  method: "Read the ask registry passage (Asks follow the run-group design, to the consumer's versions) against ASK_TABLES, ask_sql and the migration, and tried the trigger on a scratch database: insert, update, delete and cascade. The rest of the note was not read."
+  details: "The trial_team_members ask and its migration."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:05.101788Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on the stored seats and the persistence schema against db/tables/harbor.py and the migration. The rest of the note was not read."
+  details: "The observed_reasoning column of trial_team_members."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:06.769992Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for trial_team_members, TrialTeamMember, observed_reasoning, run_list_asks and ASK_TABLES; none is named. The note was not re-read."
+  details: "Named only because db/tables/harbor.py changed."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:37.670829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for trial_team_members, TrialTeamMember, observed_reasoning, run_list_asks and ASK_TABLES. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:37.670829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for trial_team_members, TrialTeamMember, observed_reasoning, run_list_asks and ASK_TABLES. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:37.670829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for trial_team_members, TrialTeamMember, observed_reasoning, run_list_asks and ASK_TABLES. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:37.670829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for trial_team_members, TrialTeamMember, observed_reasoning, run_list_asks and ASK_TABLES. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:12:37.670829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for trial_team_members, TrialTeamMember, observed_reasoning, run_list_asks and ASK_TABLES. The notes were not re-read."
+  details: "Named only because run-submission.md changed."

@@ -302,6 +302,11 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     ("trial_rewards", _TRIAL_JOBS.format(trial="{r}.trial_id"), ("status", "value")),
     (
+        "trial_team_members",
+        _TRIAL_JOBS.format(trial="{r}.trial_id"),
+        ("observed_reasoning", "planned_cli", "planned_reasoning"),
+    ),
+    (
         "trial_outcomes",
         _ROW_JOB,
         (
