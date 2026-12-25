@@ -989,8 +989,9 @@ The per-agent endpoint refreshes once for an admitted missing release, then vali
 
 Since 2026-12-24 the retained gateway proof of a CLI with its own provider no longer makes it
 `available` to every caller: it takes the owner, or a runnable API key of the caller's own that the
-gateway can call (`routable_keys`; on a plugin read, a key a save admits). So a member with no
-credential reads codex, claude-code and grok-build as unavailable, with the reason its own
+gateway can call (`routable_keys`; on a plugin read, a key a save admits). A full row also needs
+that key to offer a model: a listed key with none does not count, as for plugin keys (#1784). So a
+member with no credential reads codex, claude-code and grok-build as unavailable, with the reason its own
 credential path gives, instead of a card whose launch the server refuses.
 
 A non-owner outside `local` also gets `gateway_models: null`: the launcher offers that catalog before any `byo_api_key` route, so leaving it in would default the pick to the owner's key.

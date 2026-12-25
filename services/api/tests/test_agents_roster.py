@@ -1623,7 +1623,7 @@ async def test_a_member_gets_a_gateway_cli_only_with_a_key_it_can_run_on(
         lambda *_: "cheaperinference/proven",
     )
 
-    async def codex(keys, *, owner: bool):
+    async def codex(keys, *, owner: bool, full: bool = False):
         """codex's verdict row for a caller holding `keys`."""
         row = await _roster_row(
             monkeypatch,
@@ -1632,13 +1632,24 @@ async def test_a_member_gets_a_gateway_cli_only_with_a_key_it_can_run_on(
             owner_keys_routes=owner,
             platform_gateway_available=True,
             cheaperinference_byok_enabled=True,
-            include_models=False,
+            include_models=full,
         )
         return row.state
 
     assert await codex([], owner=False) is AgentAvailability.UNAVAILABLE
     assert await codex([_openrouter_key(4)], owner=False) is AgentAvailability.AVAILABLE
     assert await codex([], owner=True) is AgentAvailability.AVAILABLE
+
+    # A key whose list was read and holds no model opens nothing (local review).
+    async def lists_nothing(session, catalogs, credentials, credential_ids):
+        """The one saved key, with a fresh list of no models."""
+        return [(credentials[0], _listed_catalog(CredentialProvider.OPENROUTER, 0))]
+
+    monkeypatch.setattr(agents_service, "own_key_catalogs", lists_nothing)
+    assert (
+        await codex([_openrouter_key(4)], owner=False, full=True)
+        is AgentAvailability.UNAVAILABLE
+    )
 
 
 async def test_the_only_sign_in_is_the_pick_where_no_key_is_usable(monkeypatch) -> None:

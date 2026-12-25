@@ -975,6 +975,14 @@ async def list_agent_roster(
                 listed=listed if include_models else frozenset(),
             )
 
+        # The verdict list and a key this read left unlisted count by the key alone;
+        # a listed key counts only when it lists models (#1784).
+        key_routed = any(
+            route.credential_id is not None
+            and route.catalog.freshness in (None, CatalogFreshness.FRESH)
+            for route in model_routes
+        )
+
         # The platform's key is the owner's: anyone else reaches the gateway only on a
         # key of their own that it can call (2026-12-24).
         caller_keys = (
@@ -990,18 +998,14 @@ async def list_agent_roster(
             definition.error is None
             and alternate_gateway_proof
             and platform_gateway_available
-            and (owner_keys_routes or caller_keys)
+            and (
+                owner_keys_routes
+                or (caller_keys and (key_routed or not include_models))
+            )
         ):
             state = AgentAvailability.AVAILABLE
             reason = None
 
-        # The verdict list and a key this read left unlisted count by the key alone;
-        # a listed key counts only when it lists models (#1784).
-        key_routed = any(
-            route.credential_id is not None
-            and route.catalog.freshness in (None, CatalogFreshness.FRESH)
-            for route in model_routes
-        )
         if state is AgentAvailability.UNAVAILABLE and any(
             choice.kind is CredentialKind.API_PROXY for choice in credential_choices
         ):
