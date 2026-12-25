@@ -27,6 +27,10 @@ RECORD_TIMEOUT_SEC = 30
 #: The trial payload key ingest keeps the report under.
 START_REPORT_KEY = "_ge_start"
 
+#: A part's fields a reader who did not submit the run gets; any other is emptied.
+_FACTS = frozenset(
+    {"service", "command", "state", "health", "exit_code", "up", "grader", "passed"}
+)
 #: Hidden, so no listing or download of trial files serves its log lines.
 _PREFIX = ".ge-start-"
 
@@ -46,6 +50,8 @@ def compose_containers(output: str) -> list[dict[str, Any]]:
     """The services in `compose ps --format json`: an object a line, or one array.
     Compose's warnings share the stream and are skipped."""
     found: list[dict[str, Any]] = []
+    # Review finding shown invalid: `ps` JSON never spans lines. Compose prints one
+    # compact array up to 2.20.3, one object a line from 2.21.0 (source read to 5.5.0).
     for line in output.splitlines():
         try:
             parsed = json.loads(line)
@@ -71,6 +77,36 @@ def compose_containers(output: str) -> list[dict[str, Any]]:
                 }
             )
     return found
+
+
+def not_started(error: BaseException) -> dict[str, Any]:
+    """The one row of a start that failed with no container listed, such as a build."""
+    return {
+        "service": "environment",
+        "state": "did not start",
+        "health": "",
+        "exit_code": None,
+        "up": False,
+        "log": last_lines([str(error) or type(error).__name__]),
+    }
+
+
+def _facts(row: dict[str, Any]) -> dict[str, Any]:
+    """*row* with every field that is not a listed fact emptied."""
+    return {
+        key: value if key in _FACTS else [] if isinstance(value, list) else None
+        for key, value in row.items()
+    }
+
+
+def facts_only(report: dict[str, Any]) -> dict[str, Any]:
+    """*report* without output, errors or file names: a task's containers write them."""
+    parts = {
+        name: [_facts(row) for row in report[name]]
+        for name in ("containers", "collectors")
+    }
+    startup = report["startup"] and _facts(report["startup"])
+    return {**parts, "startup": startup, "missing_files": []}
 
 
 def collect_hooks(task_toml: Path) -> frozenset[tuple[str, str]]:

@@ -26,7 +26,7 @@ from ge_api.schemas import (
     ValidityGateRead,
     ValidityGateRungRead,
 )
-from ge_core.harbor.start_report import START_REPORT_KEY
+from ge_core.harbor.start_report import START_REPORT_KEY, facts_only
 from ge_core.models.task import RUNG_TARGETS, GateRung
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -146,13 +146,10 @@ async def read_gate_start(
     # folder (compose_networks.py), so this report is our environment's own.
     if report is None:
         return None
-    start = GateStartRead.model_validate(report)
     if runner not in (principal.user_id, contributor_id):
         # A task's containers can print the key that paid the run: facts only here.
-        for row in (*start.containers, *start.collectors, start.startup):
-            if row is not None:
-                row.log = []
-    return start
+        report = facts_only(report)
+    return GateStartRead.model_validate(report)
 
 
 async def read_task_validity_gate(

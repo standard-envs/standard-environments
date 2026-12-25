@@ -143,6 +143,41 @@ async def test_a_start_harbor_cuts_off_at_its_limit_is_still_recorded(
     assert [c["service"] for c in report(env)["containers"]][-1] == "observer"
 
 
+@pytest.mark.parametrize(
+    ("failure", "kept"),
+    [
+        (
+            RuntimeError(f"Docker compose command failed. Stdout: {LOGS}"),
+            [f"log line {n}" for n in range(20, 40)],
+        ),
+        (asyncio.CancelledError(), ["CancelledError"]),
+    ],
+    ids=["build-failed", "cut-off"],
+)
+async def test_a_start_that_fails_before_any_container_keeps_its_last_lines(
+    tmp_path, monkeypatch, failure, kept
+):
+    """A build or early Compose failure leaves nothing for `ps` to list."""
+    env = environment(tmp_path)
+
+    async def start(_self, force_build):
+        """Fail before any container is made."""
+        raise failure
+
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    compose(monkeypatch, env, {"ps": ExecResult(stdout="", return_code=0)})
+
+    with pytest.raises(type(failure)):
+        await env.start(False)
+
+    read = read_start_report(tmp_path / "trial", tmp_path / "trial")
+
+    assert read is not None
+    [row] = read["containers"]
+    assert (row["service"], row["state"]) == ("environment", "did not start")
+    assert (row["up"], row["grader"], row["log"]) == (False, False, kept)
+
+
 async def test_a_record_that_fails_leaves_the_start_as_it_was(tmp_path, monkeypatch):
     """Recording is diagnostics: a broken `ps` never fails a start that worked."""
     env = environment(tmp_path)

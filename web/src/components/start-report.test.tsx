@@ -44,6 +44,13 @@ describe("StartReport", () => {
     expect(part("Containers").getByText("finished")).toBeTruthy();
   });
 
+  it("says a collector with neither exit code nor error failed, as another person reads it", () => {
+    const masked = { ...WIRE.collectors[0], exit_code: null, error: null, log: [] };
+    render(<StartReport start={startWireSchema.parse({ ...WIRE, collectors: [masked] })} />);
+
+    expect(part("Files for the grader").getByText("failed")).toBeTruthy();
+  });
+
   it("shows no output under a part that worked and says when nothing was recorded", () => {
     const worked = {
       ...WIRE,

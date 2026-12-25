@@ -35,7 +35,7 @@ export function StartReport({ start }: { start: GateStart }) {
             key={index}
             name={`${row.service}: ${row.command}`}
             ok={!row.error && row.exitCode === 0}
-            status={row.error ?? `exit ${row.exitCode}`}
+            status={row.error ?? (row.exitCode === null ? "failed" : `exit ${row.exitCode}`)}
             log={row.log}
           />
         ))}

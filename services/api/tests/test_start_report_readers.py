@@ -38,13 +38,13 @@ REPORT = {
 PRINTED = {
     **REPORT,
     "containers": [{**REPORT["containers"][0], "log": ["container line"]}],
-    "startup": {"passed": False, "error": "failed", "log": ["step line"]},
+    "startup": {"passed": False, "error": "step said", "log": ["step line"]},
     "collectors": [
         {
             "service": "world",
             "command": "sh /collect.sh",
-            "exit_code": 3,
-            "error": None,
+            "exit_code": None,
+            "error": "collector said",
             "log": ["collector line"],
         }
     ],
@@ -160,8 +160,11 @@ async def test_another_persons_run_shows_no_printed_lines(
     rows = [*start.containers, start.startup, *start.collectors]
     lines = [["container line"], ["step line"], ["collector line"]]
     assert [row.log for row in rows] == (lines if printed else [[], [], []])
-    facts = (start.containers[0].exit_code, start.startup.error)
-    assert (*facts, start.collectors[0].exit_code) == (3, "failed", 3)
+    said = (start.startup.error, start.collectors[0].error, start.missing_files)
+    all_said = ("step said", "collector said", ["/app/report.md"])
+    assert said == (all_said if printed else (None, None, []))
+    facts = (start.containers[0].exit_code, start.startup.passed)
+    assert (*facts, start.collectors[0].command) == (3, False, "sh /collect.sh")
 
 
 async def test_only_the_nop_trials_record_is_a_gates_start() -> None:

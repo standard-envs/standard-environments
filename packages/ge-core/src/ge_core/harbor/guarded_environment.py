@@ -31,6 +31,7 @@ from ge_core.harbor.start_report import (
     collect_hooks,
     compose_containers,
     last_lines,
+    not_started,
     report_path,
 )
 
@@ -138,9 +139,10 @@ class GuardedDockerEnvironment(DockerEnvironment):
         await asyncio.to_thread(self._validate_task_compose)
         try:
             await super().start(force_build)
-        except BaseException:
+        except BaseException as exc:
             # Recorded before the teardown, also when Harbor cancels at its build limit.
-            await self._note_containers()
+            if not await self._note_containers():
+                self._note(containers=[not_started(exc)])
             raise
         await self._note_containers()
 
@@ -206,8 +208,9 @@ class GuardedDockerEnvironment(DockerEnvironment):
         done = self._start_report.get("collectors", [])
         self._note(collectors=[*done, {**entry, "log": last_lines(lines)}])
 
-    async def _note_containers(self) -> None:
-        """One `ps` after a start, with the last log lines of each service not up."""
+    async def _note_containers(self) -> bool:
+        """One `ps` after a start, with the last log lines of each service not up;
+        False when it noted none."""
         try:
             listed = await self._run_docker_compose_command(
                 ["ps", "--all", "--format", "json"],
@@ -232,9 +235,10 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 container["log"] = last_lines([logs.stdout or ""])
         except Exception:
             self.logger.warning("could not record the containers", exc_info=True)
-            return
+            return False
         if containers:
             self._note(containers=containers)
+        return bool(containers)
 
     def _note(self, **parts: Any) -> None:
         """Rewrite this environment's report; a failed write never fails the run."""
