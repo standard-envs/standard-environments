@@ -73,8 +73,8 @@ def _scratch_project(scratch: Path, workspace: Path) -> tuple[Path, str]:
 
 
 def _reinstall_stale(project: Path, workspace: Path) -> str | None:
-    """Copy in *workspace* and its patches (unused ones allowed), then reinstall with
-    no TTY on stale node_modules; the failure, or None once pnpm recreated the folder."""
+    """Copy in *workspace* and its patches, allowing unused ones, then reinstall with
+    no TTY on stale node_modules; the failure, or None once pnpm recreates it."""
     text = (ROOT / workspace).read_text()
     if "patchedDependencies:" in text:
         text += "\nallowUnusedPatches: true\n"
