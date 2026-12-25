@@ -92,11 +92,13 @@ and trace-to-skill without slowing the single-process API.
      path segment — no `/`, `\`, `.`, `..`, or control characters), `name` (unique with
      `(workflow_id, lane)`), `folder` (not null, unique with `(workflow_id, lane)`,
      generated once on creation as `<YYYY-MM-DD-HHMMSS>-<id8>` in UTC), nullable
-     `source_url` (`http://` or `https://` check constraint; STA-1181 brings its first
-     writer), `started_at`, `last_event_at`, `ended_at`. `<id8>` is the first 8 characters
-     of the lead session id. It is the first 8 of `run_id` instead when the lead id has
-     characters other than letters, digits and `-`, or when another run in the lane
-     already has that folder.
+     `source_url` (`http://` or `https://` check constraint), `started_at`,
+     `last_event_at`, `ended_at`. `<id8>` is the first 8 characters of the lead session id.
+     It is the first 8 of `run_id` instead when the lead id has characters other than
+     letters, digits and `-`, when another run in the lane already has that folder, or when
+     the run has no session yet. A first batch makes its run, or a server makes it earlier
+     with a link back to what started it (`trace_ingest.start_run`, the one writer of
+     `source_url`); such a run has no session until an agent sends one.
    - `trace_sessions`: `session_id`, `run_id` (`ON DELETE CASCADE`), `cli` (open text,
      no fixed enum), `cli_session_id` (`(run_id, cli, cli_session_id)` is unique), nullable
      `parent_cli_session_id` (stored by name because a subagent's first batch may arrive

@@ -1,0 +1,39 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1181-1"
+  at: "2026-12-25T04:59:16.927455Z"
+  kind: reread
+  status: pass
+  method: "Read 'Live workflow runs' through the run folder paragraphs against trace_ingest.py (start_run, _ensure_run, add_batch, end_run), trace_reads.py list_workflow_runs, run_save.py _summary and the run page's Source link. The rest of the note was not re-read."
+  details: "start_run is described; the folder of a run with no session ends in its own id."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1181-1"
+  at: "2026-12-25T04:59:18.740171Z"
+  kind: reread
+  status: pass
+  method: "Read decision 3 (runs and sessions) against db/tables/traces.py TraceRun and trace_ingest.py. The other decisions were not re-read."
+  details: "A server can make a run before any batch; start_run is the one writer of source_url."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "claude/sta-1181-1"
+  at: "2026-12-25T04:59:20.372435Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. The new Runs section states the agreed target design; only trace_ingest.start_run exists in this repository, and no sandbox code was read."
+  details: "Added Runs: a sandbox from a setup shows as one live workflow run."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/sta-1181-1"
+  at: "2026-12-25T04:59:22.213902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because they list trace_ingest.py. Searched the three for claims on how a run is made (first batch, make/create the run, source_url, _ensure_run, add_batch): none is made false. The notes were not re-read."
+- note: "okf/adrs/adr-0094-push-a-recorded-run.md"
+  by: "claude/sta-1181-1"
+  at: "2026-12-25T04:59:22.213902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because they list trace_ingest.py. Searched the three for claims on how a run is made (first batch, make/create the run, source_url, _ensure_run, add_batch): none is made false. The notes were not re-read."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "claude/sta-1181-1"
+  at: "2026-12-25T04:59:22.213902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because they list trace_ingest.py. Searched the three for claims on how a run is made (first batch, make/create the run, source_url, _ensure_run, add_batch): none is made false. The notes were not re-read."

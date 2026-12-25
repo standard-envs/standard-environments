@@ -1266,12 +1266,19 @@ rounds are read. While the service does not answer, no lane reads off and the ru
 
 A workflow is a trace folder: its id is the `folder_id`. A user's own agents send their
 steps to it while they work. `trace_runs` holds one row per run, named by the sender and
-unique in its lane of the workflow, with its folder and an optional `source_url` link, which
-nothing writes until STA-1181. The sender names the lane too, and one that names none gets
+unique in its lane of the workflow, with its folder and an optional `source_url` link. The
+sender names the lane too, and one that names none gets
 `default`. `trace_sessions` holds one row per CLI session or subagent in a run: its CLI and
 the CLI's own id, its seat, its parent by name, the last batch number, step and token
 counts, and the prefix of the key that opened it. `trace_group_id` is for the finished
 session saved as an ordinary trace; nothing writes it yet.
+
+A server can also start a run before any batch, with `trace_ingest.start_run`: it takes the
+workflow, the run's name, a lane and the link the run page shows as **Source**. The run is
+listed with no session until an agent sends a batch under that lane and name, and ending it
+with none saves no files. A run already there is left as it is, so a run that a batch made
+first gets no link. A deleted workflow starts no run, and a link that does not begin
+`http://` or `https://` is refused. No route calls it.
 
 | Route | Does |
 | -- | -- |
@@ -1476,7 +1483,8 @@ a `.` or another special character stays one path part (`workflow_prefix`). The 
 the folder when it makes the run and never renames it: the UTC start, then the first 8
 characters of the lead session's id. The lead is the first batch's `parent_session`, or its
 `session` when it has none. The run's own id stands in when the lead's id has characters
-other than letters, digits and `-`, or when another run in the lane already has that folder.
+other than letters, digits and `-`, when another run in the lane already has that folder, or
+when `start_run` made the run, which has no session yet.
 
 `se workflow push` (`_workflow_push`, STA-1382) sends a run recorded elsewhere, over the
 connection `done` would use. Without `--lane` it takes the order tracing does, reading the

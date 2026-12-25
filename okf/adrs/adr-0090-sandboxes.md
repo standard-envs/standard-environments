@@ -14,6 +14,7 @@ related:
   - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/adrs/adr-0046-prepaid-launch-gate.md"
   - "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  - "okf/adrs/adr-0079-live-agent-tracing.md"
   - "okf/adrs/adr-0083-combined-hosted-release.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1152"
@@ -181,6 +182,13 @@ Google measures what each sandbox VM sends, outside the VM, and one alert policy
 project emails a person when a VM passes a level within 24 hours. It only alerts: a person decides
 what to suspend. The level is a deployment secret, so the repository does not tell a sender how
 much goes unnoticed. [`infra/sandboxes`](../../infra/sandboxes/README.md) declares it.
+
+### Runs
+
+A sandbox launched from a setup shows as one run of a
+[live workflow](adr-0079-live-agent-tracing.md): the service starts the run with a link back
+to the sandbox's page and ends it when the sandbox ends. The agents' steps appear if the
+image sends them, and no platform key goes into the sandbox.
 
 ### Release placement
 
