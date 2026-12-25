@@ -1642,7 +1642,7 @@ def test_blank_run_and_lane_use_implicit_run(transcript, sent, monkeypatch):
     upload(_event(transcript, "Stop"))
     assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
     assert sent[0][1]["run"] == transcript.stem and "lane" not in sent[0][1]
-    assert sent[1:] == [("end", {"run": transcript.stem})]
+    assert sent[1:] == [("end", {**state.RUN_ENDED, "run": transcript.stem})]
 
 
 @pytest.mark.parametrize("accepted", [False, True])

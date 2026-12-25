@@ -1365,7 +1365,7 @@ def test_done_cli_filters_sessions_to_selected_cli(
     result = CliRunner().invoke(app, ["workflow", "done", "--cli", "claude-code"])
     assert result.exit_code == 0, result.output
     assert len(calls) == 1
-    assert json.loads(calls[0].content) == {"run": "claude-run"}
+    assert json.loads(calls[0].content) == {**state.RUN_ENDED, "run": "claude-run"}
 
 
 def test_uploader_records_invalid_workflow_id_for_api_key(

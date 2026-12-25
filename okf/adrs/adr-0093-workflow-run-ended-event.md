@@ -54,6 +54,10 @@ nothing to show why.
    with the run it ends, on the route that ends runs today. The app never guesses an end,
    from silence, from a closed agent or from a merged pull request. The rules for the sender
    are in [trace data](../architectures/trace-data.md#the-run-ended-event-sta-1364).
+   `se workflow done` counts as the owner saying it, since the user or their agent runs it
+   because the work is over. So it sends the event (decided 2026-12-25), also when it had to
+   save the end and the hooks send it later. The end a closing session sends and the page's
+   End run button stay plain.
 2. **`type` and `version` make the difference.** Without them the call is a plain end, as
    before: it ends the run and nothing comes of it. The answer's `event_id` is then null.
    One without the other, another value, or the two with a CLI session is a 422.
@@ -132,6 +136,9 @@ nothing to show why.
   ([runbook](../runbooks/refinement-service.md#the-day-the-address-is-set)).
 - A local worker sends only from a database of its own, which `mise run dev:db` makes. On
   production's it would give a local service the events and mark them delivered.
+- `se workflow done` runs inside the agent's last turn, so a round may miss what is still on
+  its way: that turn's last message, and the last steps of sub-agents still at work.
+- An `se` older than 0.2.4 sends a plain end for `done`, so its runs start no round.
 - An owner who forgets `type` gets a 200 with a null `event_id`, and no round. The log of
   calls can't show it: the CLI's own ends look the same.
 - The log of calls grows with every call a key makes. It goes with its workflow, and has no limit.

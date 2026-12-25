@@ -592,7 +592,7 @@ def done(cli: str | None = None) -> None:
             clis=WORKFLOW_CLIS,
             configured=state.configured_lane(connection)[0],
         )
-        body = {"run": target.run}
+        body = {**state.RUN_ENDED, "run": target.run}
         if target.lane:
             body["lane"] = target.lane
         url = connection.endpoint(auth)

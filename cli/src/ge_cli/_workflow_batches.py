@@ -190,11 +190,19 @@ class Session:
                 raise
 
     def end(
-        self, target: Destination, *, whole_run: bool = False, cleanup: bool = True
+        self,
+        target: Destination,
+        *,
+        whole_run: bool = False,
+        done: bool = False,
+        cleanup: bool = True,
     ) -> None:
-        """End a session or its implicit run after the final batches."""
-        body = target.run.copy()
-        if not whole_run:
+        """End a session or its implicit run after the final batches. With *done*, the
+        end is the one `se workflow done` saved, and says that the run is over."""
+        body: dict[str, Any] = target.run.copy()
+        if done:
+            body.update(state.RUN_ENDED)
+        elif not whole_run:
             body.update(cli=self.row["cli"], session=self.row["session"])
         response = target.post("end", body)
         if response.status_code not in (200, 404):

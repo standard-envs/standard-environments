@@ -178,7 +178,7 @@ def test_done_ends_the_calling_session_where_it_sent(
     result = CliRunner().invoke(app, ["workflow", "done"])
 
     assert result.exit_code == 0, result.output
-    assert platform.ends == [{"run": "lead", "lane": lane}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "lead", "lane": lane}]
     assert platform.runs["first", "lead"]["ended"] is ended
 
 
@@ -196,7 +196,7 @@ def test_done_takes_the_files_lane_for_a_session_in_two(env, monkeypatch):  # no
     result = CliRunner().invoke(app, ["workflow", "done"])
 
     assert result.exit_code == 0, result.output
-    assert platform.ends == [{"run": "lead", "lane": "theirs"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "lead", "lane": "theirs"}]
 
 
 @pytest.mark.parametrize(
@@ -223,7 +223,7 @@ def test_done_ends_a_named_run_in_the_callers_lane_or_the_files(
     result = CliRunner().invoke(app, ["workflow", "done"])
 
     assert result.exit_code == 0, result.output
-    assert platform.ends == [{"run": "team", "lane": lane}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "team", "lane": lane}]
 
 
 def test_a_session_joining_an_ended_run_in_a_file_lane_does_not_reopen_it(

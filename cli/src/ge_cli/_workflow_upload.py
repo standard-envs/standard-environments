@@ -149,7 +149,7 @@ def _flush_end_pending(
                     target.seat,
                 )
             try:
-                owner.end(destination, whole_run=True, cleanup=False)
+                owner.end(destination, done=True, cleanup=False)
             except UploadFailed as exc:
                 owner.error(exc)
                 if exc.status not in state.PERMANENT_REFUSALS:
