@@ -608,6 +608,9 @@ def with_launcher(lines: list[dict[str, Any]], task_dir: Path) -> list[dict[str,
     sends neither, so the server cannot say it."""
     root = task_dir.resolve()
     said = any(line["heading"] == LAUNCHER_LINE["heading"] for line in lines)
+    # Review finding shown invalid (look in `team/launcher` too): only a stored version
+    # has that folder. On disk a package keeps `start.sh` beside `task/`, and
+    # `restore_package` puts a pulled one back so.
     if said or not any((at / "start.sh").is_file() for at in (root, root.parent)):
         return lines
     return [*lines, dict(LAUNCHER_LINE)]

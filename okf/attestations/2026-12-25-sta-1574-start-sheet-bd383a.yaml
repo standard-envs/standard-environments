@@ -135,3 +135,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because web/src/proxy.test.ts gained a row for /bundles/start-sheet. Searched for proxy.test, proxy.ts and bundles: one matching line, the frontmatter source. The body was not re-read."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:45:15.206743Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the sheet's own rules against _main_source, _containers and _checked in services/start_sheet.py, and the size order against Harbor's _docker_compose_paths and a merge with docker compose config. The rest was read for the earlier stamp."
+  details: "Says a limit Compose sets on main replaces task.toml's."

@@ -709,6 +709,36 @@ async def test_a_size_launch_cannot_read_is_said_on_its_service(tmp_path) -> Non
     assert lines[2].text.startswith("db: image d:1; 2 CPUs, 1g;")
 
 
+@pytest.mark.parametrize(
+    ("limits", "size", "fix"),
+    [
+        ("cpus: 4", "4 CPUs, 4096 MB", None),
+        ("mem_limit: 8g", "2 CPUs, 8g", None),
+        (
+            "deploy: 3",
+            "2 CPUs, 4096 MB",
+            "Correct main's size: compose deploy must be a map.",
+        ),
+    ],
+)
+async def test_mains_size_is_the_one_compose_leaves_it(
+    tmp_path, limits, size, fix
+) -> None:
+    """Harbor puts the task's Compose file after the sizes of task.toml."""
+    _composed(tmp_path, f"services:\n  main:\n    {limits}\n")
+    toml = tmp_path / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            "[environment]\n", "[environment]\ncpus = 2\nmemory_mb = 4096\n"
+        )
+    )
+
+    container = _under(await _sheet(tmp_path), "Containers")[0]
+
+    assert container.text == (f"main: image plain-env:0.1.0; {size}; no health check.")
+    assert container.fix == fix
+
+
 async def test_an_approved_tag_is_not_called_changeable(tmp_path) -> None:
     """Launch pins a tag to its approved digest, so a later start gets the same one."""
     toml = _pinned_grader(tmp_path) / "task.toml"

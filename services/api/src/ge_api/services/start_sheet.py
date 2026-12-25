@@ -330,6 +330,14 @@ def _checked(service: dict[str, Any]) -> bool:
     return check.get("test") != ["NONE"]
 
 
+def _limits(name: str, service: dict[str, Any]) -> tuple[dict[str, object], list[str]]:
+    """The limits Compose sets on a service, and the fix for ones launch cannot read."""
+    try:
+        return service_limits(service), []
+    except ValueError as exc:
+        return {}, [f"Correct {name}'s size: {exc}."]
+
+
 def _containers(
     root: TaskPath,
     config: TaskConfig,
@@ -343,13 +351,19 @@ def _containers(
     builds = declared_compose_builds({"environment": {"services": services}})
     recipes = {build.service: build.path for build in builds}
     source, fix = _main_source(root, config, main, recipes.get("main"), sources)
-    memory = f"{env.memory_mb} MB" if env.memory_mb else None
+    limits, unread = _limits("main", main)
+    fixes = [fix, *unread] if fix else unread
+    # Harbor puts the task's Compose file after the sizes of task.toml.
+    size = _size(
+        limits.get("cpus", env.cpus),
+        limits.get("memory", f"{env.memory_mb} MB" if env.memory_mb else None),
+    )
     checked = env.healthcheck or _checked(main)
     lines = [
         _line(
             CONTAINERS,
-            f"main: {source}; {_size(env.cpus, memory)}; {_health(checked)}.",
-            fix,
+            f"main: {source}; {size}; {_health(checked)}.",
+            " ".join(fixes) or None,
         )
     ]
     unbounded = _unbounded(services)
@@ -357,12 +371,8 @@ def _containers(
         if name == "main":
             continue
         source, fix = _source(root, service, recipes.get(name))
-        fixes = [fix] if fix else []
-        limits: dict[str, object] = {}
-        try:
-            limits = service_limits(service)
-        except ValueError as exc:
-            fixes.append(f"Correct {name}'s size: {exc}.")
+        limits, unread = _limits(name, service)
+        fixes = [fix, *unread] if fix else unread
         checked = _checked(service)
         if name in unbounded:
             fixes.append(
@@ -672,10 +682,8 @@ def _compose_uses(uses: _Uses, tables: _Tables, process: Mapping[str, str]) -> N
             return
         if var in SERVICE_CHANNEL_NAMES:
             uses.add(uses.run, var, ENVIRONMENT_COMPOSE)
-        elif var in process:
-            uses.add(uses.saved, var, ENVIRONMENT_COMPOSE)
         elif known.get(var) or (var in known and operator != ":?"):
-            return  # the task sets it itself
+            return  # [environment.env] sets it, or its line there says Saved
         else:
             required = operator in (None, "?", ":?")
             uses.unset(var, ENVIRONMENT_COMPOSE, not required)
