@@ -778,7 +778,7 @@ async def test_a_batch_lands_in_its_lane_and_dated_run_folder(
     batch = _batch(1, 1, lane="mac", parent_session="0b0f6f0e-77aa")
     receipt = await _add(database, store, batch)
 
-    assert database.run is not None
+    assert database.run is not None and database.run.source_url is None
     folder = f"{database.run.started_at:%Y-%m-%d-%H%M%S}-0b0f6f0e"
     assert [name async for name in store.names("")] == [
         f"users/{OWNER}/workflows/{WORKFLOW}/mac/{folder}/live/"
@@ -897,6 +897,149 @@ def test_a_start_without_a_time_zone_is_refused() -> None:
     """A time that names no zone can't be placed among other runs."""
     with pytest.raises(ValidationError, match="started_at"):
         _batch(1, 1, started_at="2026-12-19T23:00:00")
+
+
+LINK = "https://example.com/sandboxes/7"
+
+
+async def _start(database: Database, **changed: Any) -> None:
+    """Start run "r" in lane "default" from `LINK`, *changed*."""
+    named = {"run": "r", "lane": "default", "source_url": LINK} | changed
+    await trace_ingest.start_run(database, WORKFLOW, **named)  # type: ignore[arg-type]
+
+
+async def test_a_started_run_has_its_link_and_tells_readers(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is listed, and linked back, before any agent sends a step."""
+    now = datetime(2026, 12, 22, 1, 2, 3, tzinfo=UTC)
+    monkeypatch.setattr(
+        trace_ingest, "datetime", SimpleNamespace(now=lambda _zone: now)
+    )
+
+    await _start(database, lane="mac")
+
+    run = database.run
+    assert run is not None
+    assert (run.lane, run.name, run.source_url) == ("mac", "r", LINK)
+    assert (run.started_at, run.last_event_at, run.ended_at) == (now, now, None)
+    assert run.folder == f"2026-12-22-010203-{str(run.run_id)[:8]}"
+    assert database.rows["trace_sessions"] == []
+    assert database.subjects == [f"trace_run:{run.run_id}", f"trace_folder:{WORKFLOW}"]
+
+
+async def test_starting_a_run_that_is_there_leaves_it_and_tells_no_one(
+    database: Database,
+) -> None:
+    """A retried launch makes no second run and moves no link."""
+    await _start(database)
+    told = list(database.subjects)
+
+    await _start(database, source_url="https://example.com/sandboxes/8")
+
+    (run,) = database.rows["trace_runs"]
+    assert run.source_url == LINK
+    assert database.subjects == told
+
+
+async def test_the_first_batch_of_a_started_run_keeps_its_link_folder_and_start(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The agent's steps join the run the server made, in the folder it named."""
+    await _start(database)
+    (run,) = database.rows["trace_runs"]
+    before = (run.folder, run.started_at, run.source_url)
+
+    receipt = await _add(
+        database,
+        store,
+        _batch(1, 1, started_at=datetime(2026, 1, 1, tzinfo=UTC)),
+    )
+
+    assert database.rows["trace_runs"] == [run]
+    assert (run.folder, run.started_at, run.source_url) == before
+    assert (receipt.run_id, receipt.new_run) == (run.run_id, False)
+    stored = [name async for name in store.names("")]
+    assert stored == [f"{_live(database)}{receipt.session_id}/batches/00000001.jsonl"]
+
+
+async def test_a_started_run_that_no_agent_reports_in_still_ends_and_is_saved(
+    database: Database,
+) -> None:
+    """A machine whose image sends no steps shows its start and its end."""
+    await _start(database)
+
+    ended = await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+
+    assert database.run is not None and database.run.ended_at == ended.ended_at
+    assert [json.loads(ask.subject) for ask in database.work] == [
+        [OWNER, str(WORKFLOW), str(ended.run_id)]
+    ]
+    assert database.uploads == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["javascript:alert(1)", "ftp://example.com", "HTTPS://example.com", "https:/x", ""],
+)
+async def test_a_link_the_database_would_refuse_makes_no_run(
+    database: Database, url: str
+) -> None:
+    """The run page shows the link, so only a web address is kept."""
+    with pytest.raises(ValueError, match="source_url"):
+        await _start(database, source_url=url)
+
+    assert database.rows["trace_runs"] == []
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:3000/x", None])
+async def test_a_plain_http_link_or_none_starts_a_run(
+    database: Database, url: str | None
+) -> None:
+    """A server on the loopback has no certificate, and a link is not required."""
+    await _start(database, source_url=url)
+
+    assert database.run is not None and database.run.source_url == url
+
+
+@pytest.mark.parametrize("deleted", [True, False], ids=["deleted", "missing"])
+async def test_a_workflow_that_is_gone_starts_no_run(
+    database: Database, deleted: bool
+) -> None:
+    """A deleted workflow keeps its row for a while, with no owner."""
+    if deleted:
+        database.rows["trace_folders"][0].owner_id = None
+    else:
+        database.rows["trace_folders"].clear()
+
+    with pytest.raises(WorkflowGone):
+        await _start(database)
+
+    assert database.rows["trace_runs"] == []
+
+
+async def test_a_started_run_has_the_names_its_batches_will_carry(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A batch's lane and run are trimmed, so a run made untrimmed is never found."""
+    await _start(database, lane=" default ", run=" r ")
+
+    assert (await _add(database, store, _batch(1, 1))).new_run is False
+
+
+@pytest.mark.parametrize(
+    "names",
+    [{"lane": "a/b"}, {"run": " "}, {"lane": "x" * 255, "run": "r" * 2400}],
+    ids=["path", "blank", "together-too-long"],
+)
+async def test_a_name_no_batch_could_carry_starts_no_run(
+    database: Database, names: dict[str, str]
+) -> None:
+    """A lane is a folder of the stored path, and both names share an index row."""
+    with pytest.raises(ValueError):
+        await _start(database, **names)
+
+    assert database.rows["trace_runs"] == []
 
 
 async def test_one_run_name_in_two_lanes_is_two_runs(

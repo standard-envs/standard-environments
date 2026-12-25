@@ -245,6 +245,10 @@ class TraceLane(Base):
     depth: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
 
+#: What a run's `source_url` must match; `trace_ingest.start_run` checks it first.
+SOURCE_URL_PATTERN = "^https?://"
+
+
 class TraceRun(Base):
     """One named run of a workflow, which is a trace folder, as its agents send it."""
 
@@ -252,7 +256,9 @@ class TraceRun(Base):
     __table_args__ = (
         sa.UniqueConstraint("workflow_id", "lane", "name"),
         sa.UniqueConstraint("workflow_id", "lane", "folder"),
-        sa.CheckConstraint("source_url ~ '^https?://'", name="source_url_is_web_link"),
+        sa.CheckConstraint(
+            f"source_url ~ '{SOURCE_URL_PATTERN}'", name="source_url_is_web_link"
+        ),
         sa.Index(
             "ix_trace_runs_workflow_id_started_at",
             "workflow_id",
@@ -282,8 +288,8 @@ class TraceRun(Base):
     lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: The page that started the run, shown as a link; NULL for a run an agent named,
-    #: which is every run until STA-1181.
+    #: The page that started the run, shown as a link; `trace_ingest.start_run` writes
+    #: it, and a run that an agent named has none.
     source_url: Mapped[str | None] = mapped_column(sa.Text)
     #: The workflow whose refinement or eval the run is, which takes the run with it
     #: when it is removed, and the job; NULL for a run of the workflow's own agents.

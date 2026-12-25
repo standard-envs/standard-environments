@@ -39,6 +39,7 @@ from ge_api.db.tables import (
     WorkflowRunEventCall,
 )
 from ge_api.db.tables.gateway_routes import GatewayCallWork
+from ge_api.db.tables.traces import SOURCE_URL_PATTERN
 from ge_api.services.live_changes import notify_refinement, notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT
@@ -263,6 +264,33 @@ def _batch_store() -> Iterator[None]:
         yield
     except (GoogleAPIError, GoogleAuthError, OSError) as exc:
         raise StoreUnavailable from exc
+
+
+async def start_run(
+    session: AsyncSession,
+    workflow_id: UUID,
+    run: str,
+    *,
+    lane: str,
+    source_url: str | None,
+) -> None:
+    """Make the run before its first batch, with a link to what started it; one that
+    exists is left as it is. The caller commits."""
+    # The names a batch would give it, so that later batches find this run.
+    lane, run = clean_lane(lane), clean_name(run)
+    require_indexable(lane=lane, run=run)
+    # The database's `source_url_is_web_link`, said before it has to.
+    if source_url is not None and not re.match(SOURCE_URL_PATTERN, source_url):
+        raise ValueError("source_url must be an http or https link")
+    owner = await session.scalar(
+        sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
+    )
+    if owner is None:  # Removed, or deleted and kept for a while.
+        raise WorkflowGone
+    now = datetime.now(UTC)
+    await _ensure_run(
+        session, workflow_id, lane, run, now, None, now, _ITS_OWN, source_url
+    )
 
 
 async def add_batch(
@@ -525,9 +553,10 @@ async def _ensure_run(
     lane: str,
     name: str,
     now: datetime,
-    lead_session: str,
+    lead_session: str | None,
     started: datetime,
     source: RunSource,
+    source_url: str | None = None,
 ) -> bool:
     """Insert the run unless it exists, tell the workflow's readers of a new one and
     answer whether this call made it."""
@@ -550,6 +579,7 @@ async def _ensure_run(
                         last_event_at=now,
                         source_workflow_id=source.workflow_id,
                         source_job_id=source.job_id,
+                        source_url=source_url,
                     )
                     .on_conflict_do_nothing()
                     .returning(TraceRun.run_id)
