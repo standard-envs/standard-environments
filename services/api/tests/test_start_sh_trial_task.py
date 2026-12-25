@@ -143,3 +143,124 @@ async def test_a_trial_the_digest_cannot_place_takes_the_task_its_job_names(
         row["seat_name"]: row["trajectory_path"]
         for row in session.team_members[trial_id]
     } == {name: f"agent/{name}/trajectory.json" for name in SEATS}
+
+
+ROSTER = b"""
+[[metadata.team.members]]
+name = "orchestrator"
+role = "lead"
+cli = "claude"
+model = "claude-opus-5-6"
+reasoning = "high"
+
+[[metadata.team.members]]
+name = "agent1"
+cli = "codex"
+model = "gpt-6-luna"
+reasoning = "xhigh"
+"""
+
+
+def _roster_job(job_id: UUID, config: dict[str, Any], **columns: Any) -> JobSubmission:
+    """A stored job that names its tasks and picks in *config*."""
+    return JobSubmission(
+        job_id=job_id,
+        environment="gcpbatch",
+        submitted_at=datetime(2026, 12, 25, tzinfo=UTC),
+        harbor_job_config=config,
+        **columns,
+    )
+
+
+@pytest.fixture
+def stored_version(monkeypatch: pytest.MonkeyPatch) -> str:
+    """The digest of the one stored version whose `task.toml` holds `ROSTER`."""
+    ran = "sha256:" + "1" * 64
+
+    async def read(_storage: Any, digest: str, patterns: Any) -> dict[str, bytes]:
+        """That version's task file, and none for any other."""
+        assert tuple(patterns) == ("task.toml",)
+        if digest == ran:
+            return {"task.toml": ROSTER}
+        raise FileNotFoundError(digest)
+
+    monkeypatch.setattr(results, "read_bundle_files", read)
+    return ran
+
+
+@pytest.mark.parametrize("picked", [False, True], ids=["authored", "picked"])
+async def test_a_job_with_no_seat_rows_stores_the_roster_of_the_version_it_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored_version: str, picked: bool
+) -> None:
+    """Each agent keeps its version's role, harness, model and effort, or its pick's."""
+    job_id, trial_id = uuid4(), uuid4()
+    picks = {"agent1": {"model": "gpt-6.3-astra", "reasoning": "max"}}
+    config = {
+        "tasks": [{"path": f"cas:{stored_version}"}],
+        "start_sh": {"members": picks} if picked else {},
+    }
+    session = _MockIngestSession(job_submission=_roster_job(job_id, config))
+    for name in ("_task_trees", "_configured_task_digests"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value={}))
+    for name in ("_intern_agent", "_intern_model", "notify_leaderboard_pages"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    for name in ("project_retained_job_metrics", "record_trial_serving_providers"):
+        monkeypatch.setattr(results, name, AsyncMock())
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+
+    await results.ingest_job_result(
+        cast(AsyncSession, session),
+        job_id,
+        {"id": str(uuid4()), "n_total_trials": 1},
+        credential_source=CredentialSource.OWNER_KEYS,
+        output_dir=_launcher_run(tmp_path, job_id, trial_id),
+        task_storage=cast(Any, object()),
+        resolve_task_by_digest=False,
+        slot_task_id=uuid4(),
+    )
+
+    columns = ("role", "planned_cli", "planned_model", "planned_reasoning")
+    assert {
+        row["seat_name"]: tuple(row[column] for column in columns)
+        for row in session.team_members[trial_id]
+    } == {
+        "orchestrator": ("lead", "claude", "claude-opus-5-6", "high"),
+        "agent1": (None, "codex", "gpt-6.3-astra", "max")
+        if picked
+        else (None, "codex", "gpt-6-luna", "xhigh"),
+    }
+
+
+async def test_only_the_one_version_a_run_named_gives_its_roster(
+    stored_version: str,
+) -> None:
+    """A grading takes the run it grades; several tasks or a lost file give no plan."""
+    ran, gone = {"path": f"cas:{stored_version}"}, {"path": "cas:sha256:" + "2" * 64}
+    ids = {name: uuid4() for name in ("run", "grading", "several", "lost", "none")}
+    jobs = [
+        _roster_job(ids["run"], {"tasks": [ran]}),
+        _roster_job(ids["grading"], {"tasks": [gone]}, source_agent_job_id=ids["run"]),
+        _roster_job(ids["several"], {"tasks": [ran, gone]}),
+        _roster_job(ids["lost"], {"tasks": [gone]}),
+        _roster_job(ids["none"], {}),
+    ]
+    session = AsyncMock()
+    session.get.side_effect = lambda _model, job_id: next(
+        (job for job in jobs if job.job_id == job_id), None
+    )
+    storage = cast(Any, object())
+    named = {
+        name: set(await results._job_roster(session, job_id, storage))
+        for name, job_id in ids.items()
+    }
+    both = {"orchestrator", "agent1"}
+    assert named == {
+        "run": both,
+        "grading": both,
+        "several": set(),
+        "lost": set(),
+        "none": set(),
+    }
+    assert await results._job_roster(session, uuid4(), storage) == {}
