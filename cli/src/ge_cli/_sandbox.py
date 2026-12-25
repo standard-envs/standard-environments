@@ -1474,26 +1474,24 @@ def _local_word(path: str) -> str:
 def _remote_word(sandbox_id: str, path: str, *, source: bool) -> str:
     """`<id>.sandbox:<path>`, with `*?[` escaped in a source so the name is itself.
 
-    `scp` in SFTP mode expands those in a remote source. A `\\` before one is
-    doubled because `scp` strips a layer before the expansion.
+    `scp` in SFTP mode expands those in a remote source, and reads a backslash
+    before one as the character itself.
     """
     if source:
         path = re.sub(r"([*?[])", r"\\\1", path)
     return f"{sandbox_id}.sandbox:{path}"
 
 
-@app.command(
-    "cp",
-    help="Copy a file or folder between here and a sandbox.\\n\\n"
-    "One side is NAME:/path; a path with no leading / starts in the "
-    "sandbox's work folder. Links are followed. A local name with a colon "
-    "is written ./a:b.",
-)
+@app.command("cp")
 def cp(
     src: Annotated[str, typer.Argument(help="Source path, local or NAME:/path.")],
     dst: Annotated[str, typer.Argument(help="Destination path, local or NAME:/path.")],
 ) -> None:
-    """Copy between a local path and a sandbox with the system's `scp`."""
+    """Copy a file or folder between here and a sandbox.
+
+    One side is NAME:/path; a path with no leading / starts in the sandbox's
+    work folder. Links are followed. A local name with a colon is written ./a:b.
+    """
     with _errors():
         ends = (_remote_side(src), _remote_side(dst))
         if ends == (None, None):
@@ -1513,7 +1511,10 @@ def cp(
             if ends[1] is not None
             else _local_word(dst),
         ]
-        code = subprocess.run(["scp", "-r", "-F", config, *words]).returncode
+        try:
+            code = subprocess.run(["scp", "-r", "-F", config, *words]).returncode
+        except FileNotFoundError:
+            raise _push.PushRefused("scp was not found on PATH") from None
     raise typer.Exit(code)
 
 
