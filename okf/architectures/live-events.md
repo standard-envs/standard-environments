@@ -1096,7 +1096,8 @@ The same wake reaches `run_record_work` on control workers. Removing a deleted t
 [on its date](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md), queues a 2-element
 `workflow` row `[owner_id, folder_id]` in `gateway_call_work`, whose insert sends the
 notice; ending a workflow run or storing a late batch after its end queues a 3-element `workflow` row `[owner_id, folder_id, run_id]` for
-[the run's ATIF save](trace-data.md) (STA-1144).
+[the run's ATIF save](trace-data.md) (STA-1144). A 4-element one, `[owner_id, folder_id, lane, folder]`,
+asks for the files of [one run](trace-data.md#refinements-sessions-kept-for-the-admins) to be deleted.
 The worker drains these requests on startup and wake (`drain_record_work`), settling
 non-save asks first and re-checking for newly queued non-save asks before each run
 save (and before returning into failure backoff when a save pass has failures) so a

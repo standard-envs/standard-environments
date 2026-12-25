@@ -13,6 +13,7 @@ import { SettingRow, type SettingPlace } from "@/components/workflow-setting-fie
 import { fetchRefinementSettings, refinementKeys } from "@/data/refinement-client";
 import type { TraceFolderDetail } from "@/data/traces-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { SITE_NAME } from "@/lib/site";
 
 import { tasksSectionHref } from "../../../tasks-sections";
 import { workflowHref, workflowSettingsHref } from "../../workflow-addresses";
@@ -101,6 +102,13 @@ function LoopSettings({ folder, userId, lane, failed }: {
             </div>
           </div>
         </section>
+        {place.owned ? (
+          <p className="px-1 text-xs text-muted">
+            When your workflow is refined or an eval is made for it, the agents&apos; sessions can also be kept for the
+            admins of {SITE_NAME}, who use them to improve refinement. They can hold parts of your traces and your
+            repository, and are deleted together with your workflow.
+          </p>
+        ) : null}
         {/* A form half typed for one lane is not carried to another. */}
         <WorkflowDatabase key={lane ?? ""} place={place} />
       </div>

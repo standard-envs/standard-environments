@@ -48,7 +48,11 @@ SERVICE_URL = "https://refinement.example.com"
 def _workflow(workflow_id: UUID, owner: Principal) -> TraceFolder:
     """One stored workflow."""
     return TraceFolder(
-        folder_id=workflow_id, owner_id=owner.user_id, name="Nightly", created_at=NOW
+        folder_id=workflow_id,
+        owner_id=owner.user_id,
+        name="Nightly",
+        keeps_refinement=False,
+        created_at=NOW,
     )
 
 

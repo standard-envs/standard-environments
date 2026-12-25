@@ -23982,6 +23982,21 @@
         "title": "RefinementExperiment",
         "type": "object"
       },
+      "RefinementSessionsWrite": {
+        "additionalProperties": false,
+        "description": "Whether a workflow keeps the sessions of everybody's refinement jobs.",
+        "properties": {
+          "keeps": {
+            "title": "Keeps",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "keeps"
+        ],
+        "title": "RefinementSessionsWrite",
+        "type": "object"
+      },
       "RejectIn": {
         "additionalProperties": false,
         "description": "Require a concise explanation when rejecting an editorial proposal.",
@@ -33021,6 +33036,10 @@
             "title": "Groups",
             "type": "array"
           },
+          "keeps_refinement": {
+            "title": "Keeps Refinement",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -33044,6 +33063,7 @@
           "folder_id",
           "owner_id",
           "name",
+          "keeps_refinement",
           "created_at",
           "groups",
           "refinement"
@@ -33079,6 +33099,10 @@
             "title": "Folder Id",
             "type": "string"
           },
+          "keeps_refinement": {
+            "title": "Keeps Refinement",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -33092,6 +33116,7 @@
           "folder_id",
           "owner_id",
           "name",
+          "keeps_refinement",
           "created_at"
         ],
         "title": "TraceFolderRead",
@@ -66451,6 +66476,60 @@
         ]
       }
     },
+    "/trace-folders/{folder_id}/refinement-sessions": {
+      "put": {
+        "description": "Keep the sessions of refinement jobs in a workflow of an admin's own, or stop.",
+        "operationId": "keepRefinementSessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Folder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefinementSessionsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceFolderRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep Refinement Sessions",
+        "tags": [
+          "traces"
+        ]
+      }
+    },
     "/trace-folders/{folder_id}/shares": {
       "get": {
         "description": "List the accounts a folder is shared with, to its owner.",
@@ -69186,7 +69265,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
-                "description": "One numbered batch of a session's finished steps, as the sender names it.",
+                "description": "One batch of a session of the run that the sender names.",
                 "properties": {
                   "agent_version": {
                     "anyOf": [
@@ -69307,11 +69386,11 @@
                   }
                 },
                 "required": [
-                  "run",
                   "cli",
                   "session",
                   "batch",
-                  "steps"
+                  "steps",
+                  "run"
                 ],
                 "title": "SessionBatch",
                 "type": "object"

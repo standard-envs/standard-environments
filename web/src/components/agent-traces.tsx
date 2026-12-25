@@ -302,6 +302,11 @@ function TraceFolderRow({
       {setup && setupOpen && !deletion.deleting ? <div className="mb-2">{setup}</div> : null}
       {deletion.deleting ? null : (
         <>
+          {folder.keeps_refinement ? (
+            <p className="font-mono text-[11px] text-faint">
+              Keeps the agents&apos; sessions of everybody&apos;s refinements and evals. Every admin can read it.
+            </p>
+          ) : null}
           {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
           {detail.isError ? (
             <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">

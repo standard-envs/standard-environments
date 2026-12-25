@@ -7,10 +7,10 @@ const body = JSON.stringify({ access: "write" });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 /** Send one call for *path* to the relay, with the API answering through *fetch*. */
-function call(path: string[], fetch: typeof globalThis.fetch, headers: Record<string, string> = {}): Promise<Response> {
+function call(path: string[], fetch: typeof globalThis.fetch, headers: Record<string, string> = {}, sent: BodyInit = body): Promise<Response> {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   vi.stubGlobal("fetch", fetch);
-  const request = new Request("https://app.example/api/internal/refinement/x", { method: "POST", headers, body });
+  const request = new Request("https://app.example/api/internal/refinement/x", { method: "POST", headers, body: sent });
   return POST(request, { params: Promise.resolve({ path }) });
 }
 
@@ -41,7 +41,7 @@ it("passes a finish's empty answer on", async () => {
   expect(response.status).toBe(204);
 });
 
-it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
+it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `jobs/${job}/session`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
   const fetch = vi.fn(async () => Response.json({}));
   await call(path.split("/"), fetch as never);
   expect(fetch.mock.calls).toEqual([[`http://127.0.0.1:8001/internal/refinement/${path}`, expect.anything()]]);
@@ -59,6 +59,14 @@ it.each([
   const response = await call(path.split("/"), fetch);
   expect(response.status).toBe(404);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("takes a session's batch at the size of a live one, and no other call", async () => {
+  const fetch = vi.fn(async () => Response.json({}));
+  const batch = new Uint8Array(4 * 1024 * 1024);
+  expect((await call(["jobs", job, "session"], fetch as never, {}, batch)).status).toBe(200);
+  expect((await call(["jobs", job, "notices"], fetch as never, {}, batch)).status).toBe(413);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it("answers a POST only", async () => {

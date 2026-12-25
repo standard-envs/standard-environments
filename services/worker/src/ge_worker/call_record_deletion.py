@@ -33,7 +33,7 @@ from ge_api.services.se_key_access import (
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_cli_core.scrubber import scrub
 from ge_core.config import Settings
-from ge_core.live_relay import workflow_prefix
+from ge_core.live_relay import workflow_prefix, workflow_run_prefix
 from ge_worker.call_record_config import bucket_name_for_subscription
 from ge_worker.gateway_key_runs import COUNTED_COLUMNS, apply_call_changes
 from ge_worker.settings import WorkerSettings
@@ -213,6 +213,11 @@ async def settle_storage_work(
                 from ge_worker.run_save import settle_run_save
 
                 await settle_run_save(session, subject, cast(WorkflowSaveStore, store))
+            elif len(parts) == 4:
+                owner, workflow, lane, folder = parts
+                await store.delete_prefix(
+                    workflow_run_prefix(owner, UUID(workflow), lane, folder)
+                )
             else:
                 owner, workflow = parts
                 await store.delete_prefix(workflow_prefix(owner, UUID(workflow)))

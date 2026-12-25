@@ -175,7 +175,10 @@ class _Judge(_EvaluatorCompiler):
             row = rows[table]
             mapper = sa.inspect(type(row))
             column = mapper.local_table.c[clause.key]
-            return getattr(row, mapper.get_property_by_column(column).key)
+            found = getattr(row, mapper.get_property_by_column(column).key)
+            # A row made without a flag has the one the database gives it.
+            default = getattr(column.server_default, "arg", None)
+            return False if found is None and isinstance(default, False_) else found
 
         return value
 
@@ -249,9 +252,17 @@ class _Judge(_EvaluatorCompiler):
         return self.process(clause.clause)
 
     def visit_unary(self, clause: Any) -> Any:
-        """Correlated EXISTS over whole tables, or SQLAlchemy's unary handling (NOT)."""
+        """Correlated EXISTS over whole tables, a flag or its opposite, or SQLAlchemy's
+        unary handling (NOT)."""
         if isinstance(clause, Exists):
             return self._visit_exists(clause)
+        if clause.operator in (operators.is_true, operators.is_false):
+            flag, wanted = self.process(clause.element), clause.operator
+            return lambda rows: (
+                None
+                if (found := flag(rows)) is None
+                else found is (wanted is operators.is_true)
+            )
         return super().visit_unary(clause)
 
     def _visit_exists(self, clause: Exists) -> Any:

@@ -51,13 +51,24 @@ class TraceDisplayTooLarge(Exception):
     """The ATIF exceeds the existing trial playback limits."""
 
 
-def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
-    """Operators can read their own folders but cannot use earlier shares."""
+def _own(principal: Principal) -> sa.ColumnElement[bool]:
+    """The caller's folders. The one with other people's refinement sessions is theirs
+    only while they are an admin (ADR-0099)."""
     owned = TraceFolder.owner_id == principal.user_id
-    if principal.is_admin:
+    if principal.is_owner:
         return owned
+    return sa.and_(owned, ~TraceFolder.keeps_refinement)
+
+
+def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
+    """Operators can read their own folders but cannot use earlier shares; admins also
+    read the one that keeps refinement's sessions, which has no shares."""
+    if principal.is_owner:
+        return sa.or_(_own(principal), TraceFolder.keeps_refinement)
+    if principal.is_admin:
+        return _own(principal)
     return sa.or_(
-        owned,
+        _own(principal),
         sa.select(TraceFolderShare.folder_id)
         .where(
             TraceFolderShare.folder_id == TraceFolder.folder_id,
@@ -237,10 +248,7 @@ async def _owned_folder(
     """Lock the owning folder before changing any of its grants or descendants."""
     folder = await session.scalar(
         sa.select(TraceFolder)
-        .where(
-            TraceFolder.folder_id == folder_id,
-            TraceFolder.owner_id == principal.user_id,
-        )
+        .where(TraceFolder.folder_id == folder_id, _own(principal))
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -294,6 +302,28 @@ async def rename_trace_folder(
     folder = await _owned_folder(session, principal, folder_id)
     folder.name = name
     await _flush_folder_name(session)
+    await notify_trace_folder(session, folder_id)
+    return folder
+
+
+async def keep_refinement_sessions(
+    session: AsyncSession, principal: Principal, folder_id: UUID, *, keeps: bool
+) -> TraceFolder:
+    """Mark an admin's own folder as the one that keeps the sessions of everybody's
+    refinement jobs, or unmark it, which leaves what it has."""
+    if not principal.is_owner:
+        raise TraceNotFound
+    folder = await _owned_folder(session, principal, folder_id)
+    if keeps and not folder.keeps_refinement:
+        if await list_trace_folder_shares(session, principal, folder_id):
+            raise TraceConflict("stop sharing this workflow first")
+        marked = await session.scalar(
+            sa.select(TraceFolder.name).where(TraceFolder.keeps_refinement)
+        )
+        if marked is not None:
+            raise TraceConflict(f"{marked!r} keeps refinement's sessions already")
+    folder.keeps_refinement = keeps
+    await session.flush()
     await notify_trace_folder(session, folder_id)
     return folder
 
@@ -385,7 +415,11 @@ async def close_trace_folder(session: AsyncSession, folder: TraceFolder) -> None
     await session.execute(
         sa.update(TraceFolder)
         .where(TraceFolder.folder_id == folder_id)
-        .values(owner_id=None, former_owner_id=TraceFolder.owner_id)
+        .values(
+            owner_id=None,
+            former_owner_id=TraceFolder.owner_id,
+            keeps_refinement=False,
+        )
         .execution_options(synchronize_session=False)
     )
 
@@ -445,7 +479,9 @@ async def share_trace_folder(
     email: str | None = None,
 ) -> None:
     """Idempotently grant a non-operator reader under folder and recipient locks."""
-    await _owned_folder(session, principal, folder_id)
+    folder = await _owned_folder(session, principal, folder_id)
+    if folder.keeps_refinement:
+        raise TraceConflict("a workflow that keeps refinement's sessions is not shared")
     # Review note: 409 for an operator's email, not 422, is ADR-0038's decision 4.
     refusal = "workflows cannot be shared with their owner or operators"
     if email is not None:

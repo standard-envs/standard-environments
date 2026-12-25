@@ -21,6 +21,7 @@ sources:
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/refinement-service.md"
   - "okf/runbooks/workos-identity-lifecycle.md"
@@ -52,6 +53,7 @@ running job is still writing. A person may also want a copy of their data before
 | Its running jobs | they are told to stop at once |
 | Its evals | their owner can read them until the date |
 | Its groups, runs and traces, the files of its live runs, and what the service holds | on the date, or sooner when the owner asks |
+| The sessions of its refinement jobs that are [kept for the admins](adr-0099-refinement-sessions-kept-for-the-admins.md) | with the workflow's row; the admins can read them until then |
 | The files of its uploaded traces | at the first content-store sweep after that, which an operator runs |
 
 1. **Kept for 30 days.** The number is `KEPT_DAYS` in `services/data_removals.py`, once.

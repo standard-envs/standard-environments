@@ -1,5 +1,5 @@
 import { authConfiguration } from "@/lib/auth-config";
-import { readBoundedBody } from "@/lib/request-limits";
+import { MAX_BODY_BYTES, MAX_LIVE_BATCH_BYTES, readBoundedBody } from "@/lib/request-limits";
 
 export const dynamic = "force-dynamic";
 
@@ -7,13 +7,14 @@ export const dynamic = "force-dynamic";
 const FORWARDED_HEADERS = ["authorization", "x-refinement-job-key"] as const;
 
 /** The API routes this passes on, each a POST; nothing else under the API's /internal is reachable here. */
-const ROUTES = /^(?:jobs|notices|jobs\/[0-9a-f-]{36}\/(?:github-token|finish|notices|run|database|roles\/[a-z0-9_-]+\/(?:access|sign-in))|workflows\/[0-9a-f-]{36}\/(?:github-token|agent))$/;
+const ROUTES = /^(?:jobs|notices|jobs\/[0-9a-f-]{36}\/(?:github-token|finish|notices|run|session|database|roles\/[a-z0-9_-]+\/(?:access|sign-in))|workflows\/[0-9a-f-]{36}\/(?:github-token|agent))$/;
 
 /** Relay one refinement service call to the API, which checks its Google identity, and return the API's answer. */
 export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const path = (await context.params).path.join("/");
   if (!ROUTES.test(path)) return new Response(null, { status: 404 });
-  const body = await readBoundedBody(request);
+  // A session's steps are a live batch, and one step can pass the shared cap.
+  const body = await readBoundedBody(request, path.endsWith("/session") ? MAX_LIVE_BATCH_BYTES : MAX_BODY_BYTES);
   if (body === null) return new Response(null, { status: 413 });
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   for (const name of FORWARDED_HEADERS) {

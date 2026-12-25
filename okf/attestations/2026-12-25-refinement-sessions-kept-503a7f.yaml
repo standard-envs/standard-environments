@@ -1,0 +1,105 @@
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:42.496300Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR whole against refinement_collected.py, traces.py (_own, _read_access, keep_refinement_sessions, share_trace_folder), internal_refinement.keep_session, the migration, call_record_deletion.py and refinement.refine_run. No run was made and the migration was run on no database."
+  details: "New record: refinement jobs' sessions are kept in one workflow that an admin marks."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:44.893634Z"
+  kind: reread
+  status: pass
+  method: "Read each changed passage against refinement_collected.py, trace_ingest.py, traces.py, the relay's route.ts, proxy.ts, internal_refinement.py's eleven routes, call_record_deletion.py, the migration and tasks.json. The rest of the notes was not re-read."
+  details: "The job route that keeps a session, who reads the marked workflow, how a kept run is deleted, and where owners are told (ADR-0099)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:46.943823Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for proxy.ts, dataset-client, internal/refinement, live-events, gateway_call_work and keeps_refinement. No passage describes the request helper's list of methods, the relay's route list or the cleanup rows. None was re-read."
+  details: "Named because dataset-client.ts's request helper also takes PUT, proxy.test.ts has one more route, and live-events.md names one more cleanup row."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:46.943823Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for proxy.ts, dataset-client, internal/refinement, live-events, gateway_call_work and keeps_refinement. No passage describes the request helper's list of methods, the relay's route list or the cleanup rows. None was re-read."
+  details: "Named because dataset-client.ts's request helper also takes PUT, proxy.test.ts has one more route, and live-events.md names one more cleanup row."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:46.943823Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for proxy.ts, dataset-client, internal/refinement, live-events, gateway_call_work and keeps_refinement. No passage describes the request helper's list of methods, the relay's route list or the cleanup rows. None was re-read."
+  details: "Named because dataset-client.ts's request helper also takes PUT, proxy.test.ts has one more route, and live-events.md names one more cleanup row."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:44:46.943823Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the bodies for proxy.ts, dataset-client, internal/refinement, live-events, gateway_call_work and keeps_refinement. No passage describes the request helper's list of methods, the relay's route list or the cleanup rows. None was re-read."
+  details: "Named because dataset-client.ts's request helper also takes PUT, proxy.test.ts has one more route, and live-events.md names one more cleanup row."

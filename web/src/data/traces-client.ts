@@ -15,6 +15,8 @@ const folderSchema = z.object({
   folder_id: z.string(),
   owner_id: z.string(),
   name: z.string(),
+  // Keeps the sessions of everybody's refinement jobs, for admins; absent from an older API.
+  keeps_refinement: z.boolean().optional(),
   created_at: z.string(),
 });
 const folderShareSchema = z.object({
@@ -142,6 +144,13 @@ export async function renameTraceFolder(folderId: string, name: string): Promise
       "PATCH",
       { name },
     ),
+  );
+}
+
+/** Keep the sessions of everybody's refinement jobs in an admin's own workflow, or stop; returns the stored folder. */
+export async function keepRefinementSessions(folderId: string, keeps: boolean): Promise<TraceFolder> {
+  return folderSchema.parse(
+    await datasetJson(`/trace-folders/${encodeURIComponent(folderId)}/refinement-sessions`, undefined, false, "PUT", { keeps }),
   );
 }
 

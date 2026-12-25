@@ -31,6 +31,8 @@ class TraceFolderRead(BaseModel):
     folder_id: UUID
     owner_id: str
     name: str
+    #: Whether it keeps the sessions of everybody's refinement jobs, for the admins.
+    keeps_refinement: bool
     created_at: datetime
 
 
@@ -96,6 +98,14 @@ class TraceFolderNameWrite(BaseModel):
         if not name:
             raise ValueError("folder name must not be empty")
         return name
+
+
+class RefinementSessionsWrite(BaseModel):
+    """Whether a workflow keeps the sessions of everybody's refinement jobs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    keeps: bool
 
 
 class TraceFolderShareRead(BaseModel):
@@ -327,6 +337,25 @@ async def rename_trace_folder(
     try:
         folder = await trace_service.rename_trace_folder(
             session, principal, folder_id, body.name
+        )
+    except (trace_service.TraceNotFound, trace_service.TraceConflict) as exc:
+        raise _trace_http_error(exc) from exc
+    return TraceFolderRead.model_validate(folder)
+
+
+@router.put(
+    "/trace-folders/{folder_id}/refinement-sessions", response_model=TraceFolderRead
+)
+async def keep_refinement_sessions(
+    principal: CurrentUser,
+    session: DbSession,
+    folder_id: UUID,
+    body: RefinementSessionsWrite,
+) -> TraceFolderRead:
+    """Keep the sessions of refinement jobs in a workflow of an admin's own, or stop."""
+    try:
+        folder = await trace_service.keep_refinement_sessions(
+            session, principal, folder_id, keeps=body.keeps
         )
     except (trace_service.TraceNotFound, trace_service.TraceConflict) as exc:
         raise _trace_http_error(exc) from exc

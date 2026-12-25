@@ -102,7 +102,9 @@ processes that serve every page.
 9. **One download.** A workflow's owner can download everything kept of it, the service's
    part included, as one zip (STA-1417). The app asks for that part with the call of
    decision 3 and stores none of it. When the service gives no answer there is no download,
-   since a zip without its part would look whole.
+   since a zip without its part would look whole. What the admins keep of the workflow's
+   refinement jobs ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) is not in
+   it, and is deleted with the workflow.
 
 ## Alternatives
 

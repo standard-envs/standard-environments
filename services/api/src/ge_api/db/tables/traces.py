@@ -47,6 +47,13 @@ class TraceFolder(Base):
             "former_owner_id",
             postgresql_where=sa.text("former_owner_id IS NOT NULL"),
         ),
+        # One workflow at most.
+        sa.Index(
+            "uq_trace_folders_keeps_refinement",
+            "keeps_refinement",
+            unique=True,
+            postgresql_where=sa.text("keeps_refinement"),
+        ),
     )
 
     folder_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
@@ -58,6 +65,11 @@ class TraceFolder(Base):
         sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Whether it keeps the sessions of everybody's refinement jobs; only admins read it
+    #: then (ADR-0099).
+    keeps_refinement: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.false()
+    )
     created_at: Mapped[datetime] = created_at()
 
 
@@ -247,6 +259,17 @@ class TraceRun(Base):
             sa.text("started_at DESC"),
             "run_id",
         ),
+        sa.Index(
+            "ix_trace_runs_source_workflow_id",
+            "source_workflow_id",
+            postgresql_where=sa.text("source_workflow_id IS NOT NULL"),
+        ),
+        sa.Index(
+            "uq_trace_runs_source_job_id",
+            "source_job_id",
+            unique=True,
+            postgresql_where=sa.text("source_job_id IS NOT NULL"),
+        ),
     )
 
     run_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
@@ -262,6 +285,12 @@ class TraceRun(Base):
     #: The page that started the run, shown as a link; NULL for a run an agent named,
     #: which is every run until STA-1181.
     source_url: Mapped[str | None] = mapped_column(sa.Text)
+    #: The workflow whose refinement or eval the run is, which takes the run with it
+    #: when it is removed, and the job; NULL for a run of the workflow's own agents.
+    source_workflow_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE")
+    )
+    source_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
     started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     last_event_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
