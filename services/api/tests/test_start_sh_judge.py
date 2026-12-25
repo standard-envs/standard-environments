@@ -1,11 +1,13 @@
 """The judge of a run of a package's own `start.sh`, kept in the run's `.env` picks."""
 
 import json
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import JobEnv, JobSubmission
 from ge_api.schemas import StartShLaunchRequest
@@ -31,8 +33,10 @@ def _launch(env: dict) -> dict:
 
 
 def _launch_row(env: dict) -> tuple:
-    """The reader's row for a start.sh job: no name, its `start_sh` as jsonb text."""
-    return (JOB, None, json.dumps(_launch(env)))
+    """The reader's row for a start.sh job: no name, its judge names' picks as text."""
+    stored = _launch(env)["env"]
+    picks = {name: stored[name] for name in jobs.JUDGE_ENV_NAMES if name in stored}
+    return (JOB, None, json.dumps(picks))
 
 
 def _session(*rows: tuple) -> MagicMock:
@@ -189,6 +193,25 @@ async def test_a_job_with_judge_rows_reads_as_before():
 
     assert (found[JOB].backend, found[JOB].model) == ("codex", "old/model")
     assert session.execute.await_count == 1
+
+
+async def test_the_judge_read_takes_the_judge_names_alone():
+    """`args` and other values have no size limit, so the whole `start_sh` stays put."""
+    session = _session()
+
+    await jobs.judge_selectors_for_jobs(session, [JOB])
+
+    statement = session.execute.await_args.args[0]
+    sql = str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    taken = re.findall(r"harbor_job_config *(\[[^]]*\]|(?:#>|->>?|\?) *'[^']*')", sql)
+    assert sorted(taken) == sorted(
+        ["? 'start_sh'"]
+        + [f"#> '{{start_sh, env, {name}}}'" for name in jobs.JUDGE_ENV_NAMES]
+    )
 
 
 async def test_the_retry_grading_note_reads_the_shared_reader():

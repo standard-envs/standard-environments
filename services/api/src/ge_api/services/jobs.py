@@ -42,6 +42,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from functools import partial
+from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -3447,17 +3448,26 @@ async def judge_selectors_for_jobs(
     ids = {job_id for job_id in job_ids if job_id is not None}
     if not ids:
         return {}
+    # `args` and other values have no size limit, so of a `start.sh` block the database
+    # sends only the entries under the judge names.
+    picks = sa.func.jsonb_strip_nulls(
+        sa.func.jsonb_build_object(
+            *chain.from_iterable(
+                (
+                    sa.literal(name, sa.Text),
+                    JobSubmission.harbor_job_config[(START_SH_KEY, "env", name)],
+                )
+                for name in JUDGE_ENV_NAMES
+            )
+        )
+    )
     rows: sa.Result[Any] = await session.execute(
         sa.union_all(
             sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
                 JobEnv.job_id.in_(ids), JobEnv.name.in_(JUDGE_ENV_NAMES)
             ),
             # A start.sh run keeps its judge in its config: a row with no name.
-            sa.select(
-                JobSubmission.job_id,
-                sa.null(),
-                sa.cast(JobSubmission.harbor_job_config[START_SH_KEY], sa.Text),
-            ).where(
+            sa.select(JobSubmission.job_id, sa.null(), sa.cast(picks, sa.Text)).where(
                 JobSubmission.job_id.in_(ids),
                 JobSubmission.harbor_job_config.has_key(START_SH_KEY),
             ),
@@ -3469,7 +3479,9 @@ async def judge_selectors_for_jobs(
     for job_id, name, value in rows:
         env = by_job.setdefault(job_id, {})
         env.update(
-            start_sh_judge_env(json.loads(value)) if name is None else {name: value}
+            start_sh_judge_env({"env": json.loads(value)})
+            if name is None
+            else {name: value}
         )
     return {
         job_id: JudgeSelectorsRead(
