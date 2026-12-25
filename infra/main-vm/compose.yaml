@@ -52,6 +52,20 @@ x-worker-environment: &worker-environment
   GE_API_STRIPE_WEBHOOK_SECRET: ""
   GE_API_REFINEMENT_CLAIM_PRIVATE_KEY: ""
 
+# From Terraform metadata through deploy.env; no value keeps unset keys absent in the container.
+x-sandbox-environment: &sandbox-environment
+  GE_SANDBOX_PROJECT:
+  GE_SANDBOX_SUBNETWORK:
+  GE_SANDBOX_LAUNCHER_ACCOUNT:
+  GE_SANDBOX_GATEWAY_ACCOUNT:
+  GE_SANDBOX_OUTPUTS_BUCKET:
+  GE_SANDBOX_VAULT_BUCKET:
+  GE_SANDBOX_SSH_CA_KEY:
+  GE_SANDBOX_ENVIRONMENT:
+  GE_SANDBOX_GATEWAY_DOMAIN:
+  GE_SANDBOX_GATEWAY_AUDIENCE:
+  GE_SANDBOX_GATEWAY_ADDRESS:
+
 services:
   api:
     <<: *control-plane
@@ -59,7 +73,7 @@ services:
     # Docker's 10 s default force-stopped ge-api-1714 at 2026-12-16 23:52:39 UTC.
     stop_grace_period: 150s
     environment:
-      <<: *temporal
+      <<: [*temporal, *sandbox-environment]
       GE_WORKER_STRIPE_METER_SECRET_KEY: ""
       GE_GCPBATCH__EGRESS_SIDECAR_IMAGE: ${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:main}
       # The landing's counts KV key (landing/worker/counts.ts); the API pushes once a token
@@ -92,7 +106,7 @@ services:
     # Docker's default is 10 s.
     stop_grace_period: 150s
     environment:
-      <<: *worker-environment
+      <<: [*worker-environment, *sandbox-environment]
       GE_GCPBATCH__EGRESS_SIDECAR_IMAGE: ${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:main}
       GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE: /etc/ge/runner-admission/runner-admission-private.pem
       # No host queue: its marker, lock and run trees would sit on this worker's disk.

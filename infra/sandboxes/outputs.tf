@@ -1,5 +1,6 @@
 # Names only (README, Outputs).
 output "sandbox_project_id" { value = var.sandbox_project_id }
+output "environment_name" { value = var.environment_name }
 output "network" { value = google_compute_network.sandboxes.id }
 output "vms_subnetwork" { value = google_compute_subnetwork.vms.id }
 output "gateway_subnetwork" { value = google_compute_subnetwork.gateway.id }

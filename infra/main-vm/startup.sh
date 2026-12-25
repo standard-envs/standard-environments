@@ -15,6 +15,26 @@ metadata() {
   curl -fsS -H "Metadata-Flavor: Google" \
     "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
 }
+# Optional metadata returns empty on HTTP 404 and fails on any other error.
+metadata_optional() {
+  local body status
+  body="$(mktemp)"
+  status="$(curl -sS -o "$body" -w '%{http_code}' -H "Metadata-Flavor: Google" \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1")" || {
+    rm -f "$body"
+    return 1
+  }
+  case "$status" in
+    200) cat "$body" ;;
+    404) ;;
+    *)
+      rm -f "$body"
+      echo "startup: metadata $1 answered HTTP $status" >&2
+      return 1
+      ;;
+  esac
+  rm -f "$body"
+}
 secret() { gcloud secrets versions access latest --secret="$1"; }
 
 install_docker_key() {
@@ -244,6 +264,22 @@ printf '%s\n' "GE_REGISTRY=${registry_host}/${project:?missing project-id}/ge" \
   "GE_PLUGIN_RUN_JOB=$(metadata ge-plugin-run-job)" \
   "GE_PLUGIN_RUN_REGION=$(metadata ge-plugin-run-region)" \
   >/etc/ge/release.conf.new
+# Write only non-empty sandbox settings; unset keys stay absent through deploy.env.
+for pair in \
+  "GE_SANDBOX_PROJECT:ge-sandbox-project" \
+  "GE_SANDBOX_SUBNETWORK:ge-sandbox-subnetwork" \
+  "GE_SANDBOX_LAUNCHER_ACCOUNT:ge-sandbox-launcher-account" \
+  "GE_SANDBOX_GATEWAY_ACCOUNT:ge-sandbox-gateway-account" \
+  "GE_SANDBOX_OUTPUTS_BUCKET:ge-sandbox-outputs-bucket" \
+  "GE_SANDBOX_VAULT_BUCKET:ge-sandbox-vault-bucket" \
+  "GE_SANDBOX_SSH_CA_KEY:ge-sandbox-ssh-ca-key" \
+  "GE_SANDBOX_ENVIRONMENT:ge-sandbox-environment" \
+  "GE_SANDBOX_GATEWAY_DOMAIN:ge-sandbox-gateway-domain" \
+  "GE_SANDBOX_GATEWAY_AUDIENCE:ge-sandbox-gateway-audience" \
+  "GE_SANDBOX_GATEWAY_ADDRESS:ge-sandbox-gateway-address"; do
+  value="$(metadata_optional "${pair#*:}")"
+  [[ -z "${value}" ]] || printf '%s=%s\n' "${pair%%:*}" "${value}" >>/etc/ge/release.conf.new
+done
 mv /etc/ge/release.conf.new /etc/ge/release.conf
 
 metadata ge-release-script >/usr/local/bin/ge-release.new

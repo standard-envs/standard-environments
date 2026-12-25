@@ -123,6 +123,20 @@ stop() {
 apply() {
   local release="$1" commit registry image repository ref sql temporal sidecar refs=()
   local plugin_project plugin_account plugin_job plugin_region
+  local sandbox_key sandbox_value
+  local sandbox_keys=(
+    GE_SANDBOX_PROJECT
+    GE_SANDBOX_SUBNETWORK
+    GE_SANDBOX_LAUNCHER_ACCOUNT
+    GE_SANDBOX_GATEWAY_ACCOUNT
+    GE_SANDBOX_OUTPUTS_BUCKET
+    GE_SANDBOX_VAULT_BUCKET
+    GE_SANDBOX_SSH_CA_KEY
+    GE_SANDBOX_ENVIRONMENT
+    GE_SANDBOX_GATEWAY_DOMAIN
+    GE_SANDBOX_GATEWAY_AUDIENCE
+    GE_SANDBOX_GATEWAY_ADDRESS
+  )
   [[ "${release}" == none ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \
     <<<"${release}" 2>/dev/null)" || { report "unknown refused:commit is not a git sha"; return 0; }
@@ -168,6 +182,10 @@ apply() {
       "GE_PLUGIN_RUN_REGION=${plugin_region}"
     )
     [[ -z "${sidecar}" ]] || lines+=("GE_GCPBATCH__EGRESS_SIDECAR_IMAGE=${sidecar}")
+    for sandbox_key in "${sandbox_keys[@]}"; do
+      sandbox_value="$(conf "${sandbox_key}")"
+      [[ -z "${sandbox_value}" ]] || lines+=("${sandbox_key}=${sandbox_value}")
+    done
     printf '%s\n' "${lines[@]}" >"${ROOT}/deploy.env.new"
   )
   # Only the last successful up can supply the rollback file. A failed pull or up

@@ -1,0 +1,19 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:19:29.632927Z"
+  kind: reread
+  status: pass
+  method: "Read the added Sandbox settings from Terraform section against infra/sandboxes/outputs.tf, infra/control-plane/dev/variables.tf, infra/control-plane/dev/main_vm.tf, infra/main-vm/startup.sh, infra/main-vm/ge-release.sh, infra/main-vm/compose.yaml, and infra/main-vm/env.example; docker compose config v5.8.1 verified null/value behavior on api/worker only; the rest of the runbook was not re-read."
+  details: "Documents optional GE_SANDBOX_* wiring from infra/sandboxes outputs through main VM metadata, release.conf, deploy.env, and compose.yaml, plus the four switch-on steps."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:19:31.066805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact for infra/control-plane/dev/variables.tf. Searched both notes with grep -n -i 'sandbox\\|GE_SANDBOX\\|sandbox_settings_enabled\\|remote_state': neither mentions sandbox_settings_enabled, GE_SANDBOX_*, or terraform_remote_state. Bodies not re-read."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "agent7/sb-settings"
+  at: "2026-12-25T02:19:31.066805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact for infra/control-plane/dev/variables.tf. Searched both notes with grep -n -i 'sandbox\\|GE_SANDBOX\\|sandbox_settings_enabled\\|remote_state': neither mentions sandbox_settings_enabled, GE_SANDBOX_*, or terraform_remote_state. Bodies not re-read."

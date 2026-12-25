@@ -614,3 +614,61 @@ run "the_dashboard_reads_the_lines_the_code_writes" {
     error_message = "The dashboard's metrics read the worker logs, the finish worker included."
   }
 }
+
+run "sandbox_settings_off_reads_no_state_and_sets_no_metadata" {
+  command = plan
+
+  assert {
+    condition = (
+      length(data.terraform_remote_state.sandboxes) == 0
+      && length([
+        for key in keys(google_compute_instance.main_vm["ge-dev-main"].metadata) :
+        key if startswith(key, "ge-sandbox-")
+      ]) == 0
+    )
+    error_message = "With sandbox_settings_enabled off, no remote state is read and no ge-sandbox-* key is set."
+  }
+}
+
+run "sandbox_settings_on_wires_nonempty_outputs_without_events" {
+  command = plan
+
+  variables {
+    sandbox_settings_enabled = true
+  }
+
+  override_data {
+    target = data.terraform_remote_state.sandboxes[0]
+    values = {
+      outputs = {
+        sandbox_project_id           = "sandboxes-test"
+        vms_subnetwork               = "projects/sandboxes-test/regions/us-east1/subnetworks/se-sandboxes-vms"
+        launcher_account             = "se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
+        gateway_account              = "se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
+        outputs_bucket               = "test-sandbox-outputs"
+        sandbox_secrets_bucket       = "test-sandbox-secrets"
+        ssh_ca_key_version           = "projects/test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca/cryptoKeyVersions/1"
+        environment_name             = "poc"
+        gateway_domain               = ""
+        sandbox_events_subscriptions = { prod = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod" }
+      }
+    }
+  }
+
+  assert {
+    condition = {
+      for key, value in google_compute_instance.main_vm["ge-dev-main"].metadata :
+      key => value if startswith(key, "ge-sandbox-")
+      } == {
+      ge-sandbox-project          = "sandboxes-test"
+      ge-sandbox-subnetwork       = "projects/sandboxes-test/regions/us-east1/subnetworks/se-sandboxes-vms"
+      ge-sandbox-launcher-account = "se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
+      ge-sandbox-gateway-account  = "se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
+      ge-sandbox-outputs-bucket   = "test-sandbox-outputs"
+      ge-sandbox-vault-bucket     = "test-sandbox-secrets"
+      ge-sandbox-ssh-ca-key       = "projects/test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca/cryptoKeyVersions/1"
+      ge-sandbox-environment      = "poc"
+    }
+    error_message = "Only non-empty sandbox outputs are set; empty, absent and events outputs stay out of VM metadata."
+  }
+}
