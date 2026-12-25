@@ -298,8 +298,9 @@ def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, 
         # Review finding invalid: the hosted reader stays off until Build records
         # the sidecar digest, so earlier artifacts have no pair.
         ("harbor-egress-sidecar", None),
+        ("sandbox-gateway", private),
     ):
-        if name == "zero" and name not in rows:
+        if name in ("zero", "sandbox-gateway") and name not in rows:
             continue
         row = rows[name]
         if hosted_sha and row.get("private_commit") != hosted_sha:

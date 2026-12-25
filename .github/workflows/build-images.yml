@@ -187,6 +187,17 @@ jobs:
             rm -f "$rows/zero.json"
             echo "::warning title=Zero image not built::the next built commit retries"
           fi
+          # Sandbox gateway builds only when a hosted checkout is present; its failure
+          # warns so the app's own images and release proceed without sandbox_gateway.
+          if [ "${#hosted_args[@]}" -gt 0 ]; then
+            if ! uv run python scripts/build_hosted_image.py sandbox-gateway \
+              --registry "us-east1-docker.pkg.dev/general-envs-poc-20260824/sandbox-gateway" \
+              --image-version "sha-${COMMIT}" --reuse --build-record "$verified" --json \
+              "${hosted_args[@]}" | tee /dev/stderr | tail -n 1 > "$rows/sandbox-gateway.json"; then
+              rm -f "$rows/sandbox-gateway.json"
+              echo "::warning title=Sandbox gateway image not built::the next built commit retries"
+            fi
+          fi
           jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             '{run_attempt: $attempt, images: .}
              | if ($ENV.HOSTED_PAIR // "") == "" then . else

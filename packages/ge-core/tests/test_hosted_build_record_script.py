@@ -867,3 +867,48 @@ def test_dispatch_uses_the_built_run_and_deploy_reads_only_migrates_choice(monke
     responses["actions/runs/71/artifacts?name=hosted-release"] = [{"artifacts": []}]
     with pytest.raises(ValueError):
         module.migration_release("owner/ge", 71, sha)
+
+
+def test_payload_projects_optional_sandbox_gateway_image() -> None:
+    """_payload includes sandbox_gateway when present and omits it for older records."""
+    module = _load()
+    pair = _checked_pair()
+    pub, priv = pair["public"]["sha"], pair["private"]["sha"]
+    images = [
+        {
+            "image": name,
+            "ref": f"registry/{name}@sha256:" + "a" * 64,
+            "commit": pub,
+            **({"private_commit": priv} if priv_bound else {}),
+            **({"alembic_head": "h1"} if name == "control-plane" else {}),
+        }
+        for name, priv_bound in (
+            ("runtime", False),
+            ("control-plane", True),
+            ("plugin-run", False),
+            ("web", True),
+            ("harbor-egress-sidecar", False),
+        )
+    ]
+    without = module._payload({"pair": pair, "images": images}, "owner/cloud", 7)
+    assert "sandbox_gateway" not in without
+    gw_ref = (
+        "us-east1-docker.pkg.dev/p/sandbox-gateway/sandbox-gateway@sha256:" + "f" * 64
+    )
+    with_gw = module._payload(
+        {
+            "pair": pair,
+            "images": [
+                *images,
+                {
+                    "image": "sandbox-gateway",
+                    "ref": gw_ref,
+                    "commit": pub,
+                    "private_commit": priv,
+                },
+            ],
+        },
+        "owner/cloud",
+        7,
+    )
+    assert with_gw["sandbox_gateway"] == gw_ref
