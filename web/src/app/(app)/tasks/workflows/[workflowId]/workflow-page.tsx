@@ -199,7 +199,7 @@ function Lanes({
               )}
             </div>
             {owned ? (
-              <Link className="button-secondary" href={workflowSettingsHref(workflowId, name)} aria-label={`${name} settings`}>
+              <Link className="button-secondary -mt-1" href={workflowSettingsHref(workflowId, name)} aria-label={`${name} settings`}>
                 Settings
               </Link>
             ) : null}
