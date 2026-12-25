@@ -24,6 +24,7 @@ sources:
   - "services/worker/src/ge_worker/call_record_deletion.py"
   - "services/worker/src/ge_worker/data_removals.py"
   - "web/src/components/refinement-sessions.tsx"
+  - "web/src/app/(app)/settings/plugins.tsx"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0092-refinement-job-admission.md"
@@ -67,9 +68,11 @@ stood in every admin's list of workflows.
 3. **It is in nobody's list.** `_listed` in `services/traces.py` finds the workflows a person owns
    or has a share of. `_opened` finds this one too, for the role `admin` alone, and only by its
    id. So it is in no list of workflows, and it can't be renamed, shared, given a key or deleted.
-4. **Admins read it in a section of their own.** Evaluations → Refinement sessions lists the runs,
-   opens one and downloads it. It is there for the role `admin`, not for a dev, and
-   `/refinement-sessions` answers nobody else.
+4. **Admins read it on the Workflow refinement plugin card.** Settings → Plugins → Workflow
+   refinement shows the collected runs below the form, opens one and downloads it. It is there for
+   the role `admin` alone (`capabilities.isOwner`), not for a dev, and `/refinement-sessions`
+   answers nobody else. The Evaluations → Refinements section (`?section=refinements`) is open to
+   everyone, and `?section=refinement-sessions` redirects there.
 5. **An admin turns collecting on and off there.** It starts off, and the first time on makes the
    row. `collecting` says whether new sessions come in; off leaves those that are there.
 6. **A job sends its own sessions and names nothing.** `POST /jobs/{id}/session`

@@ -243,7 +243,8 @@ STA-1442 adds what the map of a map-only eval shows.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
 `tasks-agent-traces-refinement-kept-p` tells owners what is collected of their refinements and
-when it goes, and admins where to turn that on and read it (ADR-0099).
+when it goes, and tells accounts with the admin role to turn that on and read it under Settings →
+Plugins → Workflow refinement (ADR-0099). `settings-plugins-refinement-li-6` notes the same block.
 It says how to create a workflow and follow its Setup panel, and `tasks-agent-traces-connected-p`
 (STA-1215) says a session's first send starts at the beginning of its transcript, that a clone
 naming your saved workflow sends to it too, and where `se workflow off` and `status` are explained.

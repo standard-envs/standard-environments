@@ -797,7 +797,7 @@ The collected refinement sessions acceptance record (TM-41) is: scope — collec
 sessions of everybody's refinement and eval jobs, and the role `admin` reading and
 downloading them; rationale — the sessions are the data that refinement is improved with,
 which is standard practice; compensating controls — those TM-41 lists as implemented, and
-the switch under Evaluations → Refinement sessions, which starts off; approver — repository
+the switch under Settings → Plugins → Workflow refinement, which starts off; approver — repository
 principal (2026-12-25); owner — Dave; review — by 2027-03-01. Not covered: refining or
 evaluating what was collected.
 

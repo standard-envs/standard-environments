@@ -29,6 +29,7 @@ import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/ret
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
+import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { tasksSectionHref } from "../../../../tasks-sections";
 
 /** Props for the client workflow run view. */
@@ -261,8 +262,11 @@ function WorkflowRunBody({
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href={tasksSectionHref(collected ? "refinement-sessions" : "workflows")}>
-          {collected ? "Refinement sessions" : "Workflows"}
+        <Link
+          className="button-secondary"
+          href={collected ? pluginSettingsHref("workflow-refinement") : tasksSectionHref("workflows")}
+        >
+          {collected ? "Workflow refinement" : "Workflows"}
         </Link>
         <h1 className="text-[15px] font-medium">{run.data.name}</h1>
         <RunStatusChip ended={run.data.ended_at !== null} />

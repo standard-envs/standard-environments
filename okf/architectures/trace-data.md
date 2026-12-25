@@ -1705,8 +1705,8 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
   and under which id. `PUT` with `{"collecting": true}` or `false` turns it on or off; the first
   `true` makes the row, and off leaves what is there. The runs are read through the workflow
   routes by that id. `GET /refinement-sessions/runs/{run_id}/archive` is one run's saved files as
-  a zip, for a signed-in browser and not for an API key. In the page all of it is in Evaluations →
-  Refinement sessions.
+  a zip, for a signed-in browser and not for an API key. In the page all of it is under Settings →
+  Plugins → Workflow refinement (for `capabilities.isOwner`).
 - **Never refined:** the row has no owner, and every check in front of a job asks for one. No
   run-ended event is written for a collected run, and `named_run` refuses one by its
   `source_workflow_id`.

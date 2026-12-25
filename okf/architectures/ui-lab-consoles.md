@@ -498,8 +498,9 @@ lists and their pages (`selection-run.tsx`). Evaluations (`/tasks`) uses a left-
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
 hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Evals
 (`?section=evals`), Workflows (`?section=workflows`, which shows
-`AgentTraces` for every signed-in user), and for the role `admin` alone Refinement sessions
-(`?section=refinement-sessions`, `refinement-sessions.tsx`), plus any build-time deployment sections appended
+`AgentTraces` for every signed-in user), and Refinements (`?section=refinements`, `refinements.tsx`,
+also for every signed-in user; `?section=refinement-sessions` redirects there, while the `admin` role's
+collected runs moved to Settings → Plugins → Workflow refinement), plus any build-time deployment sections appended
 from `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx`
 (`EXTRA_TASKS_SECTION_BODY`, verified at module load by `verifyTasksSectionBodies`,
 optionally gated by `audience`, and receiving raw `?tab=`), while keeping

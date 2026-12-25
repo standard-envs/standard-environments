@@ -55,12 +55,14 @@ describe("TasksSurface sidebar and category views", () => {
       "/tasks?section=tasks",
       "/tasks?section=evals",
       "/tasks?section=workflows",
+      "/tasks?section=refinements",
     ]);
-    const [benchmarksLink, tasksLink, evalsLink, workflowsLink] = links;
+    const [benchmarksLink, tasksLink, evalsLink, workflowsLink, refinementsLink] = links;
     expect(benchmarksLink).toHaveAttribute("aria-current", "page");
     expect(tasksLink).not.toHaveAttribute("aria-current");
     expect(evalsLink).toHaveTextContent(/^Evals$/);
     expect(workflowsLink).toHaveTextContent(/^Workflows$/);
+    expect(refinementsLink).toHaveTextContent(/^Refinements$/);
     expect(await within(benchmarksLink!).findByText("2")).toBeVisible();
     expect(await within(tasksLink!).findByText("12")).toBeVisible();
     expect(screen.queryByRole("tablist", { name: "Benchmark views" })).not.toBeInTheDocument();

@@ -15,7 +15,7 @@ export const CORE_TASKS_SECTIONS = [
   { id: "tasks", label: "Tasks" },
   { id: "evals", label: "Evals" },
   { id: "workflows", label: "Workflows" },
-  { id: "refinement-sessions", label: "Refinement sessions", audience: "owner" },
+  { id: "refinements", label: "Refinements" },
 ] as const satisfies readonly TasksSectionMeta[];
 
 export type CoreTasksSection = (typeof CORE_TASKS_SECTIONS)[number]["id"];
@@ -104,10 +104,16 @@ export const TASKS_SUBTABS = [
 export type TasksTab = (typeof TASKS_SUBTABS)[number]["id"];
 export const DEFAULT_TASKS_TAB: TasksTab = "tasks";
 
+/** Retired section ids that open a current section, one row each. */
+const SECTION_ALIASES = new Map<string | undefined, TasksSection>([
+  ["refinement-sessions", "refinements"],
+]);
+
 /** Resolve a requested `?section=` query parameter to a registered Evaluations section id. */
 export function tasksSectionFrom(requested: string | undefined): TasksSection {
+  const id = SECTION_ALIASES.get(requested) ?? requested;
   return (
-    TASKS_SECTIONS.find(/** Match a registered section id. */ (section) => section.id === requested)?.id ??
+    TASKS_SECTIONS.find(/** Match a registered section id. */ (section) => section.id === id)?.id ??
     DEFAULT_TASKS_SECTION
   );
 }

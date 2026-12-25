@@ -940,3 +940,12 @@ it.each(markCases("workflow-run"))("sends $marks page_load with $state", async (
   if (marks) await loadsSent(marks);
   expect(loads()).toHaveLength(marks);
 });
+
+it("links a collected run back to Workflow refinement under Settings Plugins", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(makeRun({ sessions: [] }))));
+  const { Wrapper } = liveWrapper();
+  render(<WorkflowRunView workflowId={WORKFLOW_ID} runId={RUN_ID} collected />, { wrapper: Wrapper });
+  const back = await screen.findByRole("link", { name: "Workflow refinement" });
+  expect(back).toHaveAttribute("href", "/settings?section=plugins&plugin=workflow-refinement");
+});

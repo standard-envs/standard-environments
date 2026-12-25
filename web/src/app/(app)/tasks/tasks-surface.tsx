@@ -11,7 +11,7 @@ import {
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
 import { markRepoImportWrite, repoImportKeys, useFreeRepoSets } from "@/components/repo-imports";
-import { RefinementSessions } from "@/components/refinement-sessions";
+import { Refinements } from "@/components/refinements";
 import { BUILDER } from "@/components/task-qa/builder";
 import {
   isSelectable,
@@ -66,7 +66,7 @@ const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   tasks: "tasks-table",
   evals: "tasks-evals",
   workflows: "tasks-agent-traces",
-  "refinement-sessions": undefined,
+  refinements: undefined,
 };
 
 /** Mount an extension section renderer in its own component fiber so hooks stay isolated. */
@@ -333,7 +333,7 @@ function IdentityTasksSurface({
     tasks: tasksQuery.data?.total,
     evals: undefined,
     workflows: undefined,
-    "refinement-sessions": undefined,
+    refinements: undefined,
   };
   const current = TASKS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === section);
 
@@ -377,8 +377,8 @@ function IdentityTasksSurface({
             <AgentTraces />
           </section>
         );
-      case "refinement-sessions":
-        return <RefinementSessions userId={identity.userId} />;
+      case "refinements":
+        return <Refinements />;
       default: {
         const body = (EXTRA_TASKS_SECTION_BODY as TasksSectionBodies<string>)[section];
         return body ? <ExtensionSectionBody key={section} renderBody={body} tab={tab} /> : null;

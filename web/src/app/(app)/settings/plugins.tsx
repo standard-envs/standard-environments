@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactN
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { PersonName } from "@/components/person-name";
+import { RefinementSessions } from "@/components/refinement-sessions";
 import { NO_MODEL_REFUSAL, useTargetPick } from "@/components/run-setup";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -145,7 +146,13 @@ export function Plugins() {
             <p className="max-w-3xl text-[12.5px] text-muted">{opened.description}</p>
           </div>
         </header>
-        <PluginForm key={opened.plugin} plugin={opened} cards={plugins.data} admin={capabilities.isAdmin} />
+        <PluginForm
+          key={opened.plugin}
+          plugin={opened}
+          cards={plugins.data}
+          admin={capabilities.isAdmin}
+          owner={capabilities.isOwner}
+        />
       </div>
     );
   }
@@ -513,7 +520,17 @@ function accessLabel(plugin: PluginSettings): string {
 
 /** One plugin's settings form: the run form's own picker for how its runs are made, one
  *  for each role a plugin declares. An admin also sets who may launch it and sees its runs. */
-function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: readonly PluginSettings[] | undefined; admin: boolean }) {
+function PluginForm({
+  plugin,
+  cards,
+  admin,
+  owner,
+}: {
+  plugin: PluginSettings;
+  cards: readonly PluginSettings[] | undefined;
+  admin: boolean;
+  owner: boolean;
+}) {
   const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const [launch, setLaunch] = useState<PluginLaunch>(plugin.launch);
@@ -617,6 +634,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
       </div>
       {admin && plugin.signIns?.length ? <PluginSignIns plugin={plugin.plugin} signIns={plugin.signIns} /> : null}
       {admin && plugin.sources ? <PluginSourcesSection plugin={plugin.plugin} spec={plugin.sources} /> : null}
+      {owner && plugin.plugin === "workflow-refinement" ? <RefinementSessions userId={identity.userId} /> : null}
     </>
   );
 }
