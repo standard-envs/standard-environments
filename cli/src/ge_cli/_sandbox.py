@@ -608,6 +608,17 @@ _PrivilegedOption = Annotated[
         help="Run the container privileged or not; the file decides without either.",
     ),
 ]
+_OnTimeoutOption = Annotated[
+    str | None,
+    typer.Option(
+        "--on-timeout",
+        help=(
+            "At the time limit, stop keeps it (a stopped sandbox still costs a "
+            "little) and delete saves its files and deletes it. Left out, the "
+            "setup's own choice stands."
+        ),
+    ),
+]
 
 
 @app.command()
@@ -623,6 +634,7 @@ def create(
     static_mcp: _McpOption = None,
     network: _NetworkOption = None,
     privileged: _PrivilegedOption = None,
+    on_timeout: _OnTimeoutOption = None,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON instead of text.")
     ] = False,
@@ -640,6 +652,7 @@ def create(
             mcp=static_mcp,
             network=network,
             privileged=privileged,
+            on_timeout=on_timeout,
         )
         _, code = _create(path, fields, as_json=as_json)
     raise typer.Exit(code)
@@ -702,6 +715,7 @@ def run_sandbox(
     static_mcp: _McpOption = None,
     network: _NetworkOption = None,
     privileged: _PrivilegedOption = None,
+    on_timeout: _OnTimeoutOption = None,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON (with --detach).")
     ] = False,
@@ -719,6 +733,7 @@ def run_sandbox(
             mcp=static_mcp,
             network=network,
             privileged=privileged,
+            on_timeout=on_timeout,
         )
         if as_json and not detach:
             raise _push.PushRefused(
@@ -880,9 +895,15 @@ def _size_text(row: dict[str, Any], *extra: str) -> str:
     return f"{_cell(row['size'])} ({', '.join(parts)})"
 
 
+def _price_now(row: dict[str, Any]) -> int | None:
+    """The hourly price being charged: a stopped sandbox has its own, lower one."""
+    stopped = row["state"] == "stopped"
+    return row.get("attempt_hourly_price_micros" if stopped else "hourly_price_micros")
+
+
 def _price_text(row: dict[str, Any]) -> str:
     """The hourly price as a person reads it, or `-` when none is charged."""
-    micros = row.get("hourly_price_micros")
+    micros = _price_now(row)
     return "-" if micros is None else f"${_format_price(micros)} per hour"
 
 
@@ -982,6 +1003,7 @@ def list_sandboxes(
                 else None
             )
     now = datetime.now(UTC)
+    at_expiry = any(row.get("on_timeout") for row in rows)
     table: list[tuple[str, ...]] = []
     for row in rows:
         if row.get("launched_by") == "user":
@@ -989,16 +1011,23 @@ def list_sandboxes(
             sender = "you" if uid == me else _cell(uid or "-")
         else:
             sender = _cell(row.get("launched_by") or "-")
+        if row["state"] == "stopped":
+            left = f"paused, kept until {_format_timestamp(row['expires_at'])}"
+        else:
+            ended_at = row.get("ended_at")
+            left = _format_remaining(row["expires_at"], ended_at=ended_at, now=now)
         cells = (
             _cell(row["name"]),
             _cell(row["state"]),
             _cell(row["size"]),
-            _format_price(row.get("hourly_price_micros")),
-            _format_remaining(row["expires_at"], ended_at=row.get("ended_at"), now=now),
+            _format_price(_price_now(row)),
+            left,
+            *([_cell(row.get("on_timeout") or "-")] if at_expiry else []),
             sender,
         )
         table.append((_cell(row["sandbox_id"]), *cells) if ended else cells)
-    headers: tuple[str, ...] = ("NAME", "STATE", "SIZE", "$/HOUR", "EXPIRES IN", "FROM")
+    headers: tuple[str, ...] = ("NAME", "STATE", "SIZE", "$/HOUR", "EXPIRES IN")
+    headers += (*(["AT EXPIRY"] if at_expiry else []), "FROM")
     if ended:
         headers = ("ID", *headers)
     _print_table(headers, table)
@@ -1035,9 +1064,17 @@ def inspect(
         ("Platform", "linux/amd64"),
         ("Privileged", "yes" if detail["privileged"] else "no"),
         ("Price", _price_text(detail)),
-        ("Expires", _format_timestamp(detail["expires_at"])),
-        ("Latest expiry", _format_timestamp(detail.get("latest_expires_at"))),
     ]
+    # A stopped sandbox's clock stands still, and `expires_at` is the day it is kept to.
+    if detail["state"] == "stopped":
+        kept = _format_timestamp(detail["expires_at"])
+        fields += [("Clock", "paused"), ("Kept until", kept)]
+    else:
+        latest = _format_timestamp(detail.get("latest_expires_at"))
+        expires = _format_timestamp(detail["expires_at"])
+        fields += [("Expires", expires), ("Latest expiry", latest)]
+    if detail.get("on_timeout"):
+        fields.append(("At expiry", _cell(detail["on_timeout"])))
     if _connectable(detail):
         fields.append(("SSH", f"ssh {_cell(target)}.sandbox"))
     if detail.get("end_reason"):
@@ -1107,8 +1144,17 @@ def ttl(
     if as_json:
         typer.echo(json.dumps(row, indent=2))
         return
-    left = _format_remaining(row["expires_at"], ended_at=row.get("ended_at"))
-    typer.echo(f"Expires {_format_timestamp(row['expires_at'])} ({left})")
+    state = row.get("state")
+    if state in ("stopping", "stopped", "resuming"):
+        typer.echo(f"State {state}")
+    if state == "stopped":
+        kept = _format_timestamp(row["expires_at"])
+        typer.echo(f"Clock paused; kept until {kept}")
+    else:
+        left = _format_remaining(row["expires_at"], ended_at=row.get("ended_at"))
+        typer.echo(f"Expires {_format_timestamp(row['expires_at'])} ({left})")
+    if row.get("on_timeout"):
+        typer.echo(f"At expiry {_cell(row['on_timeout'])}")
 
 
 def _is_tty() -> bool:
@@ -1185,6 +1231,79 @@ def rm(
     typer.echo(
         f"delete requested; {_cell(answered['name'])}: {_cell(answered['state'])}"
     )
+
+
+def _ask_move(
+    row: dict[str, Any], route: str, *, login: _push.Login, client: httpx.Client
+) -> dict[str, Any]:
+    """Send one sandbox's `stop` or `start` and return the row the server answers."""
+    path = f"/sandboxes/{row['sandbox_id']}/{route}"
+    try:
+        return request("POST", path, login=login, client=client)
+    except Refused as exc:
+        # A server without the route says `Not Found`, unlike for a missing sandbox.
+        unrouted = exc.status == 404 and str(exc) in ("Not Found", "HTTP 404")
+        if unrouted or exc.status == 405:
+            # Not a `PushRefused`: every name would get it, so it ends the command.
+            raise ValueError("This server cannot stop or resume sandboxes.") from exc
+        raise
+
+
+def _move(
+    names: list[str], command: str, *, route: str, done: str, as_json: bool
+) -> None:
+    """Stop or resume each named sandbox; one that fails does not skip the rest."""
+    answered: list[dict[str, Any]] = []
+    code = 0
+    with _errors():
+        login = _push.load_login()
+        with _push.client() as http:
+            rows = request("GET", "/sandboxes", login=login, client=http)
+            for name in names:
+                try:
+                    row = find(name, rows=rows)
+                    try:
+                        answer = _ask_move(row, route, login=login, client=http)
+                    except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+                        raise _push.PushRefused(
+                            f"{exc}; it may have been {done}, check "
+                            f"`{COMMAND} sandbox ls`"
+                        ) from exc
+                except _push.PushRefused as exc:
+                    _print_error(f"{_cell(name)}: {exc}")
+                    code = max(code, 3 if isinstance(exc, CreditRefused) else 2)
+                    continue
+                answered.append(answer)
+                if not as_json:
+                    said = f"{_cell(answer['name'])}: {_cell(answer['state'])}"
+                    typer.echo(f"{command} requested; {said}")
+    if as_json:
+        typer.echo(json.dumps(answered, indent=2))
+    if code:
+        raise typer.Exit(code)
+
+
+_NamesArgument = Annotated[list[str], typer.Argument(help="Sandbox names or ids.")]
+_EachJsonOption = Annotated[
+    bool, typer.Option("--json", help="Emit a JSON list instead of text.")
+]
+
+
+@app.command()
+def stop(names: _NamesArgument, as_json: _EachJsonOption = False) -> None:
+    """Stop sandboxes without removing them: memory and disk are kept.
+
+    A stopped one still costs a little. Each name is asked on its own, so those that
+    stopped stay stopped; exit 3 if any lacked credit, else 2 if any failed."""
+    _move(names, "stop", route="stop", done="stopped", as_json=as_json)
+
+
+@app.command()
+def resume(names: _NamesArgument, as_json: _EachJsonOption = False) -> None:
+    """Start stopped sandboxes again, with their memory and disk and a new time limit.
+
+    Each name is asked on its own; exit 3 if any lacked credit, else 2 if any failed."""
+    _move(names, "resume", route="start", done="resumed", as_json=as_json)
 
 
 @app.command("exec")

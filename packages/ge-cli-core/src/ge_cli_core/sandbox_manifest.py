@@ -164,8 +164,6 @@ class SandboxAccess(_Table):
 class SandboxSection(_Table):
     """A build and launch declaration independent of the eval manifest schema."""
 
-    # Review #4452: ADR-0090's on_timeout waits for stop support (STA-1186).
-    # Accepting "stop" now would promise retention when expiry saves and deletes.
     name: _Name
     dockerfile: _RepoPath = "Dockerfile"
     repo: _Repo | None = None
@@ -175,6 +173,11 @@ class SandboxSection(_Table):
     # validate_sandbox drops that skip error and keeps the field at fault.
     disk_gb: int = Field(default_factory=lambda data: _DISKS[data["size"]])
     stop_after: str = "1h"
+    # A server stores the dump and reads it back refusing unknown keys, so an
+    # unset value is left out of it for an older server to still read.
+    on_timeout: Literal["stop", "delete"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     privileged: bool = True
     start: SandboxStart = Field(default_factory=SandboxStart)
     finish: SandboxFinish = Field(default_factory=SandboxFinish)

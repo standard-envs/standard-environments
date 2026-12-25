@@ -211,6 +211,20 @@ def test_sandbox_text_rejects_nul_without_echoing_the_value(field: str) -> None:
     assert "private" not in str(caught.value)
 
 
+def test_on_timeout_is_read_and_an_unset_one_stays_out_of_a_dump() -> None:
+    """A server stores the dump, so an unset key would break an older reader."""
+    for value in ("stop", "delete"):
+        section = _read(f'on_timeout="{value}"')
+        assert section.on_timeout == value
+        assert section.model_dump()["on_timeout"] == value
+    unset = _read("")
+    assert unset.on_timeout is None
+    assert "on_timeout" not in unset.model_dump()
+    assert "on_timeout" not in unset.model_dump_json()
+    with pytest.raises(SandboxInvalid, match="sandbox.on_timeout"):
+        _read('on_timeout="pause"')
+
+
 @pytest.mark.parametrize("text", ["private\ud800", "private\udfff"])
 def test_decoded_table_rejects_lone_surrogates(text: str) -> None:
     """JSON can decode a lone surrogate that cannot be stored as UTF-8."""
