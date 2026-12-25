@@ -183,7 +183,10 @@ def test_done_uses_last_sent_session_and_workflow_key(tmp_path, monkeypatch):
         == f"https://example.test/api/ge/workflows/{WORKFLOW_ID}/end"
     )
     assert requests[0].headers["Authorization"] == "Bearer workflow-secret"
-    assert json.loads(requests[0].content) == {"run": "new"}
+    assert json.loads(requests[0].content) == {
+        **_workflow_state.RUN_ENDED,
+        "run": "new",
+    }
     assert "Ended run new" in result.output
     assert (
         "Once the site has saved it, download it with: "
@@ -195,7 +198,7 @@ def test_done_prints_server_run_id_for_named_run(tmp_path, monkeypatch):
     """A named successful end prints the server run ID for pull."""
     import httpx
 
-    from ge_cli import _push
+    from ge_cli import _push, _workflow_state
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
@@ -225,7 +228,11 @@ def test_done_prints_server_run_id_for_named_run(tmp_path, monkeypatch):
     )
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
-    assert json.loads(requests[0].content) == {"run": "explicit", "lane": "team-lane"}
+    assert json.loads(requests[0].content) == {
+        **_workflow_state.RUN_ENDED,
+        "run": "explicit",
+        "lane": "team-lane",
+    }
     assert "Ended run explicit" in result.output
     assert (
         "Once the site has saved it, download it with: "
@@ -530,7 +537,11 @@ def test_done_uses_named_run_and_404_is_finished(tmp_path, monkeypatch):
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
     assert "No run to end" in result.output
-    assert json.loads(requests[0].content) == {"run": "explicit", "lane": "team-lane"}
+    assert json.loads(requests[0].content) == {
+        **_workflow_state.RUN_ENDED,
+        "run": "explicit",
+        "lane": "team-lane",
+    }
     assert json.loads(path.read_text()) == original
 
 
@@ -616,7 +627,11 @@ def test_done_sends_lane_for_latest_session(tmp_path, monkeypatch):
     )
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
-    assert json.loads(requests[0].content) == {"run": "latest", "lane": "builder"}
+    assert json.loads(requests[0].content) == {
+        **_workflow_state.RUN_ENDED,
+        "run": "latest",
+        "lane": "builder",
+    }
 
 
 def test_connect_reads_key_from_stdin_without_prompt(tmp_path, monkeypatch):

@@ -33,6 +33,10 @@ if TYPE_CHECKING:
 
 PERMANENT_REFUSALS = frozenset({401, 403, 413, 422})
 
+#: Sent with a run's end, these say that the run is over (ADR-0093). Without them the
+#: end is a plain one, which starts nothing.
+RUN_ENDED: Mapping[str, Any] = {"type": "workflow.run.ended", "version": 1}
+
 
 class WorkflowConfigLink(ValueError):
     """A project workflow configuration path contains a symlink."""

@@ -1033,6 +1033,27 @@ def test_end_pending_flushes_after_404_and_clears_on_permanent_refusal(
     assert len(platform.ends) == ends_before
 
 
+def test_done_sends_the_run_ended_event_also_when_it_is_sent_later(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`done` says that the run is over, also in the end the hooks send for it."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    path.write_text(
+        _line("user", "work") + _assistant("m1", [{"type": "text", "text": "ok"}])
+    )
+    upload(_event(path, "Stop"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    platform.next_end_status.append(503)
+    CliRunner().invoke(app, ["workflow", "done"])
+    upload(_event(path, "Stop"))
+
+    event = {"type": "workflow.run.ended", "version": 1, "run": path.stem}
+    assert platform.ends == [event, event]
+
+
 def test_named_run_stays_closed_after_done_and_status_reports_it(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1517,7 +1538,9 @@ def test_hook_during_end(
         upload(_event(path, "Stop"))
     assert pending == [["first"]]
     assert platform.runs["default", path.stem]["ended"]
-    assert platform.ends == [{"run": path.stem}] * (2 if first else 1)
+    assert platform.ends == [{**state.RUN_ENDED, "run": path.stem}] * (
+        2 if first else 1
+    )
     if not first:
         run2_batches = [b for b in platform.batches if b["run"] == "first-2"]
         assert run2_batches and run2_batches[0]["batch"] == 1
@@ -1825,7 +1848,7 @@ def test_antigravity_done_cuts_run_and_selects_by_env_var(
     monkeypatch.setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "ag-1")
     res = runner.invoke(app, ["workflow", "done"])
     assert res.exit_code == 0, res.output
-    assert platform.ends == [{"run": "ag-1"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "ag-1"}]
 
     with p1.open("a") as handle:
         handle.write(
@@ -1857,7 +1880,7 @@ def test_antigravity_done_cuts_run_and_selects_by_env_var(
     monkeypatch.delenv("ANTIGRAVITY_ROOT_CONVERSATION_ID")
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "ag-2")
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
-    assert platform.ends[-1] == {"run": "ag-2"}
+    assert platform.ends[-1] == {**state.RUN_ENDED, "run": "ag-2"}
 
 
 def test_antigravity_cut_preserves_privacy_state_across_off_on_switch(
@@ -2082,7 +2105,7 @@ def test_pi_done_cuts_run_and_selects_by_env_var(
     monkeypatch.setenv("PI_SESSION_ID", "pi-1")
     res = runner.invoke(app, ["workflow", "done"])
     assert res.exit_code == 0, res.output
-    assert platform.ends == [{"run": "pi-1"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "pi-1"}]
 
     with p1.open("a") as handle:
         handle.write(
@@ -2320,7 +2343,7 @@ def test_grok_done_cuts_run_using_hook_prompt_time_and_selects_run(
     monkeypatch.setenv("GROK_SESSION_ID", "grok-1")
     res = runner.invoke(app, ["workflow", "done"])
     assert res.exit_code == 0, res.output
-    assert platform.ends == [{"run": "grok-1"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "grok-1"}]
 
     # Prompt 2 arrives with no transcriptPath on user_prompt_submit, plus a tool call.
     now[0] += 5
@@ -2369,7 +2392,7 @@ def test_grok_done_cuts_run_using_hook_prompt_time_and_selects_run(
     monkeypatch.delenv("GROK_SESSION_ID")
     res_sole = runner.invoke(app, ["workflow", "done"])
     assert res_sole.exit_code == 0, res_sole.output
-    assert platform.ends[-1] == {"run": "grok-1-2"}
+    assert platform.ends[-1] == {**state.RUN_ENDED, "run": "grok-1-2"}
 
 
 def test_antigravity_prior_child_receives_idle_stop_after_cut(
@@ -2717,7 +2740,7 @@ def test_missing_previously_sent_run_does_not_retry(
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
     assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
     upload(_event(path, "Stop"))
-    assert platform.ends == [{"run": path.stem}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": path.stem}]
 
 
 @pytest.mark.parametrize("partial", [True, False])
@@ -2864,14 +2887,14 @@ def test_current_child_resolves_root(
     monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "child")
     res = CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"])
     assert res.exit_code == 0, res.output
-    assert platform.ends == [{"run": "parent"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "parent"}]
     with lead.open("a") as f:
         f.write(_ag_rec("USER_INPUT", "two", 301))
     upload(_ag_event(lead, "parent", "PostInvocation"), cli="antigravity")
     retry = CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"])
     assert retry.exit_code == 1
     assert "parent-2" in retry.output
-    assert platform.ends == [{"run": "parent"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "parent"}]
 
 
 def _legacy_session(
@@ -2923,7 +2946,7 @@ def test_legacy_cut_follows_same_session(
     runner = CliRunner()
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
-    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "old", "lane": "builder"}]
     monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
     with path.open("a") as stream:
         stream.write(_assistant("answer", [{"type": "text", "text": "closing"}]))
@@ -3002,7 +3025,7 @@ def test_shared_end_marks_other_cli(
     assert runner.invoke(app, args).exit_code == 1
     assert not any(row.get("done") for _, row in state.leads(root, WORKFLOW))
     assert runner.invoke(app, args).exit_code == 0
-    assert platform.ends[-1] == {"run": "team"}
+    assert platform.ends[-1] == {**state.RUN_ENDED, "run": "team"}
     assert platform.runs["default", "team"]["ended"]
     monkeypatch.setenv("SE_WORKFLOW_RUN", "team")
     before = len(platform.batches)
@@ -3041,13 +3064,16 @@ def test_plain_done_after_upgrade(
     legacy, record = _legacy_session(env)
     runner = CliRunner()
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
-    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "old", "lane": "builder"}]
     path = _claude_log(root, "new")
     path.write_text(_line("user", "next job"))
     upload(_event(path, "Stop"))
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
-    assert platform.ends == [{"run": "old", "lane": "builder"}, {"run": "new"}]
+    assert platform.ends == [
+        {**state.RUN_ENDED, "run": "old", "lane": "builder"},
+        {**state.RUN_ENDED, "run": "new"},
+    ]
     assert json.loads(legacy.read_text()) == dict(record, ended=True, done_at=100.0)
 
 
@@ -3111,7 +3137,7 @@ def test_before_lead_files(
         )
     res = CliRunner().invoke(app, ["workflow", "done"])
     assert res.exit_code == 0, res.output
-    assert platform.ends == [{"run": sid, "lane": "builder"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": sid, "lane": "builder"}]
     assert not state.leads(root, WORKFLOW)
     assert json.loads(path.read_text()) == dict(record, ended=True, done_at=100.0)
     for name in ("another", "third"):
@@ -3145,7 +3171,7 @@ def test_unknown_conversation_lists_leads(
         CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"]).exit_code
         == 0
     )
-    assert platform.ends == [{"run": "parent"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "parent"}]
 
 
 def test_previous_antigravity_child_discovered_late(
@@ -3173,7 +3199,7 @@ def test_previous_antigravity_child_discovered_late(
         CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"]).exit_code
         == 1
     )
-    assert platform.ends == [{"run": "lead"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "lead"}]
 
 
 @pytest.mark.parametrize("seen_before_cut", [False, True])
@@ -3367,7 +3393,7 @@ def test_missing_mixed_run_keeps_legacy_checkpoint(
     platform.next_end_status.append(404)
     result = CliRunner().invoke(app, ["workflow", "done"])
     assert result.exit_code == 0, result.output
-    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "old", "lane": "builder"}]
     assert state.leads(root, WORKFLOW)[0][1]["done"]
     assert json.loads(legacy.read_text()) == record
 
@@ -3390,7 +3416,7 @@ def test_mixed_upgrade_candidates(
     assert not platform.ends
     monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
-    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    assert platform.ends == [{**state.RUN_ENDED, "run": "old", "lane": "builder"}]
     assert json.loads(legacy.read_text()) == dict(record, ended=True, done_at=100.0)
     monkeypatch.delenv("SE_WORKFLOW_LANE")
     peer = legacy.with_name(
@@ -3399,7 +3425,7 @@ def test_mixed_upgrade_candidates(
     shared = dict(record, run="new", lane="default", session="peer")
     state.write_state(peer, shared)
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
-    assert platform.ends[-1] == {"run": "new"}
+    assert platform.ends[-1] == {**state.RUN_ENDED, "run": "new"}
     assert json.loads(peer.read_text()) == dict(shared, ended=True, done_at=100.0)
     with path.open("a") as f:
         f.write(_line("user", "second"))
@@ -3413,7 +3439,7 @@ def test_mixed_upgrade_candidates(
     row.pop("start_offset")
     state.write_state(current, row)
     assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
-    assert platform.ends[-1] == {"run": "new-2"}
+    assert platform.ends[-1] == {**state.RUN_ENDED, "run": "new-2"}
 
 
 def test_child_first_batch_before_later_failure(
@@ -3436,7 +3462,10 @@ def test_child_first_batch_before_later_failure(
     platform.next_batch_status.extend([200, httpx.ConnectError("offline")])
     upload(_codex_event(second, sid, "PostToolUse", agent_id="second"), cli="codex")
     assert platform.runs["default", sid]["ended"]
-    assert platform.ends == [{"run": sid}, {"run": sid}]
+    assert platform.ends == [
+        {**state.RUN_ENDED, "run": sid},
+        {**state.RUN_ENDED, "run": sid},
+    ]
 
 
 @pytest.mark.parametrize("ended", [True, False], ids=["ended", "open"])

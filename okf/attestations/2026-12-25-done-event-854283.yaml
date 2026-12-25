@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "claude/done-event"
+  at: "2026-12-25T12:31:25.990336Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0093 whole and trace-data's section The run-ended event against done, Session.end, _flush_end_pending, push, end_workflow_run, read_event and end_run. Ran the real se against a local API: done, a saved end sent later by the hook, a closed session, and done from the cli-v0.2.3 source. The rest of trace-data was not re-read."
+  details: "se workflow done sends the run-ended event; closing a session and End run do not."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/done-event"
+  at: "2026-12-25T12:31:25.990336Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0093 whole and trace-data's section The run-ended event against done, Session.end, _flush_end_pending, push, end_workflow_run, read_event and end_run. Ran the real se against a local API: done, a saved end sent later by the hook, a closed session, and done from the cli-v0.2.3 source. The rest of trace-data was not re-read."
+  details: "se workflow done sends the run-ended event; closing a session and End run do not."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/done-event"
+  at: "2026-12-25T12:31:27.966265Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on cli-workflow-pull, se workflow done, push, the two run-ended paragraphs, A workflow's event log and Set up a workflow against the changed blocks of cli.json, tasks.json and workflow-setup.json. The rest of the note was not re-read."
+  details: "No sentence of the note changes: it says which topics the guides cover, and those stay."

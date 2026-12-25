@@ -517,7 +517,8 @@ says it once, and again if the reason changes, or if the server refuses the key
 again after taking it. Other failures show no notice. The words go to you, not
 to the model.
 
-A run is one piece of work. `se workflow done` ends the run. What the agent
+A run is one piece of work. `se workflow done` ends the run and, from 0.2.4, sends its
+run-ended event, so that refinement can act on it. What the agent
 still writes in that turn is added to it, and subagents already running stay
 with the run that started them. Your next prompt starts a new run, with its own
 steps and token count. In connected projects where sending is on (and not in a
