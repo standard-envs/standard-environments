@@ -71,9 +71,9 @@ Agents, Images, Files for the grader and Keys.
 | `se task validate --start-sheet` | The unsent-files route; validate sends nothing without the flag |
 
 The unsent-files route takes what an upload takes: a signed-in contributor, an upload slot,
-and the same size and path checks. It writes nothing to disk or the bucket: the API's one
-writable folder is a small in-memory mount, and past a view's 64 MiB of contents
-(`MAX_EXPANDED_VIEW_BYTES`) the sheet is the one "could not be read" line.
+and the same size and path checks. It writes nothing to disk or the bucket. Past a view's
+64 MiB of contents (`MAX_EXPANDED_VIEW_BYTES`) the sheet is the one "could not be read"
+line.
 
 `se` sends it the contents of `task.toml`, Dockerfiles and Compose files, and every other
 file empty under its own name. The answer's `unread` lists the files a stored copy's view

@@ -30809,6 +30809,13 @@
             },
             "title": "Lines",
             "type": "array"
+          },
+          "unread": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unread",
+            "type": "array"
           }
         },
         "required": [

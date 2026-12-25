@@ -395,7 +395,7 @@ def _unbounded(services: dict[str, dict[str, Any]]) -> set[str]:
             unreadable=lambda *_: None,
             unbounded=names.add,
         )
-    except ValueError:
+    except (ValueError, OverflowError):
         return set()
     return names
 
