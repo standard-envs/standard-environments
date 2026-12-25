@@ -95,6 +95,27 @@ def test_success_does_not_buffer_the_stream() -> None:
     assert reads == 0
 
 
+def test_a_refused_trace_names_its_field_in_words() -> None:
+    """A list detail reads in words; a body with no detail keeps the reason phrase."""
+    field = {
+        "type": "value_error",
+        "loc": ["body", "timezone"],
+        "msg": "Value error, use a time zone name such as Europe/London",
+        "input": "nowhere",
+    }
+    refused = httpx.Response(422, json={"detail": [field]})
+    with pytest.raises(_gateway_trace.TraceRefused) as caught:
+        _gateway_trace._refuse(refused)
+    assert str(caught.value) == (
+        "the platform refused (422): "
+        "timezone: use a time zone name such as Europe/London"
+    )
+    plain = httpx.Response(404, text="gone")
+    with pytest.raises(_gateway_trace.TraceRefused) as caught:
+        _gateway_trace._refuse(plain)
+    assert str(caught.value) == "the platform refused (404): Not Found"
+
+
 def test_subject_matches_the_list_not_a_prefix(login, monkeypatch) -> None:  # noqa: F811
     """A wake fires when the subject's list contains this user, not a longer id."""
     row = _record("c1", "2026-12-11T00:00:01Z")

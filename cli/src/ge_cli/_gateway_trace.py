@@ -766,7 +766,7 @@ def _detail(response: httpx.Response) -> str:
     except ValueError:
         return response.reason_phrase
     return (
-        str(body.get("detail", response.reason_phrase))
+        _push.detail_text(body.get("detail", response.reason_phrase))
         if isinstance(body, dict)
         else response.reason_phrase
     )
