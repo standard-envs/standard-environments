@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Same search of okf: no statement here about tied default keys on Run again. Named because it lists run-submission.md as a source. The note was not read."
   details: "No text change: run-submission.md now says defaults tie between providers, not provider and kind."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent5/defaults-mark"
+  at: "2026-12-25T02:58:06.539017Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 1 to 4 against this PR's diff of services/credentials.py, whose only hunk is set_default_credential, and decision 4 against reresolve_for_retry, which takes no default since ADR-0009. The context, the preflight paragraphs, alternatives and consequences were not re-read."
+  details: "No text change: one default per provider instead of per provider and kind touches no refresh rule."
