@@ -111,6 +111,9 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
   default: Batch reruns a preempted SPOT task, which would pay for the whole team twice.
 - `done.json` records no Harbor commit, because the launcher brings its own Harbor.
 - A regrade runs our Harbor on the recorded trial and never the launcher.
+- The judge picked at launch is read from the run's `.env` picks. A regrade by the run's
+  submitter that names no other uses it, and the one saved login its `JUDGE_ENV_*`
+  names picked.
 - Containers the launcher keeps after it ends go with the machine.
 - [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)'s per-job account is
   what would let others launch such a version.

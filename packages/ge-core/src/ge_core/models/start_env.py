@@ -16,6 +16,7 @@ from ge_cli_core.scrubber import has_credential_shape, without_stray_whitespace
 
 __all__ = [
     "ENV_EXAMPLES",
+    "JUDGE_ENV_PREFIX",
     "DeclaredName",
     "LoginPart",
     "PlainValue",
@@ -33,6 +34,9 @@ ENV_EXAMPLES = (
     f"{LAUNCHER}/task/.env.example",
     f"{LAUNCHER}/.env.example",
 )
+
+#: What starts each name the package's judge reads its login from.
+JUDGE_ENV_PREFIX = "JUDGE_ENV_"
 
 #: What of a saved login a name takes: its key or token, or a proxy's address.
 LoginPart = Literal["key", "address"]
