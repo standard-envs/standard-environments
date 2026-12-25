@@ -1051,7 +1051,7 @@ async def test_a_plugins_pick_comes_after_the_workflows_choice(
     wins: str | tuple[str, str],
 ) -> None:
     """What the owner picked under Settings, Plugins runs a role that nothing nearer was
-    chosen for, before their default."""
+    chosen for, before their default. An eval's solver goes with its builder."""
     saved = {name: await app.codex() for name in ("chosen", *picks)}
     saved["default"] = await app.codex(is_default=True)
     if chosen:
@@ -1059,8 +1059,10 @@ async def test_a_plugins_pick_comes_after_the_workflows_choice(
     for (plugin, role), cli in picks.items():
         app.pick(plugin, role, cli, saved[plugin, role])
     app.may_write = may_write
-    assert (await app.admit(builder=CODEX)).status_code == 200
-    assert app.role("builder").credential_id == saved[wins].credential_id
+    roles = ("builder",) if may_write else ("builder", "solver")
+    assert (await app.admit(**dict.fromkeys(roles, CODEX))).status_code == 200
+    used = {app.role(role).credential_id for role in roles}
+    assert used == {saved[wins].credential_id}
 
 
 @pytest.mark.parametrize(

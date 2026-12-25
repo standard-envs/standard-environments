@@ -419,6 +419,7 @@ async def launch_options(
     refusal: str | None = "external"
     if found.manifest.own_picks:
         # With no pick saved it runs on the person's defaults: only the switch refuses.
+        # Review note: not `external`, since a refinement's admission asks this.
         row = await session.get(PluginSettings, name)
         refusal = switch_refusal(plugin_launch(found, row), principal)
     elif not found.manifest.external:

@@ -132,8 +132,8 @@ class CredentialChoiceWrite(BaseModel):
 
 
 def plugin_of(roles: Mapping[str, RolePick], may_write: bool) -> str:
-    """The plugin a job with these roles is for: only an eval's builder never pushes."""
-    evals = "builder" in roles and not may_write
+    """The plugin a job with these roles is for: an eval neither plans nor pushes."""
+    evals = "planner" not in roles and not may_write
     return EVAL_PLUGIN if evals else REFINEMENT_PLUGIN
 
 
@@ -191,8 +191,10 @@ async def _plugin_picks(
     refines = saved[REFINEMENT_PLUGIN].get(REFINEMENT_ROLE)
     picks: dict[str, UserPluginPick] = {}
     for role, cli in roles.items():
-        evals = saved[EVAL_PLUGIN].get(role) if plugin == EVAL_PLUGIN else None
-        both = (evals, refines if role in get_args(SettingsRole) else None)
+        # The solver has no pick of its own: the eval form signs it in as the builder.
+        of = "builder" if role == "solver" else role
+        evals = saved[EVAL_PLUGIN].get(of) if plugin == EVAL_PLUGIN else None
+        both = (evals, refines if of in get_args(SettingsRole) else None)
         for pick in both:
             if pick is not None and pick.agent == cli:
                 picks[role] = pick

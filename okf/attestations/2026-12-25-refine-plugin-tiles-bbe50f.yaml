@@ -166,3 +166,10 @@
   status: pass
   method: "Read decision 16 from its table to the eval form against refinement_credentials.choose_credentials, plugin_of and _plugin_picks after the review's fixes. The other decisions were not re-read."
   details: "The switch and the pick go by one rule for which plugin a job is for; no decision changed."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T04:03:57.477756Z"
+  kind: reread
+  status: pass
+  method: "Read decision 16 from its table to the eval form against refinement_credentials.plugin_of and _plugin_picks, and against the eval form's rule for a solver that is the builder. The other decisions were not re-read."
+  details: "An eval's solver goes by the builder's pick."

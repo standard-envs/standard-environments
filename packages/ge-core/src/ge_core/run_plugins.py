@@ -521,6 +521,8 @@ class PluginManifest(_Strict):
     def external_contract(self) -> PluginManifest:
         """A plugin the app runs needs a skill and a time limit; an external one
         declares its picks and nothing a run inside the app would read."""
+        # Review note: `own_picks` without `external` is not refused. Only a manifest in
+        # this repository could say it, and a review alone adds no check (Code 14).
         if not self.external:
             if self.skill is None:
                 raise ValueError("a plugin the app runs needs [skill]")

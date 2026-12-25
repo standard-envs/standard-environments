@@ -360,7 +360,8 @@ another: every job's machine runs as the same Google account.
 
     A pick under Settings, Plugins (line 4) counts only when it is for the job's CLI. An
     eval's builder goes by the pick for evals, and without one by the pick for refinements.
-    The app knows it as an eval's because only a refinement's builder may push.
+    Its solver has no pick of its own and goes by the builder's, as on the eval form. The app
+    knows an eval's job because it neither has a planner nor may push.
 
     That pick also names an agent. For a round whose lane and workflow name no CLI, model or
     effort, the service can ask `POST /workflows/{id}/agent` for all three. The answer names
