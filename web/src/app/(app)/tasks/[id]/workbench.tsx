@@ -248,6 +248,9 @@ export function Workbench({
   // The version whose own start.sh the setup is on, so the header's Run cannot start an agent beside it.
   const [startShTask, setStartShTask] = useState<string | null>(null);
   const startShPicked = showRunSetup && startShTask === taskId;
+  // The run whose open live log has a line, so its reader has a place to keep when the run fails.
+  const [loggedJob, setLoggedJob] = useState<string>();
+  const markLogged = useCallback(() => setLoggedJob(run.job?.id), [run.job?.id]);
   const launch = run.start;
   /** Start the version's own start.sh; a refused start leaves the setup and its picks open. */
   const startPackage = useCallback(async (request: RunLaunchRequest) => {
@@ -631,13 +634,14 @@ export function Workbench({
                 ...(task.liveLog ? [{
                   id: "wb-live-log",
                   title: "Live log",
-                  staysOpen: true,
+                  staysOpen: loggedJob === run.job.id,
                   content: (
                     <LiveLog
                       trialId={activeTrial}
                       devUserId={identity.userId}
                       running={!sourceJobTerminal}
                       cancel={cancelRun}
+                      onText={markLogged}
                     />
                   ),
                 }] : []),

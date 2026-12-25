@@ -257,8 +257,8 @@ The task workbench has Transcript, Grades, Logs, and Outputs tabs. It selects
 Logs when either the job failed or the transcript reports an error, showing
 retained stdout/stderr or its availability explanation without needing an agent
 trajectory. A failure that arrives while the page is open moves the reader there from
-every tab but `Live log`, whose reader keeps the log and the place (`reopenKey` and
-`staysOpen` of `ModuleHost`, 2026-12-25). Outputs lists every retained file and archive member the agent's
+every tab but a `Live log` that has a line, whose reader keeps the log and the place
+(`reopenKey` and `staysOpen` of `ModuleHost`, 2026-12-25). Outputs lists every retained file and archive member the agent's
 run left behind, previewing Markdown inline — the trial page's own component
 (`TrialOutputs`), shared rather than duplicated, so a workbench reader sees the
 same collected answer a reviewer sees on the trial page. Readers mount only

@@ -26,3 +26,24 @@
   status: pass
   method: "Read the sentence on the Workbench guide's Live log section against workbench.json. The rest of the note was not re-read."
   details: "LIVELOG-END: an open Live log tab keeps its text and place when the run ends."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/livelog-end-keep-place"
+  at: "2026-12-25T14:03:34.878086Z"
+  kind: reread
+  status: pass
+  method: "Read the row on when the run ends against LiveLog, LogView (lost, onText), stream_trial's closing branch and workbench.tsx (staysOpen). The rest of the note was not re-read."
+  details: "LIVELOG-END: a lost stream and a log with no line, after the local review."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/livelog-end-keep-place"
+  at: "2026-12-25T14:03:36.471620Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log tab bullet's sentences on the run's end and on a failed run against LiveLog, LogView, ModuleHost (reopenKey, staysOpen) and workbench.tsx (loggedJob). The rest of the note was not re-read."
+  details: "LIVELOG-END: a lost stream and a log with no line, after the local review."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/livelog-end-keep-place"
+  at: "2026-12-25T14:03:38.184486Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench paragraph's sentence on a failure that arrives while the page is open against workbench.tsx (runHasError, loggedJob) and ModuleHost. The rest of the note was not re-read."
+  details: "LIVELOG-END: a lost stream and a log with no line, after the local review."

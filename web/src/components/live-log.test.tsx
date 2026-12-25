@@ -190,6 +190,37 @@ it("reads the stored trial's log when the live one could not be read", async () 
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("reads the stored trial's whole log when the live stream was lost after some text", async () => {
+  vi.spyOn(trialStream, "streamTrial").mockImplementation(async (reference, onEvent) => {
+    await onEvent({ type: "step", id: 1, data: step(1, reference === LIVE ? LOG.slice(0, 57) : LOG) });
+    if (reference === LIVE) throw new trialStream.TrialStreamError("Trial stream request failed with HTTP 404", 404, false);
+    return new Promise(() => undefined);
+  });
+  const { rerender } = render(<LiveLog {...props} />);
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("HTTP 404"));
+  expect(shown()).toContain("Start with the parser.");
+
+  rerender(<LiveLog {...props} trialId={TRIAL} running={false} />);
+  await waitFor(() => expect(shown()).toContain("Good."));
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("shows every source of a new live reference, whatever was picked on the one before it", async () => {
+  const user = userEvent.setup();
+  const next = `${LIVE.split(":")[0]}:hello__def5678`;
+  vi.spyOn(trialStream, "streamTrial").mockImplementation(async (reference, onEvent) => {
+    await onEvent({ type: "step", id: 1, data: step(1, `10:00:01  ${reference === LIVE ? "planner" : "builder"}  says  Hi.\n`) });
+    return new Promise(() => undefined);
+  });
+  const { rerender } = render(<LiveLog {...props} />);
+  await user.click(await screen.findByRole("button", { name: "planner" }));
+
+  rerender(<LiveLog {...props} trialId={next} />);
+  await screen.findByRole("button", { name: "builder" });
+  expect(filters()).toEqual(["All*", "builder"]);
+  expect(shown()).toBe("10:00:01  builder  says  Hi.");
+});
+
 it("follows the newest line until the reader scrolls up, and opens an ended log at its start", async () => {
   const size = { scrollHeight: 1000, clientHeight: 200 };
   for (const [name, value] of Object.entries(size)) {

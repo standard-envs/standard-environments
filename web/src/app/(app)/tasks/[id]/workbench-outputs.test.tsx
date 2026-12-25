@@ -1219,6 +1219,19 @@ it("still moves a reader on Transcript to Logs when the run fails", async () => 
   await waitFor(() => expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute("aria-selected", "true"));
 });
 
+it("moves a reader on Live log to Logs when the run fails before its log has a line", async () => {
+  const ref = `${JOB_ID}:hello__abc1234`;
+  const { fetchJob } = await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: liveStatePublisher(ref),
+  });
+  expect(await screen.findByText("Waiting for the first lines.")).toBeVisible();
+  fetchJob.mockResolvedValue({ ...JOB, status: "failed", trialIds: [], liveTrialIds: [ref] });
+  await act(async () => { emitChange([`job:${JOB_ID}`]); });
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute("aria-selected", "true"));
+});
+
 it("opens another run of the task fresh, not on the log of the run before it", async () => {
   const user = userEvent.setup();
   const ref = `${JOB_ID}:hello__abc1234`;
