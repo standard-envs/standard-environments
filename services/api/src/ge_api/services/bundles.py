@@ -863,6 +863,8 @@ def _authored(
             if entry.path.startswith(overrides)
             or not entry.path.startswith(f"{LAUNCHER}/")
         )
+    # Review finding shown invalid: every version has a `task.toml`, as both push paths
+    # refuse a bundle without one.
     task = _unstamped(authored_package_task(files["task.toml"]))
     tree = _without_hidden(ManifestTree(entries, files, {"task.toml": task}))
     # A stored digest leaves out a root `trajectory.json`, which Harbor's own counts.

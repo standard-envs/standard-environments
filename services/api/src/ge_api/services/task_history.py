@@ -516,6 +516,8 @@ async def _fill_version(
     trial = await session.get_one(Trial, trial_id)
     # Review finding shown invalid: the trigger that guards a trial's identity refuses a
     # new `task_id` alone only beside `calibration_points` rows, which no code writes.
+    # Nor does `trial_outcomes` stay behind: on a scratch database (2026-12-25) it named
+    # the new version after the push, as for a run filed right at once.
     job.task_id = trial.task_id = ran.task_id
     await session.execute(
         insert(RunListAsk).values(job_id=job.job_id).on_conflict_do_nothing()
