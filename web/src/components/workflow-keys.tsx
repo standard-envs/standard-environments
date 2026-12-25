@@ -49,7 +49,7 @@ export function buildWorkflowSetupPrompt(workflowName: string): string {
   // connect. `se` decides that, not this prompt (ADR-0079: the project file holds only the id and is
   // safe to commit). Whether `se` should ask once per checkout is still undecided.
   return [
-    `Install live tracing for Standard Environments workflow "${workflowName}" by running only these commands:`,
+    `Install live tracing for Standard Environments workflow ${JSON.stringify(workflowName)} by running only these commands:`,
     `1. uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`,
     "2. claude plugin marketplace add standard-envs/live-traces",
     "3. claude plugin install live-traces",
