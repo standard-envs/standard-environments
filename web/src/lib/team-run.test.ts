@@ -55,6 +55,11 @@ describe("readTeamMessages", () => {
     expect(messages[0]).toMatchObject({ from: "orchestrator", to: "agent1, agent2", utc: "2026-12-24T15:15:56.912098Z" });
   });
 
+  it("says a message the hub saved with a null recipient went to all, and names none for any other", () => {
+    const rows = [{ ...sent(1, "all"), to: null }, { ...sent(2, "missing"), to: undefined }, { ...sent(3, "malformed"), to: "agent1" }];
+    expect(readTeamMessages([JSON.stringify(rows)]).map(({ to }) => to)).toEqual(["all", "", ""]);
+  });
+
   it("skips a file and a row it cannot read", () => {
     expect(readTeamMessages(["not json", JSON.stringify([null, { n: 3 }, sent(4, "kept")])]).map(({ text }) => text)).toEqual(["kept"]);
   });

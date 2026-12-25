@@ -1315,6 +1315,11 @@ describe("a team run", () => {
     expect(screen.getByText("run ended")).toHaveClass(tone);
   });
 
+  it.each(["timeout", "timed_out", "failed", "stopped by a rule added later"])("warns for a run that ended %s with no exception recorded", (teamEnded) => {
+    renderViewer(team({ ending: { teamEnded, exceptionType: null, message: null } }));
+    expect(screen.getByText("run ended")).toHaveClass("text-warn");
+  });
+
   it("shows no ending line when nothing was recorded", () => {
     renderViewer(team({ ending: { teamEnded: null, exceptionType: null, message: null } }));
     expect(screen.queryByRole("status", { name: "Run ended" })).not.toBeInTheDocument();

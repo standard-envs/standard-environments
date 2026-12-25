@@ -71,10 +71,13 @@ export function readTeamMessages(files: readonly string[]): TeamMessage[] {
       const { n, utc, from, to, text } = asRecord(item);
       if (typeof text !== "string") continue;
       const number = typeof n === "number" ? n : null;
-      const recipients = Array.isArray(to) ? to.filter((name) => typeof name === "string").join(", ") : "";
+      // The hub saves a message to everyone with a null `to`.
+      const recipients = Array.isArray(to) ? to.filter((name) => typeof name === "string").join(", ") : to === null ? "all" : "";
       messages.set(number ?? `${index}.${position}`, { n: number, utc: asText(utc) ?? "", from: asText(from) ?? "", to: recipients, text });
     }
   }
+  // Review finding shown invalid: the hub that writes these files numbers every message from an
+  // autoincrement key, so its order is `n` order; only the reader tolerates a row without one.
   const last = Number.MAX_SAFE_INTEGER;
   return [...messages.values()].sort((a, b) => (a.n ?? last) - (b.n ?? last));
 }

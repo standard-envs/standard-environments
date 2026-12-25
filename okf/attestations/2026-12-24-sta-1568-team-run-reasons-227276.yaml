@@ -114,3 +114,10 @@
   status: pass
   method: "read web/src/components/trial-team.tsx lines 23-37, 51-70 and 86-96 and run-folder.tsx lines 446-452 against the added 404 sentence"
   details: "missing = phase and (the full listing or, when cut, a hub one-directory listing) unavailable; same condition as RunFolder; only the added sentence was checked"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T02:38:36.685371Z"
+  kind: reread
+  status: pass
+  method: "read web/src/modules/transcript-viewer/module.tsx's ending lines and web/src/lib/team-run.ts's recipient line against the two changed sentences"
+  details: "calm = no exception type, no message and team.ended absent or ending ' finished'; a null to reads all, any other non-list reads empty; only those two sentences were checked"
