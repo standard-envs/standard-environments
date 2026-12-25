@@ -148,3 +148,31 @@
   status: pass
   method: "Read the bullet on the form of a package's start.sh against update and the failed read in team-planner.tsx and editedChoices in lib/start-sh-picks.ts. The rest of the note was not re-read."
   details: "An edit in the panel changes that agent alone, and the form stays when the team cannot be read."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:24:29.310312Z"
+  kind: reread
+  status: pass
+  method: "Read the joined paragraphs on a private proxy's key and on the picked agents after the rebase, against _task_secrets in the worker's service.py and start_sh_picks. The rest of the note was not re-read."
+  details: "Keeps main's paragraph on a private proxy's key beside the one on the picked agents and judge."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:24:30.828509Z"
+  kind: reread
+  status: pass
+  method: "Read the joined start.sh paragraph against the start.sh sections of import-from-github.json after the rebase. The rest of the note was not re-read."
+  details: "Joins main's words on a private proxy's key with the section 'Pick its agents and judge'."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:26:34.261073Z"
+  kind: reread
+  status: pass
+  method: "Read the section on a start.sh run's key against _plain_model and _scan_top_level_model in cli_proxy.py. The rest of the note was not re-read."
+  details: "This PR adds only a comment to cli_proxy.py, on a review finding shown invalid. What the route checks is unchanged."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:26:36.452781Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on ProxyUse.team_seat and ProxyUse.team_judge against _scan_top_level_model in cli_proxy.py. The rest of the note was not re-read."
+  details: "This PR adds only a comment to cli_proxy.py, on a review finding shown invalid. What the route checks is unchanged."
