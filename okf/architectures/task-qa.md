@@ -858,6 +858,9 @@ none it is hidden. Chat reads opt in to `empty_if_absent`, which answers 204 whe
 is unknown; older servers answer 404. Both hide every entry point without an error, while
 other failed reads set `failed` and the entry point says the check failed. Without the flag,
 the launch-options API keeps its 404 for an unknown plugin.
+The web builds the launch-options query and the `GET /task-qa/sessions` query (`benchmark_id`,
+`plugin`, `offset`) with a `toString()` test (STA-1605), so browsers without
+`URLSearchParams.size`, Safari 16.4 and Chrome 111, send them too; before that they dropped them.
 Workflows and trace group pages use the folder permissions in `trace-data.md`
 independently of chat launch access (STA-1136).
 None of this reads the lane, so every harness with a conversation adapter

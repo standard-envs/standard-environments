@@ -664,7 +664,10 @@ U+0085, U+001C-U+001F and Python whitespace), so U+FEFF and letter case stay as 
 frontend does not walk the task corpus to derive filters. Every datasets page
 advertises `filtering_supported: true`; filtered reads require that capability
 on every page, so an older server that ignores query parameters produces a
-filtering error. Unfiltered reads retain compatibility with older servers,
+filtering error. The web tests the built filter string with `toString()`, not
+`URLSearchParams.size`, which Safari 16.4 and Chrome 111 lack (STA-1605); before that,
+a filter on those browsers returned the unfiltered list instead of the filtering error.
+Unfiltered reads retain compatibility with older servers,
 including the corpus fallback when the datasets endpoint is unavailable.
 
 A read-only inspection on 2026-09-08 found 157 current benchmarks, all with
