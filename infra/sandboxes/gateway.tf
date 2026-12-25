@@ -1,8 +1,7 @@
-# Sandbox gateway infrastructure: instance template, unmanaged group(s), external
+# Sandbox gateway infrastructure: instance template, unmanaged group, external
 # HTTPS load balancer, managed certificate and private DNS record.
 locals {
   gateway_toggle = var.gateway_enabled ? toset(["enabled"]) : toset([])
-  gateway_zones  = var.gateway_enabled ? toset(var.gateway_zones) : toset([])
 }
 
 resource "google_compute_instance_template" "gateway" {
@@ -56,11 +55,10 @@ resource "google_compute_instance_template" "gateway" {
   depends_on = [google_project_service.apis]
 }
 
-# One unmanaged group per zone so a second zone can be added without renaming.
 resource "google_compute_instance_group" "gateway" {
-  for_each = local.gateway_zones
-  name     = "se-gateway-${each.key}"
-  zone     = each.key
+  for_each = local.gateway_toggle
+  name     = "se-gateway-${var.gateway_zone}"
+  zone     = var.gateway_zone
   network  = google_compute_network.sandboxes.id
 
   named_port {
@@ -71,8 +69,8 @@ resource "google_compute_instance_group" "gateway" {
   lifecycle {
     ignore_changes = [instances]
     precondition {
-      condition     = startswith(each.key, "${var.region}-")
-      error_message = "Every zone in gateway_zones must belong to var.region."
+      condition     = startswith(var.gateway_zone, "${var.region}-")
+      error_message = "gateway_zone must belong to var.region."
     }
   }
 
@@ -101,11 +99,8 @@ resource "google_compute_backend_service" "gateway" {
   timeout_sec   = 86400
   health_checks = [google_compute_health_check.gateway[each.key].id]
 
-  dynamic "backend" {
-    for_each = google_compute_instance_group.gateway
-    content {
-      group = backend.value.id
-    }
+  backend {
+    group = google_compute_instance_group.gateway[each.key].id
   }
 }
 

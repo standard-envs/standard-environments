@@ -410,7 +410,7 @@ run "gateway_off_creates_no_gateway_resource_grant_or_service" {
       && length(google_project_iam_member.deployer_gateway_oslogin) == 0
       && length(google_project_iam_member.deployer_gateway_iap) == 0
       && output.gateway_public_address == null
-      && output.gateway_instance_groups == {}
+      && output.gateway_instance_group == null
     )
     error_message = "With gateway_enabled false, no gateway resource, service or deployer grant is planned."
   }
@@ -432,7 +432,7 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
   }
 
   override_resource {
-    target          = google_compute_instance_group.gateway["us-east1-b"]
+    target          = google_compute_instance_group.gateway["enabled"]
     override_during = plan
     values          = { id = "projects/sandboxes-test/zones/us-east1-b/instanceGroups/se-gateway-us-east1-b" }
   }
@@ -489,7 +489,9 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
       && google_dns_record_set.gateway["enabled"].ttl == 30
       && output.gateway_public_address == "203.0.113.10"
       && output.gateway_internal_address == "gateway.se-sandboxes.internal:8443"
-      && keys(google_compute_instance_group.gateway) == ["us-east1-b"]
+      && keys(google_compute_instance_group.gateway) == ["enabled"]
+      && google_compute_instance_group.gateway["enabled"].zone == "us-east1-b"
+      && output.gateway_instance_group == "se-gateway-us-east1-b"
       && length(google_compute_backend_service.gateway["enabled"].backend) == 1
     )
     error_message = "Gateway backend waits 24 hours, health-checks /healthz:8080 and publishes private DNS TTL 30."
@@ -546,36 +548,15 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
   }
 }
 
-run "gateway_supports_a_second_zone_without_renaming" {
+run "gateway_zone_must_belong_to_region" {
   command = plan
 
   variables {
     gateway_enabled  = true
     gateway_domain   = "gw.example.com"
     gateway_audience = "https://app.example.com"
-    gateway_zones    = ["us-east1-b", "us-east1-c"]
+    gateway_zone     = "us-west1-a"
   }
 
-  override_resource {
-    target          = google_compute_instance_group.gateway["us-east1-b"]
-    override_during = plan
-    values          = { id = "projects/sandboxes-test/zones/us-east1-b/instanceGroups/se-gateway-us-east1-b" }
-  }
-
-  override_resource {
-    target          = google_compute_instance_group.gateway["us-east1-c"]
-    override_during = plan
-    values          = { id = "projects/sandboxes-test/zones/us-east1-c/instanceGroups/se-gateway-us-east1-c" }
-  }
-
-  assert {
-    condition = (
-      toset(keys(google_compute_instance_group.gateway)) == toset(["us-east1-b", "us-east1-c"])
-      && toset([for b in google_compute_backend_service.gateway["enabled"].backend : b.group]) == toset([
-        "projects/sandboxes-test/zones/us-east1-b/instanceGroups/se-gateway-us-east1-b",
-        "projects/sandboxes-test/zones/us-east1-c/instanceGroups/se-gateway-us-east1-c",
-      ])
-    )
-    error_message = "Adding a second zone adds a second unmanaged group and backend entry with no rewrite."
-  }
+  expect_failures = [google_compute_instance_group.gateway]
 }

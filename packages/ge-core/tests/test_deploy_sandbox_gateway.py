@@ -275,8 +275,8 @@ def test_failed_check_removes_only_new_instance_and_keeps_dns_and_old(
     assert "se-gateway-us-east1-b-old1" not in deletes[0], label
 
 
-def test_dns_readback_mismatch_stops_before_signalling_old() -> None:
-    """An unconfirmed private DNS update never drains older gateways."""
+def test_dns_readback_mismatch_cleans_up_new_instance_and_keeps_old() -> None:
+    """When DNS still points elsewhere after re-read, remove and delete the new VM."""
     mod = _load()
     existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
     run, calls = _fake_runner(
@@ -286,6 +286,82 @@ def test_dns_readback_mismatch_stops_before_signalling_old() -> None:
     with pytest.raises(mod.DeployError, match="resolved to"):
         mod.deploy(**_deploy_kwargs(run))
 
+    assert any(
+        a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "remove-instances"]
+        for a, _ in calls
+    )
+    deletes = [
+        a for a, _ in calls if a[:4] == ["gcloud", "compute", "instances", "delete"]
+    ]
+    assert len(deletes) == 1
+    assert deletes[0][4].startswith("se-gateway-us-east1-b-aaaaaaaa-")
+    assert not any("USR1" in x for a, _ in calls for x in a)
+
+
+def test_dns_update_error_when_reread_shows_new_ip_retires_old() -> None:
+    """If DNS already holds the new IP on re-read, keep the new VM and retire old."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    base_run, calls = _fake_runner(
+        existing_instances=existing, dns_readback=["10.125.16.42"]
+    )
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail dns update while subsequent describe shows the new IP landed."""
+        if args[:4] == ["gcloud", "dns", "record-sets", "update"]:
+            calls.append((args, input_text))
+            raise subprocess.CalledProcessError(1, args, stderr="transient timeout")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    name = mod.deploy(**_deploy_kwargs(run))
+
+    assert name is not None
+    assert not any(
+        a[:4] == ["gcloud", "compute", "instances", "delete"] for a, _ in calls
+    )
+    assert any("USR1" in x for a, _ in calls for x in a)
+
+
+def test_dns_error_when_reread_fails_deletes_nothing_and_names_vm_and_record() -> None:
+    """When DNS cannot be re-read after failure, keep the VM and name both."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    base_run, calls = _fake_runner(existing_instances=existing)
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail both dns update and describe."""
+        if args[:3] == ["gcloud", "dns", "record-sets"]:
+            calls.append((args, input_text))
+            raise subprocess.CalledProcessError(1, args, stderr="dns unavailable")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    with pytest.raises(mod.DeployError) as exc_info:
+        mod.deploy(**_deploy_kwargs(run))
+
+    msg = str(exc_info.value)
+    assert "se-gateway-us-east1-b-aaaaaaaa-" in msg
+    assert "gateway.se-sandboxes.internal." in msg
+    assert not any(
+        a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "remove-instances"]
+        for a, _ in calls
+    )
+    assert not any(
+        a[:4] == ["gcloud", "compute", "instances", "delete"] for a, _ in calls
+    )
     assert not any("USR1" in x for a, _ in calls for x in a)
 
 

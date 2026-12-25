@@ -91,7 +91,8 @@ def _ssh_args(project: str, zone: str, instance: str, command: str) -> list[str]
 
 def _identity_probe_script(audience: str) -> str:
     """Return remote Python verifying the VM's ID token via access-changes."""
-    # Match auth.py and gateway_api.py, which both strip trailing slashes.
+    # This route is served by a router added to the deployed API; the workflow runs
+    # only where SANDBOX_GATEWAY_PROJECT is set, which is only such a deployment.
     url = f"{audience.rstrip('/')}/api/internal/sandbox-gateway/access-changes"
     meta_url = (
         "http://metadata.google.internal/computeMetadata/v1/instance/"
@@ -423,6 +424,51 @@ def _verify_probes(
         raise DeployError(f"inside /v1/boot probe returned {detail!r} (expected 401)")
 
 
+def _cleanup_instance(
+    run: Runner,
+    project: str,
+    zone: str,
+    group: str,
+    name: str,
+    *,
+    joined_group: bool,
+) -> None:
+    """Remove *name* from *group* when joined and delete only *name*."""
+    if joined_group:
+        _remove_from_group(run, project, zone, group, name)
+    cleaned = _delete_instance(run, project, zone, name, check=False)
+    if cleaned.returncode != 0:
+        print(
+            f"warning: cleanup delete of {name} failed: "
+            f"{cleaned.stderr.strip() or f'exit {cleaned.returncode}'}",
+            file=sys.stderr,
+        )
+
+
+def _read_dns_rrdatas(
+    run: Runner,
+    project: str,
+    dns_zone: str,
+    dns_name: str,
+) -> list[str]:
+    """Read the current A-record rrdatas list for *dns_name*."""
+    described = run(
+        [
+            "gcloud",
+            "dns",
+            "record-sets",
+            "describe",
+            dns_name,
+            f"--project={project}",
+            f"--zone={dns_zone}",
+            "--type=A",
+            "--format=json",
+        ]
+    )
+    rrdatas = json.loads(described.stdout).get("rrdatas") or []
+    return [str(entry) for entry in rrdatas]
+
+
 def _update_and_confirm_dns(
     run: Runner,
     project: str,
@@ -445,25 +491,49 @@ def _update_and_confirm_dns(
             f"--rrdatas={internal_ip}",
         ]
     )
-    described = run(
-        [
-            "gcloud",
-            "dns",
-            "record-sets",
-            "describe",
-            dns_name,
-            f"--project={project}",
-            f"--zone={dns_zone}",
-            "--type=A",
-            "--format=json",
-        ]
-    )
-    rrdatas = json.loads(described.stdout).get("rrdatas") or []
+    rrdatas = _read_dns_rrdatas(run, project, dns_zone, dns_name)
     if rrdatas != [internal_ip]:
         raise DeployError(
             f"private DNS {dns_name} resolved to {rrdatas!r}, "
             f"expected {[internal_ip]!r}"
         )
+
+
+def _cut_over_dns(
+    run: Runner,
+    project: str,
+    zone: str,
+    group: str,
+    name: str,
+    dns_zone: str,
+    dns_name: str,
+    internal_ip: str,
+) -> None:
+    """Update DNS; on failure, re-read the record to decide whether *name* stays."""
+    try:
+        _update_and_confirm_dns(run, project, dns_zone, dns_name, internal_ip)
+        return
+    except (subprocess.CalledProcessError, DeployError, ValueError) as exc:
+        original_error = exc
+    try:
+        current = _read_dns_rrdatas(run, project, dns_zone, dns_name)
+    except (subprocess.CalledProcessError, ValueError) as read_exc:
+        raise DeployError(
+            f"DNS update failed ({original_error}) and re-read failed ({read_exc}); "
+            f"leaving VM {name} untouched; inspect VM {name} and record {dns_name}"
+        ) from read_exc
+    if current == [internal_ip]:
+        print(
+            f"warning: DNS check hit {original_error}, but {dns_name} holds "
+            f"{internal_ip}; continuing cutover",
+            file=sys.stderr,
+        )
+        return
+    _cleanup_instance(run, project, zone, group, name, joined_group=True)
+    raise DeployError(
+        f"private DNS {dns_name} resolved to {current!r}, expected {[internal_ip]!r} "
+        f"after {original_error}; removed new VM {name}"
+    ) from original_error
 
 
 def _retire_older_instances(
@@ -595,17 +665,11 @@ def deploy(
         )
     except BaseException:
         if attempted_create:
-            if joined_group:
-                _remove_from_group(run, project, zone, group, name)
-            cleaned = _delete_instance(run, project, zone, name, check=False)
-            if cleaned.returncode != 0:
-                print(
-                    f"warning: cleanup delete of {name} failed: "
-                    f"{cleaned.stderr.strip() or f'exit {cleaned.returncode}'}",
-                    file=sys.stderr,
-                )
+            _cleanup_instance(
+                run, project, zone, group, name, joined_group=joined_group
+            )
         raise
-    _update_and_confirm_dns(run, project, dns_zone, dns_name, ip)
+    _cut_over_dns(run, project, zone, group, name, dns_zone, dns_name, ip)
     _retire_older_instances(run, project, zone, group, name)
     return name
 

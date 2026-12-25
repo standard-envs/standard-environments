@@ -62,13 +62,13 @@ variable "gateway_enabled" {
   default     = false
 }
 
-variable "gateway_zones" {
-  description = "Zones hosting unmanaged sandbox gateway instance groups inside var.region."
-  type        = list(string)
-  default     = ["us-east1-b"]
+variable "gateway_zone" {
+  description = "Zone hosting the unmanaged sandbox gateway instance group inside var.region."
+  type        = string
+  default     = "us-east1-b"
   validation {
-    condition     = length(var.gateway_zones) > 0 && length(distinct(var.gateway_zones)) == length(var.gateway_zones)
-    error_message = "gateway_zones must be non-empty and contain distinct zones."
+    condition     = trimspace(var.gateway_zone) != ""
+    error_message = "gateway_zone must be non-empty."
   }
 }
 

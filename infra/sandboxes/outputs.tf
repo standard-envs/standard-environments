@@ -32,8 +32,8 @@ output "gateway_internal_address" {
 output "gateway_instance_template" {
   value = var.gateway_enabled ? google_compute_instance_template.gateway["enabled"].name : null
 }
-output "gateway_instance_groups" {
-  value = { for zone, group in google_compute_instance_group.gateway : zone => group.name }
+output "gateway_instance_group" {
+  value = var.gateway_enabled ? google_compute_instance_group.gateway["enabled"].name : null
 }
 output "gateway_dns_zone" {
   value = var.gateway_enabled ? google_dns_managed_zone.sandboxes_internal["enabled"].name : null
