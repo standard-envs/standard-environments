@@ -412,11 +412,12 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> App:
     """The routes with the model lists, prices and provider calls answered here; the
     launch's own check reads those lists."""
     trust_google_key(monkeypatch)
-    # Harbor's own discovery is slow; it lists a proxy for both CLIs beside these kinds.
+    # Harbor's own discovery is slow; it lists a proxy for each CLI beside these kinds.
+    agy = replace(ROSTER[0], name="antigravity-cli", credential_provider=AGY)
     roster = [
         replace(row, credential_kinds=(*row.credential_kinds, CredentialKind.API_PROXY))
-        for row in ROSTER[:2]
-    ] + [replace(ROSTER[0], name="antigravity-cli", credential_provider=AGY)]
+        for row in (*ROSTER[:2], agy)
+    ]
     monkeypatch.setattr(credentials, "native_agent_definitions", lambda: roster)
     built = App(tmp_path)
 
@@ -536,6 +537,39 @@ async def test_a_role_on_a_private_proxy_gets_a_grant_that_ends_with_its_job(
     app.store.expire_all()
     with pytest.raises(HTTPException) as refused:
         await cli_proxy._authorize_grant(session, proxy, SAVED_KEY, grant)
+    assert refused.value.status_code == 403
+
+
+async def test_a_judge_on_a_private_proxy_calls_geminis_own_path(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An eval's Antigravity judge names its model in the address, and its grant opens
+    that model only."""
+    monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
+    own = "gemini-4-neon-high"
+    judge = {"cli": "antigravity-cli", "model": own}
+    proxy = await app.save(
+        AGY,
+        CredentialKind.API_PROXY,
+        SAVED_KEY,
+        proxy_models=[own],
+        proxy_url="https://p.ts.net",
+        tailnet_id=uuid4(),
+    )
+    await app.admit(writer=judge)
+    grant = (await app.access(**judge)).json()["env"]["AGY_LLM_GATEWAY_API_KEY"]
+    session = cast(AsyncSession, app.store)
+
+    async def asks(model: str) -> frozenset[str]:
+        """What the relay lets the grant call on the path that names *model*."""
+        allowed = await cli_proxy._authorize_grant(
+            session, proxy, SAVED_KEY, grant, surface="gemini", url_model=model
+        )
+        return allowed.models
+
+    assert await asks(own) == {own}
+    with pytest.raises(HTTPException) as refused:
+        await asks("gemini-helium-high")
     assert refused.value.status_code == 403
 
 

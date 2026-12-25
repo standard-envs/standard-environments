@@ -146,7 +146,9 @@ verifies the HTTP path matches the signed protocol: `/v1/messages` and
 `generateContent`, `streamGenerateContent`, and `countTokens` (`gemini`,
 authenticating upstream with `x-goog-api-key` and allowing only the `alt` query
 parameter). Ordinary single-agent, chat, analysis, and review callers keep
-their existing proxy scope and direct-public behavior.
+their existing proxy scope and direct-public behavior. A refinement job's grant
+for a private proxy also works on the Gemini path, for the role's one model only,
+because an eval's Antigravity judge calls that path and names its model there.
 
 ## A model name sent without its level (2026-12-24, STA-1563)
 

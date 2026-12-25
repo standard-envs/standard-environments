@@ -240,7 +240,7 @@ async def cli_gemini(
     credential_id: UUID,
     model_action: str,
 ) -> Response:
-    """Relay one native Gemini model action for an authorized team proxy grant."""
+    """Relay one native Gemini model action for a team's or refinement job's grant."""
     _check_query_params(_request_query_keys(request), surface="gemini", team=True)
     model, action = _parse_gemini_action(request, model_action)
     key = _extract_token(request, accept_goog=True)
@@ -535,7 +535,8 @@ async def _authorize_grant(
                 url_model=url_model,
                 query_keys=query_keys,
             )
-        if surface != "v1" or not row.tailnet_id:
+        # An eval's Antigravity judge calls Gemini's own path, so a refinement job may.
+        if not row.tailnet_id or (surface != "v1" and use.kind != "refinement"):
             raise refused("private /v1 call", use=use)
         if not await _active(session, use):
             raise refused("active launch", use=use)
@@ -544,6 +545,8 @@ async def _authorize_grant(
         allowed = {name.rsplit("/", 1)[-1] for name in use.models} or set(
             row.proxy_models or ()
         )
+        if url_model is not None and url_model not in allowed:
+            raise refused("model in the URL", use=use)
         return _AuthorizedGrant(
             models=frozenset(allowed), team=False, protocol=None, use=use
         )

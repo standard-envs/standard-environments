@@ -40,3 +40,10 @@
   status: pass
   method: "Read the Consequences paragraph on a sign-in in a job's machine against row TM-40 and its acceptance record. The other consequences were not re-read."
   details: "The principal's acceptance of TM-40 for a person's own sign-in, and what it leaves out."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:48:21.569538Z"
+  kind: reread
+  status: pass
+  method: "Read the team section's closing sentences against cli_proxy._authorize_grant and cli_gemini; test_refinement_access covers the role's own model and another one on that path. The other sections were not re-read."
+  details: "A refinement job's grant for a private proxy also works on the Gemini path, for the role's one model."
