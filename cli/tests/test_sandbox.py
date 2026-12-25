@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from datetime import UTC, datetime, timedelta
@@ -2392,6 +2393,9 @@ class _LaunchServer(_BuildServer):
         self.launch_calls: list[dict[str, Any]] = []
         self.rows: list[dict[str, Any]] = []
         self.reads: list[dict[str, Any] | httpx.Response] = []
+        self.accept_carry_in = True
+        self.carry_in: httpx.Response | BaseException | None = None
+        self.carry_in_calls: list[tuple[bytes, str | None]] = []
         self.paths: list[str] = []
 
     def row(self, state: str = "starting", **changes: Any) -> dict[str, Any]:
@@ -2420,12 +2424,22 @@ class _LaunchServer(_BuildServer):
             return httpx.Response(200, json={"presets": {}, "entries": self.entries})
         if path == "/sandboxes" and request.method == "POST":
             body = json.loads(request.content)
-            if set(body) - _LAUNCH_KEYS:
+            allowed = _LAUNCH_KEYS | (
+                {"wait_for_carry_in"} if self.accept_carry_in else set()
+            )
+            if set(body) - allowed:
                 return httpx.Response(422, json={"detail": "extra field"})
             self.launch_calls.append(body)
             if isinstance(self.launch, BaseException):
                 raise self.launch
             return self.launch or httpx.Response(201, json=self.row())
+        if path == f"/sandboxes/{SANDBOX}/carry-in" and request.method == "POST":
+            self.carry_in_calls.append(
+                (request.read(), request.headers.get("content-type"))
+            )
+            if isinstance(self.carry_in, BaseException):
+                raise self.carry_in
+            return self.carry_in or httpx.Response(204)
         if path == "/sandboxes":
             return httpx.Response(200, json=self.rows)
         if path == f"/sandboxes/{SANDBOX}":
@@ -2949,6 +2963,198 @@ def test_run_path_creates_then_opens_the_shell_unless_detached(
     res = CliRunner().invoke(app, ["sandbox", "run", "--json", str(folder)])
     assert res.exit_code == 2 and server.paths == []
     assert "--detach" in res.stderr
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "unreadable"])
+def test_carry_in_bad_file_exits_2_before_any_call(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Missing, directory or unreadable `--carry-in` fails before any HTTP call."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    target = tmp_path / "carry.sql"
+    if kind == "directory":
+        target.mkdir()
+    elif kind == "unreadable":
+        target.write_bytes(b"secret")
+        target.chmod(0)
+        if os.geteuid() == 0:
+            pytest.skip("root can read chmod 0 files")
+    try:
+        for cmd in (["sandbox", "create"], ["sandbox", "run", "-d"]):
+            res = CliRunner().invoke(
+                app, [*cmd, str(folder), "--carry-in", str(target)]
+            )
+            assert res.exit_code == 2, res.output
+            assert "error:" in res.stderr
+            assert str(target) in res.stderr
+            assert server.paths == []
+    finally:
+        if kind == "unreadable":
+            target.chmod(0o600)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [httpx.Response(204), httpx.Response(200, json={"carry_in_state": "received"})],
+)
+def test_create_and_run_with_carry_in_stream_before_waiting(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: httpx.Response,
+) -> None:
+    """`--carry-in` sends `wait_for_carry_in: true` and streams bytes before wait."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    payload = b"INSERT INTO events VALUES (1, 'private-marker');\n"
+    carry.write_bytes(payload)
+    server.carry_in = reply
+
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 0, res.output
+    assert server.launch_calls == [
+        {
+            "setup_id": server.setup_id,
+            "revision_id": server.revision_id,
+            "wait_for_carry_in": True,
+        }
+    ]
+    assert server.carry_in_calls == [(payload, "application/octet-stream")]
+    assert b"private-marker".decode() not in res.output
+    launch_at = server.paths.index("POST /sandboxes")
+    upload_at = server.paths.index(f"POST /sandboxes/{SANDBOX}/carry-in")
+    stream_at = server.paths.index("GET /live/stream", upload_at)
+    assert launch_at < upload_at < stream_at
+
+    server.paths.clear()
+    server.launch_calls.clear()
+    server.carry_in_calls.clear()
+    res = CliRunner().invoke(
+        app, ["sandbox", "run", "-d", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 0, res.output
+    assert server.launch_calls[0]["wait_for_carry_in"] is True
+    assert server.carry_in_calls == [(payload, "application/octet-stream")]
+
+
+def test_carry_in_omitted_keeps_launch_request_unchanged(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without `--carry-in`, `wait_for_carry_in` is absent and no upload runs."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert "wait_for_carry_in" not in server.launch_calls[0]
+    assert server.carry_in_calls == []
+
+
+def test_run_running_name_with_carry_in_notes_unused_file(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Attaching to a running sandbox ignores `--carry-in` and says it was not sent."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    carry.write_bytes(b"data")
+    server.rows = [server.ready()]
+    opened = _fake_ssh(monkeypatch, code=0)
+    res = CliRunner().invoke(
+        app, ["sandbox", "run", "my-team", "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 0, res.output
+    assert opened == [SANDBOX]
+    assert "carry-in file was not sent" in res.stderr
+    assert server.launch_calls == [] and server.carry_in_calls == []
+
+
+def test_carry_in_older_server_refuses_unknown_field_without_upload(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server rejecting `wait_for_carry_in` prints its message, uploading nothing."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.accept_carry_in = False
+    carry = tmp_path / "carry.sql"
+    carry.write_bytes(b"data")
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 2, res.output
+    assert "extra field" in res.stderr
+    assert server.launch_calls == [] and server.carry_in_calls == []
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(500, json={"detail": "storage down"}),
+        httpx.Response(413, json={"detail": "too large"}),
+        httpx.ConnectError("reset"),
+    ],
+)
+def test_carry_in_upload_failure_names_id_wait_and_rm_without_retry_or_delete(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: httpx.Response | BaseException,
+) -> None:
+    """A failed upload neither retries nor deletes, and tells the user how to end it."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    carry.write_bytes(b"do-not-print-this-content")
+    server.carry_in = failure
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", "--json", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 2, res.output
+    assert len(server.carry_in_calls) == 1
+    assert not any(p.endswith("/delete") for p in server.paths)
+    assert SANDBOX in res.stderr
+    assert "hour" in res.stderr
+    assert f"se sandbox rm {SANDBOX}" in res.stderr
+    assert "do-not-print-this-content" not in res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+
+
+def test_carry_in_ctrl_c_during_upload_names_id_wait_and_rm(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupting the upload gives the same sandbox id, wait and rm advice."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    carry.write_bytes(b"data")
+    server.carry_in = KeyboardInterrupt()
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", "--json", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 130, res.output
+    assert SANDBOX in res.stderr
+    assert "hour" in res.stderr
+    assert f"se sandbox rm {SANDBOX}" in res.stderr
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+
+
+def test_carry_in_opens_file_before_launch_and_sends_unlinked_handle(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file unlinked during build still uploads through its open descriptor."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    payload = b"opened-before-build"
+    carry.write_bytes(payload)
+
+    def _unlink_during_launch(request: httpx.Request) -> httpx.Response:
+        """Delete the path right before responding to `POST /sandboxes`."""
+        if request.url.path.endswith("/sandboxes") and request.method == "POST":
+            carry.unlink()
+        return server(request)
+
+    _mock_http(monkeypatch, _unlink_during_launch)
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 0, res.output
+    assert server.carry_in_calls == [(payload, "application/octet-stream")]
 
 
 @pytest.mark.parametrize(

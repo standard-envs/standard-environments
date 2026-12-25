@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 import re
+import stat
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -12,7 +14,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any, get_args
+from typing import IO, Annotated, Any, get_args
 from uuid import UUID
 
 import httpx
@@ -500,8 +502,56 @@ def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
     return code
 
 
+@contextmanager
+def _open_carry_in(path: Path | None) -> Iterator[IO[bytes] | None]:
+    """Open *path* before launch and keep that descriptor until upload finishes."""
+    if path is None:
+        yield None
+        return
+    with path.open("rb") as handle:
+        if stat.S_ISDIR(os.fstat(handle.fileno()).st_mode):
+            raise _push.PushRefused(f"{path} is a directory")
+        yield handle
+
+
+def _carry_in_note(sandbox_id: str) -> str:
+    """Tell the person how long the waiting sandbox stays and how to end it."""
+    return (
+        f"Sandbox {sandbox_id} waits up to an hour for the file "
+        "(or until expiry if sooner), then fails with no charge. "
+        f"End it with `{COMMAND} sandbox rm {sandbox_id}`."
+    )
+
+
+def _upload_carry_in(
+    sandbox_id: str,
+    handle: IO[bytes],
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+) -> None:
+    """Stream an open carry-in file to the server without reading or logging it."""
+    response = client.post(
+        f"{login.url}/sandboxes/{sandbox_id}/carry-in",
+        headers={**login.headers, "Content-Type": "application/octet-stream"},
+        content=handle,
+    )
+    if response.is_success:
+        return
+    detail = _push._detail(response)
+    if response.status_code == 402:
+        raise CreditRefused(detail, 402)
+    if response.status_code >= 500:
+        raise ServerError(detail, response.status_code)
+    raise Refused(detail, response.status_code)
+
+
 def _create(
-    folder: Path, fields: dict[str, Any], *, as_json: bool
+    folder: Path,
+    fields: dict[str, Any],
+    *,
+    carry_in: IO[bytes] | None = None,
+    as_json: bool,
 ) -> tuple[dict[str, Any], int]:
     """Build the folder's image, launch it once and follow it to a start or an end."""
     section, manifest = _load(folder)
@@ -544,6 +594,8 @@ def _create(
             look = f"check `{COMMAND} sandbox ls`"
             note = f"The sandbox may be running; {look}."
             body = {"setup_id": setup_id, "revision_id": revision_id, **fields}
+            if carry_in is not None:
+                body["wait_for_carry_in"] = True
             try:
                 # Sent once: every launch that lands is another paid sandbox.
                 row = request("POST", "/sandboxes", login=login, client=http, json=body)
@@ -556,8 +608,18 @@ def _create(
                     f"{exc}; the sandbox may be running, {look}"
                 ) from exc
             remove = f"`{COMMAND} sandbox rm {sandbox_id}`"
+            if carry_in is not None:
+                note = _carry_in_note(sandbox_id)
+                _print_summary(row, err=as_json)
+                try:
+                    _upload_carry_in(sandbox_id, carry_in, login=login, client=http)
+                except (Refused, httpx.HTTPError) as exc:
+                    if as_json:
+                        _emit_row(row)
+                    raise _push.PushRefused(f"{exc}; {note}") from exc
+            else:
+                _print_summary(row, err=as_json)
             note = f"{name} keeps running and costs money; delete it with {remove}."
-            _print_summary(row, err=as_json)
             try:
                 _follow_start(row, user_id=user_id, login=login, client=http)
             except _push.PushRefused as exc:
@@ -619,6 +681,14 @@ _OnTimeoutOption = Annotated[
         ),
     ),
 ]
+_CarryInOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--carry-in",
+        readable=False,
+        help="File sent to the sandbox before its start command.",
+    ),
+]
 
 
 @app.command()
@@ -635,6 +705,7 @@ def create(
     network: _NetworkOption = None,
     privileged: _PrivilegedOption = None,
     on_timeout: _OnTimeoutOption = None,
+    carry_in: _CarryInOption = None,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON instead of text.")
     ] = False,
@@ -654,7 +725,8 @@ def create(
             privileged=privileged,
             on_timeout=on_timeout,
         )
-        _, code = _create(path, fields, as_json=as_json)
+        with _open_carry_in(carry_in) as carry_handle:
+            _, code = _create(path, fields, carry_in=carry_handle, as_json=as_json)
     raise typer.Exit(code)
 
 
@@ -685,9 +757,13 @@ def _named_running(target: str) -> dict[str, Any] | None:
     return None
 
 
-def _note_running(target: str, fields: dict[str, Any]) -> None:
+def _note_running(
+    target: str, fields: dict[str, Any], *, carry_in: bool = False
+) -> None:
     """Say so when `run NAME` leaves options, or a folder of that name, unused."""
     unused = ["the options are not used"] if fields else []
+    if carry_in:
+        unused.append("the carry-in file was not sent")
     if Path(target).is_dir():
         unused.append(f"to start from the folder, write ./{_cell(target)}")
     if unused:
@@ -716,6 +792,7 @@ def run_sandbox(
     network: _NetworkOption = None,
     privileged: _PrivilegedOption = None,
     on_timeout: _OnTimeoutOption = None,
+    carry_in: _CarryInOption = None,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON (with --detach).")
     ] = False,
@@ -739,15 +816,18 @@ def run_sandbox(
             raise _push.PushRefused(
                 "--json needs --detach (-d): without it `run` opens a shell"
             )
-        if not detach and (running := _named_running(target)):
-            _note_running(target, fields)
-            if running.get("error"):
-                _print_error(_cell(running["error"]))
-            code = _sandbox_ssh.run(running["sandbox_id"], [])
-        else:
-            row, code = _create(Path(target), fields, as_json=as_json)
-            if not detach and _connectable(row):
-                code = _sandbox_ssh.run(row["sandbox_id"], [])
+        with _open_carry_in(carry_in) as carry_handle:
+            if not detach and (running := _named_running(target)):
+                _note_running(target, fields, carry_in=carry_in is not None)
+                if running.get("error"):
+                    _print_error(_cell(running["error"]))
+                code = _sandbox_ssh.run(running["sandbox_id"], [])
+            else:
+                row, code = _create(
+                    Path(target), fields, carry_in=carry_handle, as_json=as_json
+                )
+                if not detach and _connectable(row):
+                    code = _sandbox_ssh.run(row["sandbox_id"], [])
     raise typer.Exit(code)
 
 
