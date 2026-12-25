@@ -16,3 +16,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched this note for validity_gate, harbor_payload, gate checks and _ge_start against STA-1574's new packages/ge-core/tests/test_start_report.py, which tests the Docker environment's start record. No match. The note was not re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1574-dry-start"
+  at: "2026-12-25T23:01:29.484405Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for source_environment, SourceDockerEnvironment, GuardedDockerEnvironment, ge-start, image-build and source_agent_job_id against STA-1574's change to source_environment.py, which wraps the whole start so a failed build leaves a start record. Read the paragraph on step verifier build roles and the first paragraph of Shared runtime Compose validation: the check still runs before a start or build. The rest was not re-read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-1574-dry-start"
+  at: "2026-12-25T23:01:33.276001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for source_environment, SourceDockerEnvironment, ge-start and image-build against STA-1574's change to source_environment.py, which wraps the whole start so a failed build leaves a start record. Its one match, the source_build_clock paragraph, was read and that function is unchanged. The rest was not re-read."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1574-dry-start"
+  at: "2026-12-25T23:01:35.594473Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for authoring, validity_gate, gate and start against STA-1574's change to routers/authoring.py, which adds a gate run's start to the draft and workspace answers; the matches are ordinary uses of the word start. The live log route is untouched. The rest was not re-read."

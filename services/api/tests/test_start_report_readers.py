@@ -179,6 +179,17 @@ async def test_another_persons_run_shows_no_printed_lines(
     assert (*facts, start.collectors[0].command) == (3, False, "sh /collect.sh")
 
 
+async def test_a_reader_of_no_start_costs_no_query() -> None:
+    """Every task page asks, and most viewers are neither the author nor an admin."""
+    session = AsyncMock()
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+
+    assert await read_gate_start(session, sa.true(), viewer, "author") is None
+
+    session.execute.assert_not_awaited()
+    session.scalar.assert_not_awaited()
+
+
 async def test_only_the_nop_trials_record_is_a_gates_start() -> None:
     """A checks job whose nop recorded nothing shows no start, never the oracle's."""
     session = AsyncMock()

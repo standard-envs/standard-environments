@@ -7,6 +7,7 @@ import importlib.util
 import json
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,9 +29,12 @@ from harbor.models.trial.result import (
 )
 from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import JobSubmission, RunGroupAttemptSlot
 from ge_api.services import results
 from ge_api.services.job_logs import scrubber_for_materials
+from ge_api.services.run_group_retries import _build_frozen_grading_replacement
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.handle import PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.harbor.batch_evidence import load_phase_tree
 from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
@@ -793,3 +797,87 @@ async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
         ("main", True),
     ]
     assert start["missing_files"] == ["/app/report.md"]
+
+
+def _regrade(purpose: str, source: JobSubmission) -> JobSubmission:
+    """The job that grades *source*'s agent output: the real frozen retry, which copies
+    its submitter, or a grading "author" pressed."""
+    if purpose == "frozen-retry":
+        slot = RunGroupAttemptSlot(task_id=source.task_id)
+        return _build_frozen_grading_replacement(source, slot, ())
+    return JobSubmission(
+        job_id=uuid4(), submitted_by="author", source_agent_job_id=source.job_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("purpose", "runner", "found", "kept"),
+    [
+        pytest.param("judge", "runner", True, False, id="another-persons-run"),
+        pytest.param("judge", "author", True, True, id="own-run"),
+        pytest.param("frozen-retry", "runner", True, True, id="frozen-retry"),
+        pytest.param("judge", "author", False, False, id="source-job-gone"),
+    ],
+)
+async def test_a_grading_job_keeps_only_its_own_submitters_start(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    purpose: str,
+    runner: str,
+    found: bool,
+    kept: bool,
+) -> None:
+    """STA-1574: a grading-only Batch job mounts the source run's trial folder, whose
+    log lines can hold that run's key, and its trial is its own submitter's to read."""
+    tree = _batch_tree(tmp_path)
+    source = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=runner,
+        task_id=uuid4(),
+        harbor_job_config={},
+        retained_output_ref="cas:sha256:" + "9" * 64,
+        env=[],
+        sandbox_images=[],
+        sandbox_gpus=[],
+    )
+    job = _regrade(purpose, source)
+    agent = tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}"
+    _write_start(agent, f"{agent.name}__env", [{"service": "world", "log": ["a line"]}])
+    tree.write_handle(
+        regrade_source_job_id=source.job_id,
+        agent=PhaseRecord(output_digest="sha256:" + "9" * 64),
+    )
+    tree.agent_out.rename(tree.agent_out.parent / str(source.job_id))
+    read = await asyncio.to_thread(
+        results._read_trial_results,
+        tree.grader_out,
+        expected_platform_job_id=tree.job_id,
+    )
+    assert read.candidates[0].evidence.start_report is not None
+
+    async def scalar(statement: Any) -> Any:
+        """The locked grading job, then the submitter of the job it names as source."""
+        if job.job_id in statement.compile().params.values():
+            return job
+        assert source.job_id in statement.compile().params.values()
+        return runner if found else None
+
+    replayed = AsyncMock(return_value="stored")
+    monkeypatch.setattr(results, "_receipt_replay_outcome", replayed)
+
+    await results.ingest_job_result(
+        SimpleNamespace(scalar=scalar),  # type: ignore[arg-type]
+        job.job_id,
+        {"id": str(uuid4())},
+        submitted_by=job.submitted_by,
+        _trial_candidates=read.candidates,
+    )
+
+    [candidate] = replayed.await_args.kwargs["candidates"]
+    assert (candidate.evidence.start_report is not None) is kept
+    assert candidate.result == read.candidates[0].result
+    unstarted = {"start_report": None}
+    assert replace(candidate.evidence, **unstarted) == replace(
+        read.candidates[0].evidence, **unstarted
+    )

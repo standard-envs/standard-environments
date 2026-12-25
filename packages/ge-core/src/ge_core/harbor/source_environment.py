@@ -69,6 +69,11 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
 
     async def start(self, force_build: bool) -> None:
         """Validate authored Compose before source builds and environment startup."""
+        with self._noted_start():
+            await self._start_from_sources(force_build)
+
+    async def _start_from_sources(self, force_build: bool) -> None:
+        """Build the role's recipes, if it has any, then start on their images."""
         # Review 4404991856: this check precedes builds; Guarded start checks again
         # after the awaited build because authored Compose paths remain live.
         await asyncio.to_thread(self._validate_task_compose)

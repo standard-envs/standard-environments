@@ -136,15 +136,26 @@ class GuardedDockerEnvironment(DockerEnvironment):
 
     async def start(self, force_build: bool) -> None:
         """Check task files before Harbor adds its trusted generated overlays."""
-        await asyncio.to_thread(self._validate_task_compose)
+        with self._noted_start():
+            await asyncio.to_thread(self._validate_task_compose)
+            try:
+                await super().start(force_build)
+            except BaseException:
+                # Before the teardown, also when Harbor cancels at its build limit.
+                await self._note_containers()
+                raise
+            await self._note_containers()
+
+    @contextmanager
+    def _noted_start(self) -> Iterator[None]:
+        """Hold one whole start, its image builds included, so that one which fails
+        with no container noted still leaves its row."""
         try:
-            await super().start(force_build)
+            yield
         except BaseException as exc:
-            # Recorded before the teardown, also when Harbor cancels at its build limit.
-            if not await self._note_containers():
+            if "containers" not in self._start_report:
                 self._note(containers=[not_started(exc)])
             raise
-        await self._note_containers()
 
     async def run_healthcheck(
         self, healthcheck: HealthcheckConfig | None = None
@@ -208,9 +219,8 @@ class GuardedDockerEnvironment(DockerEnvironment):
         done = self._start_report.get("collectors", [])
         self._note(collectors=[*done, {**entry, "log": last_lines(lines)}])
 
-    async def _note_containers(self) -> bool:
-        """One `ps` after a start, with the last log lines of each service not up;
-        False when it noted none."""
+    async def _note_containers(self) -> None:
+        """One `ps` after a start, with the last log lines of each service not up."""
         try:
             listed = await self._run_docker_compose_command(
                 ["ps", "--all", "--format", "json"],
@@ -218,6 +228,8 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 timeout_sec=RECORD_TIMEOUT_SEC,
             )
             containers = compose_containers(listed.stdout or "")
+            # Review (PR 4737), declined: no shared deadline over these reads, as no
+            # measured or experienced hang asks for one (CLAUDE.md Code rule 12).
             for container in containers:
                 if container["up"]:
                     continue
@@ -240,10 +252,9 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 container["log"] = last_lines([logs.stdout or ""])
         except Exception:
             self.logger.warning("could not record the containers", exc_info=True)
-            return False
+            return
         if containers:
             self._note(containers=containers)
-        return bool(containers)
 
     def _note(self, **parts: Any) -> None:
         """Rewrite this environment's report; a failed write never fails the run."""

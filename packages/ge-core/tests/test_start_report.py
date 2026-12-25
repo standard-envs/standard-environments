@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from harbor.environments.base import ExecResult, HealthcheckError
@@ -12,12 +13,16 @@ from harbor.models.task.config import EnvironmentConfig, HealthcheckConfig
 from harbor.models.trial.paths import TrialPaths
 from harbor.trial.trial import Trial
 
+from ge_core.harbor import source_environment
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
 from ge_core.harbor.start_report import read_start_report
 
 
 def environment(
-    tmp_path: Path, task_toml: str = "", session_id: str = "trial__env"
+    tmp_path: Path,
+    task_toml: str = "",
+    session_id: str = "trial__env",
+    kind: type[GuardedDockerEnvironment] = GuardedDockerEnvironment,
 ) -> GuardedDockerEnvironment:
     """The guarded environment of a task with an `observer` beside `main`, under the
     name Harbor gives the task's own."""
@@ -27,7 +32,7 @@ def environment(
     (root / "task.toml").write_text(task_toml)
     trial = TrialPaths(tmp_path / "trial")
     trial.trial_dir.mkdir(exist_ok=True)
-    return GuardedDockerEnvironment(
+    return kind(
         environment_dir=root / "environment",
         environment_name="report",
         session_id=session_id,
@@ -176,6 +181,62 @@ async def test_a_start_that_fails_before_any_container_keeps_its_last_lines(
     [row] = read["containers"]
     assert (row["service"], row["state"]) == ("environment", "did not start")
     assert (row["up"], row["grader"], row["log"]) == (False, False, kept)
+
+
+@pytest.mark.parametrize("fails", ["inspect", "builder", "build"])
+async def test_a_source_image_that_does_not_build_is_a_start_that_failed(
+    tmp_path, monkeypatch, fails
+):
+    """A task with image recipes builds before Harbor's start, which never runs."""
+    env = environment(tmp_path, kind=source_environment.SourceDockerEnvironment)
+    failure = RuntimeError(f"building\n{fails}: RUN false: exit 1")
+    sources = SimpleNamespace(ordered=lambda _role: ["recipe"], image_services={})
+    builder = SimpleNamespace(build=AsyncMock(), close=AsyncMock())
+    steps = {
+        "inspect": AsyncMock(return_value=sources),
+        "builder": AsyncMock(return_value=builder),
+        "build": builder.build,
+    }
+    steps[fails].side_effect = failure
+    monkeypatch.setattr(
+        source_environment,
+        "inspect_image_sources",
+        lambda _root: asyncio.run(steps["inspect"]()),
+    )
+    monkeypatch.setattr(source_environment, "make_task_image_builder", steps["builder"])
+    monkeypatch.setattr(DockerEnvironment, "stop", AsyncMock())
+
+    with pytest.raises(RuntimeError) as raised:
+        await env.start(False)
+
+    assert raised.value is failure
+    read = read_start_report(tmp_path / "trial", tmp_path / "trial")
+    assert read is not None
+    [row] = read["containers"]
+    assert (row["service"], row["state"], row["up"]) == (
+        "environment",
+        "did not start",
+        False,
+    )
+    assert row["log"] == ["building", f"{fails}: RUN false: exit 1"]
+
+
+@pytest.mark.parametrize(
+    "kind", [GuardedDockerEnvironment, source_environment.SourceDockerEnvironment]
+)
+async def test_a_refused_compose_file_is_a_start_that_failed(tmp_path, kind):
+    """Our own check refuses the task's Compose file before anything is built."""
+    env = environment(tmp_path, kind=kind)
+    (env.environment_dir / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    network_mode: host\n"
+    )
+
+    with pytest.raises(ValueError) as raised:
+        await env.start(False)
+
+    [row] = report(env)["containers"]
+    assert row["state"] == "did not start"
+    assert row["log"] == str(raised.value).splitlines()[-20:]
 
 
 @pytest.mark.parametrize("works", [False, True], ids=["failed", "working"])

@@ -922,6 +922,9 @@ def _read_trial_results(
                     grader_task_digest=lock_grader_digest,
                     rubric_revision=lock_rubric_revision,
                     # A grading folder alone holds no record of the task's own start.
+                    # Review finding (PR 4737) shown invalid: a user's history upload
+                    # carries no start (`task_history.read_attempt`); only the operator's
+                    # `ge_api` commands read an imported folder here.
                     start_report=None
                     if grader_tree and agent_trial is None
                     else read_start_report(
@@ -1670,6 +1673,9 @@ async def ingest_job_result(
     )
     if locked_job is None:
         raise RuntimeError("result ingest requires a platform job submission")
+    trial_candidates = await _own_starts_only(
+        session, trial_candidates, locked_job, submitted_by
+    )
 
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
@@ -2124,6 +2130,32 @@ async def _route_default_efforts(
         )
     )
     return (default,) if default else ()
+
+
+async def _own_starts_only(
+    session: AsyncSession,
+    candidates: list[_TrialCandidate],
+    job: JobSubmission,
+    submitted_by: str | None,
+) -> list[_TrialCandidate]:
+    """*candidates* without their recorded starts when the agents *job* grades ran in
+    another person's job, or one not found: `shown_start` trusts a trial's submitter."""
+    if (
+        all(candidate.evidence.start_report is None for candidate in candidates)
+        or job.source_agent_job_id is None
+    ):
+        return candidates
+    runner = await session.scalar(
+        sa.select(JobSubmission.submitted_by).where(
+            JobSubmission.job_id == job.source_agent_job_id
+        )
+    )
+    if runner is not None and runner == submitted_by:
+        return candidates
+    return [
+        replace(candidate, evidence=replace(candidate.evidence, start_report=None))
+        for candidate in candidates
+    ]
 
 
 async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:

@@ -3306,9 +3306,10 @@ one is a grader's, and without the task's own there is no start at all. A file h
 
 - each Compose service from one `ps` after the start, one that failed or was cancelled included, with
   the last 20 log lines of a service that is neither running (healthy, or with no health check) nor
-  exited 0. A start that raised with no service listed (a build or early Compose failure, or a `ps`
-  that failed) gets one row instead, `environment`, `did not start`, with the last 20 lines of the
-  error (`start_report.not_started`). A log that cannot be read is left empty and its row stays;
+  exited 0. A start that raised with no service listed (a Compose file our check refuses, an image
+  recipe or Compose build that fails, an early Compose failure, or a `ps` that failed) gets one row
+  instead, `environment`, `did not start`, with the last 20 lines of the error
+  (`start_report.not_started`). A log that cannot be read is left empty and its row stays;
 - the `[environment.healthcheck]` step: passed, or its error and last 20 output lines, a step ended by
   its time limit included;
 - each declared `[[verifier.collect]]` command's exit or error and last 20 lines.
@@ -3326,6 +3327,14 @@ manifest row for that service, source and destination says `absent` or `failed`,
 manifest has for Harbor's own `/logs/artifacts` when it is `absent`.
 A part or row that is not an object, or that holds anything deeper than a list of plain values, as an
 uploaded run's file can, is skipped.
+
+A grading-only job (an added judge, a regrade or a grading retry) names the job that ran the agents in
+`source_agent_job_id`, and on GCP Batch it reads that job's trial folder, start record included. Ingest
+keeps a start on such a trial only when both jobs have the same submitter, on every lane
+(`results._own_starts_only`). When another person ran the agents, or that job is not found, the grading
+trial shows no start: its own submitter would otherwise read log lines that can hold the other person's
+key. The run it grades keeps its own record. A frozen grading retry copies its source's submitter, so it
+keeps the start, which is the only copy when the source stored no trial.
 
 A multi-step task's step healthcheck writes the same start-up entry. A failed one ends the trial, so
 a later step never replaces it.

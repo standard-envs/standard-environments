@@ -96,12 +96,18 @@ def _harbor_checks_rungs(
     return rungs
 
 
+def reads_start(principal: Principal, author: str) -> bool:
+    """Whether *principal* reads a recorded start at all: the task's *author* or an
+    admin."""
+    return principal.is_admin or author == principal.user_id
+
+
 def shown_start(
     principal: Principal, submitter: str | None, author: str, report: dict[str, Any]
 ) -> dict[str, Any] | None:
     """A run's recorded start as *principal* reads it: None unless the task's *author*
     or an admin, and facts alone unless they or the author submitted the run."""
-    if not (principal.is_admin or author == principal.user_id):
+    if not reads_start(principal, author):
         return None
     if submitter in (principal.user_id, author):
         return report
@@ -117,6 +123,8 @@ async def read_gate_start(
 ) -> GateStartRead | None:
     """What *subject*'s newest nop or Harbor checks run recorded of its start; None
     while that run has no record, never an earlier run's."""
+    if not reads_start(principal, contributor_id):
+        return None
     run = (
         await session.execute(
             sa.select(ValidityGateRun.job_id, JobSubmission.submitted_by)
