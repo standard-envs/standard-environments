@@ -110,6 +110,28 @@ async def test_three_element_workflow_subject_routes_to_run_save_without_deletin
     store.close.assert_awaited_once_with()
 
 
+async def test_a_run_kept_from_a_removed_workflow_takes_only_its_own_folder(
+    tmp_path: Path,
+) -> None:
+    """The workflow that kept it stays, with its other runs and lanes."""
+    workflow = "00000000-0000-0000-0000-000000000001"
+    subject = json.dumps(["admin", workflow, "api 1a2b3c4d", "2026-12-24-run"])
+    root = tmp_path / f"workflow-traces/users/admin/workflows/{workflow}"
+    removed = root / "api 1a2b3c4d/2026-12-24-run/live/s/batches/00000001.jsonl"
+    kept = [
+        root / "api 1a2b3c4d/2026-12-24-run-2/run.json",
+        root / "api 1a2b3c4d evals/2026-12-24-run/run.json",
+    ]
+    for file in [removed, *kept]:
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"data")
+
+    core = Settings(data_dir=tmp_path, storage=StorageSettings())
+    await settle_storage_work(Mock(), "workflow", subject, Mock(spec=[]), core)
+
+    assert not removed.exists() and all(file.exists() for file in kept)
+
+
 class _FakeWorkQueue:
     """In-memory `gateway_call_work` table for `drain_record_work` ordering tests."""
 

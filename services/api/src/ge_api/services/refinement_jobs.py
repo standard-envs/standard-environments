@@ -36,6 +36,7 @@ from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_records import Launch, record_launch
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, parties_active
+from ge_api.services.refinement_collected import end_collected
 from ge_api.services.refinement_credentials import choose_credentials
 from ge_api.services.refinement_roles import (
     RefinementRefused,
@@ -823,8 +824,8 @@ async def _fresh_token(
 
 
 async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> None:
-    """End the job: no more tokens, and its model keys are revoked. Ending it again
-    changes nothing."""
+    """End the job: no more tokens, its model keys are revoked, and the run kept of its
+    sessions ends. Ending it again changes nothing."""
     await job_for(session, job_id, key)
     await session.execute(
         sa.update(RefinementJob)
@@ -834,6 +835,7 @@ async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> No
     )
     # The update above waits for a key being minted, so this one sees its route.
     await end_refinement_routes(session, PluginRunGatewayRoute.run_id == job_id)
+    await end_collected(session, job_id)
 
 
 async def working_job(session: AsyncSession, job_id: UUID, key: str | None) -> KnownJob:
@@ -843,7 +845,7 @@ async def working_job(session: AsyncSession, job_id: UUID, key: str | None) -> K
     check_running(known.job)
     await check_owner(session, known)
     # Review, shown invalid: no job has a run and no workflow. Admission finds the run
-    # in the workflow it requires, and a run is deleted only with its workflow.
+    # in the workflow it requires, and a workflow's runs are deleted with it.
     if known.round.workflow_id is None:
         raise _workflow_deleted()
     return known
@@ -866,7 +868,7 @@ async def job_run(
         if run_id is None:
             raise RefinementRefused("no_run", "this job was admitted without a run")
         run = await stored_run(session, run_id)
-        # A run is deleted only with its workflow.
+        # A run is deleted with its workflow, or with the one it was kept from.
         if run is None:
             raise _workflow_deleted()
         return run

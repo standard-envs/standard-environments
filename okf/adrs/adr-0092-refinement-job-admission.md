@@ -16,6 +16,7 @@ sources:
   - "services/api/src/ge_api/services/refinement_access.py"
   - "services/api/src/ge_api/services/refinement_credentials.py"
   - "services/api/src/ge_api/services/refinement_runs.py"
+  - "services/api/src/ge_api/services/refinement_collected.py"
   - "services/api/src/ge_api/services/workflow_databases.py"
   - "services/api/src/ge_api/db/tables/workflow_databases.py"
   - "services/api/src/ge_api/services/google_callers.py"
@@ -32,6 +33,7 @@ related:
   - "okf/adrs/adr-0085-app-write-token.md"
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0088-workflow-repository-link.md"
+  - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
   - "okf/architectures/live-events.md"
   - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/repo-sources.md"
@@ -67,7 +69,9 @@ Decision 16, the owner's saved choice of a credential, was added on 2026-12-23 f
 [STA-1441](https://linear.app/standard-environments/issue/STA-1441); a workflow's and a
 lane's settings pages show it since the same day. Decision 17, the team database, was added
 the same day for [STA-1431](https://linear.app/standard-environments/issue/STA-1431); a
-workflow's and a lane's settings pages save it since 2026-12-24. The routes are built and off:
+workflow's and a lane's settings pages save it since 2026-12-24. The route for a job's
+sessions was added on 2026-12-24 with
+[ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md). The routes are built and off:
 both account settings are empty by default.
 
 ## Context
@@ -111,6 +115,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
    | `POST /jobs/{id}/run`: the run it reads, and a token for that run's steps | no | its own |
    | `POST /jobs/{id}/database`: the team database saved for its lane or workflow | no | its own |
+   | `POST /jobs/{id}/session`: keep a session of its agents for the admins ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
    | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
@@ -171,7 +176,8 @@ another: every job's machine runs as the same Google account.
    key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
    ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these eleven routes and no other. It stops waiting when its caller
+   web app passes on these twelve routes and no other. A session's batch may have 64 MB, as
+   a live workflow's may, and any other body 256 KB. The web app stops waiting when its caller
    leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
    door: Google's signature, its expiry, the app's own address as the audience, and one of
@@ -480,7 +486,7 @@ another: every job's machine runs as the same Google account.
   workflows.
 - Google does not check the app's own token when it narrows it. If that token were no
   longer good, the job would hear so from the bucket, not from the app.
-- `web/src/proxy.ts` lists the same eleven routes, since they carry no session. A route added
+- `web/src/proxy.ts` lists the same twelve routes, since they carry no session. A route added
   later needs a line there, in the relay and in the table above.
 - GitHub is asked during the request, so a job cannot start while GitHub is down. The
   service gets a 502 and may ask again.

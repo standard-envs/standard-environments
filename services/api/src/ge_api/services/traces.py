@@ -51,13 +51,24 @@ class TraceDisplayTooLarge(Exception):
     """The ATIF exceeds the existing trial playback limits."""
 
 
-def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
-    """Operators can read their own folders but cannot use earlier shares."""
+def _own(principal: Principal) -> sa.ColumnElement[bool]:
+    """The caller's folders. The one with other people's refinement sessions is theirs
+    only while they are an admin (ADR-0099)."""
     owned = TraceFolder.owner_id == principal.user_id
-    if principal.is_admin:
+    if principal.is_owner:
         return owned
+    return sa.and_(owned, ~TraceFolder.keeps_refinement)
+
+
+def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
+    """Operators can read their own folders but cannot use earlier shares; admins also
+    read the one that keeps refinement's sessions, which has no shares."""
+    if principal.is_owner:
+        return sa.or_(_own(principal), TraceFolder.keeps_refinement)
+    if principal.is_admin:
+        return _own(principal)
     return sa.or_(
-        owned,
+        _own(principal),
         sa.select(TraceFolderShare.folder_id)
         .where(
             TraceFolderShare.folder_id == TraceFolder.folder_id,
@@ -237,10 +248,7 @@ async def _owned_folder(
     """Lock the owning folder before changing any of its grants or descendants."""
     folder = await session.scalar(
         sa.select(TraceFolder)
-        .where(
-            TraceFolder.folder_id == folder_id,
-            TraceFolder.owner_id == principal.user_id,
-        )
+        .where(TraceFolder.folder_id == folder_id, _own(principal))
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -282,7 +290,7 @@ async def create_trace_folder(
     """Create a private folder owned by the authenticated account."""
     folder = TraceFolder(owner_id=principal.user_id, name=name)
     session.add(folder)
-    await _flush_folder_name(session)
+    await _flush_folder(session)
     await notify_trace_folder(session, folder.folder_id)
     return folder
 
@@ -293,18 +301,52 @@ async def rename_trace_folder(
     """Rename a folder after locking and verifying its exact owner."""
     folder = await _owned_folder(session, principal, folder_id)
     folder.name = name
-    await _flush_folder_name(session)
+    await _flush_folder(session)
     await notify_trace_folder(session, folder_id)
     return folder
 
 
-async def _flush_folder_name(session: AsyncSession) -> None:
-    """Translate only the database's owner/name collision into a named conflict."""
+async def keep_refinement_sessions(
+    session: AsyncSession, principal: Principal, folder_id: UUID, *, keeps: bool
+) -> TraceFolder:
+    """Mark an admin's own folder as the one that keeps the sessions of everybody's
+    refinement jobs, or unmark it, which leaves what it has."""
+    if not principal.is_owner:
+        raise TraceNotFound
+    folder = await _owned_folder(session, principal, folder_id)
+    if keeps and not folder.keeps_refinement:
+        if await list_trace_folder_shares(session, principal, folder_id):
+            raise TraceConflict("stop sharing this workflow first")
+        marked = await session.scalar(
+            sa.select(TraceFolder.name).where(TraceFolder.keeps_refinement)
+        )
+        if marked is not None:
+            raise TraceConflict(f"{marked!r} keeps refinement's sessions already")
+    # Before the change too, so the admins who read it no longer get the notice.
+    await notify_trace_folder(session, folder_id)
+    folder.keeps_refinement = keeps
+    await _flush_folder(session)
+    await notify_trace_folder(session, folder_id)
+    return folder
+
+
+#: What to say when another workflow has a folder's place in one of these indexes.
+_TAKEN = {
+    "uq_trace_folders_owner_id_name": "you already have a workflow with that name",
+    "uq_trace_folders_keeps_refinement": (
+        "another workflow keeps refinement's sessions already"
+    ),
+}
+
+
+async def _flush_folder(session: AsyncSession) -> None:
+    """Translate only the database's own collisions of `_TAKEN` into a conflict."""
     try:
         await session.flush()
     except IntegrityError as exc:
-        if "uq_trace_folders_owner_id_name" in str(exc):
-            raise TraceConflict("you already have a workflow with that name") from exc
+        for index, why in _TAKEN.items():
+            if index in str(exc):
+                raise TraceConflict(why) from exc
         raise
 
 
@@ -385,7 +427,11 @@ async def close_trace_folder(session: AsyncSession, folder: TraceFolder) -> None
     await session.execute(
         sa.update(TraceFolder)
         .where(TraceFolder.folder_id == folder_id)
-        .values(owner_id=None, former_owner_id=TraceFolder.owner_id)
+        .values(
+            owner_id=None,
+            former_owner_id=TraceFolder.owner_id,
+            keeps_refinement=False,
+        )
         .execution_options(synchronize_session=False)
     )
 
@@ -402,6 +448,14 @@ async def remove_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
         )
     )
     await _remember_group_roots(session, groups)
+    # Its own readers were told when it was closed. The runs that refinement's workflow
+    # keeps of it go now, and the admins still read that one.
+    for keeps in await session.scalars(
+        sa.select(TraceRun.workflow_id)
+        .where(TraceRun.source_workflow_id == folder_id)
+        .distinct()
+    ):
+        await notify_trace_folder(session, keeps)
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
     )
@@ -445,7 +499,9 @@ async def share_trace_folder(
     email: str | None = None,
 ) -> None:
     """Idempotently grant a non-operator reader under folder and recipient locks."""
-    await _owned_folder(session, principal, folder_id)
+    folder = await _owned_folder(session, principal, folder_id)
+    if folder.keeps_refinement:
+        raise TraceConflict("a workflow that keeps refinement's sessions is not shared")
     # Review note: 409 for an operator's email, not 422, is ADR-0038's decision 4.
     refusal = "workflows cannot be shared with their owner or operators"
     if email is not None:

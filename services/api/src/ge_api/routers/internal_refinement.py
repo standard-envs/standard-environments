@@ -24,6 +24,7 @@ from fastapi import (
 from google.auth.exceptions import GoogleAuthError
 from pydantic import BaseModel, ConfigDict
 
+from ge_api.db.session import get_sessionmaker
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -32,6 +33,7 @@ from ge_api.deps import (
     ModelCatalogs,
     WorkflowTraceStore,
 )
+from ge_api.routers.workflows import batch_answers, batch_body
 from ge_api.services.google_callers import RefinementCaller, refinement_caller
 from ge_api.services.plugin_runs import BALANCE_EXHAUSTED
 from ge_api.services.refinement_access import (
@@ -40,6 +42,7 @@ from ge_api.services.refinement_access import (
     keep_sign_in,
     role_access,
 )
+from ge_api.services.refinement_collected import JobSession, collected_in
 from ge_api.services.refinement_credentials import WorkflowAgent, workflow_agent
 from ge_api.services.refinement_jobs import (
     AdmittedJob,
@@ -55,9 +58,11 @@ from ge_api.services.refinement_jobs import (
     tell_of_changes,
     tell_of_job_changes,
     workflow_read_token,
+    working_job,
 )
 from ge_api.services.refinement_roles import RefinementRefused, RoleName
 from ge_api.services.refinement_runs import JobRun
+from ge_api.services.trace_ingest import BatchReceipt, WorkflowGone, add_batch
 from ge_api.services.workflow_databases import JobDatabase, job_database
 
 logger = logging.getLogger(__name__)
@@ -265,6 +270,45 @@ async def sign_in(
     except (RefinementRefused, RefinementJobMissing) as exc:
         raise _answer(exc) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/jobs/{job_id}/session", dependencies=[JobOnly], response_model=BatchReceipt
+)
+async def keep_session(
+    job_id: UUID, key: JobKey, request: Request, store: WorkflowTraceStore
+) -> BatchReceipt | Response:
+    """Keep a batch of a session that a running job's agents ran, for the admins; 204
+    when nothing is kept of it, before its body is read unless the job just ended."""
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    nothing = Response(status_code=status.HTTP_204_NO_CONTENT)
+    try:
+        async with sessions() as session:
+            started = (await working_job(session, job_id, key)).round
+            assert started.workflow_id is not None  # A working job has one.
+            place = await collected_in(
+                session, job_id, started.round_id, started.workflow_id
+            )
+    except (RefinementRefused, RefinementJobMissing) as exc:
+        raise _answer(exc) from exc
+    if place is None:
+        return nothing
+    body = await batch_body(request)
+    try:
+        with batch_answers():
+            batch = await asyncio.to_thread(
+                lambda: place.batch(JobSession.model_validate_json(body))
+            )
+            return await add_batch(
+                sessions,
+                store,
+                place.workflow_id,
+                batch,
+                n_bytes=len(body),
+                source=place.source,
+            )
+    except WorkflowGone:
+        return nothing
 
 
 @router.post("/jobs/{job_id}/finish", status_code=status.HTTP_204_NO_CONTENT)

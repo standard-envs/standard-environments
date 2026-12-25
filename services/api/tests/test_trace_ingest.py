@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
@@ -19,13 +20,17 @@ import sqlalchemy as sa
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from google.api_core.exceptions import Forbidden, NotFound
+from google_identity_support import JOB, settings, token, trust_google_key
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.sql import operators
 from sqlalchemy.sql.dml import Insert
 
 from ge_api import deps
 from ge_api.db.tables import (
+    RefinementJob,
+    RefinementRound,
     TraceFolder,
     TraceRun,
     TraceSession,
@@ -34,13 +39,15 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.main import _validation_error_without_echo
-from ge_api.routers import workflows
-from ge_api.services import run_end_calls, trace_ingest
+from ge_api.routers import internal_refinement, workflows
+from ge_api.services import refinement_jobs, run_end_calls, trace_ingest
 from ge_api.services.live_changes import readable_subjects
+from ge_api.services.refinement_collected import end_collected
 from ge_api.services.trace_ingest import (
     BatchRefused,
     RunEnd,
     RunNotFound,
+    RunSource,
     SessionBatch,
     WorkflowGone,
     run_folder,
@@ -74,6 +81,8 @@ def _holds(condition: Any, rows: dict[str, Any]) -> bool:
     """Whether a statement's own condition is true of *rows*, one for each table."""
     if condition is None or isinstance(condition, sa.True_):
         return True
+    if condition.operator is operators.is_true:
+        return bool(_value(condition.element, rows))
     if isinstance(condition, sa.BooleanClauseList) and condition.operator is and_:
         return all(_holds(part, rows) for part in condition.clauses)
     assert condition.operator is eq, f"the fake cannot judge {condition}"
@@ -89,6 +98,8 @@ class Database:
         """Start with one empty workflow and no open connection."""
         self.rows: dict[str, list[Any]] = {
             "trace_folders": [TraceFolder(folder_id=WORKFLOW, owner_id=OWNER)],
+            "refinement_rounds": [],
+            "refinement_jobs": [],
             "trace_runs": [],
             "trace_sessions": [],
             "workflow_run_events": [],
@@ -146,13 +157,12 @@ class Database:
         """Every combination of rows a FROM clause gives, by table name."""
         if not isinstance(source, sa.Join):
             return [{source.name: row} for row in self.rows[source.name]]
-        assert source.isouter, "the fake knows outer joins only"
         joined = []
         other: Any = source.right
         for left in self._joined(source.left):
             both = [left | right for right in self._joined(other)]
             matches = [rows for rows in both if _holds(source.onclause, rows)]
-            joined += matches or [left | {other.name: None}]
+            joined += matches or [left | {other.name: None}] * source.isouter
         return joined
 
     def _select(self, statement: Any) -> list[tuple[Any, ...]]:
@@ -1109,7 +1119,8 @@ async def test_a_deleted_workflow_takes_no_batch_and_keeps_those_it_has(
 async def test_late_batch_queues_cleanup_when_the_bucket_refuses_delete(
     database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Even after the prefix sweep finished, a failed late delete needs a retry."""
+    """Even after the prefix sweep finished, a failed late delete needs a retry, of the
+    run's own folder: a run kept from another workflow goes while its own stays."""
     write = store.write_new
 
     async def late(name: str, data: bytes) -> bool:
@@ -1126,7 +1137,9 @@ async def test_late_batch_queues_cleanup_when_the_bucket_refuses_delete(
     assert await _names(store) == ["00000001.jsonl"]
     (request,) = database.work
     assert request.kind == "workflow"
-    assert json.loads(request.subject) == [OWNER, str(WORKFLOW)]
+    (name,) = [name async for name in store.names("")]
+    lane, folder = name.split("/")[4:6]
+    assert json.loads(request.subject) == [OWNER, str(WORKFLOW), lane, folder]
 
 
 async def test_an_object_swept_with_its_workflow_is_a_deleted_workflow(
@@ -1868,3 +1881,107 @@ async def test_run_end_and_late_batches_queue_workflow_run_save(
     await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
     assert len(database.work) == 3
     assert all((ask.kind, json.loads(ask.subject)) == expected for ask in database.work)
+
+
+COLLECTING = UUID(int=9)
+
+
+@pytest.fixture
+def refined(database: Database, monkeypatch: pytest.MonkeyPatch) -> Database:
+    """The workflow, one that an admin marked, and a running job of each: job 1 works
+    on the first and job 9 on the marked one."""
+    trust_google_key(monkeypatch)
+    monkeypatch.setattr(refinement_jobs, "parties_active", AsyncMock(return_value=True))
+    folders = database.rows["trace_folders"]
+    folders[0].name = "api/tests"
+    folders.append(
+        TraceFolder(
+            folder_id=COLLECTING, owner_id="admin", name="Own", keeps_refinement=True
+        )
+    )
+    for workflow in (WORKFLOW, COLLECTING):
+        database.rows["refinement_rounds"].append(
+            RefinementRound(round_id=workflow, workflow_id=workflow, user_id=OWNER)
+        )
+        database.rows["refinement_jobs"].append(
+            RefinementJob(
+                job_id=workflow,
+                round_id=workflow,
+                key_sha256=hashlib.sha256(b"job-key").hexdigest(),
+                admitted_at=datetime.now(UTC),
+            )
+        )
+    return database
+
+
+async def _send_as_job(
+    database: Database, store: Any, job: UUID, **changed: Any
+) -> httpx.Response:
+    """The app's answer to one session batch from *job*, *changed*."""
+    app = FastAPI()
+    app.include_router(internal_refinement.router)
+    app.state.sessionmaker = database
+    app.dependency_overrides[deps.get_workflow_trace_store] = lambda: store
+    app.dependency_overrides[deps.get_api_config] = lambda: settings()
+    body = _batch(1, 1, seat="builder").model_dump(exclude={"lane", "run", "reopen"})
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        return await client.post(
+            f"/internal/refinement/jobs/{job}/session",
+            json=body | {"work": "refinement"} | changed,
+            headers={
+                "authorization": f"Bearer {token(email=JOB)}",
+                "x-refinement-job-key": "job-key",
+            },
+        )
+
+
+async def test_a_jobs_sessions_are_kept_in_the_workflow_an_admin_marked(
+    refined: Database, store: LocalNamedObjectStore
+) -> None:
+    """They are a run of that workflow, in a lane named after the job's own workflow,
+    which the run remembers; a job of the marked workflow keeps nothing."""
+    kept = await _send_as_job(refined, store, WORKFLOW)
+    refined.rows["trace_folders"][0].name = "renamed"
+    second = await _send_as_job(refined, store, WORKFLOW, session="helper")
+    own = await _send_as_job(refined, store, COLLECTING)
+
+    assert (kept.status_code, second.status_code, own.status_code) == (200, 200, 204)
+    (run,) = refined.rows["trace_runs"]
+    assert (run.workflow_id, run.source_workflow_id) == (COLLECTING, WORKFLOW)
+    assert run.lane == f"api-tests {str(WORKFLOW)[:8]}"
+    assert [one.seat for one in refined.rows["trace_sessions"]] == ["builder"] * 2
+
+
+async def test_a_job_that_ends_while_it_sends_its_first_batch_keeps_no_run(
+    refined: Database, store: LocalNamedObjectStore
+) -> None:
+    """Nothing else would end that run, so it would stay open and save no files."""
+    refined.rows["refinement_jobs"][0].ended_at = datetime.now(UTC)
+    with pytest.raises(WorkflowGone):
+        await trace_ingest.add_batch(
+            refined,  # type: ignore[arg-type]
+            store,
+            COLLECTING,
+            _batch(1, 1),
+            n_bytes=100,
+            source=RunSource(WORKFLOW, job_id=WORKFLOW),
+        )
+    assert refined.rows["trace_runs"] == []
+
+
+async def test_a_finished_job_ends_the_run_that_was_kept_of_it(
+    refined: Database, store: LocalNamedObjectStore
+) -> None:
+    """Its files are written and the owner of that workflow is told of no event."""
+    await _send_as_job(refined, store, WORKFLOW, work="eval")
+    await end_collected(refined, WORKFLOW)  # type: ignore[arg-type]
+    await end_collected(refined, COLLECTING)  # type: ignore[arg-type]
+
+    (run,) = refined.rows["trace_runs"]
+    assert run.ended_at is not None and run.lane.endswith(" evals")
+    assert [json.loads(ask.subject) for ask in refined.work] == [
+        ["admin", str(COLLECTING), str(run.run_id)]
+    ]
+    assert _events(refined) == []

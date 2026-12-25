@@ -12,7 +12,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -31,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
+    RefinementJob,
     TraceFolder,
     TraceRun,
     TraceSession,
@@ -63,7 +64,8 @@ _NO_CURSOR = LiveTailCursor(
 
 
 class WorkflowGone(Exception):
-    """The workflow does not exist, or was deleted while the request ran."""
+    """The workflow does not exist, or it was deleted, or the job whose run this is
+    ended, while the request ran."""
 
 
 class RunNotFound(Exception):
@@ -122,20 +124,16 @@ def run_folder(started_at: datetime, run_id: UUID, lead_session: str | None) -> 
     return f"{started_at.astimezone(UTC):%Y-%m-%d-%H%M%S}-{lead[:8]}"
 
 
-class SessionBatch(BaseModel):
-    """One numbered batch of a session's finished steps, as the sender names it."""
+class SentSession(BaseModel):
+    """One numbered batch of a session's finished steps, whatever run it is of."""
 
     model_config = ConfigDict(extra="forbid")
 
-    lane: Lane = DEFAULT_LANE
-    run: Name
     cli: Name
     session: Name
     seat: Name | None = None
     parent_session: Name | None = None
     batch: int = Field(ge=1, le=MAX_BATCH_NUMBER)
-    #: Clears the end of the session and its run: the CLI resumed the session.
-    reopen: bool = False
     steps: list[dict[str, Any]]
     model_name: Name | None = None
     agent_version: Name | None = None
@@ -145,9 +143,8 @@ class SessionBatch(BaseModel):
     started_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
-    def _steps_run_on(self) -> SessionBatch:
+    def _steps_run_on(self) -> Self:
         """Require indexable names and step ids that count up by one."""
-        require_indexable(lane=self.lane, run=self.run)
         require_indexable(cli=self.cli, session=self.session)
         first = self.steps[0].get("step_id") if self.steps else None
         for offset, step in enumerate(self.steps):
@@ -160,6 +157,32 @@ class SessionBatch(BaseModel):
             if step_id > _INTEGER_MAX:
                 raise ValueError(f"a step id is at most {_INTEGER_MAX}")
         return self
+
+
+class SessionBatch(SentSession):
+    """One batch of a session of the run that the sender names."""
+
+    lane: Lane = DEFAULT_LANE
+    run: Name
+    #: Clears the end of the session and its run: the CLI resumed the session.
+    reopen: bool = False
+
+    @model_validator(mode="after")
+    def _run_is_indexable(self) -> Self:
+        """Require a lane and a run that fit one index row."""
+        require_indexable(lane=self.lane, run=self.run)
+        return self
+
+
+@dataclass(frozen=True, slots=True)
+class RunSource:
+    """The workflow and job a run is kept from, when it is not its own workflow's."""
+
+    workflow_id: UUID | None = None
+    job_id: UUID | None = None
+
+
+_ITS_OWN = RunSource()
 
 
 class RunEnd(BaseModel):
@@ -250,6 +273,7 @@ async def add_batch(
     *,
     n_bytes: int,
     se_key_prefix: str | None = None,
+    source: RunSource = _ITS_OWN,
 ) -> BatchReceipt:
     """Store the session's next batch once and wake its readers; a repeat changes
     nothing, and no database connection is held while the object is written."""
@@ -277,7 +301,7 @@ async def add_batch(
     if len(body) > MAX_LIVE_STREAM_BYTES:
         raise BatchTooLarge
     if place.session_id is None:
-        place = await _make_place(sessions, workflow_id, batch, se_key_prefix)
+        place = await _make_place(sessions, workflow_id, batch, se_key_prefix, source)
     if place.folder is None or place.session_id is None:
         raise WorkflowGone
 
@@ -319,13 +343,20 @@ async def add_batch(
         try:
             await store.delete_prefix(name)
         except Exception:  # noqa: BLE001 -- retry any failed storage delete
-            # The folder's original cleanup may have finished before this write.
+            # The folder's original cleanup may have finished before this write. Only
+            # the run's own: its workflow may be there still, with every other run.
             async with sessions() as db, db.begin():
                 db.add(
                     GatewayCallWork(
                         kind="workflow",
                         subject=json.dumps(
-                            [place.owner_id, str(workflow_id)], ensure_ascii=False
+                            [
+                                place.owner_id,
+                                str(workflow_id),
+                                batch.lane,
+                                place.folder,
+                            ],
+                            ensure_ascii=False,
                         ),
                     )
                 )
@@ -496,6 +527,7 @@ async def _ensure_run(
     now: datetime,
     lead_session: str,
     started: datetime,
+    source: RunSource,
 ) -> bool:
     """Insert the run unless it exists, tell the workflow's readers of a new one and
     answer whether this call made it."""
@@ -516,6 +548,8 @@ async def _ensure_run(
                         folder=run_folder(started, run_id, lead),
                         started_at=started,
                         last_event_at=now,
+                        source_workflow_id=source.workflow_id,
+                        source_job_id=source.job_id,
                     )
                     .on_conflict_do_nothing()
                     .returning(TraceRun.run_id)
@@ -523,7 +557,8 @@ async def _ensure_run(
                 if made is not None:
                     break
     except IntegrityError as exc:
-        # 23503 is foreign_key_violation: the workflow went after it was read.
+        # 23503 is foreign_key_violation: the workflow, or the one the run is kept from,
+        # went after it was read.
         if getattr(exc.orig, "sqlstate", None) != "23503":
             raise
         raise WorkflowGone from exc
@@ -532,11 +567,30 @@ async def _ensure_run(
     return made is not None
 
 
+async def _hold_job(db: AsyncSession, source: RunSource) -> None:
+    """Keep the run's job from ending until the caller commits, so that `finish_job`
+    sees the run it has to end; raise `WorkflowGone` when it ended already."""
+    # The workflow first, as its deletion does, or each could wait for the other.
+    await db.execute(
+        sa.select(TraceFolder.folder_id)
+        .where(TraceFolder.folder_id == source.workflow_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    job = await db.scalar(
+        sa.select(RefinementJob)
+        .where(RefinementJob.job_id == source.job_id)
+        .with_for_update(read=True)
+    )
+    if job is None or job.ended_at is not None:
+        raise WorkflowGone
+
+
 async def _make_place(
     sessions: async_sessionmaker[AsyncSession],
     workflow_id: UUID,
     batch: SessionBatch,
     se_key_prefix: str | None,
+    source: RunSource,
 ) -> _Place:
     """Make the run and session a first batch names, since its object's path needs
     their ids; rows another request made first are read, not replaced."""
@@ -545,9 +599,11 @@ async def _make_place(
     sent = batch.started_at
     started = sent if sent and _EPOCH <= sent <= now else now
     async with sessions() as db, db.begin():
+        if source.job_id is not None:
+            await _hold_job(db, source)
         lead = batch.parent_session or batch.session
         made_run = await _ensure_run(
-            db, workflow_id, batch.lane, batch.run, now, lead, started
+            db, workflow_id, batch.lane, batch.run, now, lead, started, source
         )
         run_id = await db.scalar(
             sa.select(TraceRun.run_id)

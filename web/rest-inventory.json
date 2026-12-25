@@ -453,6 +453,7 @@
     {"method":"GET","path":"/trace-folders/{folder_id}","tag":"traces","summary":"Get Trace Folder","kind":"page-read","files":["src/data/traces-client.ts"]},
     {"method":"PATCH","path":"/trace-folders/{folder_id}","tag":"traces","summary":"Rename Trace Folder","kind":"write","files":["src/data/traces-client.ts"]},
     {"method":"DELETE","path":"/trace-folders/{folder_id}","tag":"traces","summary":"Delete Trace Folder","kind":"write","files":["src/data/traces-client.ts"]},
+    {"method":"PUT","path":"/trace-folders/{folder_id}/refinement-sessions","tag":"traces","summary":"Keep Refinement Sessions","kind":"write","files":["src/data/traces-client.ts"]},
     {"method":"GET","path":"/trace-folders/{folder_id}/shares","tag":"traces","summary":"List Trace Folder Shares","kind":"page-read","files":["src/data/traces-client.ts"]},
     {"method":"POST","path":"/trace-folders/{folder_id}/shares","tag":"traces","summary":"Share Trace Folder","kind":"write","files":["src/data/traces-client.ts"]},
     {"method":"DELETE","path":"/trace-folders/{folder_id}/shares/{user_id}","tag":"traces","summary":"Unshare Trace Folder","kind":"write","files":["src/data/traces-client.ts"]},

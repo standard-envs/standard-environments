@@ -7,10 +7,10 @@ const body = JSON.stringify({ access: "write" });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 /** Send one call for *path* to the relay, with the API answering through *fetch*. */
-function call(path: string[], fetch: typeof globalThis.fetch, headers: Record<string, string> = {}): Promise<Response> {
+function call(path: string[], fetch: typeof globalThis.fetch, headers: Record<string, string> = {}, sent: BodyInit = body): Promise<Response> {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   vi.stubGlobal("fetch", fetch);
-  const request = new Request("https://app.example/api/internal/refinement/x", { method: "POST", headers, body });
+  const request = new Request("https://app.example/api/internal/refinement/x", { method: "POST", headers, body: sent, duplex: "half" } as RequestInit);
   return POST(request, { params: Promise.resolve({ path }) });
 }
 
@@ -41,7 +41,7 @@ it("passes a finish's empty answer on", async () => {
   expect(response.status).toBe(204);
 });
 
-it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
+it.each(["jobs", "notices", `jobs/${job}/github-token`, `jobs/${job}/finish`, `jobs/${job}/notices`, `jobs/${job}/run`, `jobs/${job}/database`, `jobs/${job}/session`, `workflows/${job}/github-token`, `workflows/${job}/agent`, `jobs/${job}/roles/some-role_2/access`, `jobs/${job}/roles/some-role_2/sign-in`])("passes on %s", async (path) => {
   const fetch = vi.fn(async () => Response.json({}));
   await call(path.split("/"), fetch as never);
   expect(fetch.mock.calls).toEqual([[`http://127.0.0.1:8001/internal/refinement/${path}`, expect.anything()]]);
@@ -58,6 +58,20 @@ it.each([
   const fetch = vi.fn();
   const response = await call(path.split("/"), fetch);
   expect(response.status).toBe(404);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("hands a session's batch on unread, so the API refuses a stranger before anyone holds it", async () => {
+  const pull = vi.fn((controller: ReadableStreamDefaultController) => { controller.enqueue(new Uint8Array(1)); controller.close(); });
+  const batch = new ReadableStream({ pull }, { highWaterMark: 0 });
+  const response = await call(["jobs", job, "session"], (async () => new Response(null, { status: 401 })) as never, {}, batch);
+  expect(response.status).toBe(401);
+  expect(pull).not.toHaveBeenCalled();
+});
+
+it("refuses any other call past the shared cap", async () => {
+  const fetch = vi.fn();
+  expect((await call(["jobs", job, "notices"], fetch, {}, new Uint8Array(4 * 1024 * 1024))).status).toBe(413);
   expect(fetch).not.toHaveBeenCalled();
 });
 

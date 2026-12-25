@@ -103,7 +103,7 @@ export async function datasetJson(
   path: string,
   signal?: AbortSignal,
   emptyOn204 = false,
-  method: "GET" | "POST" | "PATCH" | "DELETE" = "GET",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
   body?: object,
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {

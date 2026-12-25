@@ -87,8 +87,8 @@ class RefinementJob(Base):
     may_write: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     #: The SHA-256 of the key the service gave this job alone, never the key.
     key_sha256: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: The ended run the job may read; null when it reads none, and once the workflow
-    #: is deleted, which deletes its runs.
+    #: The ended run the job may read; null when it reads none, and once that run is
+    #: deleted, with its workflow or with the one it was kept from.
     trace_run_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("trace_runs.run_id", ondelete="SET NULL")
     )

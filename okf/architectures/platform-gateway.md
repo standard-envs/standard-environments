@@ -2047,7 +2047,8 @@ did not read. Record work and the `gateway_sync_asks` drain share one `drain_ask
 settles in its own session, which deletes the ask ids it read only after the settle succeeds, so a
 failure keeps them for the retry. The same queue carries private [workflow file
 deletions](trace-data.md) (`[owner, workflow]`, STA-1207) and ended-run ATIF saves
-(`[owner, workflow, run]`, STA-1144) as kind `workflow`. The worker handles these
+(`[owner, workflow, run]`, STA-1144) as kind `workflow`, and the deletion of one run's files
+(`[owner, workflow, lane, folder]`). The worker handles these
 before opening the gateway bucket, even when call recording is unconfigured.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion

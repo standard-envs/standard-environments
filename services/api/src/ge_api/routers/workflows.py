@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Any, cast
@@ -153,7 +154,35 @@ def _too_large() -> HTTPException:
     )
 
 
-async def _batch_body(request: Request) -> bytes:
+@contextmanager
+def batch_answers() -> Iterator[None]:
+    """Answer each reason why a batch isn't stored, but for a workflow that is gone."""
+    try:
+        yield
+    except ValidationError as exc:
+        # Without the input: the shared 422 handler would decode it, and it may not be
+        # UTF-8.
+        errors = exc.errors(include_context=False, include_input=False)
+        raise RequestValidationError(errors) from exc
+    except trace_ingest.BatchTooLarge as exc:
+        raise _too_large() from exc
+    except BatchRefused as exc:
+        refusal = BatchRefusal(
+            code=exc.code,
+            message=str(exc),
+            last_batch=exc.last_batch,
+            last_step_id=exc.last_step_id,
+        )
+        raise HTTPException(status.HTTP_409_CONFLICT, refusal.model_dump()) from exc
+    except trace_ingest.StoreUnavailable as exc:
+        logger.warning("live batch store failed: %r", exc.__cause__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "the batch cannot be stored now; send it again",
+        ) from exc
+
+
+async def batch_body(request: Request) -> bytes:
     """The request body, refused with 413 past what a live reader takes as one batch."""
     chunks: list[bytes] = []
     size = 0
@@ -256,41 +285,20 @@ async def send_batch(
     # The key is settled before the body is read, on a connection given back at once.
     async with sessions() as session:
         prefix = await _require_workflow_key(session, request, workflow_id)
-    body = await _batch_body(request)
+    body = await batch_body(request)
     try:
-        batch = await asyncio.to_thread(SessionBatch.model_validate_json, body)
-    except ValidationError as exc:
-        # Without the input: the shared 422 handler would decode it, and it may not be
-        # UTF-8.
-        errors = exc.errors(include_context=False, include_input=False)
-        raise RequestValidationError(errors) from exc
-    try:
-        return await trace_ingest.add_batch(
-            sessions,
-            store,
-            workflow_id,
-            batch,
-            n_bytes=len(body),
-            se_key_prefix=prefix,
-        )
-    except trace_ingest.BatchTooLarge as exc:
-        raise _too_large() from exc
-    except BatchRefused as exc:
-        refusal = BatchRefusal(
-            code=exc.code,
-            message=str(exc),
-            last_batch=exc.last_batch,
-            last_step_id=exc.last_step_id,
-        )
-        raise HTTPException(status.HTTP_409_CONFLICT, refusal.model_dump()) from exc
+        with batch_answers():
+            batch = await asyncio.to_thread(SessionBatch.model_validate_json, body)
+            return await trace_ingest.add_batch(
+                sessions,
+                store,
+                workflow_id,
+                batch,
+                n_bytes=len(body),
+                se_key_prefix=prefix,
+            )
     except trace_ingest.WorkflowGone as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, _NOT_THIS_WORKFLOW) from exc
-    except trace_ingest.StoreUnavailable as exc:
-        logger.warning("live batch store failed: %r", exc.__cause__)
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "the batch cannot be stored now; send it again",
-        ) from exc
 
 
 @router.post(

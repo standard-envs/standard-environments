@@ -42,6 +42,8 @@ sources:
   - resource: "services/api/src/ge_api/routers/workflows.py"
   - resource: "services/api/src/ge_api/routers/refinement.py"
   - resource: "services/api/src/ge_api/services/refinement_service.py"
+  - resource: "services/api/src/ge_api/services/refinement_collected.py"
+  - resource: "services/api/migrations/versions/20261224_refinement_sessions_kept.py"
   - resource: "services/api/src/ge_api/services/workflow_archive.py"
   - resource: "services/api/src/ge_api/services/zip_stream.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
@@ -667,7 +669,9 @@ the lane for both writes and ends, ahead of a lane saved by `connect --lane`, an
 Every signed-in user can create folders and read and upload to their own folders.
 Contributors and lab accounts can also read folders shared with them. Admins and
 devs get 404 for another user's folder, even with a grant from before a role
-change. This keeps other users' private traces out of operator access (STA-1136).
+change. This keeps other users' private traces out of operator access (STA-1136). The one
+exception is the workflow that keeps
+[refinement's sessions](#refinements-sessions-kept-for-the-admins), which every admin reads.
 `_read_access` checks the folder list, folder details, groups and lane displays
 on each read. The REST routes return 404 for both missing and denied IDs.
 The stream checks `trace_folder` access when the subscription opens.
@@ -1279,8 +1283,9 @@ the connection check and batch route. `end` also takes the workflow owner's brow
 A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
 Run list, detail and saved files use `readable_workflow_owners`. The session stream
 uses `readable_trace_folders`. Both apply the same folder rule. Owners of any role and
-explicit readers other than admins and devs have access. Other callers and missing or
-cross-workflow IDs get 404.
+explicit readers other than admins and devs have access, and every admin to the workflow that
+keeps [refinement's sessions](#refinements-sessions-kept-for-the-admins). Other callers and
+missing or cross-workflow IDs get 404.
 
 **Reading and streaming (STA-1209).** `GET /workflows/{workflow_id}/runs` pages by
 `(started_at DESC, run_id ASC)` using `ix_trace_runs_workflow_id_started_at`, returns empty when
@@ -1432,7 +1437,7 @@ If the API stops between 4 and 5, the retry finds the object there. The row then
 steps, tokens, cost and model from that object and not from the retry, because the object is
 what readers get. Its `byte_count` grows by the retry's own request size. If
 the workflow was removed meanwhile, step 5 finds no rows and answers 403 after deleting the late
-object or queuing another prefix cleanup if deletion fails. A batch under way when its workflow is
+object or, if deletion fails, queuing a cleanup of the run's folder. A batch under way when its workflow is
 only deleted is stored, and goes with the workflow on its date.
 One gap stays: when the prefix was swept before a late write and step 5 then never finishes, because the
 API stops or cannot reach the database, that batch's object remains.
@@ -1652,6 +1657,42 @@ was 14 to 24 ms for a user's own `/tasks`, 25 to 35 ms for forks and 43 to 61 ms
 at 10 batches a second in total 31, 33 and 74 ms; at 50 a second 293, 401 and 448 ms. The main cost
 is the event loop's work for each batch (key check, database steps, framework), not masking.
 
+### Refinement's sessions, kept for the admins
+
+An admin can mark one of their workflows to keep the sessions of everybody's refinement and eval
+jobs ([ADR-0099](../adrs/adr-0099-refinement-sessions-kept-for-the-admins.md)). A job sends them
+to `POST /internal/refinement/jobs/{job_id}/session`, one batch of one session at a time, with
+its `work` (`refinement` or `eval`) and no lane, run or workflow. `collected_in` takes those from
+the job's rows, and `add_batch` stores the batch as it stores any other.
+
+| Column | Holds |
+| -- | -- |
+| `trace_folders.keeps_refinement` | the mark; a unique partial index allows one |
+| `trace_runs.source_workflow_id` | the workflow a kept run is of; its deletion deletes the run |
+| `trace_runs.source_job_id` | the job, one run each |
+
+- **Mark:** `PUT /trace-folders/{id}/refinement-sessions` with `{"keeps": true}` or `false`, for
+  an admin's own workflow; anyone else gets 404. A workflow that is shared, or a second one, is a
+  409, and so is sharing the marked one. Deleting it takes the mark away. In the page it is in
+  the workflow's Actions menu.
+- **Nothing kept:** the route answers 204, before it reads the body, when no workflow is marked,
+  when the job works on the marked one, or when another was marked after the job's first batch.
+  The first batch of a session also gets 204 when the job ended while it was sent.
+- **Lane and run:** `<workflow's name> <first 8 of its id>`, with ` evals` behind it for an eval,
+  and the run `<first 8 of the round>-<first 8 of the job>`. A `/`, a `\` or a character that
+  doesn't print becomes `-`, and the name is cut so that the lane fits 255 bytes.
+- **Size:** 64 MiB, as for any batch. The web relay passes the body on as it comes, so the API
+  checks the caller before anything holds it, and then counts.
+- **End:** `finish_job` ends the run, which saves its files. No run-ended event is written. The
+  transaction that makes a run or a session holds the job's row (`FOR SHARE`) until it commits,
+  so a job never ends beside a run it can't see yet, which would stay open. It locks the job's
+  workflow before the job, as a workflow's deletion does.
+- **Deletion:** such a run can go while the workflow it is kept in stays. The trigger
+  `kept_session_run_deletion_ask` then queues a 4-element `workflow` row
+  `[owner, workflow, lane, folder]`, and the control worker deletes that run's folder alone. A
+  worker older than this fails on the row and leaves it queued. `remove_trace_folder` calls
+  `notify_trace_folder` for the workflow the runs were kept in, whose admins still read it.
+
 ### Downloading a workflow (STA-1417)
 
 `GET /workflows/{workflow_id}/archive` gives a workflow's owner everything kept of it as one zip:
@@ -1673,6 +1714,8 @@ is the event loop's work for each batch (key check, database steps, framework), 
   cannot be reached is a 503 and no zip. After a 404 the app asks the service for the workflow,
   and only an answer that it holds none counts as nothing to include. A copy of the app with no
   service address does not ask.
+- What the admins [keep](#refinements-sessions-kept-for-the-admins) of the workflow's refinement
+  jobs is not in the zip.
 - An upload still `uploaded` or `converting` has only its unmasked original, so it is left out.
 
 Download is in the Actions menu and in the header of the workflow's own page, both through
