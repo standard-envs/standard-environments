@@ -303,6 +303,8 @@ it.each([
   { what: "a proxy's model with no levels", kind: "api_proxy", efforts: [], offers: null, waits: null },
   { what: "a proxy's model with others", kind: "api_proxy", efforts: ["low", "ultra"], offers: ["Task default (max)", "low"], waits: "reasoning_effort max is not offered for gpt-5." },
   { what: "a proxy's model with others, on a CLI bound to its model's", kind: "api_proxy", efforts: ["low", "ultra"], offers: ["Task default (max)", "low"], waits: "reasoning_effort max is not offered for gpt-5.", catalogField: "efforts" },
+  { what: "a proxy's model with none of the CLI's", kind: "api_proxy", efforts: ["ultra"], offers: null, waits: "reasoning_effort max is not offered for gpt-5." },
+  { what: "a proxy's model with none of the CLI's and no effort in the package", kind: "api_proxy", efforts: ["ultra"], offers: null, waits: NEEDED, seat: { reasoning: null } },
   { what: "a key's model with others", kind: "api_key", efforts: ["low"], offers: ["Task default (max)", "low"], waits: "reasoning_effort max is not offered for gpt-5." },
   { what: "a key's model with no levels", kind: "api_key", efforts: [], offers: ALL, waits: null },
   { what: "no levels, on another CLI", kind: "api_proxy", efforts: [], offers: null, waits: NEEDED, seat: { cli: "claude", harnesses: ["claude-code"] } },

@@ -1310,10 +1310,13 @@ async def _login_binding(
         unnamed = isinstance(refused.__cause__, EffortUnnamed)
         if not unnamed or not _keeps_cli(stored, seat.cli):
             raise
-        # Its CLI may have levels where the model lists none: then none is asked of it.
+        # Review findings (a KeyError or a 500 below) shown invalid: only a lineup's own
+        # entry raises `EffortUnnamed`, so the seat has one, and a key revoked since the
+        # first read is a 409, as the router answers `CredentialUnusable`.
         own = await context._own_key(seat, launch)
+        lists: dict[tuple[Any, ...], ModelCatalog] = {}
         with suppress(JobSubmissionRefused):
-            return await _seat_binding(
+            binding = await _seat_binding(
                 context.session,
                 context.catalogs,
                 seat,
@@ -1321,8 +1324,16 @@ async def _login_binding(
                 versions=launch.harness_versions,
                 frozen=context.versions,
                 selection=(launch.team_lineup or LineupChoices()).seats[seat.seat_name],
-                lists=context.lists,
+                lists=lists,
             )
+            # Its CLI may have levels where the model lists none: none is asked of it.
+            if not any(
+                model.efforts
+                for catalog in lists.values()
+                for model in catalog.models
+                if seat.model in (model.provider_model_id, model.harbor_model_name)
+            ):
+                return binding
         effort = used_reasoning(_launcher_member(stored, picked, None))
         takes_one = not stored.get("command") or command_inputs(stored)[1]
         if effort is None and (takes_one or used_reasoning(stored)):

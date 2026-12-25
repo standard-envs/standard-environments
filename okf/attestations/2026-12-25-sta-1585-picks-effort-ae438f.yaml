@@ -94,3 +94,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: services/team_submission.py changes only start_sh_picks and what it calls. Searched each note for start_sh, start.sh and _launcher_member; ADR-0095 links ADR-0098 once and the others have no match. Not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T09:08:47.515964Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on start_sh_picks again against _login_binding after it began to look at the model's own levels: an effort is left out only when the picked model lists none, and test_start_sh_picks.py holds a model whose levels its CLI lacks as a 409. The rest of the note was not re-read."
+  details: "An effort the CLI does not have is named beside one the model does not list."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T09:08:48.985630Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on what the team panel leaves out again against startShRow and startShRefusal after both began to judge a pick by the model's own levels; start-sh-picks.test.tsx covers a model with none of the CLI's levels. The rest of the note was not re-read."
+  details: "No words change."

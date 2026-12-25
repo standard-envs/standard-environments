@@ -52,12 +52,13 @@ export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, sea
     modelCatalog: modelCatalog.state === "gateway_proven" ? { state: "unknown" as const, choices: [] } : modelCatalog,
   };
   if (!pick) return shown;
+  const model = pickedModel(shown, pick);
   const login = row.credentialChoices?.find((choice) => choice.credentialId === pick.credentialId);
   // A level must be both the CLI's and, where the model lists any or its login is a proxy, the model's.
-  if (login && (login.kind === "api_proxy" || pickedModel(row, pick)?.efforts.length)) {
+  if (login && (login.kind === "api_proxy" || model?.efforts.length)) {
     const own = effort?.find((option) => option.choices.length)?.choices;
-    const models = login.modelCatalog.models?.map((model) =>
-      own ? { ...model, efforts: model.efforts.filter((level) => own.includes(level)) } : model);
+    const models = login.modelCatalog.models?.map((item) =>
+      own ? { ...item, efforts: item.efforts.filter((level) => own.includes(level)) } : item);
     shown.launchOptions = effort?.map((option) => ({ ...option, catalogField: "efforts" }));
     shown.credentialChoices = row.credentialChoices?.map((choice) =>
       choice === login ? { ...choice, modelCatalog: { ...choice.modelCatalog, models } } : choice);
@@ -65,7 +66,7 @@ export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, sea
   if (!seat) return shown;
   const unpicked = { ...pick, options: undefined };
   const kept = keptEffort(unpicked, seat);
-  const unset = startShRun(unpicked, seat, pickedModel(shown, pick)) !== unpicked
+  const unset = startShRun(unpicked, seat, model) !== unpicked
     ? kept ? `Task default (${kept})` : "Task default"
     : pick.credentialId ? undefined : "Harness default";
   return unset ? { ...shown, launchOptions: shown.launchOptions?.map((option) => ({ ...option, required: false, unset })) } : shown;
@@ -81,7 +82,7 @@ export function startShRefusal(
   /** What the site answers to one target. */
   const ask = (target: RunTargetSelection) => refusalFor([target]) ?? (agent ? launchOptionRefusal(agent, target, model) : null);
   const refusal = ask(pick);
-  const run = startShRun(pick, seat, model);
+  const run = startShRun(pick, seat, row && pickedModel(row, pick));
   return refusal && run !== pick ? ask(run) : refusal;
 }
 

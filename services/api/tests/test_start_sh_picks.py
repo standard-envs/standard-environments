@@ -36,9 +36,11 @@ BOXES = {
     "antigravity-cli": (UUID(int=73), "antigravity", "gemini-4-neon"),
     "pi": (UUID(int=74), "deepseek", "deepseek-flash"),
 }
-#: What the codex proxy also lists: a model with fewer levels, and one with none.
-MORE = {"few": ("low", "high"), "plain": ()}
+#: What the codex proxy also lists: a model with fewer levels, one with a level that
+#: most CLIs lack, and one with none.
+MORE = {"few": ("low", "high"), "odd": ("ultra",), "plain": ()}
 FEW = {"provider_model_id": "few", "credential_id": str(PROXY_KEY)}
+ODD = {**FEW, "provider_model_id": "odd"}
 #: One agent for each way a package gives its effort: the command takes it, the model
 #: does not list it, the command takes none (and one is named all the same), nobody
 #: named the one it takes (with a command and without), and the model's name holds it.
@@ -239,6 +241,8 @@ async def test_an_effort_left_alone_is_the_packages(
     [
         ("unlisted", "codex", {"provider_model_id": "few"}, "is not offered"),
         ("own-list", "pi", FEW, "an explicit effort listed"),
+        ("own-list", "pi", ODD, "an explicit effort listed"),
+        ("unset", "claude-code", ODD, "needs a reasoning effort"),
         ("own-list", "pi", {"options": {"reasoning_effort": "low"}}, "is not offered"),
         ("own-list", "pi", {"provider_model_id": "claude-x"}, "not allowed"),
         ("unnamed", "pi", {}, "needs a reasoning effort"),
@@ -254,6 +258,8 @@ async def test_an_effort_left_alone_is_the_packages(
     ids=[
         "the model lacks the package's effort",
         "the same on a CLI with its own levels",
+        "the model has only levels the CLI lacks",
+        "the same with no effort in the package to keep",
         "a level picked for a model with none",
         "a model the login lacks, on a CLI with its own levels",
         "another CLI with its own levels",
