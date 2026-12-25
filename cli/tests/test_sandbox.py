@@ -3038,6 +3038,88 @@ def test_run_detach_of_a_stopped_name_starts_it_without_a_shell(
     assert f"ssh {SANDBOX}.sandbox" in res.stdout
 
 
+def test_run_detach_json_of_a_stopped_name_prints_the_row(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--json` with `--detach` prints the row and no text."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped"), server.ready()]
+    _wakes(server, 1)
+    _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    assert res.stdout.strip().startswith("{")
+    assert "Starting" not in res.stdout
+
+
+def test_run_of_a_stopped_name_says_the_options_are_not_used(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stopped name drops the options with a word, and never says it is running."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "my-team").mkdir()
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped"), server.ready()]
+    _wakes(server, 1)
+    _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "my-team", "--type", "large"])
+    assert res.exit_code == 0, res.output
+    assert "the options are not used" in res.stderr
+    assert "to start from the folder, write ./my-team" in res.stderr
+    assert "is running" not in res.stderr
+
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped"), server.ready()]
+    _wakes(server, 1)
+    res = CliRunner().invoke(
+        app, ["sandbox", "run", "-d", "my-team", "--type", "large"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "the options are not used" in res.stderr
+    assert "is running" not in res.stderr
+
+
+def test_attach_of_a_running_sandbox_with_an_error_opens_its_shell(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error is printed and the shell opens, as `run` and `ssh` do."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("running", error="The start command failed.")]
+    failed = server.row("running", error="The start command failed.")
+    server.reads = [failed, failed]
+    _wakes(server, 1)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert "The start command failed." in res.output
+    assert opened == [SANDBOX]
+
+
+def test_attach_follows_a_sandbox_that_is_still_starting(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row that is still starting is followed until it is ready, then opened."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("starting")]
+    server.reads = [server.row("starting"), server.ready()]
+    _wakes(server, 1)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert opened == [SANDBOX]
+    assert server.starts == []
+
+    server.rows = [server.row("saving")]
+    server.reads = [server.row("saving")]
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "saving" in res.stderr
+    assert opened == [SANDBOX]
+
+
 def test_attach_opens_a_stopped_sandbox_and_refuses_an_ended_one(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
