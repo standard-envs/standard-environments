@@ -515,11 +515,12 @@ def _open_carry_in(path: Path | None) -> Iterator[IO[bytes] | None]:
 
 
 def _carry_in_note(sandbox_id: str) -> str:
-    """Tell the person how long the waiting sandbox stays and how to end it."""
+    """Tell the person what a lost or failed carry-in upload may leave behind."""
     return (
-        f"Sandbox {sandbox_id} waits up to an hour for the file "
-        "(or until expiry if sooner), then fails with no charge. "
-        f"End it with `{COMMAND} sandbox rm {sandbox_id}`."
+        f"The file may not have arrived; if it did not, sandbox {sandbox_id} waits "
+        "up to an hour (or until expiry if sooner) and fails with no charge; "
+        f"if it did, it starts and costs money. Look with `{COMMAND} sandbox ls`, "
+        f"end it with `{COMMAND} sandbox rm {sandbox_id}`."
     )
 
 

@@ -3134,6 +3134,28 @@ def test_carry_in_ctrl_c_during_upload_names_id_wait_and_rm(
     assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
 
 
+def test_carry_in_503_after_reading_body_covers_both_outcomes(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 503 after the file was read says it may have started and how to check/end."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    payload = b"full-carry-in-payload"
+    carry.write_bytes(payload)
+    server.carry_in = httpx.Response(503, json={"detail": "gateway lost reply"})
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 2, res.output
+    assert server.carry_in_calls == [(payload, "application/octet-stream")]
+    assert "may not have arrived" in res.stderr
+    assert f"sandbox {SANDBOX} waits up to an hour" in res.stderr
+    assert "fails with no charge" in res.stderr
+    assert "starts and costs money" in res.stderr
+    assert "se sandbox ls" in res.stderr
+    assert f"se sandbox rm {SANDBOX}" in res.stderr
+
+
 def test_carry_in_opens_file_before_launch_and_sends_unlinked_handle(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
