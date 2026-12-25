@@ -649,6 +649,110 @@ def test_rm_duplicate_names_lists_ids(
     assert seen == [("GET", "/sandboxes", {})]
 
 
+def test_cp_copies_one_way_or_the_other(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`cp` runs `scp -r` with the remote side as `<id>.sandbox:<path>`."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+    ran: list[list[str]] = []
+
+    def fake_run(argv: list[str]) -> Any:
+        """Record the scp argv and exit 0."""
+        ran.append(argv)
+        return type("Result", (), {"returncode": 0})()
+
+    monkeypatch.setattr(_sandbox_ssh.subprocess, "run", fake_run)
+    up = CliRunner().invoke(app, ["sandbox", "cp", "./file", "box:/tmp/file"])
+    assert up.exit_code == 0, up.output
+    down = CliRunner().invoke(app, ["sandbox", "cp", "box:/tmp/dir", "./dir"])
+    assert down.exit_code == 0, down.output
+    assert len(ran) == 2
+    assert ran[0][0:2] == ["scp", "-r"]
+    assert "-q" not in ran[0]
+    assert ran[0][-2:] == ["./file", f"{FIRST}.sandbox:/tmp/file"]
+    assert ran[1][-2:] == [f"{FIRST}.sandbox:/tmp/dir", "./dir"]
+    assert all("-F" in argv for argv in ran)
+
+
+def test_cp_makes_a_dash_name_local_and_refuses_a_bare_dash(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local name starting with `-` gains `./`, and `-` alone is refused."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+    ran: list[list[str]] = []
+
+    def fake_run(argv: list[str]) -> Any:
+        """Record the scp argv."""
+        ran.append(argv)
+        return type("Result", (), {"returncode": 0})()
+
+    monkeypatch.setattr(_sandbox_ssh.subprocess, "run", fake_run)
+    res = CliRunner().invoke(
+        app, ["sandbox", "cp", "--", "-oProxyCommand=x", "box:/tmp/x"]
+    )
+    assert res.exit_code == 0, res.output
+    assert ran[0][-2:] == ["./-oProxyCommand=x", f"{FIRST}.sandbox:/tmp/x"]
+
+    bare = CliRunner().invoke(app, ["sandbox", "cp", "-", "box:/tmp/x"])
+    assert bare.exit_code == 2
+    assert "stdin" in bare.output
+    assert len(ran) == 1
+
+
+def test_cp_escapes_a_pattern_in_a_remote_source(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`*`, `?` and `[` in a remote source are escaped so the name means itself."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+    ran: list[list[str]] = []
+
+    def fake_run(argv: list[str]) -> Any:
+        """Record the scp argv."""
+        ran.append(argv)
+        return type("Result", (), {"returncode": 0})()
+
+    monkeypatch.setattr(_sandbox_ssh.subprocess, "run", fake_run)
+    res = CliRunner().invoke(app, ["sandbox", "cp", "box:/tmp/a[1].txt", "./out"])
+    assert res.exit_code == 0, res.output
+    assert ran[0][-2] == f"{FIRST}.sandbox:/tmp/a\\[1].txt"
+
+
+def test_cp_refuses_a_missing_side_and_two_remote_sides(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No sandbox side, or two, exits 2 and runs no `scp`."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(
+        _sandbox_ssh.subprocess,
+        "run",
+        lambda argv: ran.append(argv) or type("Result", (), {"returncode": 0})(),
+    )
+    none = CliRunner().invoke(app, ["sandbox", "cp", "./a", "./b"])
+    assert none.exit_code == 2
+    assert "one side names a sandbox" in none.output
+    both = CliRunner().invoke(app, ["sandbox", "cp", "box:/a", "box:/b"])
+    assert both.exit_code == 2
+    assert "two sandboxes" in both.output
+    assert ran == []
+
+
+def test_cp_help_says_how_a_path_is_read(
+    sandbox_env: Path,
+) -> None:
+    """Help names the work folder, followed links and a local name with a colon."""
+    res = CliRunner().invoke(app, ["sandbox", "cp", "--help"])
+    assert res.exit_code == 0
+    text = " ".join(res.output.split())
+    assert "work folder" in text
+    assert "Links are followed" in text
+    assert "./a:b" in text
+
+
 def test_exec_preserves_spaces_uses_no_pty_and_returns_exit_code(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
