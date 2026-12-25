@@ -3056,9 +3056,7 @@ neither of those states, a CLI other than `script`, and `assigned` not false. No
 says `not_started` or `not_installed` and that is stored as `"unknown"` counts there, though `_worked` rules
 it out. Two seats do not count there though they may have worked: one that failed to start in one of several
 steps, stored as `"startup_failed"` for the whole trial, and one with no trace, steps or counted calls that
-the hub's message log never names, stored with `assigned` false. A task that names its own
-`terminal` leaves no `messages.json`, on every lane that runs teams, so its seats that worked keep
-`assignment_count = null`, shown as a dash. Per-seat usage prefers `usage.json`
+the hub's message log never names, stored with `assigned` false. Per-seat usage prefers `usage.json`
 (Harbor input sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when
 all requests are unpriced on 64-bit counts and `usd` is 0/null; 32-bit bounds for `sa.Integer` fields),
 falling back per token metric to ATIF trajectories. `retained_agent_metadata._team_seat_directories` reads `result.json` bounded to

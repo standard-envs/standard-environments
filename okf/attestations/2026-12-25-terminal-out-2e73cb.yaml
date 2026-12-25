@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/terminal-out"
+  at: "2026-12-25T02:57:02.644623Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs on team_execution_contracts and LineupPlan against team_contract.py (_Workflow, authored_workflow, team_execution_contracts, effective_contract). The rest of the ADR was not re-read."
+  details: "terminal is no longer accepted, so its sentence is gone."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/terminal-out"
+  at: "2026-12-25T02:57:04.266111Z"
+  kind: reread
+  status: pass
+  method: "Read the withdrawn section and the CLI table against team_contract.py, team_submission.py (_read_lineups, clone_team) and ADR-0098's decision. The rest of the ADR was not re-read."
+  details: "The terminal setting is recorded as withdrawn."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/terminal-out"
+  at: "2026-12-25T02:57:06.048676Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on the trial guide's Team row and on the Upload requirements guide against the changed guide files. The rest of the note was not re-read."
+  details: "Drops the guide text about a task's own terminals."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/terminal-out"
+  at: "2026-12-25T02:57:07.684433Z"
+  kind: reread
+  status: pass
+  method: "Read the first paragraph of Hosted team-harness evidence against team_evidence.py by searching its message, assignment and status lines. The rest of the note was not re-read."
+  details: "Drops the sentence on tasks with their own terminal."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/terminal-out"
+  at: "2026-12-25T02:57:09.360576Z"
+  kind: reread
+  status: pass
+  method: "Read The class bullet of A team as an ordinary task against the seats file that local_runner.py writes. The rest of the note was not re-read."
+  details: "The seats file's team no longer carries terminal."

@@ -16,6 +16,7 @@ related:
   - "okf/adrs/adr-0063-team-evaluations.md"
   - "okf/adrs/adr-0080-hosted-team-harness-execution.md"
   - "okf/adrs/adr-0082-team-credentials.md"
+  - "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
   - "okf/architectures/two-vm-gcp-batch.md"
   - "okf/architectures/run-submission.md"
 links:
@@ -89,7 +90,7 @@ Only the start of the CLI differs:
 |---|---|
 | a CLI and a model | Harbor's own launch |
 | also plugins | the same launch, with the plugin's `setup` once before it, its `wrap` words in front of the program and its `args` right after it |
-| its own command line, on a CLI the harness has no headless line for (today Pi and the lineup's Grok) | that line, in a terminal (the task's own, when it names one), in place of Harbor's launch and in the same environment |
+| its own command line, on a CLI the harness has no headless line for (today Pi and the lineup's Grok) | that line, in a terminal, in place of Harbor's launch and in the same environment |
 
 For the second and third row, the class finds the launch by one rule: the command that carries the agent's prompt and has its program in command position. An agent whose launch is not found is marked failed, by name, and the others go on. Two of Harbor's classes are known cases, `nemo-agent` (`nat`) and `kimi-cli`, because Harbor starts them from Python. With only a CLI and a model they run as Harbor starts them.
 
@@ -105,30 +106,16 @@ A login that a CLI renews during the run is not saved back, as in an ordinary ru
 
 Known limit: two agents on one saved login each hold a copy. If one CLI renews it during the run, the other's copy may stop working.
 
-## A task that brings its own terminals
+## Withdrawn: a terminal setting for the agents
 
-On 2026-12-24 the principal asked, for
-[STA-1565](https://linear.app/standard-environments/issue/STA-1565), that every agent of a Rex eval
-runs inside a Rex pane of the task's `main` container, with any login type and any harness.
+On 2026-12-24 this decision let a task name, as `terminal` in `[metadata.team]`, a program that every
+agent's CLI started through ([STA-1565](https://linear.app/standard-environments/issue/STA-1565)). The
+principal withdrew it the same day: it had been fitted to one evaluation, and the platform does not
+change its shape for one. A task whose agents need terminals of their own can open them from its own
+`start.sh` ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)).
 
-A task can name a program of its own in `[metadata.team]`, as `terminal`: a list of words, the program
-and its arguments. Every agent's CLI is then started through it, with the sign-in, model, effort and
-settings of Harbor's launch. The field names any program, so neither the platform nor team-harness
-knows about Rex. A task without the field is not affected.
-
-- **The program's part.** It passes on the CLI's exit code, and ends the CLI when it is asked to stop.
-  If it fails, its agent is marked failed, by name.
-- **The task's own board.** The field also means that the agents use the task's message board, so they
-  are not told about ours. Every agent starts at once, since we do not see when a message reaches one.
-  The program reads the agent's `start` in `GROUP_START`, and with `on_message` opens the CLI without
-  a prompt.
-- **What a trial shows.** Our message list is not saved, so a seat that worked has no count of messages.
-  An `on_message` agent that the team's end stopped, with no trace and no token count, is recorded as
-  `unassigned` and left out of the trial's sums. One that worked, but whose trace and counts Harbor
-  cannot read, looks the same.
-- **Agents it cannot start.** Three of Harbor's classes hand the prompt over in a file and have no place
-  for the words: `swe-agent`, `openhands-sdk` and `strands`. Classes that run outside the container, such
-  as `terminus-2`, have none either. Such an agent is marked failed, by name.
+A new hosted launch of a task that still has the field is refused by name, like any field the
+contract does not know. A retry copies the stored roster of its run without that check.
 
 ## One container for the whole team
 

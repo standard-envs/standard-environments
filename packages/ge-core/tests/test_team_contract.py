@@ -7,8 +7,9 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
-from ge_cli_core.team import Experiment, LineupPlan
+from ge_cli_core.team import Experiment
 from ge_core.harbor.team_contract import (
     TeamExecutionContract,
     authored_workflow,
@@ -196,17 +197,12 @@ def test_verify_requires_the_trusted_roster_and_digest() -> None:
         TeamExecutionContract.verify(raw.replace(b"observe", b"changed"), descriptor)
 
 
-def test_the_tasks_own_terminal_reaches_the_launch() -> None:
-    """The class that runs the team finds the words in the roster of each lineup, and a
-    task that names none keeps the roster it had."""
-    team = _team() | {"terminal": ["/opt/pane", "--quiet"]}
-    swap = Experiment.model_validate({"seats": {"lead": {"harness": "alternate"}}})
-    ((_, roster),) = LineupPlan(authored_workflow(team), swap).targets()
-    assert roster["terminal"] == ["/opt/pane", "--quiet"]
-    assert "terminal" not in authored_workflow(_team())
-    assert _contracts(team) == _contracts(_team())
-    with pytest.raises(ValueError):
-        authored_workflow(team | {"terminal": "/opt/pane --quiet"})
+def test_a_terminal_for_the_agents_is_refused_by_name() -> None:
+    """A launch names the withdrawn field, and the same team without it still passes."""
+    with pytest.raises(ValidationError) as refused:
+        authored_workflow(_team() | {"terminal": ["/opt/pane"]})
+    assert [error["loc"] for error in refused.value.errors()] == [("terminal",)]
+    assert authored_workflow(_team())["ends_when"] == ["lead"]
 
 
 @pytest.mark.parametrize(

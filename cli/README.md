@@ -97,8 +97,6 @@ A root `se.toml` can declare `schema = 1` and a `[tasks]` table with
 Use an unlinked manifest and collection root. Declare each extra plugin directory under
 `team/` in `[[metadata.team.plugins]]`, for example `source = "team/plugins/<name>"`.
 Use forward slashes. Keep service code and secrets outside those directories.
-A task that opens its own terminals names the program in `[metadata.team]`, for example
-`terminal = ["/opt/task/open-in-terminal"]`. On a hosted run, every agent's CLI starts through it.
 
 ## Edit and push a private fork
 

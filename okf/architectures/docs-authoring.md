@@ -445,8 +445,7 @@ seats are read from, how an older import gains them and why its seats can then a
 tokens than the header. `test_docs_seed_content.py` holds the states to those of
 `TrialTeamMemberRead`. Since STA-1073 (2026-12-24) both also say how a task with several steps fills a
 seat's one row, `read-a-trial-team-traces` names a step's trace path, and `read-a-trial-imported` says a
-seat's trace may be in any step. Since STA-1565 (2026-12-24) both also cover a task that starts its agents in its
-own terminals, and the Validate and push guide's `validate-and-push-team-terminal` says how a task asks for that.
+seat's trace may be in any step.
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-team-why` paragraph says what a team trial shows about
 why it ended, a failed seat and its messages, and who sees each; `read-a-trial-no-trajectory` leaves team trials out.
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an

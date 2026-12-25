@@ -1512,8 +1512,6 @@ not apply to it. Every new team launch is one ([ADR-0095](../adrs/adr-0095-a-hos
   `0600` file on the runner's host. The file holds `team` (the roster) and `seats`
   (`picked`, `name`, `model_name`, `kwargs` and `env` for each agent with a grant).
   `name` is Harbor's name for the harness, or `module:Class` for one of our own.
-  A task's `terminal`, the program its agents' CLIs start through, travels in `team`
-  ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#a-task-that-brings-its-own-terminals)).
 - **Sign-ins.** The runner fills `{key}` and `{base_url}` for an agent behind the
   gateway or a CLI proxy. A sign-in file goes in a folder of the agent's own,
   since two agents on one CLI would write the same file name.
