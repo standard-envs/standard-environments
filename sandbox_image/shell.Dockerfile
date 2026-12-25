@@ -88,7 +88,7 @@ RUN set -eux; \
     useradd -m -u 1000 -g agent -G sudo,docker -s /bin/bash agent; \
     printf '%s\n' 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent; \
     printf '%s\n' \
-      'Defaults env_keep += "http_proxy https_proxy no_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE JAVA_TOOL_OPTIONS"' \
+      'Defaults env_keep += "http_proxy https_proxy no_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE JAVA_TOOL_OPTIONS NODE_USE_ENV_PROXY"' \
       > /etc/sudoers.d/proxyconfig; \
     chmod 0440 /etc/sudoers.d/agent /etc/sudoers.d/proxyconfig; \
     visudo -c; \
