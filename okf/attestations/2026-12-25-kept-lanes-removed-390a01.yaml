@@ -40,3 +40,10 @@
   status: pass
   method: "Read the sentence on tasks-agent-traces-refinement-kept-p against that block in tasks.json. The rest of the note was not read again."
   details: "The guide's paragraph on kept sessions also says that an admin can have them refined, and when that goes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/kept-lanes-removed"
+  at: "2026-12-25T05:55:12.315553Z"
+  kind: reread
+  status: pass
+  method: "Read row TM-41 against refinement_collected.end_collected, the owner's switch in routers/refinement.py (_owner_press) and the refinement service's code for a new lane, which is off. The rest of the note was not read again."
+  details: "TM-41 names among its open points that a lane that is on refines a kept session without a press."
