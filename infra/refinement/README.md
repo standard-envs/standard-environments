@@ -66,16 +66,38 @@ destroy it. Anyone who reads a version can work out the passwords of the jobs th
 ## Close the database, once
 
 Terraform cannot set Postgres grants. Until this has run, any database user on the instance can
-connect to `refinement`. After the first apply, as a user who can create roles:
+connect to `refinement`. After the first apply, run the script as a user who can create roles, the
+migrator `ge-dev-migrator`.
+
+The commands below need `gcloud` signed in (`gcloud auth login`) with an account that may act as the migrator, the
+`operator_impersonator_member` of `infra/control-plane/dev`. `gcloud` makes two short-lived tokens as
+the migrator and the proxy gets them in its environment. The proxy's own
+`--impersonate-service-account` would start from application default credentials instead. Where those
+act as another account, as on beast (`ge-dev-runtime`), that account would need the right to act as
+the migrator, and the migrator's IAM policy does not give it that.
+
+From the repository's root, start the proxy:
 
 ```bash
-cloud-sql-proxy --port 55432 --auto-iam-authn \
-  --impersonate-service-account "$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)" \
-  "$(terraform -chdir=infra/control-plane/dev output -raw instance_connection_name)" &
-psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=refinement sslmode=disable" \
+migrator=ge-dev-migrator@general-envs-poc-20260824.iam.gserviceaccount.com
+if access_token="$(gcloud auth print-access-token --impersonate-service-account="$migrator")" &&
+  login_token="$(gcloud sql generate-login-token --impersonate-service-account="$migrator")"; then
+  CSQL_PROXY_TOKEN="$access_token" CSQL_PROXY_LOGIN_TOKEN="$login_token" \
+    mise exec -- cloud-sql-proxy --port 55432 --auto-iam-authn general-envs-poc-20260824:us-east1:ge-dev-pg &
+fi
+unset access_token login_token
+```
+
+Once it says it is ready for new connections, run the script, then stop the proxy:
+
+```bash
+psql "host=127.0.0.1 port=55432 user=ge-dev-migrator@general-envs-poc-20260824.iam dbname=refinement sslmode=disable" \
   -v service_user=ge-refinement@general-envs-poc-20260824.iam \
   -f infra/refinement/grant_refinement.sql
 ```
+
+These commands have not been run with the migrator. They were run on beast on 2026-12-25 with the
+read-only account `ge-dev-db-dump` in the migrator's place and one `SELECT` instead of the script.
 
 The script changes who may use `refinement`, and no other database. There, only the service, its jobs'
 logins and the members of `cloudsqlsuperuser` keep a way in.
