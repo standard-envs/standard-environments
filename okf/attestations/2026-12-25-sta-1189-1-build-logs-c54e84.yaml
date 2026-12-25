@@ -1,0 +1,28 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1189-1-build-logs"
+  at: "2026-12-25T05:48:32.058682Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against infra/sandboxes/build_events.tf (topic, per-deployment subscriptions, sink filter, launcher subscriber grant), accounts.tf's launcher_member and the sandbox_metadata map in infra/control-plane/dev/main_vm.tf, which holds no subscription. The rest of the note was not re-read."
+  details: "STA-1189: adds se-sandbox-build-logs, declared in infra/sandboxes/build_events.tf and read by nothing yet."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1189-1-build-logs"
+  at: "2026-12-25T05:48:34.530741Z"
+  kind: reread
+  status: pass
+  method: "Re-read row TB14's changed sentence against the publisher and subscriber grants in infra/sandboxes/build_events.tf and events.tf. TB14's other sentences and the rest of the note were not checked against the code again."
+  details: "STA-1189: TB14 names se-sandbox-build-logs, who publishes to it and who subscribes."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1189-1-build-logs"
+  at: "2026-12-25T05:48:37.505173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for sandbox, Pub/Sub, subscription, log sink, serial, se-sbx and build log: the one match, in compute-usage-metering, is about the spend alert's log line. Neither note was read through."
+  details: "STA-1189 adds a paragraph on a new topic to gcp-control-plane.md, which both list as a source."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1189-1-build-logs"
+  at: "2026-12-25T05:48:37.505173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for sandbox, Pub/Sub, subscription, log sink, serial, se-sbx and build log: the one match, in compute-usage-metering, is about the spend alert's log line. Neither note was read through."
+  details: "STA-1189 adds a paragraph on a new topic to gcp-control-plane.md, which both list as a source."
