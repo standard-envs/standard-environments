@@ -47,7 +47,7 @@ class _Clock(datetime):
     reads = 0
 
     @classmethod
-    def now(cls, tz: Any = None) -> datetime:
+    def now(cls, tz: Any = None) -> Any:
         """The moment of the upload, then each second after it."""
         cls.reads += 1
         return UPLOADED + timedelta(seconds=cls.reads - 1)

@@ -17,7 +17,7 @@ PATH = (
 RAN = "2026-01-05 09:00:00+00"
 UPLOADED = "2026-01-06 12:00:00+00"
 #: An uploaded run as the importer stored it before: submitted at its own start.
-OLD = {
+OLD: dict[str, object] = {
     "job_id": "a",
     "imported_history": "{}",
     "started_at": RAN,
@@ -78,7 +78,7 @@ def test_only_an_upload_submitted_at_its_start_moves(
 def test_runs_of_one_upload_keep_the_order_they_ran(migration: ModuleType) -> None:
     """The later of two regrades still counts after both take their upload's moment."""
     later = "2026-01-05 10:00:00+00"
-    jobs = [
+    jobs: list[dict[str, object]] = [
         OLD | {"job_id": "a", "started_at": later, "submitted_at": later},
         OLD | {"job_id": "b"},
         OLD | {"job_id": "c", "uploaded": "2026-01-05 12:00:00+00"},
