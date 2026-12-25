@@ -59,3 +59,10 @@
   status: pass
   method: "Read the no-cache paragraph, with the sentence added on the closed session, against get_job_logs and read_job_logs. The rest of the note was not re-read."
   details: "START-SH-LIVELOG: the job-log route closes its database session before it reads the store (PR 4751 review)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/start-sh-livelog"
+  at: "2026-12-25T02:54:39.280917Z"
+  kind: reread
+  status: pass
+  method: "Read what the TM-15, TM-25, TB12 and live-relay rows say of job-log reads against get_job_logs, read_job_logs and relayed_log_tail. Their other claims and the rest of the note were not re-checked."
+  details: "START-SH-LIVELOG: TM-15 lists concurrent job-log reads per viewer as not bounded, since their limiter is gone."
