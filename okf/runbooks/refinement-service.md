@@ -1,9 +1,9 @@
 ---
 type: runbook
 title: "Connect the app to the refinement service"
-description: "The app's five settings for the refinement service, how to make, install and replace the key it signs with, and what to read when a page says refinement is unavailable."
+description: "The app's seven settings for the refinement service, how to make, install and replace the key it signs with, and what to read when a page says refinement is unavailable."
 tags: [runbook, workflows, secrets, authorization]
-timestamp: "2026-12-22"
+timestamp: "2026-12-25"
 status: draft
 sources:
   - resource: "services/api/src/ge_api/services/refinement_claim.py"
@@ -21,6 +21,10 @@ sources:
   - resource: "services/api/src/ge_api/routers/internal_refinement.py"
   - resource: "infra/refinement/main.tf"
   - resource: "infra/refinement/outputs.tf"
+  - resource: "infra/refinement/job_events.tf"
+  - resource: "services/api/src/ge_api/services/api_proxy.py"
+  - resource: "services/worker/src/ge_worker/batch_events.py"
+  - resource: "services/worker/src/ge_worker/refinement_ends.py"
 related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0093-workflow-run-ended-event.md"
@@ -51,10 +55,17 @@ key were run on 2026-12-22.
 | `GE_API_REFINEMENT_SERVICE_AUDIENCE` | the audience Google's token is made for, which is the service's own address on Cloud Run | no Google token is sent. That is right for a local service only; the app logs a warning when it starts with an `https` address |
 | `GE_API_REFINEMENT_SERVICE_ACCOUNT` | the Google account the refinement service runs as, `ge-refinement@general-envs-poc-20260824.iam.gserviceaccount.com` (infra/refinement, the service account); it must differ from the job's, or the API does not start | the app's refinement routes answer 404 to the service and its jobs, so nothing starts |
 | `GE_API_REFINEMENT_JOB_ACCOUNT` | the Google account the refinement jobs run as, `ge-refinement-job@general-envs-poc-20260824.iam.gserviceaccount.com` (`deploy.job_account`, infra/refinement) | the same 404, so nothing starts |
+| `GE_API_WEB_ORIGIN` | the app's public `https` origin, such as `https://dev.standardenvs.com`. The service and its jobs make Google's token out to it, so the service is given the same text | the same 404, so nothing starts |
+| `GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION` | the pull subscription with Batch's messages about refinement jobs, `projects/general-envs-poc-20260824/subscriptions/ge-refinement-job-events-prod` (`infra/refinement` makes it and lets the worker's Batch account read it) | no message tells the control worker that a job ended. Its next reconcile (every 300 s by default) books the job's machine time, and ends its access if neither the job nor the service has. The reconcile does this where `GE_WORKER_USAGE_CLOSE_ENABLED` is `true`, as on the main VM |
 
 In production they are rows of `ge-main-control-plane-env`
 ([main VM, step 2](main-vm.md#2-fill-the-secrets)). The workers read the same file, so
 `compose.yaml` sets the private key to nothing for them: only the API signs.
+
+`GE_API_WEB_ORIGIN` has a second use. The address the app gives out for a private CLI proxy,
+and for any CLI proxy in a team run, starts with `GE_WORKER_TASK_QA_API_URL`, or with this
+origin while that one is empty. Unless the one used starts with `https://`, the app gives no
+address and says `Missing HTTPS API origin for the private CLI proxy`.
 
 ## Connect it for the first time
 
@@ -94,9 +105,11 @@ page reads "Could not load the map."
    fi
    ```
 
-5. Only once the risk TM-40 is accepted ([the threat model](../architectures/security-threat-model.md)): the principal decides that. Add the two accounts and the audience the same way as step 4. Before each one, set `name`
-   and `key` again: step 4 unsets `key`, and an empty `key` stores an empty value. A one-line
-   value goes in as it is. Add the address last, the same way, then
+5. Only once the risk TM-40 is accepted ([the threat model](../architectures/security-threat-model.md)): the principal decides that. Add the two accounts, the audience, `GE_API_WEB_ORIGIN` and
+   `GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION` ([what each holds](#the-settings)) the same way as
+   step 4. Before each one, set `name` and `key` again: step 4 unsets `key`, and an empty `key`
+   stores an empty value. A one-line value goes in as it is. Add the address last, the same way,
+   then
    [rerun the boot script](main-vm.md#3-rerun-the-boot-script).
 
 ### The day the address is set

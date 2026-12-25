@@ -1,0 +1,21 @@
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1607-refinement-runbook-settings"
+  at: "2026-12-25T23:01:09.622128Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook before the edit and the diff after it, against deps.require_refinement and the refinement router guard, refinement_claim.py, refinement_service.py, the settings fields and validators, google_callers.py, api_proxy.proxy_address and _proxy_material, run_end_events.py, data_removals.py, sends_to_refinement, batch_events.build_event_consumer, build_refinement_ends, close_refinement_jobs, finish_job, infra/refinement main.tf callers, outputs.tf and job_events.tf, compose.yaml, env.example and the downgrades of d7b2f04c9e61 and e2a64c0b97f3. Not checked: what it says of the service itself and its releases (private repository), and the openssl and gcloud commands of steps 2 and 4, which were not run."
+  details: "STA-1607: the table and step 5 name GE_API_WEB_ORIGIN and GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION, with the origin's second use for CLI proxy addresses."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1607-refinement-runbook-settings"
+  at: "2026-12-25T23:01:12.596145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for refinement, cloud-sql-proxy, close the database, impersonat and migrator, and read its Refinement service section. The rest of the note was not read. It states nothing about how the database is closed or who signs in to do it."
+  details: "STA-1607: infra/refinement/README.md gives a new proxy command for closing the refinement database; grants and accounts are unchanged."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1607-refinement-runbook-settings"
+  at: "2026-12-25T23:05:37.562433Z"
+  kind: reread
+  status: pass
+  method: "Read the GE_WORKER_REFINEMENT_EVENTS_SUBSCRIPTION row after its correction, against routers/internal_refinement.py finish, finish_job, close_refinement_jobs and RefinementEnds._book. Everything else in the note is as the first record of this file says."
+  details: "STA-1607: the row no longer says access ends only at the reconcile; the job or the service can end it first."
