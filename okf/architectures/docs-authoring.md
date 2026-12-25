@@ -277,8 +277,10 @@ short, what removes the link, the reasons shown when folders cannot be listed, a
 the page's and the API's code.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
 `/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's
-estimated cost (left out when a step's model has no price, STA-1308) and load/error states,
-selecting a session or subagent with `?session=` links, completed-step arrival, collapsed
+estimated cost (left out when a step's model has no price, STA-1308), load/error states and
+the empty-sessions line (STA-1181-2, 2026-12-25: "No sessions yet." while the run is going,
+"No sessions." once it has ended), selecting a session or subagent with `?session=` links,
+completed-step arrival, collapsed
 prompts behind `+ context`, and stream reconnection from the last received step. Two more
 paragraphs (`tasks-agent-traces-run-ended-p` and `tasks-agent-traces-run-ended-answers-p`,
 STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, STA-1372) say
