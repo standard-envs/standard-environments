@@ -2866,7 +2866,7 @@ def test_run_running_name_opens_its_shell_and_launches_nothing(
     res = CliRunner().invoke(app, ["sandbox", "run", "my-team", "--ttl", "2h"])
     assert res.exit_code == 7, res.output
     assert opened == [SANDBOX, SANDBOX]
-    assert "my-team is running: opening its shell" in res.stderr
+    assert "my-team is running; the options are not used" in res.stderr
     assert "the options are not used" in res.stderr
     assert "to start from the folder, write ./my-team" in res.stderr
     assert server.launch_calls == []
@@ -3118,6 +3118,22 @@ def test_attach_follows_a_sandbox_that_is_still_starting(
     assert res.exit_code == 2, res.output
     assert "saving" in res.stderr
     assert opened == [SANDBOX]
+
+
+def test_a_start_that_fails_while_followed_opens_no_shell(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sandbox that fails while it is followed exits 1 and is not opened."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("stopped")]
+    failed = server.row("failed", error="The machine never came up.")
+    server.reads = [server.row("stopped"), server.row("resuming"), failed, failed]
+    _wakes(server, 2)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 1, res.output
+    assert "did not start" in res.output
+    assert opened == []
 
 
 def test_attach_opens_a_stopped_sandbox_and_refuses_an_ended_one(
