@@ -49,6 +49,7 @@ from build_batch_runner_image import (
     stage_harbor_wheels,
 )
 from hosted_image_plugins import plugin_paths
+from packaging.markers import Marker
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
@@ -1395,27 +1396,43 @@ def merge_hashed_requirements(
     *,
     exact_pins: Mapping[str, Version] | None = None,
 ) -> str:
-    """Merge two hashed uv exports, refusing wheel pin or marker conflicts."""
+    """Merge two exports, unioning markers across them and enforcing pins."""
     pins = _identity_exact_pins() if exact_pins is None else exact_pins
-    selected: dict[str, tuple[str, Version, str]] = {}
-    for name, marker, block in (
-        *_requirement_blocks(public_text),
-        *_requirement_blocks(private_text),
-    ):
-        version = _pinned_version(block)
-        if name in pins and version != pins[name]:
-            raise ValueError(f"pin mismatch for {name}: {version} != {pins[name]}")
-        if name not in selected:
-            selected[name] = (marker, version, block)
-            continue
-        prev_marker, prev_version, _ = selected[name]
-        if prev_marker != marker:
-            raise ValueError(
-                f"conflicting markers for {name}: {prev_marker!r} vs {marker!r}"
-            )
-        if version > prev_version:
-            selected[name] = (marker, version, block)
-    return "\n".join(selected[name][2] for name in sorted(selected)) + "\n"
+    selected: dict[str, tuple[Requirement, Version, list[str]]] = {}
+    for text in (public_text, private_text):
+        seen: dict[str, Marker | None] = {}
+        for name, _, block in _requirement_blocks(text):
+            version = _pinned_version(block)
+            if name in pins and version != pins[name]:
+                raise ValueError(f"pin mismatch for {name}: {version} != {pins[name]}")
+            lines = [ln.rstrip("\\").strip() for ln in block.splitlines()]
+            req, hashes = Requirement(lines[0]), list(dict.fromkeys(lines[1:]))
+            if name in seen and seen[name] != req.marker:
+                m0, m1 = str(seen[name] or ""), str(req.marker or "")
+                raise ValueError(f"conflicting markers for {name}: {m0!r} vs {m1!r}")
+            already_seen, seen[name] = name in seen, req.marker
+            if name not in selected:
+                selected[name] = (req, version, hashes)
+                continue
+            prev_req, prev_version, prev_hashes = selected[name]
+            pm, cm = prev_req.marker, req.marker
+            if not already_seen and pm != cm:
+                pm = None if None in (pm, cm) else Marker(f"({pm}) or ({cm})")
+            extras = prev_req.extras | req.extras
+            # Review finding, invalid: one caller/target (linux/amd64 CPython
+            # gateway image) holds one version, and pip resolves deps without
+            # --no-deps so conflicts fail before shipping; higher pin matches
+            # main's existing rule.
+            if version > prev_version:
+                prev_req, prev_version, prev_hashes = req, version, hashes
+            elif version == prev_version:
+                prev_hashes = list(dict.fromkeys([*prev_hashes, *hashes]))
+            prev_req.extras, prev_req.marker = extras, pm
+            selected[name] = (prev_req, prev_version, prev_hashes)
+    blocks = [
+        " \\\n    ".join([str(r), *h]) for _, (r, _, h) in sorted(selected.items())
+    ]
+    return "\n".join(blocks) + "\n"
 
 
 def _temp_context(prefix: str) -> tempfile.TemporaryDirectory[str]:

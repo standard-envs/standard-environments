@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "agent7/pin-markers"
+  at: "2026-12-25T07:02:34.372365Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for merge_hashed, conflicting marker, requirements.txt, cffi, uv export and build_hosted_image; read harbor-fork-chain.md lines 60-75 and main-vm.md lines 122-135 and 848; the rest of each note was not re-read."
+  details: "merge_hashed_requirements unions environment markers across the two paired exports while keeping intra-export marker conflict refusals."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agent7/pin-markers"
+  at: "2026-12-25T07:02:34.372365Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for merge_hashed, conflicting marker, requirements.txt, cffi, uv export and build_hosted_image; read harbor-fork-chain.md lines 60-75 and main-vm.md lines 122-135 and 848; the rest of each note was not re-read."
+  details: "merge_hashed_requirements unions environment markers across the two paired exports while keeping intra-export marker conflict refusals."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent7/pin-markers"
+  at: "2026-12-25T07:02:34.372365Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for merge_hashed, conflicting marker, requirements.txt, cffi, uv export and build_hosted_image; read harbor-fork-chain.md lines 60-75 and main-vm.md lines 122-135 and 848; the rest of each note was not re-read."
+  details: "merge_hashed_requirements unions environment markers across the two paired exports while keeping intra-export marker conflict refusals."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "agent7/pin-markers"
+  at: "2026-12-25T07:02:34.372365Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for merge_hashed, conflicting marker, requirements.txt, cffi, uv export and build_hosted_image; read harbor-fork-chain.md lines 60-75 and main-vm.md lines 122-135 and 848; the rest of each note was not re-read."
+  details: "merge_hashed_requirements unions environment markers across the two paired exports while keeping intra-export marker conflict refusals."
