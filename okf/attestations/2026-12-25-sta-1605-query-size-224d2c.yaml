@@ -3,10 +3,10 @@
   at: "2026-12-25T22:52:54.986711Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because okf/architectures/task-qa.md, which it depends on, changed (its query paragraph). Searched for URLSearchParams, launch-options, sessions, toString and empty_if_absent: only the POST task-qa/sessions/{id}/open route at benchmark-builder.md:258 matches, which this change does not touch. Not re-read."
+  method: "Dependency-only: Named because okf/architectures/task-qa.md, which it depends on, changed (its query paragraph). Searched for URLSearchParams, launch-options, /sessions, toString, empty_if_absent, offset, plugin and benchmark_id: 14 lines match (plugin 7, offset 3, benchmark_id 3, task-qa/sessions 1), each read with rg -n -o. None describes the web's query building (task-qa/workspace.tsx, analyses-client.ts) or the GET /task-qa/sessions list query. Line 258 is POST task-qa/sessions/{id}/open, a different route this change does not touch. Not re-read."
 - note: "okf/architectures/task-qa-comparisons.md"
   by: "claude/sta-1605-query-size"
   at: "2026-12-25T22:52:54.986711Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named because okf/architectures/task-qa.md, which it depends on, changed (its query paragraph). Searched for URLSearchParams, launch-options, sessions, toString and empty_if_absent: only the POST task-qa/sessions/{id}/open route at benchmark-builder.md:258 matches, which this change does not touch. Not re-read."
+  method: "Dependency-only: Named because okf/architectures/task-qa.md, which it depends on, changed (its query paragraph). Searched for the same terms (URLSearchParams, launch-options, /sessions, toString, empty_if_absent, offset, plugin, benchmark_id): 0 lines match. Not re-read."
