@@ -1,12 +1,13 @@
 /** STA-1581: the log a task names, live and after the end, with a filter for each source. */
 
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { AtifStep } from "@/contracts";
 import * as trialStream from "@/data/trial-stream";
 import type { TrialStreamEvent } from "@/data/trial-stream";
+import { sizeWatcher } from "@/lib/follow-end.test-support";
 
 import { LiveLog, logEntries } from "./live-log";
 
@@ -43,7 +44,7 @@ function streaming(...steps: AtifStep[]) {
   return { stream, more };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("gives an entry every line below it that opens with no time", () => {
   expect(logEntries(LOG)).toEqual([
@@ -259,4 +260,67 @@ it("follows the newest line until the reader scrolls up, and opens an ended log 
   render(<LiveLog {...props} running={false} />);
   await waitFor(() => expect(shown()).toContain("Good."));
   expect(screen.getByTestId("live-log-text").scrollTop).toBe(0);
+});
+
+/** A running log of 1000 px in a 200 px box, at its newest line, with each scroll made as a browser would. */
+async function openAtEnd() {
+  const size = { scrollHeight: 1000, clientHeight: 200 };
+  for (const name of ["scrollHeight", "clientHeight"] as const) {
+    vi.spyOn(HTMLElement.prototype, name as "scrollHeight", "get").mockImplementation(() => size[name]);
+  }
+  const { more } = streaming(step(1, LOG));
+  render(<LiveLog {...props} />);
+  const box = screen.getByTestId("live-log-text");
+  await waitFor(() => expect(shown()).toContain("Good."));
+  /** The view is at *top* and the page reads that scroll. */
+  const scrolled = (top: number) => act(() => { box.scrollTop = top; fireEvent.scroll(box); });
+  /** One more line lands. */
+  const line = async (id: number, text: string) => {
+    await act(() => more(step(id, `10:00:${id}  board  ${text}\n`)));
+    await waitFor(() => expect(shown()).toContain(text));
+  };
+  return { box, size, scrolled, line };
+}
+
+it("stays at the newest line when its box gets shorter", async () => {
+  const resized = sizeWatcher();
+  const { box, size, scrolled } = await openAtEnd();
+  scrolled(800);
+  size.clientHeight = 150;
+  resized(box);
+  expect(box.scrollTop).toBe(1000);
+});
+
+it("leaves a reader who scrolled up where they are when its box gets shorter", async () => {
+  const resized = sizeWatcher();
+  const { box, size, scrolled } = await openAtEnd();
+  scrolled(800);
+  scrolled(300);
+  size.clientHeight = 150;
+  resized(box);
+  expect(box.scrollTop).toBe(300);
+});
+
+it("keeps following when new lines land before the scroll of its last write is read", async () => {
+  const { box, size, scrolled, line } = await openAtEnd();
+  scrolled(800);
+  size.scrollHeight = 1200;
+  scrolled(800);
+  await line(2, "task closed");
+  expect(box.scrollTop).toBe(1200);
+});
+
+it("stops following at a small scroll up, and starts again only at the end", async () => {
+  const { box, size, scrolled, line } = await openAtEnd();
+  scrolled(800);
+  scrolled(750);
+  await line(2, "task closed");
+  expect(box.scrollTop).toBe(750);
+  scrolled(760);
+  await line(3, "still here");
+  expect(box.scrollTop).toBe(760);
+  scrolled(800);
+  size.scrollHeight = 1100;
+  await line(4, "the last");
+  expect(box.scrollTop).toBe(1100);
 });

@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchJobLogs } from "@/data/client";
+import { followsAfterScroll, toEnd } from "@/lib/follow-end";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
@@ -19,13 +20,14 @@ const UNAVAILABLE_COPY = {
 function LogText({ text, running }: { text: string; running: boolean }) {
   const box = useRef<HTMLPreElement>(null);
   const follow = useRef(running);
+  const lastTop = useRef(Infinity);
   useLayoutEffect(/** Keep the newest line in view. */ () => {
-    if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+    if (follow.current && box.current) toEnd(box.current, lastTop);
   }, [text]);
   return (
     <pre ref={box}
-      onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
-        follow.current = running && scrollHeight - scrollTop - clientHeight < 40;
+      onScroll={({ currentTarget }) => {
+        follow.current = running && followsAfterScroll(currentTarget, follow.current, lastTop);
       }}
       className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-panel p-3 text-xs">
       {text}

@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
+import { sizeWatcher } from "@/lib/follow-end.test-support";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import type { ModuleCapabilities } from "../types";
@@ -1323,5 +1324,89 @@ describe("a team run", () => {
   it("shows no ending line when nothing was recorded", () => {
     renderViewer(team({ ending: { teamEnded: null, exceptionType: null, message: null } }));
     expect(screen.queryByRole("status", { name: "Run ended" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a reader at the newest step", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A transcript in its own 400 px panel of 1000 px, with each scroll made as a browser would. */
+  function openInPanel(status: Transcript["status"]) {
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const panel = document.createElement("div");
+    panel.style.overflowY = "auto";
+    document.body.appendChild(panel);
+    for (const name of ["scrollHeight", "clientHeight"] as const) {
+      Object.defineProperty(panel, name, { configurable: true, get: () => size[name] });
+    }
+    const view = (count: number, now: Transcript["status"]) => (
+      <TranscriptViewer
+        instanceId="tv"
+        config={config()}
+        data={{ transcript: transcriptWith(Array.from({ length: count }, (_, i) =>
+          step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" })), { status: now }) }}
+        actions={{}}
+        capabilities={CAPS}
+      />
+    );
+    const { rerender } = render(view(1, status), { container: panel });
+    /** The view is at *top* and the page reads that scroll. */
+    const scrolled = (top: number) => act(() => { panel.scrollTop = top; fireEvent.scroll(panel); });
+    return { panel, size, scrolled, steps: (count: number, now = status) => rerender(view(count, now)) };
+  }
+
+  it("is put back on it when the run ends and the panel gets shorter", () => {
+    const resized = sizeWatcher();
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    steps(1, "complete");
+    size.clientHeight = 360;
+    resized(panel);
+    expect(panel.scrollTop).toBe(1000);
+  });
+
+  it("is left where they are when they had scrolled up and the panel gets shorter", () => {
+    const resized = sizeWatcher();
+    const { panel, size, scrolled } = openInPanel("running");
+    scrolled(600);
+    scrolled(100);
+    size.clientHeight = 360;
+    resized(panel);
+    expect(panel.scrollTop).toBe(100);
+  });
+
+  it("is not moved in an ended transcript opened at its start", () => {
+    const resized = sizeWatcher();
+    const { panel, size } = openInPanel("complete");
+    size.clientHeight = 360;
+    resized(panel);
+    expect(panel.scrollTop).toBe(0);
+  });
+
+  it("is still followed when steps land before the scroll of the last write is read", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    size.scrollHeight = 1200;
+    scrolled(600);
+    steps(2);
+    expect(panel.scrollTop).toBe(1200);
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+  });
+
+  it("is let go by a small scroll up, and followed again only from the end", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    scrolled(550);
+    steps(2);
+    expect(panel.scrollTop).toBe(550);
+    scrolled(560);
+    steps(3);
+    expect(panel.scrollTop).toBe(560);
+    expect(screen.getByText(/2 new steps/)).toBeInTheDocument();
+    scrolled(600);
+    size.scrollHeight = 1100;
+    steps(4);
+    expect(panel.scrollTop).toBe(1100);
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
   });
 });
