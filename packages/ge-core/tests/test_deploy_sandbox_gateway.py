@@ -56,6 +56,7 @@ def _fake_runner(
         *,
         input_text: str | None = None,
         check: bool = True,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Dispatch fake gcloud responses in the order a rollout issues them."""
         nonlocal wait_idx
@@ -121,7 +122,7 @@ def _deploy_kwargs(run: Any, **overrides: Any) -> dict[str, Any]:
         "repository": REPO,
         "audience": AUDIENCE,
         "run": run,
-        "monotonic": iter([0.0, 1.0, 2.0, 1000.0]).__next__,
+        "monotonic": iter([0.0, 1.0, 2.0, 3.0, 4.0, 1000.0]).__next__,
         "sleeper": lambda _: None,
         "now": datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC),
     }
@@ -284,13 +285,17 @@ def test_resolves_newest_template_when_not_pinned() -> None:
     base_run, calls = _fake_runner()
 
     def run(
-        args: list[str], *, input_text: str | None = None, check: bool = True
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Answer instance-templates list with the newest rotated template name."""
         if args[:4] == ["gcloud", "compute", "instance-templates", "list"]:
             calls.append((args, input_text))
             return _proc(args, stdout="se-gateway-tpl-2\n")
-        return base_run(args, input_text=input_text, check=check)
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
 
     name = mod.deploy(**_deploy_kwargs(run, template=""))
 
@@ -310,12 +315,16 @@ def test_post_cutover_retire_failure_warns_without_failing_deploy(
     base_run, _ = _fake_runner(existing_instances=existing)
 
     def run(
-        args: list[str], *, input_text: str | None = None, check: bool = True
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Fail the SIGUSR1 docker kill call while keeping cutover healthy."""
         if args[:3] == ["gcloud", "compute", "ssh"] and any("USR1" in x for x in args):
             return _proc(args, returncode=1, stderr="No such container")
-        return base_run(args, input_text=input_text, check=check)
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
 
     name = mod.deploy(**_deploy_kwargs(run))
 
@@ -331,14 +340,81 @@ def test_rollback_cleanup_failure_does_not_mask_original_error(
     base_run, _ = _fake_runner(health_code="503")
 
     def run(
-        args: list[str], *, input_text: str | None = None, check: bool = True
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Fail cleanup delete after the /healthz check already failed."""
         if args[:4] == ["gcloud", "compute", "instances", "delete"]:
             return _proc(args, returncode=1, stderr="transient 503")
-        return base_run(args, input_text=input_text, check=check)
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
 
     with pytest.raises(mod.DeployError, match="healthz returned '503'"):
         mod.deploy(**_deploy_kwargs(run))
 
     assert "cleanup delete" in capsys.readouterr().err
+
+
+def test_post_cutover_list_failure_warns_without_failing_deploy(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A transient instances list failure after DNS cutover warns only."""
+    mod = _load()
+    base_run, _ = _fake_runner()
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail instances list after DNS has already moved to the new VM."""
+        if args[:4] == ["gcloud", "compute", "instances", "list"]:
+            return _proc(args, returncode=1, stderr="transient list error")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    name = mod.deploy(**_deploy_kwargs(run))
+
+    assert name is not None
+    assert "could not list older gateways" in capsys.readouterr().err
+
+
+def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
+    """wait-healthy passes a bounded timeout and /healthz failure reports stderr."""
+    mod = _load()
+    seen_timeouts: list[float | None] = []
+    base_run, _ = _fake_runner(health_code="")
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Record wait-healthy timeouts and return stderr on /healthz."""
+        cmd = next(
+            (a.removeprefix("--command=") for a in args if a.startswith("--command=")),
+            "",
+        )
+        if "/admin/wait-healthy" in cmd:
+            seen_timeouts.append(timeout)
+            return _proc(args, returncode=0)
+        if "/healthz" in cmd:
+            return _proc(args, returncode=255, stderr="ssh handshake failed")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    with pytest.raises(mod.DeployError, match="ssh handshake failed"):
+        mod.deploy(
+            **_deploy_kwargs(
+                run,
+                wait_timeout_seconds=120,
+                monotonic=iter([0.0, 10.0, 20.0]).__next__,
+            )
+        )
+
+    assert seen_timeouts and seen_timeouts[0] is not None
+    assert 0 < seen_timeouts[0] <= 90.0

@@ -32,15 +32,24 @@ def _default_run(
     *,
     input_text: str | None = None,
     check: bool = True,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run one subprocess command capturing text output."""
-    return subprocess.run(
-        args,
-        input=input_text,
-        capture_output=True,
-        text=True,
-        check=check,
-    )
+    """Run one subprocess command capturing text output with optional deadline."""
+    try:
+        return subprocess.run(
+            args,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            check=check,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        if check:
+            raise
+        return subprocess.CompletedProcess(
+            args, returncode=124, stdout="", stderr="timed out"
+        )
 
 
 def _validate_image(image: str, repository: str) -> str:
@@ -296,16 +305,21 @@ def _wait_healthy(
     cmd = f"curl -fsS --max-time 60 http://127.0.0.1:{admin_port}/admin/wait-healthy"
     # polling-allowed: retry wait_healthy failure-only backoff while booting
     while True:
-        result = run(_ssh_args(project, zone, name, cmd), check=False)
-        if result.returncode == 0:
-            return
-        if monotonic() >= deadline:
-            raise DeployError(f"wait-healthy timed out after {timeout_seconds}s")
-        delay = RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)]
-        attempt += 1
         remaining = deadline - monotonic()
         if remaining <= 0:
             raise DeployError(f"wait-healthy timed out after {timeout_seconds}s")
+        result = run(
+            _ssh_args(project, zone, name, cmd),
+            check=False,
+            timeout=min(90.0, remaining),
+        )
+        if result.returncode == 0:
+            return
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise DeployError(f"wait-healthy timed out after {timeout_seconds}s")
+        delay = RETRY_BACKOFF_SECONDS[min(attempt, len(RETRY_BACKOFF_SECONDS) - 1)]
+        attempt += 1
         sleeper(min(delay, remaining))
 
 
@@ -325,9 +339,12 @@ def _verify_new_instance(
     )
     health = run(_ssh_args(project, zone, name, health_cmd), check=False)
     if health.returncode != 0 or health.stdout.strip() != "200":
-        raise DeployError(
-            f"new instance /healthz returned {health.stdout.strip()!r} (expected 200)"
+        detail = (
+            health.stdout.strip()
+            or health.stderr.strip()
+            or f"exit {health.returncode}"
         )
+        raise DeployError(f"new instance /healthz returned {detail!r} (expected 200)")
     identity = run(
         _ssh_args(project, zone, name, "python3 -"),
         input_text=_identity_probe_script(audience),
@@ -344,9 +361,8 @@ def _verify_new_instance(
     )
     boot = run(_ssh_args(project, zone, name, boot_cmd), check=False)
     if boot.returncode != 0 or boot.stdout.strip() != "401":
-        raise DeployError(
-            f"inside /v1/boot probe returned {boot.stdout.strip()!r} (expected 401)"
-        )
+        detail = boot.stdout.strip() or boot.stderr.strip() or f"exit {boot.returncode}"
+        raise DeployError(f"inside /v1/boot probe returned {detail!r} (expected 401)")
 
 
 def _update_and_confirm_dns(
@@ -410,9 +426,21 @@ def _retire_older_instances(
             f"--zones={zone}",
             f"--filter=name~^{INSTANCE_PREFIX}",
             "--format=json",
-        ]
+        ],
+        check=False,
     )
-    rows: list[dict[str, Any]] = json.loads(listed.stdout)
+    if listed.returncode != 0:
+        print(
+            f"warning: could not list older gateways: "
+            f"{listed.stderr.strip() or f'exit {listed.returncode}'}",
+            file=sys.stderr,
+        )
+        return
+    try:
+        rows: list[dict[str, Any]] = json.loads(listed.stdout)
+    except ValueError as exc:
+        print(f"warning: could not parse older gateway list: {exc}", file=sys.stderr)
+        return
     for row in rows:
         name = str(row.get("name", ""))
         status = str(row.get("status", ""))
@@ -494,7 +522,7 @@ def deploy(
         _verify_new_instance(
             run, project, zone, name, audience, outside_port, inside_port
         )
-    except Exception:
+    except BaseException:
         if attempted_create:
             _remove_from_group(run, project, zone, group, name)
             cleaned = _delete_instance(run, project, zone, name, check=False)
@@ -545,7 +573,12 @@ def main(argv: list[str] | None = None) -> int:
             wait_timeout_seconds=args.wait_timeout_seconds,
             last_digest=args.last_digest,
         )
-    except (DeployError, subprocess.CalledProcessError, ValueError) as exc:
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip()
+        msg = f"{exc}: {detail}" if detail else str(exc)
+        print(f"sandbox-gateway deploy failed: {msg}", file=sys.stderr)
+        return 1
+    except (DeployError, ValueError) as exc:
         print(f"sandbox-gateway deploy failed: {exc}", file=sys.stderr)
         return 1
     if name:
