@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -13,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.schemas import RunRead
-from ge_api.services import run_list_rows, runs
+from ge_api.services import completed_rounds, run_list_rows, runs
 from ge_api.services.effective_effort import (
     TEAM_SEATS,
     team_effort_label,
@@ -37,6 +38,8 @@ UNSET, UNKNOWN, SCRIPT = ["pi", None, None], [None, None, None], ["script", None
         ([[None, None, "low"]], ["low"], "low"),
         ([UNKNOWN, SCRIPT], [], None),
         ([["codex", "sk-secret", None]], [], None),
+        ([["codex", "high", "sk-secret"]], ["high"], "high"),
+        ([["codex", None, "sk-secret"]], [PROVIDER_DEFAULT], "default effort"),
         (None, [], None),
     ],
     ids=[
@@ -47,6 +50,8 @@ UNSET, UNKNOWN, SCRIPT = ["pi", None, None], [None, None, None], ["script", None
         "ran with no plan",
         "no plan, or a script",
         "a value that is no level",
+        "ran at a value that is no level",
+        "ran at no level, with none planned",
         "no agents",
     ],
 )
@@ -159,3 +164,26 @@ async def test_the_runs_list_shows_the_efforts_its_teams_agents_have(
         monkeypatch.setattr(runs, name, AsyncMock(return_value={}))
     assert await shown(trial(known, [RAN, PLANNED])) == ("high", "max")
     assert await shown(trial(unknown, None)) == ()
+
+
+async def test_a_teams_levels_move_with_its_trials_configuration_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A re-keyed team keeps its agents' levels, and any other harness its log's."""
+    rows: list[Any] = [
+        (uuid4(), {}, "old", None, [RAN, PLANNED]),
+        (uuid4(), {}, "old", ["low"], None),
+    ]
+    found = SimpleNamespace(tuples=MagicMock(return_value=rows))
+    session = AsyncMock()
+    session.execute.side_effect = [found, *(AsyncMock() for _ in range(4))]
+    stored = AsyncMock(return_value=False)
+    monkeypatch.setattr(completed_rounds, "record_observed_efforts", stored)
+    monkeypatch.setattr(completed_rounds, "round_identity_digest", lambda _: "new")
+    monkeypatch.setattr(completed_rounds, "notify_leaderboard_pages", AsyncMock())
+    monkeypatch.setattr(
+        completed_rounds, "database_now", AsyncMock(return_value=datetime.now(UTC))
+    )
+    assert await completed_rounds._rekey_recent_trials(session) == (2, 2)
+    moved = [call.args[1:] for call in stored.await_args_list]
+    assert moved == [("new", ["high", "max"]), ("new", ["low"])]

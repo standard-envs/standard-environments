@@ -55,10 +55,12 @@ def team_levels(seats: Iterable[Sequence[str | None]] | None) -> list[str]:
     it ran at: as it ran, else as planned; a default only where the plan names none."""
     levels = []
     for cli, planned, ran in seats or ():
-        level = ran or planned
-        if level is not None:
-            level = explicit_reasoning_effort(harness=TEAM_HARNESS, value=level)
-        elif cli and cli != "script":
+        known = (
+            explicit_reasoning_effort(harness=TEAM_HARNESS, value=value)
+            for value in (ran, planned)
+        )
+        level = next(filter(None, known), None)
+        if level is None and planned is None and cli and cli != "script":
             level = PROVIDER_DEFAULT
         if level is not None and level not in levels:
             levels.append(level)
@@ -67,8 +69,8 @@ def team_levels(seats: Iterable[Sequence[str | None]] | None) -> list[str]:
 
 def team_effort_label(levels: Iterable[str]) -> str | None:
     """What a page shows for a team's *levels*; None when nothing is known of any."""
-    names = {effective_effort(level) for level in levels}
-    return (mixed_label(names) if len(names) > 1 else names.pop()) if names else None
+    known = set(levels)
+    return effective_effort(PROVIDER_DEFAULT, known) if known else None
 
 
 def mixed_label(values: Iterable[str]) -> str:
@@ -98,7 +100,8 @@ def effective_effort(request: str, levels: Iterable[str] = ()) -> str:
     as the level its runs ran at, `Mixed (..)` if they differ, else the shared label."""
     if request != PROVIDER_DEFAULT:
         return request
-    ran = set(levels)
+    # A team's levels can hold the default of an agent nobody set one for.
+    ran = {effective_effort(level) for level in levels}
     if not ran:
         return DEFAULT_EFFORT_LABEL
     return next(iter(ran)) if len(ran) == 1 else mixed_label(ran)

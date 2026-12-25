@@ -968,7 +968,7 @@ async def _job_roster(
     job = await session.get(JobSubmission, job_id)
     if job is not None and job.source_agent_job_id is not None:
         job = await session.get(JobSubmission, job.source_agent_job_id)
-    if job is None:
+    if job is None or (await load_job_team_seat_rows(session, [job.job_id])):
         return {}
     config = job.harbor_job_config
     paths = [
@@ -977,6 +977,8 @@ async def _job_roster(
     ]
     if len(paths) != 1 or not isinstance(paths[0], str):
         return {}
+    # Review finding (picks of another shape fail the ingest) shown invalid: submit
+    # refuses a caller's `members`; only `start_sh_picks` writes them, agent by agent.
     picks = (config.get(START_SH_KEY) or {}).get("members")
     return await stored_roster(storage, task_reference_digest(paths[0]), picks)
 
@@ -3210,14 +3212,13 @@ async def ingest_trial_result(
             else trial_result,
         )
     # A lineup's rows on the leaderboards and boards are labelled by its agents' levels.
-    label_efforts = [
-        level
-        for level in team_levels(
+    label_efforts = (
+        team_levels(
             (m.planned_cli, m.planned_reasoning, m.observed_reasoning)
             for m in merged_members
         )
-        if level != PROVIDER_DEFAULT
-    ] or efforts_ran
+        or efforts_ran
+    )
 
     retained = (
         dict(evidence.retained_metrics)

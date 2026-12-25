@@ -42,6 +42,7 @@ from ge_api.services import (
     trial_projection,
 )
 from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
     TeamClasses,
     UnrecordedReason,
     evaluate_configuration,
@@ -2649,6 +2650,18 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
             is_scripted=False,
             is_override=False,
         ),
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name="agent2",
+            role="worker",
+            cli="pi",
+            model="kimi",
+            reasoning=None,
+            harness_version=None,
+            options={},
+            is_scripted=False,
+            is_override=False,
+        ),
     ]
     other_seats = [
         JobTeamSeat(
@@ -2703,7 +2716,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     )
     # Its leaderboard and board rows are labelled by its agents' own levels.
     assert labelled.await_args is not None
-    assert labelled.await_args.args[-1] == ["medium", "high"]
+    assert labelled.await_args.args[-1] == ["medium", PROVIDER_DEFAULT, "high"]
     expected = evaluate_configuration(
         spoofed_payload,
         credential_source=CredentialSource.OWNER_KEYS,
@@ -2721,6 +2734,14 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
                 "cli": "codex",
                 "model": "gpt-6.3-astra",
                 "reasoning": "medium",
+                "harness_version": None,
+                "is_scripted": False,
+                "options": {},
+            },
+            "agent2": {
+                "cli": "pi",
+                "model": "kimi",
+                "reasoning": None,
                 "harness_version": None,
                 "is_scripted": False,
                 "options": {},

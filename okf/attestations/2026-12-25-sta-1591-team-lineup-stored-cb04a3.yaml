@@ -47,3 +47,10 @@
   status: pass
   method: "Read the passage on SHAPE and CALCULATION_VERSION and the trial_team_members ask against run_list_rows.py. The rest of the note was not read."
   details: "Version 11 of the stored run rows."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:39:48.932102Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, effective_effort and _rekey_recent_trials after the review. The rest of the note was not read."
+  details: "An unknown recorded level, an unset agent's default and a re-key."

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -264,3 +265,6 @@ async def test_only_the_one_version_a_run_named_gives_its_roster(
         "none": set(),
     }
     assert await results._job_roster(session, uuid4(), storage) == {}
+    # A job that froze its agents needs no version read.
+    session.scalars.return_value = [SimpleNamespace(job_id=ids["run"])]
+    assert await results._job_roster(session, ids["run"], storage) == {}
