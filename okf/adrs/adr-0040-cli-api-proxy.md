@@ -59,9 +59,12 @@ the scope of that key, so use a dedicated key on trusted runners. A private
 connection uses the app's streaming route with a key bound to the credential,
 network, URL and vault version. Only the API opens the private connection.
 Its signed grant covers the selected models while the task workflow, plugin
-run or chat generation is active. External orders have no GE run row and
-expire after the review workflow's hour. The public proxy accepts static client
-keys, so the app cannot enforce this lifetime on a direct public connection.
+run or chat generation is active. Refinement jobs use the same route with a grant of
+their own kind, for one role's model, until the job ends or its access does
+([ADR-0092](adr-0092-refinement-job-admission.md), decision 10). External orders
+have no GE run row and expire after the review workflow's hour. The public proxy
+accepts static client keys, so the app cannot enforce this lifetime on a direct
+public connection.
 
 An SE key authorizes the external reviewer to retrieve its order. The CLI uses
 the connection in that order. A backend with network access can call the
@@ -143,7 +146,9 @@ verifies the HTTP path matches the signed protocol: `/v1/messages` and
 `generateContent`, `streamGenerateContent`, and `countTokens` (`gemini`,
 authenticating upstream with `x-goog-api-key` and allowing only the `alt` query
 parameter). Ordinary single-agent, chat, analysis, and review callers keep
-their existing proxy scope and direct-public behavior.
+their existing proxy scope and direct-public behavior. A refinement job's grant
+for a private proxy also works on the Gemini path, for the role's one model only,
+because an eval's Antigravity judge calls that path and names its model there.
 
 ## A model name sent without its level (2026-12-24, STA-1563)
 

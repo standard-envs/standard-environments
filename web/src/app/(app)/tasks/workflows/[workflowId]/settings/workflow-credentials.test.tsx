@@ -219,8 +219,8 @@ it.each([
   ["nothing saved", [] as ReturnType<typeof choice>[]],
   ["the planner's saved one removed", [choice("", "planner", TEAM, "choice_removed")]],
 ])("does not say to choose one where none is listed, with %s", async (_, choices) => {
-  // What the route answers an owner whose only one is a CLI API proxy: it lists none and refuses that default.
-  app({ clis: [canRun("claude-code", [], { default_problem: "proxy_not_offered" })], choices });
+  // What the route answers for a CLI the app cannot place: it lists none and refuses the default.
+  app({ clis: [canRun("claude-code", [], { default_problem: "credential_unusable" })], choices });
   renderPage();
 
   const row = await signIns();

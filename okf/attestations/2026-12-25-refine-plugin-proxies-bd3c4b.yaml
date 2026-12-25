@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:31:12.533591Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 10 and 16 against refinement_access.role_access, refinement_credentials (choose_credentials, _problem, _credential_for), refinement_roles.role_refusals and cli_proxy._active; test_refinement_access and test_refinement_credentials pass. The other decisions were not re-read."
+  details: "A saved CLI proxy is handed to a job's role instead of refused; decision 16 names proxies among the choices."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:31:14.385940Z"
+  kind: reread
+  status: pass
+  method: "Read Decision, Consequences and the team and short-name sections against api_proxy.proxy_address and proxy_key and cli_proxy._active and _authorize_grant. The price paragraphs were read but not checked."
+  details: "Refinement jobs use the relay with a grant of kind refinement."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:31:16.232456Z"
+  kind: reread
+  status: pass
+  method: "Read row TM-40 against refinement_access.role_access, api_proxy.proxy_key and cli_proxy._active; the scores and the not-accepted state were left as they are. The other rows were not re-read."
+  details: "TM-40: what a role on a public and on a private CLI proxy holds, what ends it, and what stays open."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:31:18.070508Z"
+  kind: reread
+  status: pass
+  method: "Read the Loop settings paragraph against tasks-agent-traces-loop-settings-signin-p in docs_seed/tasks.json; test_docs_seed_content and test_docs_seed_guides pass. The rest of the note was not re-read."
+  details: "Loop settings: the guide says what a public proxy sends to the refinement's machine."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:38:55.129253Z"
+  kind: reread
+  status: pass
+  method: "Read row TM-40 and the Risk acceptance section against refinement_access.role_access, api_proxy.proxy_key, cli_proxy._active, refinement_jobs._admission and deps.require_refinement, and the acceptance against the question the principal answered on 2026-12-24. The scores were left as they are. The other rows were not re-read."
+  details: "TM-40: what a role on a public and on a private CLI proxy holds, what ends it, what stays open, and the principal's acceptance for a person's own sign-in."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:39:07.385369Z"
+  kind: reread
+  status: pass
+  method: "Read the Consequences paragraph on a sign-in in a job's machine against row TM-40 and its acceptance record. The other consequences were not re-read."
+  details: "The principal's acceptance of TM-40 for a person's own sign-in, and what it leaves out."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T02:48:21.569538Z"
+  kind: reread
+  status: pass
+  method: "Read the team section's closing sentences against cli_proxy._authorize_grant and cli_gemini; test_refinement_access covers the role's own model and another one on that path. The other sections were not re-read."
+  details: "A refinement job's grant for a private proxy also works on the Gemini path, for the role's one model."

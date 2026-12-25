@@ -1,5 +1,5 @@
-"""One model key or sign-in for each role of a running refinement job, and the way back
-for a sign-in its CLI renewed (ADR-0092)."""
+"""One model key, proxy or sign-in for each role of a running refinement job, and the
+way back for a sign-in its CLI renewed (ADR-0092)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from ge_api.db.tables import (
     RefinementJobRole,
     UserCredential,
 )
+from ge_api.services.api_proxy import ProxyUse, proxy_address, proxy_key
 from ge_api.services.credentials import (
     REFRESHABLE,
     RenewalBusy,
@@ -88,8 +89,8 @@ async def role_access(
     role: str,
     asked: RoleAsk,
 ) -> RoleAccess:
-    """The gateway key or the sign-in *role* works with, on the credential chosen when
-    the job was admitted."""
+    """The gateway key, the proxy or the sign-in *role* works with, on the credential
+    chosen when the job was admitted."""
     known, _ = await connected_job(session, job_id, key)
     owner = known.round.user_id
     row = await session.get(RefinementJobRole, (job_id, role))
@@ -121,6 +122,11 @@ async def role_access(
         await claim_credential_use(session, row.credential_id)
         if credential.kind is CredentialKind.API_KEY:
             return await _gateway_key(session, services, catalogs, cli, row, owner, job)
+        if credential.kind is CredentialKind.API_PROXY:
+            _, stored = await read_current_secret(session, services.secrets, credential)
+            use = ProxyUse("refinement", str(job_id), (row.cli_model,))
+            held = proxy_key(credential, stored, use)
+            return _keyed(cli, row.cli_model, proxy_address(credential), held)
         return await _sign_in(session, services, cli, row, credential)
 
 
@@ -258,15 +264,19 @@ async def _gateway_key(
             payer=owner,
             lifetime=access_ends(job) - datetime.now(UTC),
         )
+    return _keyed(cli, row.cli_model, runtime.base_url, runtime.key)
+
+
+def _keyed(cli: PinnedCli, model: str, address: str, key: str) -> RoleAccess:
+    """What *cli* needs to call *model* at *address* with *key*."""
     run = cli.run
     assert run is not None and run.api_key_env is not None
-    address, model = runtime.base_url, row.cli_model
     return RoleAccess(
         model=model,
         env={
             **cli.env,
             **gateway_env(run, base_url=address, model=model),
-            run.api_key_env: runtime.key,
+            run.api_key_env: key,
         },
         files=gateway_file_texts(run, base_url=address, model=model),
         renewable=None,

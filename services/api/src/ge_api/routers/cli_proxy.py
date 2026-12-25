@@ -10,6 +10,7 @@ import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
@@ -29,6 +30,7 @@ from ge_api.db.tables import (
     JobEnv,
     JobSeatCredential,
     JobSubmission,
+    RefinementJob,
     TaskQaSession,
     UserCredential,
 )
@@ -43,6 +45,7 @@ from ge_api.services.api_proxy import (
     validate_team_proxy_binding,
     validate_team_proxy_use,
 )
+from ge_api.services.refinement_jobs import access_ends
 from ge_api.services.tailnets import peer_transport, tailnet_key
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
@@ -237,7 +240,7 @@ async def cli_gemini(
     credential_id: UUID,
     model_action: str,
 ) -> Response:
-    """Relay one native Gemini model action for an authorized team proxy grant."""
+    """Relay one native Gemini model action for a team's or refinement job's grant."""
     _check_query_params(_request_query_keys(request), surface="gemini", team=True)
     model, action = _parse_gemini_action(request, model_action)
     key = _extract_token(request, accept_goog=True)
@@ -282,6 +285,13 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
             Analysis, identifier, populate_existing=True, options=[raiseload("*")]
         )
         return bool(analysis and analysis.status == AnalysisStatus.QUEUED)
+    if use.kind == "refinement":
+        refining = await session.get(RefinementJob, identifier, populate_existing=True)
+        return bool(
+            refining
+            and refining.ended_at is None
+            and access_ends(refining) > datetime.now(UTC)
+        )
     return False
 
 
@@ -525,7 +535,8 @@ async def _authorize_grant(
                 url_model=url_model,
                 query_keys=query_keys,
             )
-        if surface != "v1" or not row.tailnet_id:
+        # An eval's Antigravity judge calls Gemini's own path, so a refinement job may.
+        if not row.tailnet_id or (surface != "v1" and use.kind != "refinement"):
             raise refused("private /v1 call", use=use)
         if not await _active(session, use):
             raise refused("active launch", use=use)
@@ -534,6 +545,8 @@ async def _authorize_grant(
         allowed = {name.rsplit("/", 1)[-1] for name in use.models} or set(
             row.proxy_models or ()
         )
+        if url_model is not None and url_model not in allowed:
+            raise refused("model in the URL", use=use)
         return _AuthorizedGrant(
             models=frozenset(allowed), team=False, protocol=None, use=use
         )

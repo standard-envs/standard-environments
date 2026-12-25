@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -22,7 +22,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from credential_vault_support import ROSTER, stored_key
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from google_identity_support import JOB, SERVICE, settings, token, trust_google_key
 from refinement_store_support import (
     NOW,
@@ -49,7 +49,7 @@ from ge_api.db.tables import (
     UserCredential,
     WorkflowRepository,
 )
-from ge_api.routers import internal_refinement
+from ge_api.routers import cli_proxy, internal_refinement
 from ge_api.services import (
     credentials,
     gateway_activation,
@@ -412,11 +412,12 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> App:
     """The routes with the model lists, prices and provider calls answered here; the
     launch's own check reads those lists."""
     trust_google_key(monkeypatch)
-    # Harbor's own discovery is slow; it lists a proxy for both CLIs beside these kinds.
+    # Harbor's own discovery is slow; it lists a proxy for each CLI beside these kinds.
+    agy = replace(ROSTER[0], name="antigravity-cli", credential_provider=AGY)
     roster = [
         replace(row, credential_kinds=(*row.credential_kinds, CredentialKind.API_PROXY))
-        for row in ROSTER[:2]
-    ] + [replace(ROSTER[0], name="antigravity-cli", credential_provider=AGY)]
+        for row in (*ROSTER[:2], agy)
+    ]
     monkeypatch.setattr(credentials, "native_agent_definitions", lambda: roster)
     built = App(tmp_path)
 
@@ -510,6 +511,89 @@ async def test_an_api_key_stays_in_the_app_and_a_role_gets_one_key(app: App) -> 
     assert app.gateway.minted == [
         role_route_id(FIRST, f"refinement/{role}") for role in ("writer", "critic")
     ]
+
+
+@pytest.mark.parametrize("ended", ["finished", "out of time"])
+async def test_a_role_on_a_private_proxy_gets_a_grant_that_ends_with_its_job(
+    app: App, monkeypatch: pytest.MonkeyPatch, ended: str
+) -> None:
+    """The CLI calls the app's relay with a grant for this job and its one model; the
+    proxy's own key stays in the app."""
+    monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
+    proxy = await _proxy(app, proxy_url="https://p.ts.net", tailnet_id=uuid4())
+    await app.admit()
+    answer = await app.access()
+    assert (answer.status_code, SAVED_KEY in answer.text) == (200, False)
+    relay = f"https://app.example/api/cli-proxy/{proxy.credential_id}/v1"
+    assert answer.json()["env"]["OPENAI_BASE_URL"] == relay
+    grant = answer.json()["env"]["OPENAI_API_KEY"]
+    session = cast(AsyncSession, app.store)
+    allowed = await cli_proxy._authorize_grant(session, proxy, SAVED_KEY, grant)
+    assert allowed.models == {"gpt-6-luna"}
+    if ended == "finished":
+        await app.finish()
+    else:
+        app.job().admitted_at -= JOB_ACCESS
+    app.store.expire_all()
+    with pytest.raises(HTTPException) as refused:
+        await cli_proxy._authorize_grant(session, proxy, SAVED_KEY, grant)
+    assert refused.value.status_code == 403
+
+
+async def test_a_judge_on_a_private_proxy_calls_geminis_own_path(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An eval's Antigravity judge names its model in the address, and its grant opens
+    that model only."""
+    monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
+    own = "gemini-4-neon-high"
+    judge = {"cli": "antigravity-cli", "model": own}
+    proxy = await app.save(
+        AGY,
+        CredentialKind.API_PROXY,
+        SAVED_KEY,
+        proxy_models=[own],
+        proxy_url="https://p.ts.net",
+        tailnet_id=uuid4(),
+    )
+    await app.admit(writer=judge)
+    grant = (await app.access(**judge)).json()["env"]["AGY_LLM_GATEWAY_API_KEY"]
+    session = cast(AsyncSession, app.store)
+
+    async def asks(model: str) -> frozenset[str]:
+        """What the relay lets the grant call on the path that names *model*."""
+        allowed = await cli_proxy._authorize_grant(
+            session, proxy, SAVED_KEY, grant, surface="gemini", url_model=model
+        )
+        return allowed.models
+
+    assert await asks(own) == {own}
+    with pytest.raises(HTTPException) as refused:
+        await asks("gemini-helium-high")
+    assert refused.value.status_code == 403
+
+
+async def test_a_private_proxy_is_refused_where_the_app_has_no_address(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job hears a code it knows, and not a bare 500."""
+    for name in ("GE_WORKER_TASK_QA_API_URL", "GE_API_WEB_ORIGIN"):
+        monkeypatch.delenv(name, raising=False)
+    await _proxy(app, proxy_url="https://p.ts.net", tailnet_id=uuid4())
+    await app.admit()
+    assert _code(await app.access()) == (409, "credential_unusable")
+
+
+async def test_a_role_on_a_public_proxy_calls_it_itself(app: App) -> None:
+    """As every other plugin does: the proxy's own address, with the key saved for it.
+    The owner chose it over their default."""
+    await app.codex(is_default=True)
+    app.choose(await _proxy(app, proxy_url="https://proxy.example"))
+    await app.admit(writer=CODEX)
+    assert (await app.access()).json()["env"] == {
+        "OPENAI_BASE_URL": "https://proxy.example/v1",
+        "OPENAI_API_KEY": SAVED_KEY,
+    }
 
 
 async def test_a_gateway_that_fails_is_worth_another_ask(
@@ -681,14 +765,6 @@ async def test_a_job_whose_roles_cannot_run_is_not_admitted(app: App) -> None:
     assert await refused() == (409, "no_credential")
     cursor = CODEX | {"cli": "cursor-cli"}
     assert await refused(writer=cursor) == (409, "cli_not_covered")
-    proxy = await app.save(
-        CredentialProvider.OPENAI,
-        CredentialKind.API_PROXY,
-        SAVED_KEY,
-        proxy_models=["gpt-6-luna"],
-    )
-    assert await refused() == (409, "proxy_not_offered")
-    app.store.rows.remove(proxy)
     await app.codex()
     await app.codex()
     assert await refused() == (409, "credential_ambiguous")
@@ -954,11 +1030,11 @@ async def _for_another_cli(app: App) -> UserCredential | None:
     return await app.save(CredentialProvider.ANTHROPIC, SIGN_IN, CLAUDE_TOKEN)
 
 
-async def _proxy(app: App) -> UserCredential | None:
-    """An API proxy, whose own key the job would hold."""
-    kind = CredentialKind.API_PROXY
+async def _proxy(app: App, **row: Any) -> UserCredential:
+    """A CLI proxy that serves codex's model."""
+    kind, models = CredentialKind.API_PROXY, ["gpt-6-luna"]
     return await app.save(
-        CredentialProvider.OPENAI, kind, SAVED_KEY, proxy_models=["gpt-6-luna"]
+        CredentialProvider.OPENAI, kind, SAVED_KEY, proxy_models=models, **row
     )
 
 
@@ -970,7 +1046,6 @@ async def _proxy(app: App) -> UserCredential | None:
         (_anothers, "choice_removed"),
         (_expired, "choice_unusable"),
         (_for_another_cli, "choice_unusable"),
-        (_proxy, "choice_unusable"),
     ],
 )
 async def test_a_choice_that_cannot_run_is_never_replaced(
