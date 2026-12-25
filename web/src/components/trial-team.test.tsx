@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { trialWireSchema } from "@/data/client";
-import { fetchAllTrialFiles, fetchTrialFile, type TrialFile } from "@/data/trial-stream";
+import { fetchAllTrialFiles, fetchTrialFile, fetchTrialFiles, type TrialFile } from "@/data/trial-stream";
 
 import { TrialTeam } from "./trial-team";
 
@@ -12,6 +12,7 @@ vi.mock("@/data/trial-stream", async (original) => ({
   ...await original<typeof import("@/data/trial-stream")>(),
   fetchAllTrialFiles: vi.fn(),
   fetchTrialFile: vi.fn(),
+  fetchTrialFiles: vi.fn(),
 }));
 
 const MEMBERS = trialWireSchema.shape.team_members.parse([
@@ -43,6 +44,7 @@ function renderTeam(files: readonly TrialFile[], canReadFolder = true, truncated
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(fetchTrialFiles).mockResolvedValue({ files: [], truncated: false, directories: [] });
   vi.mocked(fetchTrialFile).mockResolvedValue({ ...file("agent/hub/messages.json"), truncated: false, text: JSON.stringify([SENT]) });
 });
 
@@ -79,6 +81,21 @@ it("lists the saved messages with their sender, recipient and text", async () =>
   expect(messages).toHaveTextContent("15:15:56 orchestrator → agent7");
   expect(messages).toHaveTextContent("ping: roll call");
   expect(fetchTrialFile).toHaveBeenCalledWith("t1", "trial-x/agent/hub/messages.json", "agent");
+  expect(fetchTrialFiles).not.toHaveBeenCalled();
+});
+
+it("reads the messages from the hub's own folders when the listing was cut before them", async () => {
+  vi.mocked(fetchTrialFiles).mockImplementation(async (_trial, directory) => ({
+    truncated: false,
+    files: directory.endsWith("agent/hub") ? [file(`${directory}/messages.json`.slice("trial-x/".length))] : [],
+    directories: directory === "" ? ["trial-x"] : directory === "trial-x/steps" ? ["trial-x/steps/second"] : [],
+  }));
+  renderTeam(LOGS, true, true);
+
+  expect(await screen.findByRole("region", { name: "Messages" })).toHaveTextContent("ping: roll call");
+  expect(vi.mocked(fetchTrialFile).mock.calls.map(([, path]) => path))
+    .toEqual(["trial-x/agent/hub/messages.json", "trial-x/steps/second/agent/hub/messages.json"]);
+  expect(fetchTrialFiles).toHaveBeenCalledWith("t1", "trial-x/agent/hub", "agent");
 });
 
 it("shows no messages panel for a team that saved none, as in the task's own terminals", async () => {

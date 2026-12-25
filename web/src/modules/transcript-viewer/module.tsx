@@ -428,7 +428,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           aria-label="Run ended"
           className="flex flex-wrap items-baseline gap-2.5 border-b border-border-soft bg-elev px-3 py-2 font-mono text-[11.5px]"
         >
-          <span className={cn("text-[10.5px] uppercase tracking-wide", ending?.exceptionType ? "text-warn" : "text-accent")}>
+          <span className={cn("text-[10.5px] uppercase tracking-wide", ending?.exceptionType || ending?.message ? "text-warn" : "text-accent")}>
             run ended
           </span>
           <span className="min-w-0 break-words">{ended}</span>

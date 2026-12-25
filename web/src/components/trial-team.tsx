@@ -5,7 +5,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { FilePreview, FileRow, runFolderQueryKey } from "@/components/run-folder";
 import { TrialTeamMembers } from "@/components/trial-team-members";
 import type { fetchApiTrial } from "@/data/client";
-import { fetchAllTrialFiles, fetchTrialFile, type RunFolderPhase } from "@/data/trial-stream";
+import { fetchAllTrialFiles, fetchTrialFile, fetchTrialFiles, type RunFolderPhase } from "@/data/trial-stream";
 import { readTeamMessages } from "@/lib/team-run";
 
 type TeamMember = Awaited<ReturnType<typeof fetchApiTrial>>["team_members"][number];
@@ -16,6 +16,19 @@ function seatLog(path: string, seat: string): string | null {
   const [name, folder, agent, step, steps] = path.split("/").reverse();
   if (folder !== seat || agent !== "agent" || name === "trajectory.json") return null;
   return steps === "steps" ? `${step}/${name}` : name;
+}
+
+/** Whether a run-folder path is a hub's saved messages. */
+const isHubMessages = (path: string) => /(^|\/)agent\/hub\/messages\.json$/.test(path);
+
+/** The hub's message files, listing the trial's hub folder and each step's one directory at a time. */
+async function fetchHubMessagePaths(trialId: string, phase?: RunFolderPhase): Promise<string[]> {
+  /** One directory of this trial's run folder. */
+  const list = (directory: string) => fetchTrialFiles(trialId, directory, phase);
+  const folders = await Promise.all((await list("")).directories.map(
+    async (trial) => [trial, ...(await list(`${trial}/steps`)).directories]));
+  const hubs = await Promise.all(folders.flat().map((folder) => list(`${folder}/agent/hub`)));
+  return hubs.flatMap((hub) => hub.files.map((file) => file.path)).filter(isHubMessages);
 }
 
 /** A team trial's seats, their failed seats' logs and its messages, from the run folder
@@ -34,6 +47,14 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
     queryFn: () => fetchAllTrialFiles(trialId, phase),
     enabled: canReadFolder && members.length > 0,
   });
+  // A cut listing can end before the hub's folder, so the hub folders are then listed by themselves.
+  const cut = listing.data?.truncated === true;
+  const hub = useQuery({
+    queryKey: [...runFolderQueryKey(trialId, devUserId, null, phase), "hub"],
+    queryFn: () => fetchHubMessagePaths(trialId, phase),
+    enabled: cut,
+  });
+  const failure = listing.error ?? hub.error;
   const files = listing.data?.files ?? [];
   /** The log rows of one seat, or null when the folder holds none. */
   const logs = (seat: string) => {
@@ -52,19 +73,19 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
   return (
     <>
       <TrialTeamMembers members={members} errors={errors} logs={logs} />
-      {listing.error ? (
+      {failure ? (
         <p role="alert" className="px-3 pb-3 font-mono text-[11px] text-err">
-          Failed to read the team&apos;s files: {listing.error.message}
+          Failed to read the team&apos;s files: {failure.message}
         </p>
       ) : null}
-      {listing.data?.truncated ? (
+      {cut ? (
         <p className="px-3 pb-3 font-mono text-[10.5px] text-warn">Not every file in the run folder is listed.</p>
       ) : null}
       <TeamMessages
         trialId={trialId}
         devUserId={devUserId}
         phase={phase}
-        paths={files.map((file) => file.path).filter((path) => /(^|\/)agent\/hub\/messages\.json$/.test(path))}
+        paths={cut ? hub.data ?? [] : files.map((file) => file.path).filter(isHubMessages)}
       />
     </>
   );
@@ -77,6 +98,8 @@ function TeamMessages({ trialId, devUserId, phase, paths }: {
   phase?: RunFolderPhase;
   paths: readonly string[];
 }) {
+  // Review finding shown invalid: one read per file, and the hub writes one file per step.
+  // No bound: CLAUDE.md Code rule 12 asks for a measured incident before a cap, and there is none.
   const files = useQueries({
     queries: paths.map((path) => ({
       queryKey: [...runFolderQueryKey(trialId, devUserId, null, phase), path],

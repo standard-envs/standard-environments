@@ -1307,6 +1307,14 @@ describe("a team run", () => {
     expect(screen.getByRole("status", { name: "Run ended" }).textContent).toBe(`run ended${text}`);
   });
 
+  it.each([
+    [{ teamEnded: "stop-rule finished", exceptionType: null, message: "boom" }, "text-warn"],
+    [{ teamEnded: "stop-rule finished", exceptionType: null, message: null }, "text-accent"],
+  ])("warns for an ending with an exception's message, typed or not (%o)", (recorded, tone) => {
+    renderViewer(team({ ending: recorded }));
+    expect(screen.getByText("run ended")).toHaveClass(tone);
+  });
+
   it("shows no ending line when nothing was recorded", () => {
     renderViewer(team({ ending: { teamEnded: null, exceptionType: null, message: null } }));
     expect(screen.queryByRole("status", { name: "Run ended" })).not.toBeInTheDocument();

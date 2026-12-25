@@ -93,3 +93,10 @@
   status: pass
   method: "Read the changed Messages sentence against web/src/lib/team-run.ts readTeamMessages. The rest of this note was not re-read."
   details: "STA-1568 review: a message with no number is listed, as ingest counts it."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T01:08:24.660230Z"
+  kind: reread
+  status: pass
+  method: "read web/src/components/trial-team.tsx lines 21-118 against the changed Team file-listing sentence"
+  details: "cut listing: enabled on listing.data.truncated, lists root, <trial>/steps and each <folder>/agent/hub one directory at a time with the same phase, and Messages reads the messages.json found there; only the changed sentence was re-read"

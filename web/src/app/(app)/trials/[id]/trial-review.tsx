@@ -351,6 +351,8 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 members={detail.data?.team_members ?? []}
                 errors={detail.data?.ending?.seatErrors ?? {}}
                 canReadFolder={shouldOfferRunFolder(apiTrial, transcript)}
+                /* Review finding shown invalid: "agent" is the agent machine's folder of this trial's own job,
+                   where the seats and the hub wrote (`trial_artifacts.agent_phase_source`). */
                 phase={transcript?.agentPhaseFolder ? "agent" : undefined}
               />
               <Traces
