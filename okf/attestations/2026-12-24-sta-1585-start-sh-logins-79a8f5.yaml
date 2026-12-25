@@ -121,3 +121,17 @@
   status: pass
   method: "Read the added sentence against web/rest-inventory.json's new row, web/src/data/start-env-client.ts and StartShSetup, and the Kinds section's rule 4; pnpm rest-inventory wrote the row. The rest of the note was not re-read."
   details: "Names the new GET /tasks/{task_id}/start-env row (STA-1585)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T00:42:18.750123Z"
+  kind: reread
+  status: pass
+  method: "After joining PR 4739: read the start.sh launch subsection of run-submission and the start.sh sentences of docs-authoring against StartShSetup and its callers, JobSubmitRequest's start_sh checks, StartShLaunchRequest, resolve_start_env, _resolve_sandbox's start_sh lines and _start_sh_machine, and the joined guide section. The rest of each note was not re-read."
+  details: "One guide section covers the task page and the POST /jobs request, env included; no sentence says that no page offers the launch (STA-1585)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-start-sh-logins"
+  at: "2026-12-25T00:42:18.750123Z"
+  kind: reread
+  status: pass
+  method: "After joining PR 4739: read the start.sh launch subsection of run-submission and the start.sh sentences of docs-authoring against StartShSetup and its callers, JobSubmitRequest's start_sh checks, StartShLaunchRequest, resolve_start_env, _resolve_sandbox's start_sh lines and _start_sh_machine, and the joined guide section. The rest of each note was not re-read."
+  details: "One guide section covers the task page and the POST /jobs request, env included; no sentence says that no page offers the launch (STA-1585)."
