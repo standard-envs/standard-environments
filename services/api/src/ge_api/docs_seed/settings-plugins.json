@@ -364,7 +364,7 @@
       "content": [
         {
           "type": "text",
-          "text": "Workflow refinement and Eval creator differ from the table: there each person's jobs run on their own pick or defaults, on Admins only too (see their section below).",
+          "text": "Workflow refinement and Eval creator differ from the table: there each person's jobs run on their own pick or defaults, on Admins only as well as on Everyone (see their section below).",
           "styles": {}
         }
       ],
