@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -15,13 +17,88 @@ from test_team_run_groups import LEAD_KEY, LOGIN, SAVED, TASK_ID, listing, saved
 
 from ge_api.routers import jobs as router
 from ge_api.schemas import JobSubmitRequest
+from ge_api.services import jobs as jobs_service
 from ge_api.services import team_submission
+from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.start_env import agent_login_env
 from ge_api.services.team_submission import _launcher_member
+from ge_core.cli_listing import model_to_json
+from ge_core.harbor.provider_support import provider_for_harness
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 API_KEY, PROXY = CredentialKind.API_KEY, CredentialKind.API_PROXY
 PROXY_KEY = UUID(int=71)
+#: The proxy of each harness an agent of `LEVELS` runs, and the one model it lists.
+BOXES = {
+    "codex": (PROXY_KEY, "openai", "gpt-6-luna"),
+    "claude-code": (UUID(int=72), "anthropic", "claude-opus-5-6"),
+    "antigravity-cli": (UUID(int=73), "antigravity", "gemini-4-neon"),
+    "pi": (UUID(int=74), "deepseek", "deepseek-flash"),
+}
+#: What the codex proxy also lists: a model with fewer levels, and one with none.
+MORE = {"few": ("low", "high"), "plain": ()}
+FEW = {"provider_model_id": "few", "credential_id": str(PROXY_KEY)}
+#: One agent for each way a package gives its effort: the command takes it, the model
+#: does not list it, the command takes none (and one is named all the same), nobody
+#: named the one it takes (with a command and without), and the model's name holds it.
+#: The last one's CLI has levels of its own, whatever its model lists.
+LEVELS = b"""
+[metadata.team]
+name = "levels"
+
+[[metadata.team.members]]
+name = "in-command"
+cli = "codex"
+model = "gpt-6.1-terra"
+reasoning = "high"
+command = "codex -m {model} -c effort={reasoning}"
+
+[[metadata.team.members]]
+name = "unlisted"
+cli = "codex"
+model = "gpt-6.1-terra"
+reasoning = "ultra"
+command = "codex -m {model} -c effort={reasoning}"
+
+[[metadata.team.members]]
+name = "unnamed"
+cli = "claude"
+model = "deepseek-flash"
+command = "claude --model {model}"
+
+[[metadata.team.members]]
+name = "unused"
+cli = "claude"
+model = "deepseek-flash"
+reasoning = "max"
+command = "claude --model {model}"
+
+[[metadata.team.members]]
+name = "blank"
+cli = "codex"
+model = "gpt-6.1-terra"
+command = "codex -m {model} -c effort={reasoning}"
+
+[[metadata.team.members]]
+name = "unset"
+cli = "claude"
+model = "deepseek-flash"
+
+[[metadata.team.members]]
+name = "in-name"
+cli = "agy"
+model = "gemini-4-hydrogen-high"
+reasoning = "high"
+command = "agy --model {model}"
+
+[[metadata.team.members]]
+name = "own-list"
+cli = "pi"
+model = "deepseek-pro"
+reasoning = "max"
+command = "pi --model {model} --thinking {reasoning}"
+"""
 #: What the names form fills, which no pick touches.
 FORM = {"LANE": {"value": "https://shared.example.com"}}
 
@@ -54,6 +131,11 @@ def started(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Any:  # noqa: F8
 
     monkeypatch.setattr(team_submission, "credential_models_catalog", read)
     monkeypatch.setattr(team_submission.TeamLaunch, "_catalog_options", AsyncMock())
+    return _submitting(monkeypatch, launch)
+
+
+def _submitting(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Any:  # noqa: F811
+    """The call that submits a launch and returns the `start_sh` its job keeps."""
     launch.services.model_gateway = None
     launch.services.settings.meter = None
     monkeypatch.setattr(router, "gateway_when_reachable", lambda *_: None)
@@ -66,6 +148,134 @@ def started(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Any:  # noqa: F8
         return submitted.await_args_list[-1].kwargs["start_sh"]
 
     return start
+
+
+@pytest.fixture
+def checked(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Any:  # noqa: F811
+    """The same for the agents of `LEVELS`, through the real model, option and level
+    checks: pick one agent's harness, with its proxy unless *more* says otherwise."""
+    launch.task.contributor_id = "alice"
+    for key, provider, model in BOXES.values():
+        address = "https://box.example.com"
+        box = saved(key, provider, PROXY, proxy_url=address, proxy_models=[model])
+        monkeypatch.setitem(SAVED, key, box)
+
+    async def read(_session: Any, _source: Any, key: Any, **_: Any) -> Any:
+        """The models a proxy lists, whichever way its list is read."""
+        return proxy_catalog(key)
+
+    [luna] = proxy_catalog(SAVED[PROXY_KEY]).models
+    SAVED[PROXY_KEY].proxy_models = [luna.provider_model_id, *MORE]
+    SAVED[PROXY_KEY].proxy_capabilities = {
+        name: model_to_json(
+            replace(
+                luna,
+                provider_model_id=name,
+                harbor_model_name=f"openai/{name}",
+                efforts=efforts,
+            )
+        )
+        for name, efforts in MORE.items()
+    }
+
+    monkeypatch.setattr(team_submission, "credential_models_catalog", read)
+    monkeypatch.setattr(team_submission, "user_listed_catalog", read)
+    files = AsyncMock(return_value={"task.toml": LEVELS})
+    monkeypatch.setattr(team_submission, "read_bundle_files", files)
+    launch.admission = jobs_service.ModelAdmission()
+    prime = SimpleNamespace(prime=AsyncMock(return_value=launch.admission))
+    monkeypatch.setattr(router, "ModelAdmission", lambda: prime)
+    launch.catalogs = SimpleNamespace(provider_for_harness=provider_for_harness)
+    # What Harbor's roster answers; loading it takes seconds.
+    loaded = tuple(
+        NativeAgentDefinition(
+            name, CredentialProvider(provider), (), ModelCatalogState.RUNTIME_DEFAULT
+        )
+        for name, (_, provider, _) in BOXES.items()
+    )
+    monkeypatch.setattr(jobs_service, "native_agent_definitions", lambda: loaded)
+    start = _submitting(monkeypatch, launch)
+
+    async def pick(agent: str, harness: str, **more: Any) -> dict[str, Any]:
+        """The `start_sh` kept when *agent* is put on *harness*."""
+        key, _, model = BOXES[harness]
+        named = {"credential_id": str(key), "provider_model_id": model, **more}
+        return await start(_body({agent: {"harness": harness, **named}}))
+
+    return pick
+
+
+@pytest.mark.parametrize(
+    ("agent", "harness", "model", "key"),
+    [
+        ("in-command", "codex", "gpt-6-luna", PROXY_KEY),
+        ("in-command", "codex", "plain", PROXY_KEY),
+        ("own-list", "pi", "deepseek-flash", BOXES["pi"][0]),
+        ("unset", "claude-code", "plain", PROXY_KEY),
+        ("unnamed", "claude-code", "claude-opus-5-6", BOXES["claude-code"][0]),
+        ("unused", "claude-code", "claude-opus-5-6", BOXES["claude-code"][0]),
+    ],
+    ids=[
+        "the package's effort",
+        "a model with no levels",
+        "the same on a CLI with its own",
+        "the same with no effort in the package",
+        "a command that takes none",
+        "one named that its command does not take",
+    ],
+)
+async def test_an_effort_left_alone_is_the_packages(
+    checked: Any, agent: str, harness: str, model: str, key: UUID
+) -> None:
+    """The login and model are admitted with the effort the agent will run with, or on
+    the model alone where none is judged, and only the model changes."""
+    named = {"provider_model_id": model, "credential_id": str(key)}
+    kept = await checked(agent, harness, **named)
+    assert kept["members"] == {agent: {"model": model}}
+
+
+@pytest.mark.parametrize(
+    ("agent", "harness", "more", "refusal"),
+    [
+        ("unlisted", "codex", {"provider_model_id": "few"}, "is not offered"),
+        ("own-list", "pi", FEW, "an explicit effort listed"),
+        ("own-list", "pi", {"options": {"reasoning_effort": "low"}}, "is not offered"),
+        ("own-list", "pi", {"provider_model_id": "claude-x"}, "not allowed"),
+        ("unnamed", "pi", {}, "needs a reasoning effort"),
+        ("in-name", "antigravity-cli", {}, "needs a reasoning effort"),
+        ("unset", "claude-code", {}, "needs a reasoning effort"),
+        ("blank", "codex", {}, "needs a reasoning effort"),
+        ("unnamed", "codex", {}, "needs a reasoning effort"),
+        ("in-command", "codex", {"provider_model_id": "gpt-5"}, "not allowed"),
+        ("unnamed", "claude-code", {"provider_model_id": "claude-x"}, "not allowed"),
+        ("in-command", "codex", {"provider_model_id": None}, "explicit model"),
+        ("unnamed", "claude-code", {"provider_model_id": None}, "explicit model"),
+    ],
+    ids=[
+        "the model lacks the package's effort",
+        "the same on a CLI with its own levels",
+        "a level picked for a model with none",
+        "a model the login lacks, on a CLI with its own levels",
+        "another CLI with its own levels",
+        "the effort went with the model's name",
+        "the agent takes one and has none",
+        "its command takes one and has none",
+        "another CLI",
+        "a model the login lacks",
+        "the same with no effort in the package",
+        "no model",
+        "no model and no effort in the package",
+    ],
+)
+async def test_a_pick_the_agent_could_not_run_is_still_refused(
+    checked: Any, agent: str, harness: str, more: dict[str, Any], refusal: str
+) -> None:
+    """Before a machine starts, and by the agent's name."""
+    with pytest.raises(HTTPException) as refused:
+        await checked(agent, harness, **more)
+    assert refused.value.status_code == 409
+    assert f"seat '{agent}'" in refused.value.detail
+    assert refusal in refused.value.detail
 
 
 async def test_a_pick_reaches_the_launcher_and_the_others_keep_its_own(

@@ -584,6 +584,8 @@ export interface LaunchOption {
   readonly catalogField?: string;
   /** A tiered model runs only with a value (agy's base takes `--effort`). */
   readonly required?: boolean;
+  /** What leaving it unset says, where that is not the model's or the CLI's default. */
+  readonly unset?: string;
   readonly gatewayProviders?: readonly string[];
 }
 

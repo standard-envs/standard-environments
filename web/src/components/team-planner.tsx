@@ -12,11 +12,11 @@ import { seatEffortLabel } from "@/lib/effort-label";
 import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
-import { editedChoices, judgeNames, startShChoices, startShJudge } from "@/lib/start-sh-picks";
+import { editedChoices, judgeNames, startShChoices, startShJudge, startShRefusal } from "@/lib/start-sh-picks";
 import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
-import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
+import { JudgeControls, NO_MODEL_REFUSAL, useJudgeSetup, useTargetPick } from "./run-setup";
 import type { StartSh } from "./start-sh-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
 import { TeamSeatPicker } from "./team-seat-picker";
@@ -123,6 +123,15 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   };
   const current = valid && !refusal && JSON.stringify(submitted) === JSON.stringify(body);
   const confirmed = !startSh && current && !result.isError ? result.data : undefined;
+  // What holds Start: the first agent with a login that still needs a model, or an effort it can run at. Its other lines
+  // may come from a model list this page read late or not at all, and the launch reads that list itself.
+  const waits = offer && members.flatMap((seat) => {
+    const pick = pickOnLogin(choices, seat.name);
+    if (!pick) return [];
+    const { text } = seatLine(refusals, pick, null, seat);
+    const needs = pick.providerModelId ? text?.match(/.*reasoning.effort.*/)?.[0] : text ?? NO_MODEL_REFUSAL;
+    return needs ? [`${seat.name}: ${needs}`] : [];
+  })[0];
 
   /** Copy only across identical workflow seats, retaining task-specific rules. */
   function update(next: Choices, ids = [id]) {
@@ -176,13 +185,13 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         </div>
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
-      {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} onRead={setRefusals} />}
+      {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} startSh={offer && { choices, members }} onRead={setRefusals} />}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
         keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       {startSh ? <div className="mt-3 border-t border-border">{startSh.form({
-        seats: choices.seats, refusal, names: judgeNames(judge.judgeSources, startSh.offer),
+        seats: choices.seats, refusal: refusal ?? waits ?? null, names: judgeNames(judge.judgeSources, startSh.offer),
         env: {
           ...Object.fromEntries(Object.entries(env ?? {}).map(([name, value]) => [name, { value }])),
           ...startSh.offer.judge_logins.find((login) => login.credential_id === judge.judgeCredentialId)?.env,
@@ -305,10 +314,26 @@ function harnessPicks({ tasks }: TeamRequest): RunTargetSelection[] {
   return [...new Map(picks.flatMap((pick) => "harness" in pick ? [[JSON.stringify(pick), pick] as const] : [])).values()];
 }
 
+/** The pick of one seat, if it has one. */
+function pickOf({ seats }: Choices, name: string): SeatPick | undefined {
+  return seats && Object.hasOwn(seats, name) ? seats[name] : undefined;
+}
+
+/** A seat's harness pick with its own login, which a start.sh run is judged on. */
+function pickOnLogin(choices: Choices, name: string): RunTargetSelection | undefined {
+  const pick = pickOf(choices, name);
+  return pick?.credentialId && "harness" in pick ? pick : undefined;
+}
+
+/** What a refusal is kept under: its pick, and in a start.sh run its seat, whose package decides too. */
+function refusalKey(pick: SeatPick, seat?: Seat): string {
+  return JSON.stringify(seat ? [seat.name, pick] : pick);
+}
+
 /** One roster read judges every picked seat, mounted only while a seat has a harness pick.
  *  It hands up Run setup's own refusal of each pick; nothing here is blocked. */
-function SeatRefusalRead({ user, picks, onRead }: {
-  user: string; picks: RunTargetSelection[]; onRead: (refusals: Refusals) => void;
+function SeatRefusalRead({ user, picks, startSh, onRead }: {
+  user: string; picks: RunTargetSelection[]; startSh?: { choices: Choices; members: Seat[] }; onRead: (refusals: Refusals) => void;
 }) {
   const vault = useVault(user);
   // Review (PR 4521), declined: the open picker's live list is not passed here. Holding it was built and taken out:
@@ -316,13 +341,17 @@ function SeatRefusalRead({ user, picks, onRead }: {
   // message went out of date. The launch reads the key's list itself and refuses a model it lacks.
   const { roster, refusalFor } = useTargetPick(user, picks, NO_KEY_LISTS, vault.resources.credentials);
   // Handed up as text, so the effect runs when a message changes, not when the roster's objects do.
-  const read = JSON.stringify(Object.fromEntries(picks.flatMap((pick) => {
+  const read = JSON.stringify(Object.fromEntries(startSh ? startSh.members.flatMap((seat) => {
+    const pick = pickOnLogin(startSh.choices, seat.name);
+    const refusal = pick && startShRefusal(cardRow(roster, pick), pick, seat, refusalFor);
+    return refusal ? [[refusalKey(pick, seat), refusal]] : [];
+  }) : picks.flatMap((pick) => {
     const pickRefusal = refusalFor([pick]);
     const row = cardRow(roster, pick);
     const route = row && ownKeyRoute(row, pick);
     // A cut page proves no absence, so "does not offer" is never said of one.
     const unproven = route?.catalog.truncated && pickRefusal === routeLacksModelRefusal(row!, pick);
-    return unproven || !pickRefusal ? [] : [[JSON.stringify(pick), pickRefusal]];
+    return unproven || !pickRefusal ? [] : [[refusalKey(pick), pickRefusal]];
   })));
   useEffect(() => {
     onRead(JSON.parse(read) as Refusals);
@@ -332,9 +361,9 @@ function SeatRefusalRead({ user, picks, onRead }: {
 }
 
 /** The seat's line is the launch's reason for refusing it, else Run setup's refusal of its pick.
- *  A pick Run setup asks for a level has no default effort to name. */
-function seatLine(refusals: Refusals, pick?: SeatPick, reason?: string | null) {
-  const own = reason == null && pick ? refusals[JSON.stringify(pick)] : undefined;
+ *  A pick Run setup asks for a level has no default effort to name. *seat* is a start.sh run's. */
+function seatLine(refusals: Refusals, pick?: SeatPick, reason?: string | null, seat?: Seat) {
+  const own = reason == null && pick ? refusals[refusalKey(pick, seat)] : undefined;
   return { text: reason ?? own, asksLevel: own?.includes(unsetOptionWords(EFFORT_OPTION)) ?? false };
 }
 
@@ -374,14 +403,14 @@ function Editor({ user, members, value, change, refusals, keys, logins }: {
     <div className={active ? "grid min-w-0 items-start gap-4 @[960px]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]" : ""}>
       <div className="min-w-0 divide-y divide-border-soft rounded border border-border">
         {members.map((member, index) => {
-          const pick = Object.hasOwn(seats, member.name) ? seats[member.name] : undefined;
+          const pick = pickOf(value, member.name);
           const fixed = member.cli === "script";
           const credential = pick?.credentialId ? saved.get(pick.credentialId) : undefined;
           const labelId = credentialPrefix + index;
           const refusalId = `${labelId}-refusal`;
           const unavailable = pick?.credentialId && !credential?.usable;
           const chosen = keys?.[member.name];
-          const line = seatLine(refusals, pick, chosen?.refusal);
+          const line = seatLine(refusals, pick, chosen?.refusal, logins && member);
           const unnamed = pick && !logins ? "Harness default" : "Task default";
           const runsOn = serverName(pick, vault.resources.endpoints) ?? unnamed;
           return <button type="button" key={member.name} disabled={fixed}
@@ -417,7 +446,7 @@ function Editor({ user, members, value, change, refusals, keys, logins }: {
         <TeamSeatPicker key={active.name} user={user} credentials={credentials}
           endpoints={vault.resources.endpoints} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
-          startSh={logins && { cli: active.cli, logins }}
+          startSh={logins && { seat: active, logins }}
           change={(pick) => edit(active.name, pick)} />
       </div>}
     </div>

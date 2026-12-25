@@ -105,6 +105,7 @@ from ge_core.gcp_batch.shape import (
     with_compose,
 )
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.provider_support import seat_harnesses
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -180,6 +181,9 @@ class TeamSeat(BaseModel):
 
     name: str
     cli: str
+    #: The harnesses that run this CLI: a pick of one keeps the agent's own command.
+    harnesses: list[str]
+    own_command: bool
     model_in_command: bool
     reasoning_in_command: bool
     model: str | None = None
@@ -195,6 +199,8 @@ class TeamSeat(BaseModel):
             {
                 **member,
                 "reasoning": used_reasoning(member),
+                "harnesses": seat_harnesses(str(member["cli"])),
+                "own_command": bool(member.get("command")),
                 "model_in_command": model,
                 "reasoning_in_command": reasoning,
             }

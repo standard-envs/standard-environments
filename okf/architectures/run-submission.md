@@ -6108,7 +6108,14 @@ model picked with no effort replaces the whole name, so the old effort goes with
 another CLI it is named by
 the program that starts, without the old command, image and Dockerfile. Each agent picked with a saved login is admitted as in any team launch, so a
 login that does not serve its model is a 409 before a machine starts, and gets the entries of
-`agent_login_env` in `start_sh.env`. An agent with no login picked runs on the launcher's own,
+`agent_login_env` in `start_sh.env`. Admission is asked with the pick as it stands. When it
+refuses that for want of an effort (`EffortUnnamed`), an agent on its own CLI is asked for
+again (`_login_binding`): without an effort when the model lists no levels, which a CLI with
+levels of its own is refused for otherwise, and else with the effort it keeps, so one the model
+does not list is a 409. Its login and model are enough when its command has no place for an
+effort and the package names none. It stays a 409 on another CLI, and for a model with levels
+when the effort went with the model's name, or when the agent has no command, or one that takes
+an effort, and the package names none. An agent with no login picked runs on the launcher's own,
 so none is chosen for it. A lineup that makes more than one team is a 409 too. The job still
 has no lineup row.
 

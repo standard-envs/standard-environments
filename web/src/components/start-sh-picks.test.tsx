@@ -57,6 +57,15 @@ const CODEX: AgentRosterEntry = {
     { name: "web_search", kind: "bool", choices: ["true", "false"], source: "cli_flag" },
   ],
 };
+/** Codex as the roster sends it: a model that lists levels runs only at one of them. */
+function tiered(efforts: string[]): AgentRosterEntry {
+  const list = { ...listed, models: listed.models.map((item) => ({ ...item, efforts })) };
+  return {
+    ...CODEX, modelCatalog: list, gatewayModels: undefined,
+    credentialChoices: CODEX.credentialChoices!.map((choice) => ({ ...choice, modelCatalog: list })),
+    launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["low", "high", "ultra"], source: "cli_flag", catalogField: "efforts", required: true }],
+  };
+}
 let roster = selectorRoster([CODEX]);
 /** One judge row of the catalog. */
 function judge(id: string, more: object = {}) {
@@ -80,10 +89,16 @@ vi.mock("@/data/hooks", async (original) => ({
 }));
 vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
 
-const member = { name: "lead", cli: "codex", model: "gpt-5", start: "now", role: "lead", reasoning: "high",
-  model_in_command: true, reasoning_in_command: true };
-const PLAN = { members: [member, { ...member, name: "worker", cli: "claude", model: "opus", role: "worker" }],
+const member = { name: "lead", cli: "codex", model: "gpt-5", start: "now", role: "lead", reasoning: "high" as string | null,
+  harnesses: ["codex"], own_command: true, model_in_command: true, reasoning_in_command: true };
+const PLAN = { members: [member, { ...member, name: "worker", cli: "claude", harnesses: ["claude-code"], model: "opus", role: "worker" }],
   lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
+/** Answer with a team whose lead, or its worker, differs from the usual one. */
+function lead(more: Partial<typeof member>, worker: Partial<typeof member> = {}) {
+  const plan = { ...PLAN, members: [{ ...member, ...more }, { ...PLAN.members[1], ...worker }] };
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    Response.json(String(url).endsWith("/start-env") ? OFFER : { tasks: { [TASK]: plan }, trials: "1" }));
+}
 const start = vi.fn();
 beforeEach(() => {
   installFakeEventSource();
@@ -196,6 +211,198 @@ it("offers no model of a harness whose only list is our gateway's", async () => 
   expect(await screen.findByRole("combobox", { name: "pi route" })).toHaveDisplayValue("Task default");
   expect(screen.queryByRole("combobox", { name: "pi model" })).toBeNull();
   expect((await run()).teamSeats).toEqual({ lead: { harness: "pi" } });
+});
+
+const effort = () => screen.queryByLabelText("codex reasoning effort");
+const startButton = () => screen.getByRole("button", { name: "▸ Run start.sh" });
+
+it("keeps the package's effort for an agent left on its CLI until one is picked", async () => {
+  roster = selectorRoster([tiered(["low", "high"])]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  expect(effort()).toHaveDisplayValue("Task default (high)");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect((await run()).teamSeats.lead).not.toHaveProperty("options");
+
+  await userEvent.selectOptions(effort()!, "low");
+  expect((await run()).teamSeats.lead).toMatchObject({ options: { reasoning_effort: "low" } });
+  await userEvent.selectOptions(effort()!, "Task default (high)");
+  expect((await run()).teamSeats.lead).not.toHaveProperty("options");
+});
+
+const NEEDS = "lead: gpt-5 needs a reasoning effort; pick one of its tiers.";
+it.each([
+  { what: "an effort inside the model's name", seat: { model: "gpt-4-high", reasoning_in_command: false }, says: "select reasoning effort", waits: NEEDS },
+  { what: "another CLI", seat: { cli: "claude", harnesses: ["claude-code"] }, says: "select reasoning effort", waits: NEEDS },
+  { what: "a command that takes an effort nobody named", seat: { reasoning: null }, says: "select reasoning effort", waits: NEEDS },
+  { what: "no command and no effort", seat: { reasoning: null, own_command: false, reasoning_in_command: false }, says: "select reasoning effort", waits: NEEDS },
+  { what: "an effort the model does not list", seat: { reasoning: "ultra" }, says: "Task default (ultra)", waits: "lead: reasoning_effort ultra is not offered for gpt-5." },
+  { what: "a command that takes no effort", seat: { reasoning: null, reasoning_in_command: false }, says: "Task default", waits: null },
+])("with $what, asks for one on a picked login only where the site needs it", async ({ seat, says, waits }) => {
+  roster = selectorRoster([tiered(["low", "high"])]);
+  lead(seat);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  // The site admits any agent on the package's own login, so nothing is asked for yet.
+  expect(await screen.findByRole("combobox", { name: "codex route" })).toHaveDisplayValue("Task default");
+  expect(effort()).not.toHaveDisplayValue("select reasoning effort");
+  expect(startButton()).toBeEnabled();
+
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex route" }), KEY);
+  await waitFor(() => expect(effort()).toHaveDisplayValue(says));
+  if (!waits) {
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect((await run()).teamSeats.lead).not.toHaveProperty("options");
+    return;
+  }
+  expect(await screen.findByText(waits)).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  await userEvent.selectOptions(effort()!, "low");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect((await run()).teamSeats.lead).toMatchObject({ options: { reasoning_effort: "low" } });
+});
+
+it("asks no effort of a model that lists none, whatever the package names", async () => {
+  roster = selectorRoster([tiered([])]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key"));
+  expect(effort()).toBeNull();
+  await waitFor(() => expect(startButton()).toBeEnabled());
+});
+
+it("waits with the ordinary words while an agent with a login has no model", async () => {
+  const row = tiered(["low", "high"]);
+  const other = { ...listed, models: [{ ...listed.models[0]!, providerModelId: "gpt-7", efforts: [] }] };
+  roster = selectorRoster([{ ...row, credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind: "api_proxy", modelCatalog: other }] }]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  expect(screen.getByRole("combobox", { name: "codex model" })).toHaveDisplayValue("choose a model…");
+  expect(await screen.findByText("lead: Pick a model to start the run.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex model" }), "gpt-7");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect(screen.queryByText(/Pick a model/)).toBeNull();
+});
+
+const NEEDED = "gpt-5 needs a reasoning effort; pick one of its tiers.";
+const ALL = ["Task default (max)", "low", "high", "max"];
+it.each([
+  { what: "a proxy's model with no levels", kind: "api_proxy", efforts: [], offers: null, waits: null },
+  { what: "a proxy's model with others", kind: "api_proxy", efforts: ["low", "ultra"], offers: ["Task default (max)", "low"], waits: "reasoning_effort max is not offered for gpt-5." },
+  { what: "a proxy's model with others, on a CLI bound to its model's", kind: "api_proxy", efforts: ["low", "ultra"], offers: ["Task default (max)", "low"], waits: "reasoning_effort max is not offered for gpt-5.", catalogField: "efforts" },
+  { what: "a key's model with others", kind: "api_key", efforts: ["low"], offers: ["Task default (max)", "low"], waits: "reasoning_effort max is not offered for gpt-5." },
+  { what: "a key's model with no levels", kind: "api_key", efforts: [], offers: ALL, waits: null },
+  { what: "no levels, on another CLI", kind: "api_proxy", efforts: [], offers: null, waits: NEEDED, seat: { cli: "claude", harnesses: ["claude-code"] } },
+  { what: "no levels and no effort in the package", kind: "api_proxy", efforts: [], offers: null, waits: null, seat: { reasoning: null } },
+] as const)("on a CLI with levels of its own, offers what the site takes for $what", async ({ kind, efforts, offers, waits, ...more }) => {
+  const [option] = tiered([]).launchOptions!;
+  const row = tiered([...efforts]);
+  roster = selectorRoster([{ ...row, launchOptions: [{ ...option!, choices: ["low", "high", "max"], catalogField: "catalogField" in more ? more.catalogField : undefined }],
+    credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind }] }]);
+  lead({ reasoning: "max", ...("seat" in more ? more.seat as object : {}) });
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  if (screen.getByRole("combobox", { name: "codex model" }).textContent?.includes("choose a model"))
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex model" }), "gpt-5");
+  await waitFor(() => expect(effort() && options("codex reasoning effort")).toEqual(offers));
+  if (waits) {
+    expect(await screen.findByText(`lead: ${waits}`)).toBeVisible();
+    expect(startButton()).toBeDisabled();
+  } else {
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect((await run()).teamSeats.lead).not.toHaveProperty("options");
+  }
+});
+
+it("says a level picked earlier does not fit a proxy's model that lists none, and lets go of it", async () => {
+  const [option] = tiered([]).launchOptions!;
+  const row = tiered([]);
+  roster = selectorRoster([{ ...row, launchOptions: [{ ...option!, catalogField: undefined }],
+    credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind: "api_proxy" }] }]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(effort()!, "low");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  expect(await screen.findByText("lead: reasoning_effort low is not offered for gpt-5.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  await userEvent.selectOptions(effort()!, "Task default (high)");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect((await run()).teamSeats.lead).not.toHaveProperty("options");
+});
+
+it("judges the effort a person picked, not the package's in its place", async () => {
+  roster = selectorRoster([tiered(["low", "high"])]);
+  lead({ reasoning: "low" });
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  roster = selectorRoster([tiered(["low"])]);
+  await userEvent.selectOptions(effort()!, "high");
+  expect(await screen.findByText("lead: reasoning_effort high is not offered for gpt-5.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+});
+
+it("judges the same pick by each agent's own package", async () => {
+  roster = selectorRoster([tiered(["low", "high"])]);
+  lead({}, { cli: "codex", harnesses: ["codex"], reasoning: "ultra" });
+  await show();
+  await toggle();
+  for (const name of ["lead", "worker"]) {
+    await edit(name);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  }
+  expect(await screen.findByText("worker: reasoning_effort ultra is not offered for gpt-5.")).toBeVisible();
+  expect(screen.getByLabelText("Configure lead")).not.toHaveAccessibleDescription(/ultra/);
+});
+
+it("leaves Start to the site where the page could not read the login's models", async () => {
+  const row = tiered(["low", "high"]);
+  roster = selectorRoster([row]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  const unread = { ...row.modelCatalog, freshness: "unavailable" as const, reason: "provider_timeout" as const };
+  roster = selectorRoster([{ ...row, modelCatalog: unread, credentialChoices: row.credentialChoices!.map((choice) => ({ ...choice, modelCatalog: unread })) }]);
+  await userEvent.selectOptions(effort()!, "low");
+  await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveAccessibleDescription(/timed out/));
+  expect(startButton()).toBeEnabled();
+});
+
+it("waits for a model where a login's harness lists none, as the site takes no login without one", async () => {
+  const none = { state: "unknown" as const, choices: [] };
+  const choices = CODEX.credentialChoices!.map((choice) => ({ ...choice, modelCatalog: none }));
+  roster = selectorRoster([{ ...CODEX, modelCatalog: none, gatewayModels: undefined, credentialChoices: choices, launchOptions: [] }]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  expect(startButton()).toBeEnabled();
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  expect(await screen.findByText("lead: Pick a model to start the run.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
 });
 
 it("claims no effort for a picked agent whose effort was left to the package", async () => {

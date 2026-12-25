@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -48,6 +49,7 @@ from ge_api.services.endpoints import owned_alias_facts, self_hosted_seat_refusa
 from ge_api.services.job_env import build_job_env
 from ge_api.services.jobs import (
     DraftRunSubject,
+    EffortUnnamed,
     JobSubmissionRefused,
     ModelAdmission,
     PlatformGatewayIntent,
@@ -112,6 +114,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import LegacyTarballBundle, read_bundle_files
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.launch_options import EFFORT_OPTION
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     TeamCatalogUnread,
@@ -1257,6 +1260,11 @@ async def submit_team_job(
     return job
 
 
+def _keeps_cli(stored: Mapping[str, Any], cli: str) -> bool:
+    """Whether *cli* is, or runs, the program an agent's *stored* entry starts."""
+    return cli == stored["cli"] or cli in seat_harnesses(stored["cli"])
+
+
 def _launcher_member(
     stored: Mapping[str, Any],
     picked: Mapping[str, Any],
@@ -1265,7 +1273,7 @@ def _launcher_member(
     """An agent's *stored* roster entry as *picked*. On its own CLI it keeps its command
     and an effort left unpicked; on another it is named by the program that starts."""
     cli = picked["cli"]
-    if cli != stored["cli"] and cli not in seat_harnesses(stored["cli"]):
+    if not _keeps_cli(stored, cli):
         row = PINNED_HARNESS_PROVIDER_SUPPORT.get(cli)
         member = {**picked, "cli": row.programs[0] if row and row.programs else cli}
         return member | _frozen_runtime(member, binding)
@@ -1286,6 +1294,53 @@ def _launcher_member(
     return member
 
 
+async def _login_binding(
+    context: TeamLaunch,
+    launch: JobSubmitRequest,
+    target: TeamTarget,
+    seat: TeamTargetSeat,
+    stored: dict[str, Any],
+    picked: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """What *seat* runs on its picked login. Where that needs an effort and none was
+    picked, it is asked with the one the agent keeps, if its command takes one."""
+    try:
+        [admitted] = await context.admit(launch, [replace(target, seats=(seat,))])
+    except RunGroupRefused as refused:
+        unnamed = isinstance(refused.__cause__, EffortUnnamed)
+        if not unnamed or not _keeps_cli(stored, seat.cli):
+            raise
+        # Its CLI may have levels where the model lists none: then none is asked of it.
+        own = await context._own_key(seat, launch)
+        with suppress(JobSubmissionRefused):
+            return await _seat_binding(
+                context.session,
+                context.catalogs,
+                seat,
+                own[CredentialRole.AGENT],
+                versions=launch.harness_versions,
+                frozen=context.versions,
+                selection=(launch.team_lineup or LineupChoices()).seats[seat.seat_name],
+                lists=context.lists,
+            )
+        effort = used_reasoning(_launcher_member(stored, picked, None))
+        takes_one = not stored.get("command") or command_inputs(stored)[1]
+        if effort is None and (takes_one or used_reasoning(stored)):
+            raise
+        named: dict[str, Any] = {"credential_id": seat.credential_id}
+        choice: SeatCredential | SeatTarget = SeatCredential(**named)
+        if effort is not None:
+            seat = replace(seat, reasoning=effort, options={EFFORT_OPTION: effort})
+            named |= {"provider_model_id": seat.model, "options": seat.options}
+            choice = SeatTarget(harness=seat.cli, **named)
+        lineup = LineupChoices(seats={seat.seat_name: choice})
+        [admitted] = await context.admit(
+            launch.model_copy(update={"team_lineup": lineup}),
+            [replace(target, seats=(seat,))],
+        )
+    return admitted.seats[0].binding
+
+
 async def start_sh_picks(
     context: TeamLaunch, launch: JobSubmitRequest, task: Task
 ) -> dict[str, Any]:
@@ -1296,15 +1351,16 @@ async def start_sh_picks(
     authored = launch.model_copy(update={"team_lineup": LineupChoices()})
     _, [stored] = await _read_lineups(*source, authored, context.versions)
     [target], [team] = await _read_lineups(*source, launch, context.versions)
-    # An agent with no login picked runs on the launcher's own, so none is chosen here.
-    keyed = tuple(seat for seat in target.seats if seat.credential_id)
-    [admitted] = await context.admit(launch, [replace(target, seats=keyed)])
-    bindings = {seat.seat_name: seat.binding for seat in admitted.seats}
     chosen, members = launch.start_sh.model_dump(), {}
     for seat, old, new in zip(
         target.seats, stored["members"], team["members"], strict=True
     ):
-        binding = bindings.get(seat.seat_name)
+        # An agent with no login picked runs on the launcher's own: none is chosen here.
+        binding = (
+            await _login_binding(context, launch, target, seat, old, new)
+            if seat.credential_id
+            else None
+        )
         if seat.is_override:
             changed = _launcher_member(old, new, binding)
             members[seat.seat_name] = {
@@ -1313,8 +1369,8 @@ async def start_sh_picks(
                 if changed.get(name) != old.get(name)
             }
         if binding is not None and seat.credential_id is not None:
-            # Review finding (a login with no route is a 500) shown invalid: `admit`
-            # above asks `team_cli_route` first, and its refusal is a 409 by agent.
+            # Review finding (a login with no route is a 500) shown invalid: the binding
+            # comes from `team_cli_route`, and its refusal is a 409 by agent.
             chosen["env"] |= agent_login_env(
                 seat.seat_name,
                 binding["harness"],
