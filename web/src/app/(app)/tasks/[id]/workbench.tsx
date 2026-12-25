@@ -664,7 +664,7 @@ export function Workbench({
               capabilities={capabilities}
               className="min-h-0 flex-1"
               missingResourceFallback={(missing) => (
-                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} />
+                <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} jobError={run.job?.lastError} />
               )}
               toolbar={
                 <div ref={gradingToolbar} className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 [&>*]:max-w-full">
@@ -967,8 +967,10 @@ function RetainedHarborVerifier({ trialId, userId }: { trialId: string; userId?:
 }
 
 /** Show an ingestion state or the retained trial's own verifier verdict. */
-export function RunDataPending({ missing, trialId, userId, transcriptRead }: {
+export function RunDataPending({ missing, trialId, userId, transcriptRead, jobError }: {
   missing: readonly string[]; trialId?: string; userId?: string; transcriptRead?: TranscriptReadState;
+  /** Why the job failed, which a transcript shows when there is one. */
+  jobError?: string;
 }) {
   if (missing.includes("transcript") && transcriptRead && (transcriptRead.isPending || transcriptRead.error)) return <TranscriptReadStatus state={transcriptRead} />;
   if (missing.includes("grade") && trialId) {
@@ -985,6 +987,7 @@ export function RunDataPending({ missing, trialId, userId, transcriptRead }: {
         Harbor has started this run, but this panel&apos;s retained data is not
         available yet.
       </p>
+      {jobError && missing.includes("transcript") ? <p role="alert" className="mt-3 text-[12px] text-err">{jobError}</p> : null}
     </div>
   );
 }

@@ -1155,6 +1155,19 @@ it.each([["cancelled", "Live log", 1], ["failed", "Logs", 0]] as const)(
   },
 );
 
+it("still says on Transcript why a run that stored no trial failed", async () => {
+  const user = userEvent.setup();
+  const ref = `${JOB_ID}:hello__abc1234`;
+  await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { status: "failed", trialIds: [], liveTrialIds: [ref], lastError: "The machine stopped before the run ended." },
+    streamImpl: liveLogStream(ref),
+  });
+
+  await user.click(screen.getByRole("tab", { name: "Transcript" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("The machine stopped before the run ended.");
+});
+
 it("leaves the page as it was for a task that names no log", async () => {
   const user = userEvent.setup();
   const ref = `${JOB_ID}:hello__abc1234`;

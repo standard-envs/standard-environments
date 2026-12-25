@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Named because hooks.ts changed. Searched for useWorkspace, live, stream and transcript: the one match on the live transcript is about its cost label, which did not change. The rest was not read."
   details: "STA-1587: the live log streams only while its tab is open."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1587-live-log-lazy"
+  at: "2026-12-25T13:27:22.929311Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log tab bullet's sentence on Transcript before a trial is stored against RunDataPending and its caller in workbench.tsx. The rest of the note was not re-read."
+  details: "STA-1587: Transcript shows the job's error when no trial is stored."
