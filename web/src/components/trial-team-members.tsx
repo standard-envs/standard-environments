@@ -20,6 +20,8 @@ const STATE_TONES: Readonly<Record<string, ChipProps["tone"]>> = {
  *  An effort it did not run at as planned names both. */
 function SeatRuntime({ member }: { member: TeamMember }) {
   const { planned_reasoning: planned, observed_reasoning: ran } = member;
+  // Review finding (use the CLI it ran as) shown invalid: only a planned seat can be said to
+  // have been given no level, and an import has a CLI it ran as but no plan.
   const effort = seatEffortLabel(member.planned_cli, ran ?? planned);
   const parts = [
     member.observed_cli ?? member.planned_cli,

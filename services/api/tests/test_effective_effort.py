@@ -27,6 +27,8 @@ INCOMPLETE = "missing_trajectory_inventory"
         (PROVIDER_DEFAULT, ("low", "medium"), "Mixed (low, medium)"),
         (PROVIDER_DEFAULT, (), DEFAULT_EFFORT_LABEL),
         (PROVIDER_DEFAULT, ("low", "low"), "low"),
+        (PROVIDER_DEFAULT, (PROVIDER_DEFAULT, "max"), "Mixed (default effort, max)"),
+        (PROVIDER_DEFAULT, (PROVIDER_DEFAULT,), DEFAULT_EFFORT_LABEL),
     ],
 )
 def test_effective_effort_truth_table(request_, levels, expected) -> None:
