@@ -2291,3 +2291,26 @@ def test_a_preview_request_loads_no_harness_registry():
     resolved = [dependency.call for dependency in route.dependant.dependencies]
     assert get_current_user in resolved
     assert get_harness_registry not in resolved
+
+
+async def test_a_launch_names_unusable_team_fields_and_never_their_values(monkeypatch):
+    """The refusal gives each field's place, sorted, and nothing the member wrote."""
+    declaration = b"""[[metadata.team.members]]
+name = "lead"
+cli = "claude"
+start = "PRIVATE-START"
+mystery = "PRIVATE-VALUE"
+"""
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": declaration}),
+    )
+    run = SimpleNamespace(team_lineup=object())
+
+    with pytest.raises(team_submission.RunGroupRefused) as refused:
+        await team_submission._read_lineups(Mock(), "acme/team", DIGEST, run, {})
+
+    assert str(refused.value) == (
+        "task acme/team: a hosted team cannot use members.0.mystery, members.0.start"
+    )

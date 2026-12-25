@@ -5,7 +5,8 @@ from __future__ import annotations
 import contextlib
 import math
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
+from typing import Any
 
 
 def _memory_mib(value: object) -> int:
@@ -50,6 +51,26 @@ def _skipping(
         unreadable(name, field)
 
 
+def service_limits(service: Mapping[str, Any]) -> dict[str, object]:
+    """The `cpus` and `memory` limits a Compose service sets, as written, its own keys
+    before `deploy`'s; ValueError for a `deploy` that is no map."""
+    deploy = service.get("deploy") or {}
+    if not isinstance(deploy, dict):
+        raise ValueError("compose deploy must be a map")
+    resource_limits = deploy.get("resources") or {}
+    if not isinstance(resource_limits, dict):
+        raise ValueError("compose resource limits must be a map")
+    limits = resource_limits.get("limits") or {}
+    if not isinstance(limits, dict):
+        raise ValueError("compose limits must be a map")
+    found: dict[str, object] = {}
+    if "cpus" in service or "cpus" in limits:
+        found["cpus"] = service.get("cpus", limits.get("cpus"))
+    if (memory := service.get("mem_limit", limits.get("memory"))) is not None:
+        found["memory"] = memory
+    return found
+
+
 def compose_demand(
     document: object,
     cpus: int,
@@ -70,32 +91,26 @@ def compose_demand(
     for name, service in services.items():
         if not isinstance(service, dict) or service.get("extends"):
             raise ValueError("compose resources cannot resolve extended services")
-        deploy = service.get("deploy") or {}
-        if not isinstance(deploy, dict):
-            raise ValueError("compose deploy must be a map")
-        resource_limits = deploy.get("resources") or {}
-        if not isinstance(resource_limits, dict):
-            raise ValueError("compose resource limits must be a map")
-        limits = resource_limits.get("limits") or {}
-        if not isinstance(limits, dict):
-            raise ValueError("compose limits must be a map")
+        limits = service_limits(service)
         main = name == "main"
         cpu, mem = (float(cpus), memory) if main else unlimited
         floor_cpu, floor_mem = (float(cpus), memory) if main else (0.0, 0)
         read = set()
-        if "cpus" in service or "cpus" in limits:
+        if "cpus" in limits:
             with _skipping(unreadable, name, "cpus"):
-                cpu = _cpus(service.get("cpus", limits.get("cpus")), floor_cpu)
+                cpu = _cpus(limits["cpus"], floor_cpu)
                 read.add("cpus")
-        if (value := service.get("mem_limit", limits.get("memory"))) is not None:
+        if "memory" in limits:
             with _skipping(unreadable, name, "memory"):
-                mem = _mebibytes(value, floor_mem)
+                mem = _mebibytes(limits["memory"], floor_mem)
                 read.add("memory")
         # Review finding shown invalid: one missing limit leaves that resource
         # unbounded, so a memory limit alone does not bound a sidecar.
         if unbounded and not main and len(read) < 2:
             unbounded(name)
-        replicas = service.get("scale", deploy.get("replicas", 1))
+        replicas = service.get(
+            "scale", (service.get("deploy") or {}).get("replicas", 1)
+        )
         if type(replicas) is not int or replicas < 1:
             raise ValueError("compose resources must be positive resolved numbers")
         total_cpus += cpu * replicas

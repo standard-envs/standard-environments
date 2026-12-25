@@ -119,6 +119,7 @@ from ge_core.harbor.sampling_kwargs import split_sampling_kwargs
 from ge_core.harbor.source_identity import package_roots
 from ge_core.harbor.task_env import (
     SERVICE_CHANNEL_NAMES,
+    environment_fills,
     job_required_host_vars,
     verifier_fills,
 )
@@ -1125,11 +1126,9 @@ class LocalHarborRunner:
         # per-task grant, by design: a declaring section gets the submitter's own token,
         # the trust their judge credential already has, as the Settings add form says.
         env.update(
-            {
-                item.var: spec.task_secrets[item.var]
-                for item in job_required_host_vars(spec.harbor_job_config)
-                if item.section == "environment" and item.var in spec.task_secrets
-            }
+            environment_fills(
+                job_required_host_vars(spec.harbor_job_config), spec.task_secrets
+            )
         )
         # Review finding shown invalid: no saved secret sets HARBOR_TELEMETRY above,
         # since `resolve_task_secrets` fills only `TASK_SECRET_ENV_NAMES` (HF_TOKEN).
@@ -2542,9 +2541,10 @@ def compose_interpolation_layers(
     for name, value in spec.extra_env.items():
         if name in JOB_ENV_SELECTOR_NAMES and not _credential_bearing(value):
             env[name] = value
-    for item in job_required_host_vars(spec.harbor_job_config):
-        if item.section == "environment" and item.var in spec.task_secrets:
-            env[item.var] = "1" if spec.task_secrets[item.var] else ""
+    fills = environment_fills(
+        job_required_host_vars(spec.harbor_job_config), spec.task_secrets
+    )
+    env.update({name: "1" if value else "" for name, value in fills.items()})
     if assume_egress_kernel_support:
         env["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] = "assumed"
     if container_cpus:

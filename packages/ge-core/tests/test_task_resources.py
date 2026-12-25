@@ -69,3 +69,39 @@ def test_a_main_limit_is_checked_before_the_tasks_floor_lifts_it(limit):
         document, 2, 4096, unreadable=lambda s, f: seen.append((s, f))
     ) == (2, 4096)
     assert [service for service, _ in seen] == ["main"]
+
+
+def test_a_services_own_limit_wins_over_its_deploy_limit():
+    """`cpus` and `mem_limit` come first, each alone; `deploy` fills what is left."""
+    deploy = {"resources": {"limits": {"cpus": "3", "memory": "3g"}}}
+    for service, demand in (
+        ({"deploy": deploy}, (3, 3072)),
+        ({"cpus": 1, "deploy": deploy}, (1, 3072)),
+        ({"mem_limit": "1g", "deploy": deploy}, (3, 1024)),
+    ):
+        assert compose_demand({"services": {"db": service}}, 0, 0) == demand
+
+
+@pytest.mark.parametrize(
+    ("deploy", "message"),
+    [
+        ([1], "deploy must be a map"),
+        ({"resources": [1]}, "resource limits must be a map"),
+        ({"resources": {"limits": [1]}}, "compose limits must be a map"),
+        ({"resources": {"limits": {"cpus": None}}}, "resolved number"),
+    ],
+)
+def test_a_malformed_deploy_limit_is_named(deploy, message):
+    """Each level's own refusal, and a CPU limit written with no value is a bad one."""
+    with pytest.raises(ValueError, match=message):
+        compose_demand({"services": {"db": {"deploy": deploy}}}, 2, 4096)
+
+
+def test_a_memory_limit_with_no_value_counts_as_missing():
+    """Unlike `cpus`, an empty `mem_limit` leaves the service without a limit."""
+    unbounded: list[str] = []
+    service = {"cpus": 1, "mem_limit": None}
+    assert compose_demand(
+        {"services": {"db": service}}, 2, 4096, unbounded=unbounded.append
+    ) == (3, 8192)
+    assert unbounded == ["db"]

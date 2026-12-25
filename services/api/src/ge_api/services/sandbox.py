@@ -1633,6 +1633,14 @@ async def _start_publish(
         return None, f"{type(exc).__name__}: {exc}"[:200]
 
 
+def local_only_image_reason(ref: str) -> str:
+    """Why a cloud lane cannot run *ref*, an image with no published copy."""
+    return (
+        f"image {ref!r} is local-only with no pushed registry digest; a Batch VM "
+        "cannot pull it"
+    )
+
+
 async def _unmapped_reasons(
     unmapped: list[str], dataset: str, publisher: ImagePublishStarter | None
 ) -> tuple[list[str], tuple[str, str | None] | None]:
@@ -1640,11 +1648,7 @@ async def _unmapped_reasons(
     exists. The second return is `(workflow_id, run_id)` when a publish
     actually started, so a caller can hold the job on it (422)."""
     started, failure = await _start_publish(dataset, publisher)
-    reasons = [
-        f"image {ref!r} is local-only with no pushed registry digest; a Batch VM "
-        "cannot pull it"
-        for ref in unmapped
-    ]
+    reasons = [local_only_image_reason(ref) for ref in unmapped]
     if started is not None:
         reasons.append(
             f"publishing {dataset!r} images now (workflow {started[0]}); "

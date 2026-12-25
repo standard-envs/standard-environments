@@ -12,6 +12,7 @@ from ge_cli_core.harbor.task_instruction import has_required_instruction, read_t
 from ge_cli_core.human_review import validate_human_review_metadata
 from ge_cli_core.task_layout import (
     declared_step_names,
+    feeds_verifier,
     is_step_name,
     step_verifier_separate,
 )
@@ -433,14 +434,6 @@ def _check_verifier_images(task_dir: Path, config: dict) -> list[Finding]:
     ]
 
 
-def _feeds_verifier(config: dict, step: dict) -> bool:
-    """True when the task or step declares `artifacts` or a verifier collect hook."""
-    return any(
-        table.get("artifacts") or table.get("verifier", {}).get("collect")
-        for table in (config, step)
-    )
-
-
 def _check_step_artifacts(config: dict, steps: list[dict]) -> Finding:
     """Name each step whose separate verifier would be handed no files."""
     separate = [
@@ -452,7 +445,7 @@ def _check_step_artifacts(config: dict, steps: list[dict]) -> Finding:
         return Finding(
             "artifacts", True, "no separate verifier; artifacts not required"
         )
-    empty = [s["name"] for s in separate if not _feeds_verifier(config, s)]
+    empty = [s["name"] for s in separate if not feeds_verifier(config, s)]
     if empty:
         return Finding(
             "artifacts",

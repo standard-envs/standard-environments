@@ -25,6 +25,7 @@ __all__ = [
     "JUDGE_FILL_NAMES",
     "SERVICE_CHANNEL_NAMES",
     "RequiredVar",
+    "environment_fills",
     "job_required_host_vars",
     "required_host_vars",
     "user_required_vars",
@@ -110,6 +111,18 @@ def job_required_host_vars(config: Mapping[str, Any]) -> tuple[RequiredVar, ...]
         except OSError:
             continue
     return tuple(found)
+
+
+def environment_fills(
+    required: Iterable[RequiredVar], secrets: Mapping[str, str]
+) -> dict[str, str]:
+    """The task secrets Harbor's own process gets, by variable: only those a no-default
+    `[environment.env]` entry names, since Harbor resolves that table from it."""
+    return {
+        item.var: secrets[item.var]
+        for item in required
+        if item.section == "environment" and item.var in secrets
+    }
 
 
 def verifier_fills(
