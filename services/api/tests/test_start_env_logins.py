@@ -12,7 +12,12 @@ from credential_vault_support import NOW, Vault, stored_key
 
 from ge_api.services import signed_tokens
 from ge_api.services.api_proxy import ProxyUse, proxy_signing_key
-from ge_api.services.credentials import TaskSecretMissing, resolve_start_env
+from ge_api.services.credentials import (
+    TaskSecretMissing,
+    live_secrets,
+    resolve_start_env,
+)
+from ge_api.services.job_logs import scrubber_for_materials
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
@@ -160,13 +165,37 @@ async def test_a_login_the_run_cannot_use_is_named(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("secret", ["made-up-old-key\n", "made-up\r\nold-key"])
-async def test_a_login_with_a_line_break_is_refused_by_name(
-    store: LocalFileSecretStore, secret: str
+@pytest.mark.parametrize(
+    "stored",
+    ["made-up-old-key\n", " made-up-old-key\r\n", "made-up\n-old-key"],
+    ids=["trailing", "both-ends", "inside-a-token"],
+)
+async def test_a_key_saved_before_pastes_were_cleaned_fills_its_name_clean(
+    store: LocalFileSecretStore, stored: str
 ) -> None:
-    """A key saved before pastes were cleaned can end in a line break, which would split
-    its `.env` line."""
-    row = await _saved(store, OPENAI, API_KEY, secret)
+    """Such a key reaches `.env` as a save would keep it today, and the log maskers hide
+    that text, not only the stored one."""
+    row = await _saved(store, OPENAI, API_KEY, stored)
+    session = Vault(row).session
+
+    values, _ = await resolve_start_env(
+        session, store, user_id="owner", env={"KEY": _pick(row)}, use=RUN
+    )
+    scrub, _ = scrubber_for_materials(
+        await live_secrets(session, store, user_id="owner")
+    )
+
+    assert values == {"KEY": "made-up-old-key"}
+    assert "made-up-old-key" not in scrub("the script printed made-up-old-key here")
+
+
+@pytest.mark.anyio
+async def test_a_login_with_a_line_break_inside_is_refused_by_name(
+    store: LocalFileSecretStore,
+) -> None:
+    """A save keeps the breaks inside a JSON secret, and one would split its `.env`
+    line."""
+    row = await _saved(store, OPENAI, API_KEY, '{"made-up":\n"old-key"}\n')
 
     with pytest.raises(TaskSecretMissing, match="^KEY: .* holds a line break"):
         await resolve_start_env(

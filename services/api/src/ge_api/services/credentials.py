@@ -105,8 +105,10 @@ from ge_cli_core.models.model_providers import (
 from ge_cli_core.scrubber import (
     CredentialTooShort,
     fingerprint,
+    has_credential_shape,
     hint,
     require_credential_shape,
+    without_stray_whitespace,
 )
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.cli_listing import listing_provider_id, model_to_json
@@ -2735,8 +2737,8 @@ async def _replacing_secret(
 async def current_secrets(
     session: AsyncSession, store: SecretStore, credentials: Sequence[UserCredential]
 ) -> list[str]:
-    """Each credential's current secret, missing ones skipped. The loaded refs are read
-    together, then each miss's row is read again on the session, one at a time."""
+    """Each credential's current secret for the log maskers, missing ones skipped: the
+    loaded refs are read together, then each miss's row again, one at a time."""
     # Review note: `secret_ref` is unique, so a list repeats no ref, and the reads
     # have no cap because no incident has called for one (Code rule 12).
     reads = await asyncio.gather(
@@ -2752,6 +2754,11 @@ async def current_secrets(
             raise read
         else:
             secrets.append(read)
+    # A start.sh run gets an old key cleaned, so a log can show that text of it too.
+    for secret in tuple(secrets):
+        cleaned = without_stray_whitespace(secret)
+        if cleaned != secret and has_credential_shape(cleaned):
+            secrets.append(cleaned)
     return secrets
 
 
@@ -2971,7 +2978,8 @@ async def resolve_start_env(
                 values[name] = proxy_key(credential, secret, use)
             else:
                 values[name] = secret
-            # Even a trailing break splits the `.env` line, as in `PlainValue`.
+            # As a save cleans it: a key saved before 2026-11-08 can end in a break.
+            values[name] = without_stray_whitespace(values[name])
             if any(mark in values[name] for mark in "\r\n"):
                 raise CredentialUnusable(
                     f"credential {credential.label!r} holds a line break"
