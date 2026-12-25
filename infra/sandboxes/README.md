@@ -76,6 +76,28 @@ it outside the VM. The alarm stops nothing.
   instances resume` with the same flags. A `stop` or `delete` ends the sandbox and erases its
   disks. The app does not react to a suspend, and the sandbox still expires at its time.
 
+### The stop level
+
+A second policy publishes to the events topic when one `se-sbx-` VM passes the level in the
+GitHub secret `TF_VAR_SANDBOX_EGRESS_STOP_BYTES`, in bytes, over the same 24 hours. The sandbox
+worker is to stop that sandbox and keep its files. This root only sends the message. With no
+secret there is no second policy, channel or grant.
+
+- Set the level only after the app acts on this message. No deployment sets
+  `GE_SANDBOX_EVENTS_SUBSCRIPTION` yet, so nothing reads it and no sandbox is stopped.
+- Google sends the message again every 30 minutes while the incident stays open.
+- The message names the VM in `incident.metric.labels.instance_name`, with
+  `incident.resource.labels.instance_id` and `.zone`. Its
+  `incident.policy_user_labels.ge-action`, which is `stop`, tells it from any other message.
+- Google makes the account that publishes with the project's first Pub/Sub channel. If the first
+  apply after the level is set fails on that grant, both policies are made all the same, and the
+  next release's apply makes the grant. Deploy applies the roots one after another and stops at a
+  failed one, so that release leaves the roots after this one unapplied until the next. Set the
+  level when no other Terraform change is waiting.
+- After the first real incident, check what no test can show: whether a repeat's
+  `observed_value` is the amount now or when the incident opened, and what Google sends while the
+  VM is suspended.
+
 ## Outputs
 
 | Output | Names |
