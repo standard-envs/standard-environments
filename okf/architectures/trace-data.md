@@ -484,7 +484,7 @@ sent in the metric names the server prices, with reasoning tokens under
 subset under `extra.cache_creation`, and positive finite `usage.cost.total`
 under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
 
-For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hooks into
+For Grok terminal 2.0.25, `se workflow connect <workflow> --cli grok` merges nine hooks into
 `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`) without
 modifying other hook files. Installed hooks keep the Python, `se` package and user
 package folder that `connect` ran with (`hook_command("grok")`), and reconnecting
@@ -1157,7 +1157,8 @@ accounts; others read "Only accounts that can write can create a key."), step 1 
 install standardenvs==<version>` from `WORKFLOW_CLI_VERSION`, `claude plugin
 marketplace add standard-envs/live-traces`, and `claude plugin install
 live-traces`, never containing or asking for the key), and step 2 terminal
-connect commands (derived from `window.location.origin` + `API_BASE_URL`, with a
+connect commands (derived from `window.location.origin` + `API_BASE_URL`; the second names
+the workflow by its name, quoted when the shell needs it, which takes `se` 0.2.4; with a
 line saying `se auth` asks for an API key, from Settings → API keys or this
 workflow's, and `se workflow connect` asks for this workflow's; an optional Lane or
 process name, kept only in the panel, adds `--lane` to the second, quoted when the

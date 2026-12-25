@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/workflow-name-guides"
+  at: "2026-12-25T05:22:07.235894Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data's CLI workflow connection and setup-panel paragraphs against buildWorkflowTerminalCommands, buildWorkflowSetupPrompt, shellWord and WORKFLOW_CLI_VERSION in workflow-keys.tsx. The rest of the note was not re-read."
+  details: "The setup panel's connect command names the workflow by its name."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/workflow-name-guides"
+  at: "2026-12-25T05:22:08.743317Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for llms.txt, the CLI page and the landing test. Only the se version and the connect command's argument change there; searched both notes for either. Not re-read."
+  details: "The served files and routes stay the same."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/workflow-name-guides"
+  at: "2026-12-25T05:22:08.743317Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for llms.txt, the CLI page and the landing test. Only the se version and the connect command's argument change there; searched both notes for either. Not re-read."
+  details: "The served files and routes stay the same."
