@@ -88,11 +88,12 @@ as is a sandbox whose `finish.when` is `"time"`.
 The configuration, API and `create --on-timeout` can choose the timeout action.
 
 `stop` keeps the sandbox; `rm` and Delete end it. The lifecycle distinguishes
-`stopping`, `stopped` and `ended`. The TTL clock stands still while stopped: stopping
-clears `expires_at`, and a successful start sets a fresh running interval, subject to
-the available balance. A person's SSH or command connection starts a stopped sandbox;
-service connections, browser terminals and ports do not. Opened ports are accessible
-to signed-in people only, rather than publicly, to restrict access.
+`stopping`, `stopped` and `ended`. The TTL clock stands still while stopped: a stopped
+sandbox's `expires_at` is not cleared but set to the day the sandbox is kept to, and a
+successful start sets a fresh running interval, subject to the available balance. A
+person's SSH or command connection starts a stopped sandbox; service connections,
+browser terminals and ports do not. Opened ports are accessible to signed-in people
+only, rather than publicly, to restrict access.
 
 Whatever `network` says, a sandbox cannot send on TCP port 25: the sandbox network denies
 it on every machine, because a sandbox machine and a container on it both reached a mail
@@ -112,9 +113,9 @@ ports, schedules, MCP, templates and copying files. The MCP commands are
 `se sandbox mcp auth status [SERVER]` and `se sandbox mcp auth rm SERVER`; server
 names come from the server's registry, never a hardcoded list. `check`, `build`, `files`, `ssh`
 and `resume` are also available; `check` is local and needs no server. `ttl` shows time
-left or adds time without shortening it. Stop and resume come with STA-1186, and attach
-after it. Commands that need a server print "This server does not
-run sandboxes." when the server has no `/sandboxes` route.
+left or adds time without shortening it. `stop` and `resume` are in the CLI (STA-1186)
+and work once the server has their routes; attach comes after. Commands that need a server
+print "This server does not run sandboxes." when the server has no `/sandboxes` route.
 
 ### SSH
 
