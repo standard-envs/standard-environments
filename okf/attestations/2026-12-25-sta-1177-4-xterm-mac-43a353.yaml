@@ -1,0 +1,49 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "pi/sta-1177-4"
+  at: "2026-12-25T04:39:59.220259Z"
+  kind: reread
+  status: pass
+  method: "Read the web image paragraph against images/web/Dockerfile (new COPY web/patches before pnpm install), web/pnpm-workspace.yaml (patchedDependencies entry), web/patches/@xterm__xterm@6.0.0.patch, scripts/build_hosted_image.py _WEB_INPUTS (whole web archived) and private assemble_web_zero.py copytree (whole web, ignoring only node_modules/.next/.turbo/coverage). Ran pnpm install --frozen-lockfile --store-dir scratch/agent10/store-1177-4-clean exit 0; with a wrong context line pnpm install failed ERR_PNPM_PATCH_FAILED; Dockerfile lines through pnpm install built for linux/amd64 exit 0 (full --target build then failed in pnpm build OOM). The rest of the runbook was not re-read."
+  details: "The web build stage copies web/patches before install; web/pnpm-workspace.yaml declares @xterm/xterm@6.0.0's patch (STA-1177-4, upstream e2f45b5f4, drop at first release with it)."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "pi/sta-1177-4"
+  at: "2026-12-25T04:40:00.751452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/pnpm-lock.yaml and web/pnpm-workspace.yaml. Searched these six notes for xterm, patchedDependencies and STA-1177 (git grep, no hits) and pnpm-workspace: aikido-findings.md lists web/pnpm-workspace.yaml and aikido-next-2026-11-16.md records earlier minimumReleaseAge exemptions; none describes xterm or pnpm patches. Not otherwise re-read."
+  details: "Adds the @xterm/xterm@6.0.0 patchedDependency to web/pnpm-workspace.yaml and its lockfile hash entry; cooldown and severity-floor text is unchanged."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "pi/sta-1177-4"
+  at: "2026-12-25T04:40:00.751452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/pnpm-lock.yaml and web/pnpm-workspace.yaml. Searched these six notes for xterm, patchedDependencies and STA-1177 (git grep, no hits) and pnpm-workspace: aikido-findings.md lists web/pnpm-workspace.yaml and aikido-next-2026-11-16.md records earlier minimumReleaseAge exemptions; none describes xterm or pnpm patches. Not otherwise re-read."
+  details: "Adds the @xterm/xterm@6.0.0 patchedDependency to web/pnpm-workspace.yaml and its lockfile hash entry; cooldown and severity-floor text is unchanged."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "pi/sta-1177-4"
+  at: "2026-12-25T04:40:00.751452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/pnpm-lock.yaml and web/pnpm-workspace.yaml. Searched these six notes for xterm, patchedDependencies and STA-1177 (git grep, no hits) and pnpm-workspace: aikido-findings.md lists web/pnpm-workspace.yaml and aikido-next-2026-11-16.md records earlier minimumReleaseAge exemptions; none describes xterm or pnpm patches. Not otherwise re-read."
+  details: "Adds the @xterm/xterm@6.0.0 patchedDependency to web/pnpm-workspace.yaml and its lockfile hash entry; cooldown and severity-floor text is unchanged."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "pi/sta-1177-4"
+  at: "2026-12-25T04:40:00.751452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/pnpm-lock.yaml and web/pnpm-workspace.yaml. Searched these six notes for xterm, patchedDependencies and STA-1177 (git grep, no hits) and pnpm-workspace: aikido-findings.md lists web/pnpm-workspace.yaml and aikido-next-2026-11-16.md records earlier minimumReleaseAge exemptions; none describes xterm or pnpm patches. Not otherwise re-read."
+  details: "Adds the @xterm/xterm@6.0.0 patchedDependency to web/pnpm-workspace.yaml and its lockfile hash entry; cooldown and severity-floor text is unchanged."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "pi/sta-1177-4"
+  at: "2026-12-25T04:40:00.751452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/pnpm-lock.yaml and web/pnpm-workspace.yaml. Searched these six notes for xterm, patchedDependencies and STA-1177 (git grep, no hits) and pnpm-workspace: aikido-findings.md lists web/pnpm-workspace.yaml and aikido-next-2026-11-16.md records earlier minimumReleaseAge exemptions; none describes xterm or pnpm patches. Not otherwise re-read."
+  details: "Adds the @xterm/xterm@6.0.0 patchedDependency to web/pnpm-workspace.yaml and its lockfile hash entry; cooldown and severity-floor text is unchanged."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "pi/sta-1177-4"
+  at: "2026-12-25T04:40:00.751452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through web/pnpm-lock.yaml and web/pnpm-workspace.yaml. Searched these six notes for xterm, patchedDependencies and STA-1177 (git grep, no hits) and pnpm-workspace: aikido-findings.md lists web/pnpm-workspace.yaml and aikido-next-2026-11-16.md records earlier minimumReleaseAge exemptions; none describes xterm or pnpm patches. Not otherwise re-read."
+  details: "Adds the @xterm/xterm@6.0.0 patchedDependency to web/pnpm-workspace.yaml and its lockfile hash entry; cooldown and severity-floor text is unchanged."
