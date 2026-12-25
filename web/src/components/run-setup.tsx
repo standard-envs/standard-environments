@@ -426,9 +426,11 @@ export function runTargetRefusal(
       rosterAgent,
       target.gateway ? undefined : target.credentialId,
     );
-    // A CLI with a maker runs on a credential, so a card with neither it nor a model owes the pick.
+    // A CLI with a maker runs on a credential, and a row that offers choices lists its own models only
+    // once one is picked (2026-12-25), so a card with neither a credential nor a model owes the pick.
     const pickOwed = agent.credentialChoiceRequired || needsKeyPick(agent, target) ||
-      (!target.providerModelId && Boolean(agent.credentialProvider));
+      (!target.providerModelId &&
+        (Boolean(agent.credentialProvider) || Boolean(agent.credentialChoices?.length)));
     if (pickOwed && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
     }

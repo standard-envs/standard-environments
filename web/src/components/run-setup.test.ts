@@ -351,6 +351,33 @@ describe("runTargetRefusal", () => {
     );
   });
 
+  it("asks a CLI with no maker for a credential while a saved proxy waits for the pick", () => {
+    const platformOnly = agent({
+      name: "opencode",
+      credentialProvider: undefined,
+      credentialKinds: [],
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { ...agent().modelCatalog, state: "gateway_proven" },
+    });
+    const withProxy: AgentRosterEntry = {
+      ...platformOnly,
+      credentialChoices: [
+        {
+          credentialId: "proxy-1",
+          provider: "anthropic",
+          kind: "api_proxy",
+          source: "byo_api_key",
+          label: "anthropic proxy",
+          preferred: false,
+          modelCatalog: { state: "unknown", choices: [] },
+        },
+      ],
+    };
+    expect(runTargetRefusal([withProxy], [{ harness: "opencode" }])).toBe("Choose a credential for opencode.");
+    expect(runTargetRefusal([platformOnly], [{ harness: "opencode" }])).toBe("Pick a model to start the run.");
+  });
+
   it("does not refuse a live-fresh pick despite a stale embedded catalog (PR 236, Greptile P1)", () => {
     const roster = [
       agent({

@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/defaults-hint"
+  at: "2026-12-25T05:38:17.278973Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on what a card starts on (lines 672-685) against runTargetRefusal, and against opencode and kimi-code cards on a scratch database: a task's Run setup and the benchmark launcher. The team seat picker was not opened. The rest of the note was not read."
+  details: "A maker-less CLI whose row offers credential choices is asked for a credential before a model."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/defaults-hint"
+  at: "2026-12-25T05:39:00.641638Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for runTargetRefusal, 'Choose a credential', 'Pick a model', opencode and credential choice, and for links to run-submission.md's launch-gate section; no passage states the changed rule. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent7/defaults-hint"
+  at: "2026-12-25T05:39:00.641638Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for runTargetRefusal, 'Choose a credential', 'Pick a model', opencode and credential choice, and for links to run-submission.md's launch-gate section; no passage states the changed rule. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/defaults-hint"
+  at: "2026-12-25T05:39:00.641638Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for runTargetRefusal, 'Choose a credential', 'Pick a model', opencode and credential choice, and for links to run-submission.md's launch-gate section; no passage states the changed rule. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/defaults-hint"
+  at: "2026-12-25T05:39:00.641638Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for runTargetRefusal, 'Choose a credential', 'Pick a model', opencode and credential choice, and for links to run-submission.md's launch-gate section; no passage states the changed rule. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/defaults-hint"
+  at: "2026-12-25T05:39:00.641638Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the five notes for runTargetRefusal, 'Choose a credential', 'Pick a model', opencode and credential choice, and for links to run-submission.md's launch-gate section; no passage states the changed rule. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
