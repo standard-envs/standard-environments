@@ -205,6 +205,23 @@ it("reads the stored trial's whole log when the live stream was lost after some 
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+it("reads the stored trial's whole log when a paused live stream was then lost", async () => {
+  let lose: ((error: Error) => void) | undefined;
+  vi.spyOn(trialStream, "streamTrial").mockImplementation(async (reference, onEvent) => {
+    await onEvent({ type: "step", id: 1, data: step(1, reference === LIVE ? LOG.slice(0, 57) : LOG) });
+    if (reference !== LIVE) return new Promise(() => undefined);
+    await onEvent({ type: "degraded", data: { stream_ref: LIVE, trial_name: "hello__abc1234", agent_name: "x", model_name: null, state: "degraded", last_step_id: 1, trial_id: null, detail: "live view paused; full text when the run ends" } } as TrialStreamEvent);
+    return new Promise((_resolve, reject) => { lose = reject; });
+  });
+  const { rerender } = render(<LiveLog {...props} />);
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("live view paused"));
+  await act(async () => lose!(new trialStream.TrialStreamError("Trial stream request failed with HTTP 404", 404, false)));
+
+  rerender(<LiveLog {...props} trialId={TRIAL} running={false} />);
+  await waitFor(() => expect(shown()).toContain("Good."));
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
 it("shows every source of a new live reference, whatever was picked on the one before it", async () => {
   const user = userEvent.setup();
   const next = `${LIVE.split(":")[0]}:hello__def5678`;

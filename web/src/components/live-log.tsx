@@ -95,7 +95,7 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
   }, [entries, only]);
   /** Why the live text stops short: too long to stream on, or the connection is gone. */
   const notice = transcript?.steps.find((step) => step.id === "notice:degraded" || step.id === "notice:disconnected");
-  const lost = Boolean(error) || notice?.id === "notice:disconnected";
+  const lost = Boolean(error) || Boolean(transcript?.steps.some((step) => step.id === "notice:disconnected"));
   useEffect(() => { if (lost) onLost(reference); }, [lost, onLost, reference]);
   const hasText = entries.length > 0;
   useEffect(() => { if (hasText) onText?.(); }, [hasText, onText]);
