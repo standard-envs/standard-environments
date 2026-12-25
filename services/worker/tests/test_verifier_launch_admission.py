@@ -1,6 +1,6 @@
 """The shared worker launch path refuses a job without verifier approval."""
 
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 from threading import get_ident
 from types import SimpleNamespace
@@ -562,3 +562,28 @@ async def test_retained_verifier_approval_uses_its_committed_version_and_archive
     assert await service._approve_job_verifier(session, job, pinned) is approved
     if draft:
         session.scalar.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("config", "refused"), [({}, True), ({"start_sh": {"args": []}}, False)]
+)
+async def test_only_a_packages_own_launcher_skips_the_compose_policy(
+    tmp_path: Path, config: dict[str, object], refused: bool
+) -> None:
+    """Submit admits such a launch without the policy, so the worker must not refuse."""
+    storage = LocalFileStorage(tmp_path / "store")
+    source = tmp_path / "source"
+    (source / "environment").mkdir(parents=True)
+    (source / "task.toml").write_text("")
+    (source / "environment" / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    privileged: true\n"
+    )
+    stored = await storage.put_dir_layered(source)
+    job = SimpleNamespace(
+        environment="gcpbatch",
+        harbor_job_config={"tasks": [{"path": task_reference(stored.digest)}]} | config,
+    )
+    service = object.__new__(worker.JobService)
+    service._services = SimpleNamespace(storage=storage)
+    with pytest.raises(TaskComposeRunRefused) if refused else nullcontext():
+        await service._require_job_compose(AsyncMock(), job)

@@ -79,6 +79,7 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.gcp_batch.operator_exec import (
+    OperatorLaunch,
     matches_operator,
     operator_container,
     pull_operator,
@@ -92,6 +93,13 @@ from ge_core.gcp_batch.registry import (
     registry_region_for,
 )
 from ge_core.gcp_batch.shape import declared_task
+from ge_core.gcp_batch.start_sh import (
+    StartShLaunch,
+    adopt_job_folder,
+    launched_folder,
+    start_sh_args,
+    start_sh_container,
+)
 from ge_core.gcp_batch.usage import (
     PhaseUsage,
     UsageSampler,
@@ -1377,7 +1385,16 @@ async def run_phase(
             operator = secret.approval.bind(manifest)
         except ValueError:
             raise PhaseSetupError("invalid hosted operator approval") from None
-    work = Path(work).resolve() if operator is not None else Path(work)
+    # A launcher builds its own images and trial, so nothing is approved or staged here.
+    start_args = start_sh_args(manifest.harbor_job_config)
+    if start_args is not None and (
+        phase is not BatchPhase.AGENT
+        or runner_image is None
+        or len(manifest.task_archive_digests) != 1
+    ):
+        raise PhaseSetupError("start.sh runs one task, once, in the runner's image")
+    mounted = operator is not None or start_args is not None
+    work = Path(work).resolve() if mounted else Path(work)
     bundle_root = work / "bundles"
     source_root = work / "source"
 
@@ -1428,6 +1445,8 @@ async def run_phase(
     dependency_hosts: set[str] = set()
     for digest in manifest.task_archive_digests:
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
+        if start_args is not None:
+            continue
         sources = await asyncio.to_thread(inspect_image_sources, task_root)
         if sources is not None:
             if manifest.source_build_protocol != 3:
@@ -1442,7 +1461,7 @@ async def run_phase(
             shared_tasks = True
     if operator is not None and not approvals:
         raise PhaseSetupError("hosted team execution requires source approvals")
-    staged_images = manifest.images
+    staged_images = manifest.images if start_args is None else {}
     if approvals:
         if shared_tasks:
             raise PhaseSetupError(
@@ -1512,8 +1531,13 @@ async def run_phase(
         token_channel if token_channel is not None else nullcontext() as channel,
         AsyncExitStack() as resources,
     ):
-        launch = None
-        if operator is not None:
+        launch: OperatorLaunch | StartShLaunch | None = None
+        if start_args is not None:
+            assert runner_image is not None
+            launch = await resources.enter_async_context(
+                start_sh_container(work, job_id, task_root, runner_image, start_args)
+            )
+        elif operator is not None:
             build = hosted_team_image(
                 manifest,
                 task_cas,
@@ -1590,14 +1614,18 @@ async def run_phase(
         live_stop = asyncio.Event()
         live_task: asyncio.Task[None] | None = None
         if phase is BatchPhase.AGENT:
+            jobs = runner.job_dir(job_id) / LOCAL_JOBS_SUBDIR
             live = VmLivePublication(
                 named,
                 job_id=job_id,
                 phase=phase.value,
-                output_dir=runner.job_dir(job_id) / LOCAL_JOBS_SUBDIR / str(job_id),
+                output_dir=jobs / str(job_id),
                 harbor_log=runner.job_dir(job_id) / "harbor.log",
                 scrub=Scrubber(scrub_materials(spec)),
                 poll_seconds=live_poll_seconds,
+                find_output=partial(launched_folder, jobs, job_id)
+                if start_args is not None
+                else None,
             )
             live_task = asyncio.create_task(live.run(live_stop))
         # Wake sources can coalesce; run_phase owns cancellation, status, and rearming.
@@ -1762,6 +1790,8 @@ async def run_phase(
                     )
 
     job_dir = runner.job_dir(job_id)
+    if start_args is not None:
+        adopt_job_folder(job_dir / LOCAL_JOBS_SUBDIR, job_id)
     if approvals:
         (job_dir / "source-image-approvals.json").write_text(
             json.dumps(approvals), encoding="utf-8"
@@ -1831,7 +1861,8 @@ async def run_phase(
         finished_at=datetime.now(UTC),
         runner_image=runner_image,
         image_digests=digests,
-        harbor_commit=running_harbor_commit(),
+        # A launcher brings its own Harbor, whose commit nothing here knows.
+        harbor_commit=running_harbor_commit() if start_args is None else None,
     )
     await named.write(done_object(job_id, phase), done.model_dump_json().encode())
     return done

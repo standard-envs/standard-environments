@@ -16052,6 +16052,16 @@
             ],
             "title": "Skill Overlay Id"
           },
+          "start_sh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StartShLaunchRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "targets": {
             "anyOf": [
               {
@@ -30405,6 +30415,21 @@
           "unavailable"
         ],
         "title": "SourceUnavailableView",
+        "type": "object"
+      },
+      "StartShLaunchRequest": {
+        "additionalProperties": false,
+        "description": "Run the task's own `start.sh` on the run's machine.",
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          }
+        },
+        "title": "StartShLaunchRequest",
         "type": "object"
       },
       "StudioLoadOptionsRead": {

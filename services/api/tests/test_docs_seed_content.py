@@ -1472,3 +1472,18 @@ def test_upload_requirements_states_the_limits_and_fields_the_checks_read():
     assert fields - {"[[metadata.team.members]]", "name"} == set(
         FrozenSeat.model_fields
     )
+
+
+def test_the_start_sh_request_in_the_import_guide_is_one_submit_accepts():
+    """The guide's body, with a real task id in place of its placeholder, validates."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "import-from-github")
+    [code] = [
+        block
+        for block in walk_blocks(guide["blocks"])
+        if block["id"] == "import-from-github-start-sh-api-code"
+    ]
+    body = json.loads(code["content"][0]["text"])
+    body["task_id"] = "00000000-0000-4000-8000-000000000001"
+    request = JobSubmitRequest.model_validate(body)
+    assert request.start_sh is not None and request.start_sh.args == []
+    assert request.sandbox is not None and request.sandbox.provider == "gcpbatch"

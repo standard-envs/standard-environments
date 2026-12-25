@@ -15,6 +15,7 @@ import time
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from dataclasses import replace
 from functools import partial
 from itertools import chain
 from typing import Any, Protocol
@@ -59,16 +60,23 @@ from ge_api.services.task_runtime import (
     registry_digest_reference,
 )
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
+from ge_cli_core.repo_manifest import LAUNCHER
 from ge_core.adapters.gcp_batch_runner import gpu_reasons, preflight_reasons
 from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_view
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.gpus import task_gpu_requests
+from ge_core.gcp_batch.machine_types import launch_type, machine_shape
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, CasLocation
 from ge_core.gcp_batch.shape import (
+    ENVIRONMENT_COMPOSE,
     InvalidHostKernelMin,
+    agent_phase_need,
+    declared_task,
     parse_host_kernel_min,
+    raised_for_unbounded,
     raw_host_kernel_min,
+    with_compose,
 )
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
 from ge_core.harbor.image_sources import (
@@ -124,6 +132,10 @@ def _timed_stage(stage: str, *, context: str):
 
 
 GCPBATCH = RunnerEnvironment.GCPBATCH.value
+#: What a start.sh launch gets when it names no machine (the principal's sizes,
+#: 2026-12-24): task.toml, which gave it 2 vCPUs, does not size its agents.
+START_SH_MACHINE = "e2-custom-8-16384"
+START_SH_DISK_GB = 100
 
 
 class _GroupImageBudget(GroupImageBudget):
@@ -477,6 +489,7 @@ async def resolve_sandbox(
     image_publisher: ImagePublishStarter | None = None,
     image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
+    start_sh: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
     with image_work_budget():
@@ -490,6 +503,7 @@ async def resolve_sandbox(
                 image_publisher=image_publisher,
                 image_liveness=image_liveness,
                 gateway=gateway,
+                start_sh=start_sh,
             )
         except ImageReferenceBudgetError as exc:
             raise JobSubmissionRefused(
@@ -544,8 +558,12 @@ async def _resolve_sandbox(
     image_publisher: ImagePublishStarter | None,
     image_liveness: ImageLiveness | None,
     gateway: str | None,
+    start_sh: bool,
 ) -> tuple[str, dict[str, Any]]:
-    """Resolve one sandbox within its task image budget."""
+    """Resolve one sandbox within its task image budget. A `start_sh` launch builds and
+    pulls its own images on the run's machine, so none is checked or frozen here."""
+    if start_sh and (selection is None or selection.provider != GCPBATCH):
+        raise JobSubmissionRefused(f"start.sh runs on {GCPBATCH} only")
     trusted_ids = await _require_generated_validation(session, [task], storage)
     if selection is None:
         # A request that names no sandbox runs on the configured runner; when
@@ -620,6 +638,15 @@ async def _resolve_sandbox(
     ):
         if not kwargs.get(key) and value:
             kwargs[key] = value
+    if start_sh:
+        # Batch reruns a preempted SPOT task, which would pay for the whole team twice.
+        # Review finding (refuse or override SPOT here) shown invalid: a launch naming
+        # SPOT chose it, the default is STANDARD, and the guide says a Spot machine can
+        # start the whole run again.
+        kwargs.setdefault("provisioning_model", "STANDARD")
+        kwargs.setdefault(
+            "disk_gb", max(START_SH_DISK_GB, settings.gcpbatch.boot_disk_gb)
+        )
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
         if settings.storage.backend is StorageBackend.GCS
@@ -637,11 +664,14 @@ async def _resolve_sandbox(
         reasons.append("task has no stored bundle to run")
     else:
         async with _admission(storage, task.archive_digest, GCPBATCH) as root:
-            await require_task_compose(
-                root,
-                GCPBATCH,
-                approve_verifier=partial(_approve_subject_verifier, session, task),
-            )
+            if not start_sh:
+                await require_task_compose(
+                    root,
+                    GCPBATCH,
+                    approve_verifier=partial(_approve_subject_verifier, session, task),
+                )
+            elif not (root / LAUNCHER / "start.sh").is_file():
+                reasons.append("this task version has no start.sh")
             toml_path = root / "task.toml"
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
@@ -651,18 +681,26 @@ async def _resolve_sandbox(
                 )
                 reasons.extend(toml_reasons)
                 kwargs.update(toml_kwargs)
+                # A GPU task's shape sets its machine, so no CPU type is named for it.
+                if start_sh and not (kwargs.get("machine_type") or kwargs.get("gpus")):
+                    kwargs["machine_type"] = await asyncio.to_thread(
+                        _start_sh_machine, root, settings.gcpbatch.machine_type
+                    )
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
                 if kernel_reason := settings.gcpbatch.host_kernel_reason(
                     kwargs.get("host_kernel_min")
                 ):
                     reasons.append(kernel_reason)
-            sources, local_refs = await asyncio.to_thread(
-                _admission_images,
-                root,
-                GCPBATCH,
-                trusted_runtime,
-                inspect=toml_path.is_file(),
-            )
+            sources: ImageSources | None = None
+            local_refs: list[str] = []
+            if not start_sh:
+                sources, local_refs = await asyncio.to_thread(
+                    _admission_images,
+                    root,
+                    GCPBATCH,
+                    trusted_runtime,
+                    inspect=toml_path.is_file(),
+                )
             approved = (
                 await asyncio.to_thread(
                     _approved_sources,
@@ -707,6 +745,9 @@ async def _resolve_sandbox(
                 kwargs["images"] = {**kwargs.get("images", {}), **mapping}
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
+    if start_sh:
+        # The launcher starts its own grader, so no second machine grades it.
+        kwargs[GRADED_IN_PLACE] = True
     return GCPBATCH, kwargs
 
 
@@ -738,6 +779,27 @@ async def _retain_runtime(
         if hasattr(task, attribute):
             setattr(task, attribute, value)
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
+
+
+def _start_sh_machine(root: TaskPath, configured: str) -> str | None:
+    """The machine a launcher that names none gets: START_SH_MACHINE, or by the launch's
+    own rule a larger one when the task's declared sizes already take more than that."""
+    compose = root / ENVIRONMENT_COMPOSE
+    files = {ENVIRONMENT_COMPOSE: compose.read_bytes()} if compose.is_file() else {}
+    try:
+        task = with_compose(declared_task((root / "task.toml").read_bytes()), files)
+    except ValueError:
+        return START_SH_MACHINE
+    need = raised_for_unbounded(agent_phase_need(task, in_place=True), task, configured)
+    least = machine_shape(START_SH_MACHINE)
+    today = machine_shape(launch_type(need, configured) or "")
+    if least is None or today is None:
+        return None  # The launch keeps its own answer for a task no type holds.
+    if today.vcpus <= least.vcpus and today.memory_mib <= least.memory_mib:
+        return START_SH_MACHINE
+    cpus = max(need.cpus, least.vcpus)
+    memory_mib = max(need.memory_mib, least.memory_mib)
+    return launch_type(replace(need, cpus=cpus, memory_mib=memory_mib), configured)
 
 
 def _gcpbatch_toml_admission(toml_path: TaskPath) -> tuple[list[str], dict[str, Any]]:

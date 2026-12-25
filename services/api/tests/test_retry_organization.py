@@ -13,6 +13,7 @@ from ge_api.services import draft_quality, jobs, visibility
 from ge_api.services import run_group_retries as retries
 from ge_api.services import run_groups as group_service
 from ge_api.services.launch_organization import retry_organization
+from ge_api.services.runs import runs_team
 from ge_core.models.task import GateRung
 from ge_core.ports.runner import RunStatus
 
@@ -725,7 +726,11 @@ async def test_individual_regrade_uses_its_submitters_organization(
     source.credential_for.return_value = None
     source.environment = "docker"
     source.sandbox_gpus = []
-    source.harbor_job_config = {}
+    source.harbor_job_config = {
+        "start_sh": {"args": []},
+        "agents": [{"name": "team-harness"}],
+        "n_attempts": 1,
+    }
     trial = SimpleNamespace(
         trial_id=UUID(int=3),
         job_id=source.job_id,
@@ -803,6 +808,11 @@ async def test_individual_regrade_uses_its_submitters_organization(
         **given,
     )
 
+    # A regrade grades the recorded trial, so it never starts the launcher again.
+    config = constructor.call_args.kwargs["harbor_job_config"]
+    assert "start_sh" not in config
+    # Nor is it a team run of ours, which refuses a gateway judge.
+    assert not runs_team(config)
     filed = expected if checked_by == "fan-out" else CHECKED
     assert constructor.call_args.kwargs["organization_id"] == filed
     if checked_by == "itself":

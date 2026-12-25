@@ -1,0 +1,82 @@
+---
+type: adr
+title: "ADR-0098: Launch a team package from its own start.sh"
+description: "The person who added a package version may run its start.sh on the run's own Batch machine in place of our Harbor."
+resource: "packages/ge-core/src/ge_core/gcp_batch/start_sh.py"
+tags: [adr, harbor, evaluations, teams]
+status: stable
+timestamp: "2026-12-24"
+sources:
+  - "packages/ge-core/src/ge_core/gcp_batch/start_sh.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/tests/test_gcp_batch_start_sh.py"
+  - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
+  - "services/api/src/ge_api/services/owner_trust.py"
+  - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/tests/test_start_sh_launch.py"
+related:
+  - "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  - "okf/adrs/adr-0073-committed-team-packages.md"
+  - "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  - "okf/architectures/two-vm-gcp-batch.md"
+  - "okf/architectures/security-threat-model.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1565"
+  - "https://linear.app/standard-environments/issue/STA-1585"
+---
+
+# ADR-0098: Launch a team package from its own start.sh
+
+A `kind = "team-package"` task ([ADR-0073](adr-0073-committed-team-packages.md))
+comes with a `start.sh` that builds its images, starts its services and runs
+Harbor with its own agent class. A hosted run started our Harbor on the task
+instead ([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)), so it
+did not behave as it does on its author's machine. On 2026-12-24 the principal
+asked for the option to launch from `start.sh`, for
+[STA-1565](https://linear.app/standard-environments/issue/STA-1565) and
+[STA-1585](https://linear.app/standard-environments/issue/STA-1585).
+
+## Decision
+
+`POST /jobs` takes `start_sh: {"args": [...]}`. The job config keeps it under the
+same key. Without the key nothing changes.
+
+The Batch agent phase restores the package's own layout and runs `start.sh` in a
+container of the runner image, with the machine's Docker socket. The phase runner
+starts that container where it would start Harbor, so Stop, the time limit, the
+exit code and shipping stay as they are. The package's `jobs` folder
+is the phase's job folder. Everything else in the package stays on the machine and
+is deleted when the launcher ends.
+
+Empty `args` become `--yes --job-name <job id>`. Given ones are passed word for
+word. A launcher that names its own job folder has that folder renamed to the job
+id after it ends, when it is the only one. Until then the live steps are read from
+it under its own name.
+
+The job is graded in place: the launcher runs its own verifier.
+
+## Who may launch
+
+A launcher with the Docker socket controls its machine, and that machine holds
+the shared runner identity (TM-27 in the
+[threat model](../architectures/security-threat-model.md)). So only the person who
+added the exact version may launch it. An admin may not. Submit answers 409 to
+anyone else. A retry is open to the job's submitter alone, who is that person.
+
+## Consequences
+
+- It runs on the `gcpbatch` lane only. The local Docker lane has no machine to
+  give the launcher.
+- Submit neither checks nor freezes images, since the launcher builds and pulls
+  its own. Our Compose policy is not applied either.
+- `task.toml` sizes the task's own containers and not what the launcher starts beside
+  them. A launch that names no machine type gets 8 vCPUs and 16 GB
+  (`e2-custom-8-16384`), and one that names no disk gets 100 GB. A task that declares
+  more gets a larger machine or disk. A GPU task keeps the machine of its GPU shape.
+- It gets a STANDARD machine unless the launch names SPOT, whatever the deployment's
+  default: Batch reruns a preempted SPOT task, which would pay for the whole team twice.
+- `done.json` records no Harbor commit, because the launcher brings its own Harbor.
+- A regrade runs our Harbor on the recorded trial and never the launcher.
+- Containers the launcher keeps after it ends go with the machine.
+- [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)'s per-job account is
+  what would let others launch such a version.

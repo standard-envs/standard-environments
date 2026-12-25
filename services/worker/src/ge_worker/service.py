@@ -348,6 +348,7 @@ from ge_core.gcp_batch.placement import (
     quota_paced_payload,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
+from ge_core.gcp_batch.start_sh import start_sh_args
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     BUDGET_ZERO_KEY,
@@ -6922,7 +6923,10 @@ class JobService:
         *,
         task_bundle_root: Path | None = None,
     ) -> None:
-        """Check the actual inputs before every local launch or new Batch phase."""
+        """Check the actual inputs before every local launch or new Batch phase; a
+        package's own launcher starts its services itself, as submit already allowed."""
+        if start_sh_args(job.harbor_job_config) is not None:
+            return
         for entry in job.harbor_job_config.get("tasks") or []:
             path = entry.get("path") if isinstance(entry, dict) else None
             if not isinstance(path, str) or not path:

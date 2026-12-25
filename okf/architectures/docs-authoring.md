@@ -594,7 +594,13 @@ and that `--repo` says after the upload whether that GitHub repository is connec
 the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 The Import from GitHub guide shows how to publish a committed launcher
 package. It lists the files excluded on push, the local override mapping,
-the scan and trust options and the layout restored by pull.
+the scan and trust options and the layout restored by pull. Its section
+"Run a package's own start.sh" (STA-1585) describes the `start_sh` request of
+`POST /jobs`: who may send it, where it runs, what `args` and the machine default to,
+what may stand beside it and what a regrade does. A change to `StartShLaunchRequest`,
+the checks beside it or `_start_sh_machine` updates it, and `test_docs_seed_content.py`
+validates its example. The Upload requirements guide says an ordinary run does not
+start such a script.
 
 Every other guide that shows a `$ se` command (Validate and push, API keys, Harnesses, Grading, Import from GitHub)
 links the CLI guide's Set up before its first one, because `se` is not published and a reader would not otherwise know

@@ -142,6 +142,7 @@ from ge_cli_core.models.job_env import (
 from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
+from ge_core.gcp_batch.start_sh import start_sh_args
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.load_settings import (
     LOAD_SETTINGS,
@@ -440,10 +441,11 @@ def config_agent_entries(config: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def runs_team(config: dict[str, Any] | None) -> bool:
-    """Whether a job runs one team lineup, whose rows hold its seats."""
-    return [entry.get("name") for entry in config_agent_entries(config)] == [
-        TEAM_HARNESS
-    ]
+    """Whether a job runs one team lineup, whose rows hold its seats; a launch from a
+    package's own `start.sh` names the same agent and brings its team itself."""
+    return start_sh_args(config or {}) is None and [
+        entry.get("name") for entry in config_agent_entries(config)
+    ] == [TEAM_HARNESS]
 
 
 def slot_agent_index(

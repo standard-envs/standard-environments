@@ -201,6 +201,14 @@ def raw_judge_credential_admitted(
     return state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK
 
 
+def start_sh_refusal(contributor_id: str | None, principal: Principal) -> str | None:
+    """Why *principal* may not run this version's own `start.sh`: it drives the run
+    machine's Docker, so only the person who added the version may, no admin bypass."""
+    if contributor_id == principal.user_id:
+        return None
+    return "only the person who added this task version may launch its start.sh"
+
+
 async def raw_judge_credential_admitted_for_job(
     session: AsyncSession,
     *,

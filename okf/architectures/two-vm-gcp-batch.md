@@ -1536,6 +1536,34 @@ not apply to it. Every new team launch is one ([ADR-0095](../adrs/adr-0095-a-hos
   still reads the zlib form stored before 2026-12-24. All other jobs' secrets are
   stored as before.
 
+## A launch from the package's own start.sh
+
+A job config with `start_sh` ([ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md))
+makes the agent phase run the task package's `start.sh` in place of Harbor.
+
+- **Where.** `start_sh.start_sh_container` copies the materialised task to
+  `<work>/.operator-<job>/package` in its author's layout (`restore_package`, which
+  `se task pull` shares) and creates a container of the runner image with the VM's
+  Docker socket. Both folders are mounted at the VM's own paths, since the daemon
+  resolves the launcher's mounts there. `start.sh` is made executable for its owner,
+  whatever mode it was stored with. `uv` comes from the image's
+  `/opt/ge/hub-runtime.tar`.
+- **Supervision.** `LocalHarborRunner` attaches to that container as to Harbor, so
+  its exit code is the phase's. Stop sends it TERM and
+  waits up to 60 s for it to end. The containers a launcher started are its own to stop; a launcher that
+  runs Harbor as a child and dies first leaves them for the VM's deletion.
+- **What ships.** The package's `jobs` is a link to `runner/<job>/jobs`, and only
+  the runner folder ships. The package and its container are removed when the phase
+  ends, whatever the outcome.
+- **Live steps.** `VmLivePublication` watches `jobs` and before each snapshot asks
+  `launched_folder` which folder to read: the job id's own, or the only one there.
+  The final snapshot asks too, and `adopt_job_folder` renames that folder afterwards.
+  Two folders without the job id's show nothing further and are left as they are.
+- **What is skipped.** No image is approved, pulled or tagged for the task, and
+  `done.json` carries no `harbor_commit`.
+- **Refused.** `run_phase` raises `PhaseSetupError` for a grader phase, for more
+  than one task and without a runner image.
+
 ## Hosted team image preparation
 
 The API helper `jobs.hosted_team_images` takes a stored task, a hosted

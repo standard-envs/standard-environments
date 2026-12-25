@@ -1,0 +1,263 @@
+"""Launching a team package from its own `start.sh`: who may, where, what is kept."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+from test_gcpbatch_graded_in_place import SELECTION, _serve, _settings
+from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
+
+from ge_api.routers import jobs as jobs_router
+from ge_api.schemas import JobSubmitRequest, SandboxSelection
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    sandbox_columns,
+    submit_task_job,
+)
+from ge_api.services.runs import runs_team
+from ge_api.services.sandbox import resolve_sandbox
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
+from ge_core.ports.identity import Principal, Role
+
+START_SH = {"team/launcher/start.sh": "#!/bin/sh\n"}
+#: An image an ordinary gcpbatch launch refuses: a build from an unapproved source.
+UNAPPROVED = {
+    "environment/Dockerfile": "FROM registry.example/unapproved:1\n",
+    "environment/docker-compose.yaml": "services:\n  main:\n    privileged: true\n",
+}
+#: Its verifier is separate, so an ordinary launch grades it on a second machine.
+TASK_TOML = SEPARATE_TOML.read_text()
+
+
+async def _resolve(selection: SandboxSelection | None) -> tuple[str, dict[str, object]]:
+    """The lane and kwargs a start.sh launch of the served bundle records."""
+    return await resolve_sandbox(
+        selection,
+        settings=_settings(),
+        storage=object(),
+        task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
+        session=AsyncMock(),
+        start_sh=True,
+    )
+
+
+async def test_the_launchers_own_images_are_not_checked_and_one_machine_grades(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """The launcher builds on the run's machine and grades there."""
+    _serve(monkeypatch, tmp_path, TASK_TOML, START_SH | UNAPPROVED)
+    environment, kwargs = await _resolve(SELECTION)
+    assert environment == "gcpbatch"
+    assert kwargs[GRADED_IN_PLACE] is True
+    assert "images" not in kwargs
+
+
+@pytest.mark.parametrize(
+    ("start_sh", "asked", "stored"),
+    [(True, None, "STANDARD"), (True, "SPOT", "SPOT"), (False, None, None)],
+)
+async def test_a_launcher_gets_a_machine_that_is_never_rerun_unless_spot_is_asked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, start_sh, asked, stored
+) -> None:
+    """Batch reruns a preempted SPOT task, which would pay for the whole team twice; an
+    ordinary launch still stores nothing and takes the deployment's own default."""
+    _serve(monkeypatch, tmp_path, TASK_TOML, START_SH)
+    settings = _settings()
+    settings.gcpbatch.provisioning_model = "SPOT"
+    _, kwargs = await resolve_sandbox(
+        SELECTION.model_copy(update={"provisioning_model": asked}),
+        settings=settings,
+        storage=object(),
+        task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
+        session=AsyncMock(),
+        start_sh=start_sh,
+    )
+    assert sandbox_columns(kwargs)["sandbox_provisioning_model"] == stored
+
+
+def _sized(size: str) -> str:
+    """A task.toml whose environment declares *size*."""
+    return f'version = "1.0"\n[environment]\n{size}\n'
+
+
+@pytest.mark.parametrize(
+    ("start_sh", "size", "asked", "machine", "disk"),
+    [
+        (True, "cpus = 2\nmemory_mb = 4096", {}, "e2-custom-8-16384", 100),
+        (True, "", {}, "e2-custom-8-16384", 100),
+        (
+            True,
+            "cpus = 2\nmemory_mb = 4096",
+            {"machine_type": "e2-standard-4", "disk_gb": 60},
+            "e2-standard-4",
+            60,
+        ),
+        # More CPUs, or more memory alone, never gets fewer of the other than 8 and 16.
+        (True, "cpus = 12\nmemory_mb = 4096", {}, "n2-standard-16", 100),
+        (True, "cpus = 2\nmemory_mb = 40960", {}, "n2-highmem-8", 100),
+        # Its GPU shape sets the machine, so no CPU type is named beside it.
+        (True, 'gpus = 1\ngpu_types = ["T4"]', {}, None, 100),
+        (False, "cpus = 2\nmemory_mb = 4096", {}, None, None),
+    ],
+)
+async def test_a_launcher_that_names_no_machine_gets_room_for_what_it_starts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, start_sh, size, asked, machine, disk
+) -> None:
+    """task.toml sizes the task's containers and not the launcher's agents, so it can
+    raise the machine and never lower it; a named one and an ordinary launch stay."""
+    _serve(monkeypatch, tmp_path, _sized(size), START_SH)
+    _, kwargs = await resolve_sandbox(
+        SELECTION.model_copy(update=asked),
+        settings=_settings(),
+        storage=object(),
+        task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
+        session=AsyncMock(),
+        start_sh=start_sh,
+    )
+    columns = sandbox_columns(kwargs)
+    assert columns["sandbox_machine_type"] == machine
+    assert columns["sandbox_disk_gib"] == disk
+
+
+async def test_a_version_without_a_start_sh_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """Refused at submit, before a machine starts for nothing."""
+    _serve(monkeypatch, tmp_path, TASK_TOML)
+    with pytest.raises(JobSubmissionRefused, match=r"no start\.sh"):
+        await _resolve(SELECTION)
+
+
+@pytest.mark.parametrize("selection", [None, SandboxSelection(provider="docker")])
+async def test_only_gcpbatch_runs_a_start_sh(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, selection: SandboxSelection | None
+) -> None:
+    """No other lane gives the launcher a machine of its own."""
+    _serve(monkeypatch, tmp_path, TASK_TOML, START_SH)
+    with pytest.raises(JobSubmissionRefused, match="gcpbatch only"):
+        await _resolve(selection)
+
+
+def _body(**changes: object) -> JobSubmitRequest:
+    """A start.sh launch request."""
+    return JobSubmitRequest.model_validate(
+        {
+            "task_id": str(uuid4()),
+            "agents": ["team-harness"],
+            "sandbox": {"provider": "gcpbatch"},
+            "start_sh": {"args": ["--preflight"]},
+        }
+        | changes
+    )
+
+
+@pytest.mark.parametrize(
+    ("user", "admin", "allowed"),
+    [("author", False, True), ("other", False, False), ("boss", True, False)],
+)
+async def test_only_the_person_who_added_the_version_may_launch_it(
+    monkeypatch: pytest.MonkeyPatch, user: str, admin: bool, allowed: bool
+) -> None:
+    """The launcher drives the machine's Docker, so not even an admin may."""
+    subject = SimpleNamespace(
+        task_id=uuid4(), archive_digest="sha256:a", contributor_id="author"
+    )
+    reached = AsyncMock(side_effect=JobSubmissionRefused("reached the sandbox"))
+    monkeypatch.setattr(
+        jobs_router, "_submitted_subject", AsyncMock(return_value=subject)
+    )
+    monkeypatch.setattr(jobs_router, "refresh_missing_picks", AsyncMock())
+    monkeypatch.setattr(jobs_router, "ModelAdmission", Mock(return_value=AsyncMock()))
+    monkeypatch.setattr(jobs_router, "launch_overlay_record", AsyncMock())
+    monkeypatch.setattr(
+        jobs_router, "CredentialPreflight", Mock(return_value=AsyncMock())
+    )
+    monkeypatch.setattr(jobs_router, "freeze_launch_versions", AsyncMock())
+    monkeypatch.setattr(jobs_router, "resolve_sandbox", reached)
+    with pytest.raises(HTTPException) as refused:
+        await jobs_router.create_job(
+            principal=Principal(
+                user_id=user, role=Role.ADMIN if admin else Role.CONTRIBUTOR
+            ),
+            session=AsyncMock(),
+            services=Mock(),
+            settings=Mock(),
+            catalogs=Mock(),
+            harness_registry=Mock(),
+            body=_body(),
+            image_publisher=Mock(),
+            image_liveness=Mock(),
+        )
+    assert refused.value.status_code == 409
+    if allowed:
+        assert refused.value.detail == "reached the sandbox"
+        assert reached.await_args.kwargs["start_sh"] is True
+    else:
+        assert "only the person who added" in refused.value.detail
+        reached.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"agents": ["oracle"]},
+        {"n_attempts": 2},
+        {"models": ["m"]},
+        {"judge_credential_id": str(uuid4())},
+        {"start_sh": {"args": [], "shell": "x"}},
+    ],
+)
+def test_the_request_refuses_what_a_launcher_would_ignore(
+    changes: dict[str, object],
+) -> None:
+    """A model, a key or a second round would be dropped without a word."""
+    with pytest.raises(ValidationError):
+        _body(**changes)
+
+
+@pytest.mark.parametrize("start_sh", [{"args": ["--preflight"]}, None])
+async def test_the_job_keeps_the_arguments_only_when_asked(
+    start_sh: dict[str, object] | None,
+) -> None:
+    """The stored config carries the key for the run's machine; off by default."""
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=None),
+        scalar=AsyncMock(return_value=None),
+        scalars=AsyncMock(return_value=[]),
+        execute=AsyncMock(return_value=SimpleNamespace()),
+        add=Mock(),
+        flush=AsyncMock(return_value=None),
+    )
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:" + "a" * 64,
+        digest="sha256:" + "b" * 64,
+        org="dev",
+    )
+    job = await submit_task_job(
+        session,  # type: ignore[arg-type]
+        task,  # type: ignore[arg-type]
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=10.0)),
+        model_catalogs=(),
+        agents=["team-harness"],
+        submitted_by="author",
+        environment="gcpbatch",
+        may_spend_owner_keys=False,
+        start_sh=start_sh,
+    )
+    assert job.harbor_job_config.get("start_sh") == start_sh
+    assert job.harbor_job_config["agents"] == [{"name": "team-harness"}]
+
+
+def test_only_a_lineup_of_ours_makes_a_team_run() -> None:
+    """Both jobs name `team-harness`; the launcher's has no lineup row to look for."""
+    ours = {"agents": [{"name": "team-harness"}]}
+    assert runs_team(ours)
+    assert not runs_team(ours | {"start_sh": {"args": []}})

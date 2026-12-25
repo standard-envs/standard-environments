@@ -91,6 +91,7 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
+from ge_api.services.owner_trust import start_sh_refusal
 from ge_api.services.run_group_lanes import remote_lane_reasons, team_lane_refusal
 from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.run_groups import RunGroupRefused
@@ -360,6 +361,10 @@ async def create_job(
 
     try:
         require_stored_archive(subject)
+        if body.start_sh is not None and (
+            refusal := start_sh_refusal(subject.contributor_id, principal)
+        ):
+            raise JobSubmissionRefused(refusal)
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         skill_overlay = await launch_overlay_record(
@@ -398,6 +403,7 @@ async def create_job(
                 image_publisher=image_publisher if principal.is_admin else None,
                 image_liveness=image_liveness,
                 gateway=body.gateway,
+                start_sh=body.start_sh is not None,
             )
         except ImagePublishPending as exc:
             # Hold the job on the publish it started instead of failing the
@@ -505,6 +511,7 @@ async def create_job(
             skill_overlay=skill_overlay,
             model_admission=admission,
             team=body.team,
+            start_sh=body.start_sh.model_dump() if body.start_sh else None,
         )
     except SkillOverlayNotFound as exc:
         raise HTTPException(
