@@ -18,6 +18,7 @@ PROXY_ENV_KEEP = (
     "NODE_EXTRA_CA_CERTS",
     "REQUESTS_CA_BUNDLE",
     "JAVA_TOOL_OPTIONS",
+    "NODE_USE_ENV_PROXY",
 )
 BASE_PACKAGES = (
     "ca-certificates",
