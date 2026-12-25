@@ -1559,6 +1559,74 @@ def test_every_se_sandbox_command_the_sandboxes_guide_shows_is_registered():
     assert shown and shown <= set(_se_sandbox_group().commands)
 
 
+def _unregistered_command_words(line: str) -> list[str]:
+    """Lowercase words in a `se sandbox` line's command position that the CLI lacks."""
+    node = _se_sandbox_group()
+    for word in line.removeprefix("$ ").split()[2:]:
+        if word in node.commands:
+            found = node.commands[word]
+            if not isinstance(found, TyperGroup):
+                return []
+            node = found
+        elif re.fullmatch(r"[a-z][a-z-]*", word):
+            return [word]
+    return []
+
+
+def _numbers_shown(blocks: list[dict]) -> list[int]:
+    """The number a docs page shows per numbered item, as docs-blocks.tsx counts."""
+    shown: list[int] = []
+    number = 0
+    for block in blocks:
+        if block["type"] != "numberedListItem":
+            number = 0
+            continue
+        start = block["props"].get("start")
+        number = start if isinstance(start, int) else number + 1
+        shown.append(number)
+    return shown
+
+
+def test_every_se_sandbox_command_path_the_guide_shows_is_registered():
+    """Each command a `se sandbox` line shows, nested words too, is registered."""
+    lines = _sandboxes_command_lines()
+    assert lines
+    missing = {line: _unregistered_command_words(line) for line in lines}
+    assert {line: words for line, words in missing.items() if words} == {}
+
+
+def test_command_path_check_catches_a_subcommand_the_cli_lacks():
+    """`setup ssh-config` is caught; `secret set-custom` is registered, so it passes."""
+    assert _unregistered_command_words("se sandbox setup ssh-config") == ["ssh-config"]
+    assert (
+        _unregistered_command_words("$ se sandbox secret set-custom --env NAME") == []
+    )
+
+
+def test_first_launch_steps_show_the_numbers_one_to_five():
+    """The five steps of Your first launch show 1 to 5, not 1 at each step."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")["blocks"]
+    start = next(i for i, b in enumerate(blocks) if b["id"] == "sandboxes-first-launch")
+    end = next(
+        i for i in range(start + 1, len(blocks)) if blocks[i]["type"] == "heading"
+    )
+    assert _numbers_shown(blocks[start + 1 : end]) == [1, 2, 3, 4, 5]
+
+
+def test_setups_messages_start_after_a_lead_in_sentence():
+    """The Setups and builds page messages follow a paragraph that introduces them."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")["blocks"]
+    index = next(i for i, b in enumerate(blocks) if b["id"] == "sandboxes-setups-empty")
+    lead = blocks[index - 1]
+    assert lead["type"] == "paragraph" and _inline(lead["content"]).endswith(":")
+
+
+def test_ssh_setup_says_plain_ssh_works_without_it():
+    """The setup paragraph says `se sandbox ssh NAME` needs no setup (ADR-0090)."""
+    text = _inline(_block("sandboxes", "sandboxes-ssh-setup-p")["content"])
+    assert "works without it" in text
+
+
 def test_every_option_the_sandboxes_guide_shows_is_one_the_cli_registers():
     """Each `--flag` the guide shows is an option of some `se sandbox` command.
     Prose and code blocks both count, so a flag the CLI lacks fails the guide."""
