@@ -66,7 +66,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
   if (current) return `Working on ${loaded.find((run) => run.folder === current.folder)?.name ?? current.folder}.`;
   const next = records.lanes.find((each) => each.name === lane)?.nextRun;
   const waiting = runs.find((run) => run.folder === next)?.waiting;
-  return waiting ? reasonText(waiting, linked) : "Nothing starts now. The next run that ends will.";
+  return waiting ? reasonText(waiting, linked) : "Nothing starts now. The next run the workflow reports as ended will.";
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */

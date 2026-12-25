@@ -313,7 +313,7 @@ it("keeps the runs, with no status, while the service does not answer, and reads
     "href", `/tasks/workflows/${WF}/runs/r-mac-nightly`,
   );
   expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
-  expect(within(nightly).queryByText(/hasn't reached/)).not.toBeInTheDocument();
+  expect(within(nightly).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
   // With no records the page can't say what a press would do, so it offers none.
   expect(within(nightly).queryByRole("button")).not.toBeInTheDocument();
 
@@ -366,7 +366,7 @@ it("says there are no records, and gives the runs no status, for a workflow the 
   renderPage();
   expect(await screen.findByText("No refinement records yet.")).toBeInTheDocument();
   const nightly = await row("nightly");
-  expect(within(nightly).queryByText(/hasn't reached/)).not.toBeInTheDocument();
+  expect(within(nightly).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
   expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
 });
 
@@ -375,9 +375,9 @@ it("says a run the service has no record of has not reached it, with no status",
   service(doc({ runs: [record("nightly")] }));
   renderPage();
   const unsent = await refinedRow("unsent");
-  expect(within(unsent).getByText("This run's end hasn't reached Trace to Skill yet.")).toBeInTheDocument();
+  expect(within(unsent).getByText("Trace to Skill has no report from the workflow that this run ended.")).toBeInTheDocument();
   expect(within(unsent).queryByText("Waiting")).not.toBeInTheDocument();
-  expect(within(await row("nightly")).queryByText(/hasn't reached/)).not.toBeInTheDocument();
+  expect(within(await row("nightly")).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
 });
 
 it("shows a waiting run's reason, and which run is next", async () => {
@@ -606,7 +606,7 @@ it("sends a run's folder and the newest round it shows, and nothing twice while 
     [`/refinement/workflows/${WF}/refine`, { lane: "mac", run: "f-unsent", seen: null }],
     [`/refinement/workflows/${WF}/refine`, { lane: "mac", run: "f-nightly", seen: "r1" }],
   ]);
-  expect(within(unsent).getByText(/hasn't reached/)).toBeInTheDocument();
+  expect(within(unsent).getByText(/no report from the workflow/)).toBeInTheDocument();
 
   made.answer = doc({
     runs: [record("unsent", { waiting: { code: "not_started_yet", summary: "The round has not started yet." }, actions: buttons() })],
@@ -830,4 +830,41 @@ it("draws its owner's buttons once an admin lets them in from another tab", asyn
   view.rerender(<WorkflowPageView workflowId={WF} />);
 
   expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
+});
+
+it("turns a lane on and groups it from the workflow's own page", async () => {
+  const takes = (name: string, type: string, choices: string[] | null) => [{ name, type, choices, required: true }];
+  const off = lane("mac", {
+    on: false,
+    status: "off",
+    actions: [
+      action("switch", "On", { input: takes("on", "boolean", null) }),
+      action("group", "Grouping", { input: takes("group", "choice", ["on", "review", "off"]) }),
+    ],
+  });
+  app();
+  const made = service(doc({ lanes: [off], runs: [record("nightly")] }));
+  renderPage();
+
+  const mac = within(await screen.findByRole("region", { name: "mac lane" }));
+  await userEvent.click(await mac.findByRole("checkbox", { name: "On" }));
+  await userEvent.selectOptions(mac.getByRole("combobox", { name: "Grouping" }), "review");
+
+  await waitFor(() => expect(made.sent).toEqual([
+    [`/refinement/workflows/${WF}/switch`, { lane: "mac", on: true }],
+    [`/refinement/workflows/${WF}/settings/group`, { value: "review", lane: "mac" }],
+  ]));
+});
+
+it("hides the lanes that are off from the page too, but not one with a run still going", async () => {
+  app({ runs: [run("mac", "nightly"), run("linux", "nightly"), run("linux", "going", { ended_at: null })] });
+  service(doc({
+    workflows: [workflowRecord({ hide_off: true })],
+    lanes: [lane("mac", { on: false, status: "off" }), lane("linux", { on: false, status: "off" })],
+  }));
+  renderPage();
+
+  expect(await screen.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
+  expect(screen.getByRole("region", { name: "linux lane" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "mac lane" })).not.toBeInTheDocument();
 });

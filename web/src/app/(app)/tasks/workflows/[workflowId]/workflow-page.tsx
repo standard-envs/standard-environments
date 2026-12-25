@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 
 import { SECTION_FRAME, sectionClass } from "@/components/benchmark-sections";
 import { WorkflowDownloadButton } from "@/components/workflow-download";
-import { counted, Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
+import { hideable, HideOffLanes, isOn, LaneHeading } from "@/components/workflow-lane-controls";
+import { Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
@@ -155,7 +156,10 @@ function Lanes({
       <p className="font-mono text-[11px] text-faint">Loading runs…</p>
     );
   }
-  const ended = list.data.pages.flatMap((page) => page.runs).filter((run) => run.ended_at !== null);
+  const loaded = list.data.pages.flatMap((page) => page.runs);
+  const ended = loaded.filter((run) => run.ended_at !== null);
+  // A lane's row and its hiding read the runs still going too, as on the list.
+  const every = new Map(lanesOf(loaded).map((lane) => [lane.name, lane.runs]));
   const grouped = lanesOf(ended);
   const ran = new Set(grouped.map((lane) => lane.name));
   // A lane the service knows with no finished run loaded is listed after the rest, as on the list.
@@ -163,6 +167,11 @@ function Lanes({
     ...grouped,
     ...(records?.lanes ?? []).filter((lane) => !ran.has(lane.name)).map((lane) => ({ name: lane.name, runs: [] })),
   ];
+  const anyOff = owned && records !== null && lanes.some((lane) => !isOn(records, lane.name));
+  const hideOff = owned && (records?.workflow?.hideOff ?? false);
+  const shown = hideOff && records
+    ? lanes.filter((lane) => !hideable({ name: lane.name, runs: every.get(lane.name) ?? [] }, records))
+    : lanes;
   return (
     <>
       {list.isError ? <Failure text="Could not refresh this workflow's runs." onRetry={retry} /> : null}
@@ -178,33 +187,32 @@ function Lanes({
           linked={linked}
         />
       ) : null}
-      {lanes.map(({ name, runs }) => {
-        const record = records?.lanes.find((each) => each.name === name);
-        return (
-          <section key={name} aria-label={`${name} lane`} className="surface-card overflow-hidden">
-            <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
-              <h2 className="min-w-0 break-words font-mono text-[11.5px] font-medium">{name}</h2>
-              {record ? (
-                <span className="font-mono text-[10.5px] text-faint">
-                  {counted(record.runs, "run")} · {record.open} not refined yet
-                </span>
-              ) : null}
-              {owned ? (
-                <Link className="button-secondary ml-auto" href={workflowSettingsHref(workflowId, name)} aria-label={`${name} settings`}>
-                  Settings
-                </Link>
-              ) : null}
+      {hideOff || anyOff ? <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} /> : null}
+      {shown.map(({ name, runs }) => (
+        <section key={name} aria-label={`${name} lane`} className="surface-card overflow-hidden">
+          <div className="flex items-start gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+            <div className="min-w-0 flex-1">
+              {records ? (
+                <LaneHeading workflowId={workflowId} userId={userId} name={name} runs={every.get(name) ?? []} records={records} owned={owned} linked={linked} />
+              ) : (
+                <h2 className="min-w-0 break-words font-mono text-[11.5px] font-medium">{name}</h2>
+              )}
             </div>
-            {runs.length > 0 ? (
-              <ul className="divide-y divide-border-soft px-4">
-                {runs.map((run) => (
-                  <WorkflowPageRun key={run.run_id} run={run} records={records} owned={owned} userId={userId} linked={linked} />
-                ))}
-              </ul>
+            {owned ? (
+              <Link className="button-secondary" href={workflowSettingsHref(workflowId, name)} aria-label={`${name} settings`}>
+                Settings
+              </Link>
             ) : null}
-          </section>
-        );
-      })}
+          </div>
+          {runs.length > 0 ? (
+            <ul className="divide-y divide-border-soft px-4">
+              {runs.map((run) => (
+                <WorkflowPageRun key={run.run_id} run={run} records={records} owned={owned} userId={userId} linked={linked} />
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ))}
       {/* Said only once every page is read: an older run may have ended. */}
       {ended.length === 0 && !list.hasNextPage && !list.isError ? (
         <p className="font-mono text-[11px] text-faint">No finished runs yet.</p>

@@ -22,7 +22,7 @@ const OUTCOMES = [
   ["started", "Started"],
   ["waiting", "Waiting"],
   ["waiting_for_group", "Waiting for the master plan"],
-  ["workflow_off", "Workflow off"],
+  ["workflow_off", "Lane off"],
   ["failed", "Failed"],
 ] as const;
 

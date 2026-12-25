@@ -418,7 +418,7 @@ it.each([
 it.each([
   ["a round of its run working", { runs: [record("nightly", { round: "run-1" })], rounds: [round("run-1")] }, "Working on nightly."],
   ["a run that waits", { runs: [record("nightly", { waiting: { code: "no_credit", summary: "It waits for credit." } })] }, "It waits for credit."],
-  ["nothing to start", { runs: [record("nightly")] }, "Nothing starts now. The next run that ends will."],
+  ["nothing to start", { runs: [record("nightly")] }, "Nothing starts now. The next run the workflow reports as ended will."],
   // No loaded run has this folder, so there is no name of the app's to show.
   ["a round of a run not loaded yet", { runs: [record("older", { round: "run-1" })], rounds: [round("run-1")] }, "Working on f-older."],
 ])("says after the press what the lane is doing, given %s", async (_case, records, line) => {
@@ -474,7 +474,7 @@ it("keeps the line after a press only while the records still say it", async () 
     rounds: [],
   };
   const made = pressed({ lanes: [lane("mac")] }, records);
-  const line = "Nothing starts now. The next run that ends will.";
+  const line = "Nothing starts now. The next run the workflow reports as ended will.";
 
   renderSection();
   const mac = await laneSection("mac");
