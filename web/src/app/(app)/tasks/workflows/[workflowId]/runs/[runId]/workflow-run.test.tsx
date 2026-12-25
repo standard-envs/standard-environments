@@ -299,6 +299,18 @@ it("renders empty run and empty session states", async () => {
   expect(await screen.findByText("No steps yet.")).toBeInTheDocument();
 });
 
+it("says No sessions, not yet, once the run has ended with none", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(makeRun({ sessions: [], ended_at: "2026-12-22T01:00:00Z" }))),
+  );
+
+  renderRun();
+
+  expect(await screen.findByText("No sessions.")).toBeInTheDocument();
+  expect(screen.queryByText("No sessions yet.")).toBeNull();
+});
+
 it("renders not found on 404 without a retry button", async () => {
   vi.stubGlobal(
     "fetch",

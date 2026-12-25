@@ -299,7 +299,7 @@ function WorkflowRunBody({
         />
       ) : null}
       {sessions.length === 0 ? (
-        <StatusLine text="No sessions yet." />
+        <StatusLine text={run.data.ended_at !== null ? "No sessions." : "No sessions yet."} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[19rem_minmax(0,1fr)]">
           <nav
