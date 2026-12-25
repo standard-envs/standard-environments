@@ -633,7 +633,8 @@ Replay confirms that repeating the import returns the same publication.
 The Task format guide's Live log section says how a task names the log its runs show live, how a line is read,
 when the live view stops and what it leaves out ([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md));
 `test_docs_seed_content.py` holds its example and its size to the live reader. The Workbench guide's Live log section
-says what the tab does, that the log loads only while the tab is open, and that Cancel stands beside it.
+says what the tab does, that the log loads only while the tab is open, that the text and the place stay when the run
+ends, and that Cancel stands beside it.
 Its Runs section says how Transcript shows a team run: one button for each agent, the order of the buttons, and when a transcript loads (STA-1588).
 
 The Task format guide's Separate verifier approval section explains when Docker and

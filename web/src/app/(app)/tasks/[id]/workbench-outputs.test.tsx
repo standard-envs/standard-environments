@@ -285,8 +285,8 @@ async function renderActiveWorkbench(options: {
     <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
   );
   /** Build the workbench under the requested viewer. */
-  const workbenchFor = (identity?: Identity) => {
-    const workbench = <Workbench taskId={TASK_ID} initialJobId={JOB_ID} />;
+  const workbenchFor = (identity?: Identity, jobId = JOB_ID) => {
+    const workbench = <Workbench taskId={TASK_ID} initialJobId={jobId} />;
     return (
       <IdentityProvider initialIdentity={identity}>
         {options.withDocs ? <DocsProvider><WorkbenchDocs>{workbench}</WorkbenchDocs></DocsProvider> : workbench}
@@ -300,7 +300,12 @@ async function renderActiveWorkbench(options: {
   await screen.findByRole("tab", { name: "Transcript" });
   /** Switch the verified viewer without recreating the query client. */
   const changeViewer = (identity: Identity) => rerender(workbenchFor(identity));
-  return { client, fetchJob, fetchTranscript, changeViewer };
+  /** Open another run of the task on the same page, its job already read. */
+  const changeJob = (job: api.PlatformJob) => {
+    client.setQueryData(queryKeys.job(job.id, "dev-contributor"), job);
+    rerender(workbenchFor(options.identity, job.id));
+  };
+  return { client, fetchJob, fetchTranscript, changeViewer, changeJob };
 }
 
 afterEach(() => {
@@ -1154,6 +1159,96 @@ it.each([["cancelled", "Live log", 1], ["failed", "Logs", 0]] as const)(
     if (streams) await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Start."));
   },
 );
+
+it.each([
+  ["succeeded", "at the newest line", 800, 1000],
+  ["succeeded", "scrolled up", 300, 300],
+  ["failed", "at the newest line", 800, 1000],
+  ["failed", "scrolled up", 300, 300],
+] as const)("keeps the log and the place of a reader when the run has %s, %s", async (status, _place, scrolledTo, staysAt) => {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+  const ref = `${JOB_ID}:hello__abc1234`;
+  const open = liveLogStream(ref);
+  let send: Parameters<typeof trialStream.streamTrial>[1] | undefined;
+  const { fetchJob } = await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: (reference, onEvent) => {
+      send ??= onEvent;
+      return reference === ref ? open(reference, onEvent) : new Promise(() => undefined);
+    },
+  });
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Start."));
+  const box = screen.getByTestId("live-log-text");
+  /** Put the reader's view at *top*, as a scroll does. */
+  const scroll = (top: number) => act(() => { box.scrollTop = top; box.dispatchEvent(new Event("scroll", { bubbles: true })); });
+  scroll(scrolledTo);
+
+  // The trial is stored while the job still runs; the job's own end comes after it.
+  for (const next of ["running", status] as const) {
+    fetchJob.mockResolvedValue({ ...JOB, status: next, trialIds: [TRIAL_ID], liveTrialIds: [] });
+    await act(async () => { emitChange([`job:${JOB_ID}`]); });
+    await screen.findByRole("tab", { name: "Outputs" });
+  }
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
+  expect(screen.getByRole("tab", { name: "Live log" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByTestId("live-log-text"), "the same box, never drawn anew").toBe(box);
+  expect(box).toHaveTextContent("planner says Start.");
+  expect(trialStream.streamTrial, "the log is not read a second time").toHaveBeenCalledOnce();
+
+  scroll(scrolledTo);
+  await act(async () => {
+    await send!({ type: "step", id: 2, data: { step_id: 2, source: "agent", message: "10:00:02  planner  says  Done.\n" } });
+  });
+  await waitFor(() => expect(box).toHaveTextContent("planner says Done."));
+  expect(box.scrollTop).toBe(staysAt);
+});
+
+it("still moves a reader on Transcript to Logs when the run fails", async () => {
+  const user = userEvent.setup();
+  const ref = `${JOB_ID}:hello__abc1234`;
+  const { fetchJob } = await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: liveLogStream(ref),
+  });
+  await user.click(screen.getByRole("tab", { name: "Transcript" }));
+  fetchJob.mockResolvedValue({ ...JOB, status: "failed", trialIds: [TRIAL_ID], liveTrialIds: [] });
+  await act(async () => { emitChange([`job:${JOB_ID}`]); });
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute("aria-selected", "true"));
+});
+
+it("moves a reader on Live log to Logs when the run fails before its log has a line", async () => {
+  const ref = `${JOB_ID}:hello__abc1234`;
+  const { fetchJob } = await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: liveStatePublisher(ref),
+  });
+  expect(await screen.findByText("Waiting for the first lines.")).toBeVisible();
+  fetchJob.mockResolvedValue({ ...JOB, status: "failed", trialIds: [], liveTrialIds: [ref] });
+  await act(async () => { emitChange([`job:${JOB_ID}`]); });
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute("aria-selected", "true"));
+});
+
+it("opens another run of the task fresh, not on the log of the run before it", async () => {
+  const user = userEvent.setup();
+  const ref = `${JOB_ID}:hello__abc1234`;
+  const { fetchJob, changeJob } = await renderActiveWorkbench({
+    task: { liveLog: "agent/team.log" },
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: liveLogStream(ref),
+  });
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Start."));
+
+  const other = { ...JOB, id: "0b5a2f0e-6a0c-4c53-9a39-0d2f6f3f7f11" };
+  fetchJob.mockResolvedValue(other);
+  act(() => changeJob(other));
+  expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+  await user.click(screen.getByRole("tab", { name: "Live log" }));
+  expect(vi.mocked(trialStream.streamTrial).mock.calls.map(([reference]) => reference)).toEqual([ref, TRIAL_ID]);
+});
 
 it("still says on Transcript why a run that stored no trial failed", async () => {
   const user = userEvent.setup();
