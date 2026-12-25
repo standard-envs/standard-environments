@@ -3220,6 +3220,8 @@ expected at most (`with_known_trial_tokens`), because leaderboards and public ru
 coverage as a total. `_project_team_run` stores the sum of the trials'
 totals on the job when it read every trial and each has one, and no total otherwise.
 `backfill_cost_metrics` leaves a team trial's tokens as ingest stored them.
+Importing an uploaded run's same files again applies this rule to its stored trial, run and cost record
+(`reread_team_tokens`, called by `task_history._fill_team_totals`, STA-1592). The trial keeps its cost.
 Three limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the
 whole input or output of a seat counted from there is 0; a replay that carries only `result.json` marks a whole
 count as partial; and a trace that ends early, because its seat was cut off, counts as it stands, as an

@@ -359,6 +359,9 @@ def _seat_tokens(
 ) -> tuple[int | None, int | None, int | None]:
     """A seat's input, cached and output tokens from one source: its own trace, as for
     an ordinary trial, or the hub where the trace lacks them or counted nothing."""
+    # Review finding shown invalid (PR 4790, count hub calls that no trace has): a
+    # seat's own record comes first, as an ordinary trial's does, where the gateway's
+    # count only fills a counter left empty or 0 (`results._merge_gateway_usage`).
     own = (trace.get("in"), trace.get("cache"), trace.get("out"))
     # The hub logs 0 for a call that reported no usage, so its 0 is no count.
     n_in, n_out = hub.n_input_tokens or None, hub.n_output_tokens or None

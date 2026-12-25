@@ -3341,59 +3341,42 @@ async def ingest_trial_result(
             hub,
             trial_gateway,
         )
-    if retained is None and (any(known_tokens) or (cost is None and team_known)):
-        # A whole cost with no summary was recorded apart from any trajectory.
-        retained = with_recorded_job_cost(MISSING_INVENTORY, cost)
-    if retained is not None:
+    if (
+        retained is not None
+        and retained.get("total_trajectories", 0) > 1
+        and harness != TEAM_HARNESS
+    ):
         harbor_totals = _token_cost_totals(usage_record)
-        if retained.get("total_trajectories", 0) > 1 and harness != TEAM_HARNESS:
-            for index, field in enumerate(
-                ("prompt_tokens", "cached_tokens", "completion_tokens")
-            ):
-                if (
-                    not harbor_totals[index]
-                    and retained.get(f"{field}_covered_trajectories", 0)
-                    < retained["total_trajectories"]
-                ):
-                    if index == 0:
-                        n_input = None
-                    elif index == 1:
-                        n_cache = None
-                    else:
-                        n_output = None
-        # Review finding shown invalid: every summary here is made by
-        # `summarize_trajectories` or from `MISSING_INVENTORY`, and both set this key.
-        if hub.untraced_seats:
-            retained["total_trajectories"] += hub.untraced_seats
-        if cost is not None:
-            retained = with_measured_trial_cost(retained, cost)
-        if harness == TEAM_HARNESS:
-            retained = with_known_trial_tokens(retained, known_tokens)
-        for field, value in (
-            ("prompt_tokens", n_input),
-            ("cached_tokens", n_cache),
-            ("completion_tokens", n_output),
+        for index, field in enumerate(
+            ("prompt_tokens", "cached_tokens", "completion_tokens")
         ):
-            if value is not None:
-                retained[f"known_{field}"] = value
-                retained[f"{field}_covered_trajectories"] = retained[
-                    "total_trajectories"
-                ]
-        retained = await estimate_retained_cost(
-            session,
-            source_agent_job_id or job_id,
-            agent_info.get("name", ""),
-            model_info.get("name"),
-            retained,
-            catalogs=context.catalogs,
-            catalog_cache=context.catalog_cache,
-            provider=model_info.get("provider"),
-        )
-        # Review finding shown invalid: a known $0 is left out on purpose. The hub logs
-        # $0 for a call it refused, so beside unpriced calls it is no cost.
-        if cost is None and team_known:
-            # After the estimate, which adds up the traces alone and can fall below it.
-            retained = with_known_trial_cost(retained, team_known)
+            if (
+                not harbor_totals[index]
+                and retained.get(f"{field}_covered_trajectories", 0)
+                < retained["total_trajectories"]
+            ):
+                if index == 0:
+                    n_input = None
+                elif index == 1:
+                    n_cache = None
+                else:
+                    n_output = None
+    retained = await _usage_summary(
+        session,
+        retained,
+        (n_input, n_cache, n_output),
+        known_tokens,
+        cost,
+        team_known,
+        hub,
+        job_id=source_agent_job_id or job_id,
+        harness=agent_info.get("name", ""),
+        model=model_info.get("name"),
+        provider=model_info.get("provider"),
+        catalogs=context.catalogs,
+        catalog_cache=context.catalog_cache,
+    )
+    if retained is not None:
         harbor_payload[RETAINED_METRICS_KEY] = retained
 
     from ge_api.services.visibility import job_evidence_allowed
@@ -3977,6 +3960,84 @@ def _team_tokens(
         ):
             return totals, floor
     return (None, None, None), known
+
+
+async def _usage_summary(
+    session: AsyncSession,
+    retained: dict[str, Any] | None,
+    tokens: Sequence[int | None],
+    known_tokens: Sequence[int | None],
+    cost: float | None,
+    team_known: float | None,
+    hub: TeamUsageSummary,
+    *,
+    job_id: UUID | None,
+    harness: str,
+    model: str | None,
+    provider: str | None,
+    catalogs: ModelCatalogService | None = None,
+    catalog_cache: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """The usage summary a trial stores: *retained* with its totals and known amounts,
+    or a new one when it had none; None when nothing is known either."""
+    if retained is None and (any(known_tokens) or (cost is None and team_known)):
+        # A whole cost with no summary was recorded apart from any trajectory.
+        retained = with_recorded_job_cost(MISSING_INVENTORY, cost)
+    if retained is None:
+        return None
+    # Review finding shown invalid: every summary here is made by
+    # `summarize_trajectories` or from `MISSING_INVENTORY`, and both set this key.
+    if hub.untraced_seats:
+        retained["total_trajectories"] += hub.untraced_seats
+    if cost is not None:
+        retained = with_measured_trial_cost(retained, cost)
+    if harness == TEAM_HARNESS:
+        retained = with_known_trial_tokens(retained, known_tokens)
+    for (_, kind), value in zip(METRIC_FIELDS[:3], tokens, strict=True):
+        if value is not None:
+            retained[f"known_{kind}"] = value
+            retained[f"{kind}_covered_trajectories"] = retained["total_trajectories"]
+    retained = await estimate_retained_cost(
+        session,
+        job_id,
+        harness,
+        model,
+        retained,
+        catalogs=catalogs,
+        catalog_cache=catalog_cache,
+        provider=provider,
+    )
+    # Review finding shown invalid: a known $0 is left out on purpose. The hub logs
+    # $0 for a call it refused, so beside unpriced calls it is no cost.
+    if cost is None and team_known:
+        # After the estimate, which adds up the traces alone and can fall below it.
+        retained = with_known_trial_cost(retained, team_known)
+    return retained
+
+
+async def reread_team_tokens(
+    session: AsyncSession, trial: Trial, payload: dict[str, Any], hub: TeamUsageSummary
+) -> tuple[tuple[int | None, ...], dict[str, Any] | None]:
+    """The token totals and summary that a first ingest of an uploaded team *trial*'s
+    files stores, with the cost the trial already has."""
+    stored = trial.retained_metrics or {}
+    tokens, known = _team_tokens(
+        [_token_cost_totals(payload)[:3]], _known_tokens(stored), {}, hub, None
+    )
+    summary = await _usage_summary(
+        session,
+        None,
+        tokens,
+        known,
+        trial.cost_usd,
+        atif_number(stored, "known_cost_usd"),
+        hub,
+        job_id=trial.job_id,
+        harness=trial.agent_name,
+        model=trial.model_name,
+        provider=trial.model_provider,
+    )
+    return tokens, summary
 
 
 def _reward_withheld(trial_result: Mapping[str, Any]) -> bool:

@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1592-reimport-totals"
+  at: "2026-12-25T22:39:05.993663Z"
+  kind: reread
+  status: pass
+  method: "Read the team import paragraph and the paragraph on token totals after it. Checked the latter against _fill_team_totals and the reused branch of _project in task_history.py, reread_team_tokens and _team_tokens in results.py, sync_cost_attribution in cost_metrics_backfill.py and _set_one_trial_stats in cli_run_import.py. The rest of the note was not re-read."
+  details: "Importing the same files again also sets the token totals of the trial, run and cost record by a first import's rule (STA-1592)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1592-reimport-totals"
+  at: "2026-12-25T22:39:07.863061Z"
+  kind: reread
+  status: pass
+  method: "Read the team token paragraph of 'Hosted team-harness evidence, rubric revisions, and withheld grades'. Checked its order of sources and its new sentence against _team_tokens and reread_team_tokens in results.py and _fill_team_totals in task_history.py. The rest of the note was not re-read."
+  details: "Importing an uploaded run's same files again applies the team token rule to its stored rows (STA-1592)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1592-reimport-totals"
+  at: "2026-12-25T22:39:09.580260Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on an original import's seats and checked its last two sentences against _fill_team_seats, _fill_team_totals and the purged_at guard of _project in task_history.py. The rest of the note was not re-read."
+  details: "Importing the same files again also sets the token totals of the trial and its run (STA-1592)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1592-reimport-totals"
+  at: "2026-12-25T22:39:11.299945Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the trial guide's Team row and checked its changed sentence against read-a-trial-team-seat-figures in read-a-trial.json. The rest of the note was not re-read."
+  details: "The guide says that importing the same files again counts the token totals again (STA-1592)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1592-reimport-totals"
+  at: "2026-12-26T06:28:11.849919Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph on the trial guide's Team row after the rebase onto STA-1591 joined it with that change, against read-a-trial-team-seat-figures in read-a-trial.json. The rest of the note was not re-read."
+  details: "The joined paragraph says both what a repeated import counts again and where an imported trial's plan comes from (STA-1591, STA-1592)."

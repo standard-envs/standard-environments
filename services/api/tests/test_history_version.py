@@ -17,7 +17,7 @@ from harbor.models.task.task import Task as HarborTask
 from harbor.publisher.packager import Packager
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import JobSubmission, Task, TrialTeamMember
+from ge_api.db.tables import JobSubmission, Task, Trial, TrialTeamMember
 from ge_api.services import bundles, runs
 from ge_api.services import task_history as history
 from ge_api.services.bundles import authored_hashes, prepare_bundle
@@ -137,7 +137,7 @@ class _Rows:
         """Hold *versions*, and stand in for the shared result ingest."""
         self.jobs: dict[UUID, JobSubmission] = {}
         self.rosters: list[Any] = []
-        self.trial = SimpleNamespace(task_id=None, artifacts_digest=None)
+        self.trial = Trial(harbor_payload={})
         self.session = AsyncMock()
         self.session.begin_nested = Mock(return_value=AsyncMock())
         self.session.add = Mock(

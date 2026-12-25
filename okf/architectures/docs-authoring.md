@@ -451,10 +451,11 @@ a purged run, an unreadable trial and server errors answer as before (`prepared-
 Since STA-1077 the trial guide's section table has a Team row. Two paragraphs explain that table:
 `read-a-trial-team-seats` says when it shows and what each seat state means, and
 `read-a-trial-team-seat-figures` says how each column is filled, which files an imported trial's
-seats are read from, how an older import gains them and why its seats can then add up to a
-different token count than the header. `test_docs_seed_content.py` holds the states to those of
-`TrialTeamMemberRead`. Since STA-1073 (2026-12-24) both also say how a task with several steps fills a
-seat's one row, `read-a-trial-team-traces` names a step's trace path, and `read-a-trial-imported` says a
+seats are read from, how importing the same files again fills them and counts the token totals again,
+and why its seats' costs can then add up to more or less than the header's.
+`test_docs_seed_content.py` holds the states to those of `TrialTeamMemberRead`. Since STA-1073
+(2026-12-24) both also say how a task with several steps fills a seat's one row,
+`read-a-trial-team-traces` names a step's trace path, and `read-a-trial-imported` says a
 seat's trace may be in any step.
 Since STA-1591 (2026-12-25) `read-a-trial-team-seat-figures` says a seat shows the level it ran at, else the planned
 one, and both when they differ, and that an imported trial's plan is the roster of the version that ran. The Runs guide's `runs-list-reasoning` paragraph says what the Reasoning column shows and
