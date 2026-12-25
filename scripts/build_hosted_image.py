@@ -1418,6 +1418,11 @@ def merge_hashed_requirements(
     return "\n".join(selected[name][2] for name in sorted(selected)) + "\n"
 
 
+def _temp_context(prefix: str) -> tempfile.TemporaryDirectory[str]:
+    """Create the single temporary build context directory removed on exit."""
+    return tempfile.TemporaryDirectory(prefix=prefix)
+
+
 def _sandbox_gateway_content_tag(repository: str, context: Path) -> str:
     """Hash the staged gateway context so unchanged app builds reuse its digest."""
     return f"{repository}:content-{_directory_digest(context)}"
@@ -1463,7 +1468,7 @@ def _build_sandbox_gateway(args: argparse.Namespace, source_commit: str) -> int:
         text=True,
         env=_clean_git_env(),
     ).stdout
-    with tempfile.TemporaryDirectory(prefix="sandbox-gateway-ctx-") as tmp:
+    with _temp_context("sandbox-gateway-ctx-") as tmp:
         context = Path(tmp)
         stage = context / "stage"
         stage.mkdir()
@@ -1691,7 +1696,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
         return 0
 
-    with tempfile.TemporaryDirectory(prefix=f"{image.repository}-ctx-") as tmp:
+    with _temp_context(f"{image.repository}-ctx-") as tmp:
         context = Path(tmp)
         push = not args.no_push
         apt_digest = None
