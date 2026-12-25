@@ -91,7 +91,8 @@ async def collected_in(
 
 
 async def end_collected(session: AsyncSession, job_id: UUID) -> None:
-    """End the run kept of this job, if there is one, which writes its files."""
+    """End the run kept of this job, if there is one, which writes its files and tells
+    the refinement service, as the end of any other run does."""
     row = (
         await session.execute(
             sa.select(TraceRun.workflow_id, TraceRun.name, TraceRun.lane).where(
@@ -100,4 +101,4 @@ async def end_collected(session: AsyncSession, job_id: UUID) -> None:
         )
     ).one_or_none()
     if row is not None:
-        await end_run(session, row[0], row[1], lane=row[2])
+        await end_run(session, row[0], row[1], lane=row[2], event=True)
