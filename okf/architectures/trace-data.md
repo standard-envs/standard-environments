@@ -1298,6 +1298,7 @@ first gets no link. A deleted workflow starts no run, and a link that does not b
 | `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
 | `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session; with `type` and `version`, also the run's one [run-ended event](#the-run-ended-event-sta-1364) |
 | `GET /workflows/{workflow_id}/runs` | lists runs newest start first (`limit`, `before`, `lane`) |
+| `GET /workflows/{workflow_id}/lanes` | lists each lane that has a run, with its count of runs and its newest run |
 | `GET /workflows/{workflow_id}/runs/{run_id}` | reads one run and its sessions, oldest start first |
 | `GET /workflows/{workflow_id}/sessions/{session_id}/stream` | streams `step` and `state` SSE frames without polling |
 
@@ -1307,7 +1308,7 @@ or unmapped key gets the same 403 whether or not the workflow exists, and on
 the batch route before the body is read. A browser session without a key gets 403 on
 the connection check and batch route. `end` also takes the workflow owner's browser session.
 A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
-Run list, detail and saved files use `opens_workflow`. The session stream
+The run list, the lanes, run detail and saved files use `opens_workflow`. The session stream
 uses `readable_trace_folders`. Both apply the same folder rule. Owners of any role and
 explicit readers other than admins and devs have access, and every admin to the
 [collected refinement sessions](#refinements-sessions-collected-for-the-admins). Other callers and
@@ -1319,6 +1320,16 @@ missing or cross-workflow IDs get 404.
 `step_count`, `total_tokens` (null when no session reported tokens) and
 `estimated_cost_usd` (null while any session that stored a batch has no figure) across
 each run's sessions.
+
+**Lanes (STA-1611).** `GET /workflows/{workflow_id}/lanes` returns `{lanes: [{name, runs, newest}]}`
+for every lane that has a run, from one statement on `trace_runs`, with no limit or cursor. `runs`
+counts the lane's runs. `newest` is its first run by the list's `(started_at DESC, run_id ASC)`,
+running or ended, as the list returns it, with its session sums and, for the owner, its gateway cost.
+Lanes are ordered by the later of their newest run's `last_event_at` and `ended_at`, latest first,
+then by name. A workflow the caller may not open gets the list's 404.
+`web/src/components/use-workflow-lanes.ts` reads it again on `trace_folder:<workflow_id>` and, for the
+owner, on `gateway_calls:<user_id>`. A stored batch sends no `trace_folder` notice, so a running
+`newest` keeps the counts of the last read until another notice arrives. No page calls the hook yet.
 
 **Cancelled replies (STA-1462).** A session reader sets `extra.stop_reason` to `aborted` on
 a step its log or hook says the user cancelled, the value Harbor writes for a saved Pi run. Claude
