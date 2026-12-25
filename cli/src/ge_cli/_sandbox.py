@@ -1123,7 +1123,7 @@ def _prompt_value(name: str) -> str:
 
 def _confirm_delete(name: str) -> bool:
     """Prompt on stderr for deletion without touching stdout, defaulting to No."""
-    return _confirm(f"Delete {_cell(name)}? Files in it are not saved.")
+    return _confirm(f"Delete {_cell(name)}? Its files are saved first.")
 
 
 def _confirm(question: str) -> bool:
@@ -1140,19 +1140,19 @@ def rm(
         typer.Option(
             "--force",
             "-f",
-            help="Delete without asking (files in it are not saved).",
+            help="Delete without asking. Its files are saved first.",
         ),
     ] = False,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON instead of text.")
     ] = False,
 ) -> None:
-    """Delete a sandbox (files in it are not saved)."""
+    """Delete a sandbox. Its files are saved first."""
     with _errors():
         if not force and not _is_tty():
             raise _push.PushRefused(
                 "cannot confirm without a terminal; pass --force to delete "
-                "(files in it are not saved)"
+                "(its files are saved first)"
             )
         login = _push.load_login()
         with _push.client() as http:

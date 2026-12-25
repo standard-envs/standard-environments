@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 import pytest
+from typer.core import TyperGroup
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from ge_cli import _push, _sandbox_ssh
@@ -445,10 +447,10 @@ def test_ttl_read_extend_validation_and_lost_connection(
     assert "ttl box" in res_lost.output and "may have been added" in res_lost.output
 
 
-def test_rm_requires_force_without_tty_and_never_promises_save(
+def test_rm_requires_force_without_tty_and_says_files_are_saved_first(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Require `--force` off-TTY, warn files are not saved, and send empty POST."""
+    """Require `--force` off-TTY, say files are saved first, and send empty POST."""
     called = False
 
     def fail_if_called(request: httpx.Request) -> httpx.Response:
@@ -464,7 +466,7 @@ def test_rm_requires_force_without_tty_and_never_promises_save(
     res_notty = CliRunner().invoke(app, ["sandbox", "rm", "box"])
     assert res_notty.exit_code == 2
     assert "--force" in res_notty.output
-    assert "not saved" in res_notty.output.lower()
+    assert "its files are saved first" in res_notty.output.lower()
     assert not called
 
     row = _sandbox_row(sandbox_id=FIRST, name="box", state="running")
@@ -484,7 +486,7 @@ def test_rm_requires_force_without_tty_and_never_promises_save(
     monkeypatch.setattr(_sandbox, "_is_tty", lambda: True)
     res_no = CliRunner().invoke(app, ["sandbox", "rm", "box"], input="n\n")
     assert res_no.exit_code == 1
-    assert "Files in it are not saved" in res_no.output
+    assert "Its files are saved first" in res_no.output
     assert posts == []
 
     res_enter = CliRunner().invoke(app, ["sandbox", "rm", "box"], input="\n")
@@ -502,7 +504,7 @@ def test_rm_requires_force_without_tty_and_never_promises_save(
     )
     assert res_tty_json_no.exit_code == 1
     assert res_tty_json_no.stdout == ""
-    assert "Files in it are not saved" in res_tty_json_no.stderr
+    assert "Its files are saved first" in res_tty_json_no.stderr
 
     res_tty_json_yes = CliRunner().invoke(
         app, ["sandbox", "rm", "box", "--json"], input="y\n"
@@ -510,12 +512,24 @@ def test_rm_requires_force_without_tty_and_never_promises_save(
     assert res_tty_json_yes.exit_code == 0
     assert res_tty_json_yes.stdout.startswith("{")
     assert json.loads(res_tty_json_yes.stdout) == row
-    assert "Files in it are not saved" in res_tty_json_yes.stderr
+    assert "Its files are saved first" in res_tty_json_yes.stderr
 
     monkeypatch.setattr(_sandbox, "_is_tty", lambda: False)
     res_force = CliRunner().invoke(app, ["sandbox", "rm", "-f", "box", "--json"])
     assert res_force.exit_code == 0, res_force.output
     assert json.loads(res_force.output) == row
+
+
+def test_rm_help_and_force_option_say_files_are_saved_first() -> None:
+    """The `rm` command's help and its `--force` help both say files are saved first."""
+    root = get_command(app)
+    assert isinstance(root, TyperGroup)
+    sandbox = root.commands["sandbox"]
+    assert isinstance(sandbox, TyperGroup)
+    command = sandbox.commands["rm"]
+    force = next(p for p in command.params if p.name == "force")
+    assert "Its files are saved first." in (command.help or "")
+    assert "Its files are saved first." in str(getattr(force, "help", ""))
 
 
 def test_rm_duplicate_names_lists_ids(
