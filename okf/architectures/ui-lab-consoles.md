@@ -164,7 +164,7 @@ Since STA-1568 (2026-12-24) `TrialTeam` wraps that table. Under a seat's State i
 `agent/hub/messages.json` once, a numbered message once and one with no number each time a file
 holds it, after the numbered ones; when the content route truncates one, the
 files themselves are shown instead. Files and messages come from one listing of every run-folder file, of
-the agent-phase folder when `agentPhaseFolder` is set, read only where `shouldOfferRunFolder` holds. A listing
+the agent-phase folder when `agentPhaseFolder` is set, read and shown only where `shouldOfferRunFolder` holds. A listing
 the server cut adds Not every file in the run folder is listed, and Messages then lists each `agent/hub`
 folder by itself, the trial's and each step's, and reads `messages.json` from those. The
 transcript's `run ended` line shows `team.ended`, the trial's `exception_type` and

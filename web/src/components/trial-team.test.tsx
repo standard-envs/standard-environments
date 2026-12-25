@@ -29,17 +29,22 @@ const file = (path: string): TrialFile => ({
 const LOGS = ["agent/agent7/antigravity-cli.err", "agent/agent7/trajectory.json", "agent/agent1/claude-code.txt"].map(file);
 const SENT = { n: 1, utc: "2026-12-24T15:15:56.912098Z", from: "orchestrator", to: ["agent7"], text: "ping: roll call" };
 
-/** Render the team of a trial whose run folder holds *files*. */
+/** Render the team of a trial whose run folder holds *files*; the result redraws it
+ *  for a viewer who may, or may no longer, read that folder. */
 function renderTeam(files: readonly TrialFile[], canReadFolder = true, truncated = false) {
   vi.mocked(fetchAllTrialFiles).mockResolvedValue({ files, truncated, directories: [] });
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient();
+  /** The panel over one query cache, as the page draws it. */
+  const team = (readable: boolean) => (
+    <QueryClientProvider client={client}>
       <TrialTeam
-        trialId="t1" devUserId="u1" members={MEMBERS} canReadFolder={canReadFolder} phase="agent"
-        errors={canReadFolder ? { agent7: "NonZeroAgentExitCodeError" } : {}}
+        trialId="t1" devUserId="u1" members={MEMBERS} canReadFolder={readable} phase="agent"
+        errors={readable ? { agent7: "NonZeroAgentExitCodeError" } : {}}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(team(canReadFolder));
+  return (readable: boolean) => view.rerender(team(readable));
 }
 
 beforeEach(() => {
@@ -129,4 +134,21 @@ it("reads no run folder for a viewer who may not", () => {
   expect(screen.getByRole("region", { name: "Team" })).toBeInTheDocument();
   expect(fetchAllTrialFiles).not.toHaveBeenCalled();
   expect(screen.queryByRole("region", { name: "Messages" })).not.toBeInTheDocument();
+});
+
+it("drops the cached folder once the viewer may no longer read it", async () => {
+  vi.mocked(fetchTrialFiles).mockImplementation(async (_trial, directory) => ({
+    truncated: false,
+    files: directory === "trial-x/agent/hub" ? [file("agent/hub/messages.json")] : [],
+    directories: directory === "" ? ["trial-x"] : [],
+  }));
+  const redraw = renderTeam(LOGS, true, true);
+  await screen.findByRole("region", { name: "Messages" });
+  await screen.findByRole("group", { name: "agent7 logs" });
+
+  redraw(false);
+
+  expect(screen.queryByRole("group", { name: "agent7 logs" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Messages" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Not every file in the run folder is listed.")).not.toBeInTheDocument();
 });

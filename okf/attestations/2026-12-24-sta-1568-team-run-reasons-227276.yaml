@@ -100,3 +100,10 @@
   status: pass
   method: "read web/src/components/trial-team.tsx lines 21-118 against the changed Team file-listing sentence"
   details: "cut listing: enabled on listing.data.truncated, lists root, <trial>/steps and each <folder>/agent/hub one directory at a time with the same phase, and Messages reads the messages.json found there; only the changed sentence was re-read"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T01:39:32.496768Z"
+  kind: reread
+  status: pass
+  method: "read web/src/components/trial-team.tsx lines 42-62 and 74-93 against the changed words 'read and shown'"
+  details: "canReadFolder gates the listing query and, since this change, the cached listing and hub paths the panel renders; only that sentence was re-read"

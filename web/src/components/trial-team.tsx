@@ -47,15 +47,18 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
     queryFn: () => fetchAllTrialFiles(trialId, phase),
     enabled: canReadFolder && members.length > 0,
   });
+  // A disabled query keeps its last answer, so both are used only while the viewer may read the folder.
+  const listed = canReadFolder ? listing.data : undefined;
   // A cut listing can end before the hub's folder, so the hub folders are then listed by themselves.
-  const cut = listing.data?.truncated === true;
+  const cut = listed?.truncated === true;
   const hub = useQuery({
     queryKey: [...runFolderQueryKey(trialId, devUserId, null, phase), "hub"],
     queryFn: () => fetchHubMessagePaths(trialId, phase),
     enabled: cut,
   });
+  const hubPaths = canReadFolder ? hub.data : undefined;
   const failure = listing.error ?? hub.error;
-  const files = listing.data?.files ?? [];
+  const files = listed?.files ?? [];
   /** The log rows of one seat, or null when the folder holds none. */
   const logs = (seat: string) => {
     const found = files.flatMap((file) => {
@@ -85,7 +88,7 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
         trialId={trialId}
         devUserId={devUserId}
         phase={phase}
-        paths={cut ? hub.data ?? [] : files.map((file) => file.path).filter(isHubMessages)}
+        paths={cut ? hubPaths ?? [] : files.map((file) => file.path).filter(isHubMessages)}
       />
     </>
   );
