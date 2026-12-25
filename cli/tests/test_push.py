@@ -1843,3 +1843,112 @@ def test_client_keeps_the_wildcard_no_proxy(monkeypatch):
     """`*` beside a bracketed address still turns every proxy off."""
     urls = ["http://ge.test/", "http://[::2]/"]
     assert _routes(monkeypatch, "NO_PROXY", "[::1],*", urls) == ["direct", "direct"]
+
+
+def test_refused_field_is_told_in_words() -> None:
+    """A refused field reads `<field>: <message>`, not the server's raw list."""
+    response = httpx.Response(
+        422,
+        json={
+            "detail": [
+                {
+                    "type": "value_error",
+                    "loc": ["body", "timezone"],
+                    "msg": "Value error, use a time zone name such as Europe/London",
+                    "input": "nowhere",
+                    "ctx": {"error": "use a time zone name"},
+                }
+            ]
+        },
+    )
+    expected = "timezone: use a time zone name such as Europe/London"
+    assert _push._detail(response) == expected
+    assert _push.archive_error_detail(response) == expected
+
+
+def test_refused_fields_join_in_the_order_the_server_lists_them() -> None:
+    """Each refused field is one part, joined by `; ` in the server's order."""
+    response = httpx.Response(
+        422,
+        json={
+            "detail": [
+                {
+                    "type": "missing",
+                    "loc": ["body", "name"],
+                    "msg": "Field required",
+                    "input": {},
+                },
+                {
+                    "type": "value_error",
+                    "loc": ["body", "timezone"],
+                    "msg": "Value error, use a time zone name such as Europe/London",
+                    "input": "nowhere",
+                },
+            ]
+        },
+    )
+    assert _push._detail(response) == (
+        "name: Field required; timezone: use a time zone name such as Europe/London"
+    )
+
+
+def test_refusal_never_shows_input_or_context() -> None:
+    """A refused field's `input` and `ctx` can hold a key, so neither prints."""
+    key = "ge-sk-0123456789ab.LEAKED"
+    response = httpx.Response(
+        422,
+        json={
+            "detail": [
+                {
+                    "type": "value_error",
+                    "loc": ["body", "api_key"],
+                    "msg": "Value error, use a key from Settings",
+                    "input": key,
+                    "ctx": {"error": key},
+                }
+            ]
+        },
+    )
+    text = _push._detail(response)
+    assert text == "api_key: use a key from Settings"
+    assert key not in text
+
+
+@pytest.mark.parametrize(
+    ("loc", "msg", "expected"),
+    [
+        (["body"], "Value error, use a time zone name", "use a time zone name"),
+        (
+            ["body", "tasks", 0, "name"],
+            "Field required",
+            "tasks.0.name: Field required",
+        ),
+        (
+            ["query", "limit"],
+            "Input should be a valid integer",
+            "limit: Input should be a valid integer",
+        ),
+    ],
+)
+def test_refusal_names_the_field_after_its_source(loc, msg, expected) -> None:
+    """`loc` drops its source part; with no field left, the message stands alone."""
+    entry = {"type": "value_error", "loc": loc, "msg": msg, "input": "x"}
+    response = httpx.Response(422, json={"detail": [entry]})
+    assert _push._detail(response) == expected
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (httpx.Response(404, json={"detail": "Not Found"}), "Not Found"),
+        (httpx.Response(500, text="<html>oops</html>"), "HTTP 500"),
+        (httpx.Response(422, json={"detail": []}), "[]"),
+        (
+            httpx.Response(422, json={"detail": [{"loc": ["body"]}]}),
+            "[{'loc': ['body']}]",
+        ),
+    ],
+)
+def test_plain_and_bodyless_refusals_are_unchanged(response, expected) -> None:
+    """A string detail, no body, and a list without messages read as before."""
+    assert _push._detail(response) == expected
