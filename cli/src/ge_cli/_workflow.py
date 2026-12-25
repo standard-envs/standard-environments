@@ -111,6 +111,10 @@ def _workflow_endpoint(workflow: str, *, key_stdin: bool) -> tuple[str, str]:
     return login.url.rstrip("/"), ""
 
 
+class _OtherWorkflowsKey(_push.PushRefused):
+    """The key does not open the workflow it was tried on."""
+
+
 def _display_name(name: str) -> str:
     """Replace unprintable characters before printing a server workflow name."""
     return "".join(ch if ch.isprintable() else " " for ch in name.strip())
@@ -141,7 +145,7 @@ def _ask(url: str, address: str, key: str) -> object:
     if status == 403:
         # Review #4437: "Settings > API keys" is the page. Its form sends no
         # workflow ID; only a direct API call can set one.
-        raise _push.PushRefused(
+        raise _OtherWorkflowsKey(
             "The workflow is missing or the key does not match it. Check the "
             "workflow's name or ID and create a new key for that workflow. A key "
             "made under Settings > API keys belongs to no workflow."
@@ -174,11 +178,11 @@ def _workflow_named(name: str, base_url: str, address: str, key: str) -> str:
     folders = _ask(state.api_url(base_url, "trace-folders"), address, key)
     if not isinstance(folders, list):
         raise _not_our_api(address)
-    found = [
-        str(UUID(folder.get("folder_id")))
-        for folder in folders
-        if isinstance(folder, dict) and folder.get("name") == name
-    ]
+    try:
+        # The API trims a name when it is saved, so the two compare as they are.
+        found = [str(UUID(f["folder_id"])) for f in folders if f["name"] == name]
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise _not_our_api(address) from exc
     if not found:
         raise _push.PushRefused(
             f'No workflow named "{_display_name(name)}" is open to this key. Copy '
@@ -186,7 +190,7 @@ def _workflow_named(name: str, base_url: str, address: str, key: str) -> str:
         )
     # A workflow shared with the key's owner can have the same name as their own.
     for workflow_id in found[:-1]:
-        with suppress(_push.PushRefused):
+        with suppress(_OtherWorkflowsKey):
             url = state.workflow_url(base_url, workflow_id)
             _verify_workflow(url, address, workflow_id, key)
             return workflow_id

@@ -33,7 +33,9 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         {"folder_id": SHARED, "name": NAME},
         {"folder_id": SHARED, "name": "Other"},
     ]
-    seen = SimpleNamespace(folders=httpx.Response(200, json=folders), requests=[])
+    mine = httpx.Response(200, json={"workflow_id": MINE, "name": NAME})
+    listed = httpx.Response(200, json=folders)
+    seen = SimpleNamespace(folders=listed, mine=mine, requests=[])
 
     def answer(request: httpx.Request) -> httpx.Response:
         """List the workflows, and open only the one the key belongs to."""
@@ -41,7 +43,7 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         if request.url.path.endswith("/trace-folders"):
             return seen.folders
         if request.url.path.endswith(f"/workflows/{MINE}"):
-            return httpx.Response(200, json={"workflow_id": MINE, "name": NAME})
+            return seen.mine
         return httpx.Response(403)
 
     monkeypatch.setattr(
@@ -125,8 +127,17 @@ def test_an_id_connects_without_a_lookup(
         (NAME, httpx.Response(404), "not a Standard Environments API"),
         (NAME, httpx.Response(200, html="<html>"), "not a Standard Environments API"),
         (NAME, httpx.Response(200, json={}), "not a Standard Environments API"),
-        (NAME, httpx.Response(200, json=[1, {}]), f'No workflow named "{NAME}"'),
+        (NAME, httpx.Response(200, json=[1, {}]), "not a Standard Environments API"),
         (NAME, httpx.Response(503), "HTTP 503"),
+        *(
+            (NAME, httpx.Response(200, json=[row]), "not a Standard Environments API")
+            for row in (
+                {"name": NAME},
+                {"name": NAME, "folder_id": None},
+                {"name": NAME, "folder_id": 7},
+                {"name": NAME, "folder_id": "no-id"},
+            )
+        ),
     ],
 )
 def test_a_name_that_cannot_be_connected_saves_nothing(
@@ -146,6 +157,17 @@ def test_a_name_that_cannot_be_connected_saves_nothing(
     assert "workflow-key" not in result.output
     assert not (tmp_path / ".se").exists()
     assert not state.key_path(MINE).exists()
+
+
+def test_a_failed_check_is_not_taken_for_another_workflows_key(
+    server: SimpleNamespace,
+) -> None:
+    """With two workflows of one name, a server error on the first is what is said."""
+    server.mine = httpx.Response(503)
+    result = _connect(NAME)
+    assert result.exit_code == 1, result.output
+    assert "HTTP 503" in result.stderr
+    assert not any(r.url.path.endswith(SHARED) for r in server.requests)
 
 
 def test_a_blank_name_is_refused_before_the_key(server: SimpleNamespace) -> None:
