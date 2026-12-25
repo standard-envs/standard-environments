@@ -3231,6 +3231,19 @@ def test_detach_of_a_teammates_unsettled_start_prints_it(
     assert "delete" not in res.stderr
 
 
+def test_attach_of_two_live_sandboxes_with_one_name_refuses(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two live sandboxes of one name are refused, as `ssh` refuses them."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.ready(), server.ready() | {"sandbox_id": SECOND}]
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "several" in res.stderr
+    assert opened == []
+
+
 def test_attach_of_an_ended_name_says_why_it_ended(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

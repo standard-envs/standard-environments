@@ -861,17 +861,13 @@ def request(
 
 def _row_for_attach(name: str) -> dict[str, Any]:
     """The live sandbox *name* has, or the newest ended one, to say why it ended."""
-    try:
-        return find(name)
-    except _push.PushRefused:
-        ended = request("GET", "/sandboxes", params={"ended": "true"})
-    # The list is newest first, and it includes the live rows.
-    matches = _matches(name, ended)
-    if not matches:
-        raise _push.PushRefused(
-            f"no sandbox named {name.lower().removesuffix('.sandbox')}"
-        )
-    return matches[0]
+    rows = request("GET", "/sandboxes")
+    if not _matches(name, rows):
+        # Newest first, so one ended row is enough to say why.
+        rows = _matches(name, request("GET", "/sandboxes", params={"ended": "true"}))[
+            :1
+        ]
+    return find(name, rows=rows)
 
 
 def find(
