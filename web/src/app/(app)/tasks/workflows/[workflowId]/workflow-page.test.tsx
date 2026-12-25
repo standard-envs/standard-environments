@@ -370,7 +370,7 @@ it("says there are no records, and gives the runs no status, for a workflow the 
   expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
 });
 
-it("says a run the service has no record of has not reached it, with no status", async () => {
+it("says there is no report of the end of a run the service has no record of, with no status", async () => {
   app({ runs: [run("mac", "nightly"), run("mac", "unsent")] });
   service(doc({ runs: [record("nightly")] }));
   renderPage();

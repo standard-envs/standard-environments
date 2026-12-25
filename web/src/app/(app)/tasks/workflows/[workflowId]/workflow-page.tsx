@@ -193,6 +193,7 @@ function Lanes({
           <div className="flex items-start gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
             <div className="min-w-0 flex-1">
               {records ? (
+                // The list's own row, its h4 name and all: one component on both pages.
                 <LaneHeading workflowId={workflowId} userId={userId} name={name} runs={every.get(name) ?? []} records={records} owned={owned} linked={linked} />
               ) : (
                 <h2 className="min-w-0 break-words font-mono text-[11.5px] font-medium">{name}</h2>
