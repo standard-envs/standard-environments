@@ -107,3 +107,10 @@
   status: pass
   method: "read web/src/components/trial-team.tsx lines 42-62 and 74-93 against the changed words 'read and shown'"
   details: "canReadFolder gates the listing query and, since this change, the cached listing and hub paths the panel renders; only that sentence was re-read"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T02:09:36.011418Z"
+  kind: reread
+  status: pass
+  method: "read web/src/components/trial-team.tsx lines 23-37, 51-70 and 86-96 and run-folder.tsx lines 446-452 against the added 404 sentence"
+  details: "missing = phase and (the full listing or, when cut, a hub one-directory listing) unavailable; same condition as RunFolder; only the added sentence was checked"

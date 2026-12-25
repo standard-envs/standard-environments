@@ -166,7 +166,9 @@ holds it, after the numbered ones; when the content route truncates one, the
 files themselves are shown instead. Files and messages come from one listing of every run-folder file, of
 the agent-phase folder when `agentPhaseFolder` is set, read and shown only where `shouldOfferRunFolder` holds. A listing
 the server cut adds Not every file in the run folder is listed, and Messages then lists each `agent/hub`
-folder by itself, the trial's and each step's, and reads `messages.json` from those. The
+folder by itself, the trial's and each step's, and reads `messages.json` from those. When a
+phase folder's listing, whole or one directory, answers 404, Team says This trial's agent phase folder is
+unavailable in storage; with no phase it says nothing, as `RunFolder` does. The
 transcript's `run ended` line shows `team.ended`, the trial's `exception_type` and
 `exception_info.exception_message`; the two payload fields and the seat errors arrive only for a viewer who
 passes `viewer_owns`, the exception type for every reader. A `team-harness` run with no recorded model names

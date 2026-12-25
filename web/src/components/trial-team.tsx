@@ -21,14 +21,20 @@ function seatLog(path: string, seat: string): string | null {
 /** Whether a run-folder path is a hub's saved messages. */
 const isHubMessages = (path: string) => /(^|\/)agent\/hub\/messages\.json$/.test(path);
 
-/** The hub's message files, listing the trial's hub folder and each step's one directory at a time. */
-async function fetchHubMessagePaths(trialId: string, phase?: RunFolderPhase): Promise<string[]> {
+/** The hub's message files, listing the trial's hub folder and each step's one directory at a time,
+ *  and whether any of those listings answered 404. */
+async function fetchHubMessagePaths(trialId: string, phase?: RunFolderPhase) {
+  let unavailable = false;
   /** One directory of this trial's run folder. */
-  const list = (directory: string) => fetchTrialFiles(trialId, directory, phase);
+  const list = async (directory: string) => {
+    const listing = await fetchTrialFiles(trialId, directory, phase);
+    unavailable ||= listing.unavailable === true;
+    return listing;
+  };
   const folders = await Promise.all((await list("")).directories.map(
     async (trial) => [trial, ...(await list(`${trial}/steps`)).directories]));
   const hubs = await Promise.all(folders.flat().map((folder) => list(`${folder}/agent/hub`)));
-  return hubs.flatMap((hub) => hub.files.map((file) => file.path)).filter(isHubMessages);
+  return { paths: hubs.flatMap((hub) => hub.files.map((file) => file.path)).filter(isHubMessages), unavailable };
 }
 
 /** A team trial's seats, their failed seats' logs and its messages, from the run folder
@@ -56,7 +62,9 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
     queryFn: () => fetchHubMessagePaths(trialId, phase),
     enabled: cut,
   });
-  const hubPaths = canReadFolder ? hub.data : undefined;
+  const hubRead = cut ? hub.data : undefined;
+  // A 404 on a phase folder is a tree missing from storage, said as the run folder section says it.
+  const missing = phase && (listed?.unavailable || hubRead?.unavailable);
   const failure = listing.error ?? hub.error;
   const files = listed?.files ?? [];
   /** The log rows of one seat, or null when the folder holds none. */
@@ -81,6 +89,11 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
           Failed to read the team&apos;s files: {failure.message}
         </p>
       ) : null}
+      {missing ? (
+        <p role="alert" className="px-3 pb-3 font-mono text-[11px] text-warn">
+          This trial&apos;s {phase} phase folder is unavailable in storage.
+        </p>
+      ) : null}
       {cut ? (
         <p className="px-3 pb-3 font-mono text-[10.5px] text-warn">Not every file in the run folder is listed.</p>
       ) : null}
@@ -88,7 +101,7 @@ export function TrialTeam({ trialId, devUserId, members, errors, canReadFolder, 
         trialId={trialId}
         devUserId={devUserId}
         phase={phase}
-        paths={cut ? hubPaths ?? [] : files.map((file) => file.path).filter(isHubMessages)}
+        paths={cut ? hubRead?.paths ?? [] : files.map((file) => file.path).filter(isHubMessages)}
       />
     </>
   );

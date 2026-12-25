@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -29,16 +29,19 @@ const file = (path: string): TrialFile => ({
 const LOGS = ["agent/agent7/antigravity-cli.err", "agent/agent7/trajectory.json", "agent/agent1/claude-code.txt"].map(file);
 const SENT = { n: 1, utc: "2026-12-24T15:15:56.912098Z", from: "orchestrator", to: ["agent7"], text: "ping: roll call" };
 
+/** A listing the files route answered 404. */
+const GONE = { files: [], truncated: false, directories: [], unavailable: true };
+
 /** Render the team of a trial whose run folder holds *files*; the result redraws it
  *  for a viewer who may, or may no longer, read that folder. */
-function renderTeam(files: readonly TrialFile[], canReadFolder = true, truncated = false) {
-  vi.mocked(fetchAllTrialFiles).mockResolvedValue({ files, truncated, directories: [] });
+function renderTeam(files: readonly TrialFile[], canReadFolder = true, truncated = false, { agentPhase = true, gone = false } = {}) {
+  vi.mocked(fetchAllTrialFiles).mockResolvedValue(gone ? GONE : { files, truncated, directories: [] });
   const client = new QueryClient();
   /** The panel over one query cache, as the page draws it. */
   const team = (readable: boolean) => (
     <QueryClientProvider client={client}>
       <TrialTeam
-        trialId="t1" devUserId="u1" members={MEMBERS} canReadFolder={readable} phase="agent"
+        trialId="t1" devUserId="u1" members={MEMBERS} canReadFolder={readable} phase={agentPhase ? "agent" : undefined}
         errors={readable ? { agent7: "NonZeroAgentExitCodeError" } : {}}
       />
     </QueryClientProvider>
@@ -151,4 +154,23 @@ it("drops the cached folder once the viewer may no longer read it", async () => 
   expect(screen.queryByRole("group", { name: "agent7 logs" })).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Messages" })).not.toBeInTheDocument();
   expect(screen.queryByText("Not every file in the run folder is listed.")).not.toBeInTheDocument();
+});
+
+it.each([false, true])("says an agent phase folder missing from storage is unavailable (listing cut: %s)", async (cut) => {
+  vi.mocked(fetchTrialFiles).mockResolvedValue(GONE);
+  const redraw = renderTeam([], true, cut, { gone: !cut });
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This trial's agent phase folder is unavailable in storage.");
+
+  redraw(false);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("says nothing when the run folder itself answers 404, as the run folder section does", async () => {
+  const redraw = renderTeam([], true, false, { agentPhase: false, gone: true });
+  await act(async () => { await vi.mocked(fetchAllTrialFiles).mock.results[0]?.value; });
+  redraw(true);
+
+  expect(fetchAllTrialFiles).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
