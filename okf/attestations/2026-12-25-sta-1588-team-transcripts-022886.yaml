@@ -26,3 +26,10 @@
   status: pass
   method: "Read the new section on reading what each agent did against TeamTranscripts, trial-review.tsx (Traces), combine_trajectories and the stored files of one finished team run on the live site. The rest of the note was not re-read."
   details: "STA-1588: the task page shows each agent's transcript of a team run."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1588-team-transcripts"
+  at: "2026-12-25T13:56:41.293011Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on a team's transcripts again after its sentence on the order of the buttons changed, that sentence against seatTraces in team-run.ts and _step_entries in trial_artifacts.py. The rest of the note was not re-read."
+  details: "STA-1588: the task page shows each agent's transcript of a team run."

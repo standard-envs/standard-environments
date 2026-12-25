@@ -35,7 +35,7 @@
         },
         {
           "type": "text",
-          "text": " has a button for each agent that saved a transcript. Choose one to read what that agent did. An agent whose name has no number at its end, such as the lead, comes first and is open when you arrive. The others follow in number order. In an evaluation with steps, each button names the step and then the agent, and the steps come in order. A transcript loads only when you choose it. If one cannot be read, the error shows in its place and you can still open the others. If the list of agents cannot be read, the tab shows the error and ",
+          "text": " has a button for each agent that saved a transcript. Choose one to read what that agent did. An agent whose name has no number at its end, such as the lead, comes first and is open when you arrive. The others follow in number order. In an evaluation with steps, each button names the step and then the agent, and the steps are sorted by name. A transcript loads only when you choose it. If one cannot be read, the error shows in its place and you can still open the others. If the list of agents cannot be read, the tab shows the error and ",
           "styles": {}
         },
         {
