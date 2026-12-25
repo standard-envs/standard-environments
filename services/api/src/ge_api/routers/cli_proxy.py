@@ -38,6 +38,7 @@ from ge_api.deps import CoreServices, DbSession
 from ge_api.services import signed_tokens
 from ge_api.services.api_proxy import (
     GEMINI_MODEL_SLUG_RE,
+    PROXY_MODEL_SLUG_RE,
     ProxyUse,
     proxy_signing_key,
     public_address,
@@ -53,6 +54,8 @@ from ge_cli_core.models.model_providers import (
     PROXY_PROVIDERS,
     ModelSurface,
 )
+from ge_core.adapters.litellm_proxy import BYOK_MODEL_NAME_LENGTH
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
@@ -109,10 +112,15 @@ _FORWARDED_HEADERS = frozenset(
 class _AuthorizedGrant:
     """Verified CLI proxy grant scope for one request."""
 
-    models: frozenset[str]
+    #: None opens every model the proxy serves.
+    models: frozenset[str] | None
     team: bool
     protocol: str | None
     use: ProxyUse
+
+    def opens(self, model: str) -> bool:
+        """Whether the grant covers this one named model."""
+        return self.models is None or model in self.models
 
 
 def _reason(exc: Exception) -> str:
@@ -240,7 +248,7 @@ async def cli_gemini(
     credential_id: UUID,
     model_action: str,
 ) -> Response:
-    """Relay one native Gemini model action for a team's or refinement job's grant."""
+    """Relay one native Gemini model action for an authorized proxy grant."""
     _check_query_params(_request_query_keys(request), surface="gemini", team=True)
     model, action = _parse_gemini_action(request, model_action)
     key = _extract_token(request, accept_goog=True)
@@ -258,12 +266,31 @@ async def cli_gemini(
     )
 
 
+@router.get("/{credential_id}/v1/models")
+async def cli_models(
+    request: Request, session: DbSession, services: CoreServices, credential_id: UUID
+) -> Response:
+    """Pass on the proxy's model list, which a team's CLI may read when it starts."""
+    key = _extract_token(request)
+    if not key:
+        raise HTTPException(401)
+    return await _relay_request(
+        request,
+        session,
+        services,
+        credential_id,
+        surface="models",
+        operation="models",
+        signature=key,
+    )
+
+
 async def _active(session: DbSession, use: ProxyUse) -> bool:
     """Authorize only the live execution named by the signed grant."""
     if use.kind == "review":
         return True
     identifier = UUID(use.subject)
-    if use.kind == "job":
+    if use.kind in ("job", "start_sh"):
         job = await session.get(
             JobSubmission, identifier, populate_existing=True, options=[raiseload("*")]
         )
@@ -272,6 +299,7 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
             and job.status == RunStatus.RUNNING
             and not job.cancel_requested_at
             and job.workflow_run_id == use.generation
+            and (use.kind == "job" or START_SH_KEY in job.harbor_job_config)
         )
     if use.kind == "chat":
         chat = await session.get(TaskQaSession, identifier, populate_existing=True)
@@ -309,11 +337,17 @@ class _SentModel:
     effort: str | None = None
 
 
+def _plain_model(name: str) -> bool:
+    """Whether *name* could be one a proxy lists, as discovery saves them."""
+    return ".." not in name and PROXY_MODEL_SLUG_RE.fullmatch(name) is not None
+
+
 def _scan_top_level_model(
-    fd: int, models: Iterable[str], *, required: bool
+    fd: int, models: Iterable[str] | None, *, required: bool
 ) -> _SentModel | None:
-    """Validate one plain JSON object and its optional or required top-level model."""
-    models = frozenset(models)
+    """Validate one plain JSON object and its optional or required top-level model,
+    which is one of *models*, or with None any plain name."""
+    known = None if models is None else frozenset(models)
     depth = 0
     found: _SentModel | None = None
     effort: str | None = None
@@ -322,7 +356,11 @@ def _scan_top_level_model(
     previous = b""
     root_end = -1
     # One Unicode scalar occupies at most two JSON \u escapes plus quotes.
-    longest = 12 * max(map(len, models | {"reasoning_effort"})) + 2
+    longest = 2 + 12 * (
+        BYOK_MODEL_NAME_LENGTH
+        if known is None
+        else max(map(len, known | {"reasoning_effort"}))
+    )
     with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
         if not re.match(rb"[ \t\r\n]*+\{", data):
             raise ValueError("expected JSON object")
@@ -339,7 +377,9 @@ def _scan_top_level_model(
                     if field and (value != "model" or found is not None):
                         raise ValueError("ambiguous model field")
                 elif previous == b":" and field:
-                    if value not in models:
+                    if value is None or not (
+                        _plain_model(value) if known is None else value in known
+                    ):
                         # Never the sent name: a key can stand where the model goes.
                         raise ValueError("other model")
                     found = _SentModel(value, start, end)
@@ -366,10 +406,14 @@ def _scan_top_level_model(
 
 
 def _check_model(
-    fd: int, models: frozenset[str], levels: str | None
+    fd: int, models: frozenset[str] | None, levels: str | None
 ) -> tuple[str, _SentModel]:
     """The issued model a body asks for, and its name as sent. A CLI whose names end in
     a level (*levels*) leaves it off: agy asks for `gemini-4-neon` at `high`."""
+    if models is None:
+        any_model = _scan_top_level_model(fd, None, required=True)
+        assert any_model is not None
+        return any_model.name, any_model
     stands_for = {model: [model] for model in models}
     # Review finding shown invalid (STA-1563): any last part counts, not only a level
     # the pattern knows, as agy leaves off `-xhigh` too. Nothing else opens by it: the
@@ -535,11 +579,15 @@ async def _authorize_grant(
                 url_model=url_model,
                 query_keys=query_keys,
             )
-        # An eval's Antigravity judge calls Gemini's own path, so a refinement job may.
-        if not row.tailnet_id or (surface != "v1" and use.kind != "refinement"):
-            raise refused("private /v1 call", use=use)
+        if not row.tailnet_id:
+            raise refused("private call", use=use)
         if not await _active(session, use):
             raise refused("active launch", use=use)
+        if use.kind == "start_sh":
+            # The launcher picks each seat's model, as it does on a public proxy's key.
+            return _AuthorizedGrant(models=None, team=False, protocol=None, use=use)
+        if surface == "models":
+            raise refused("model list", use=use)
         # A refresh changes future choices. A CLI agent or judge left to its
         # default uses the saved list. Explicit selections stay pinned to the grant.
         allowed = {name.rsplit("/", 1)[-1] for name in use.models} or set(
@@ -565,7 +613,7 @@ async def _authorize(
 ) -> set[str]:
     """Verify the grant against the current credential and execution."""
     grant = await _authorize_grant(session, row, key, token)
-    return set(grant.models)
+    return set(grant.models or ())
 
 
 @asynccontextmanager
@@ -579,8 +627,9 @@ async def _request_content(
     surface: str = "v1",
     operation: str | None = None,
     url_model: str | None = None,
-) -> AsyncIterator[tuple[str, AsyncIterator[bytes]]]:
-    """Spool the CLI request privately and replay it after model validation."""
+) -> AsyncIterator[tuple[str | None, AsyncIterator[bytes] | None]]:
+    """Spool the CLI request privately and replay it after model validation. Asking for
+    the model list has neither a model nor a body."""
     grant = await _authorize_grant(
         session,
         row,
@@ -591,6 +640,9 @@ async def _request_content(
         url_model=url_model,
         query_keys=_request_query_keys(request),
     )
+    if surface == "models":
+        yield None, None
+        return
     await session.commit()  # Release the database connection during the upload.
     # The model may follow the entire prompt. Keep those bytes off the heap
     # until the complete object has been checked, then close on request delivery.
@@ -741,7 +793,7 @@ async def _relay_request(
             url_model=url_model,
             query_keys=_request_query_keys(request),
         )
-        if model not in grant.models:
+        if model is not None and not grant.opens(model):
             raise refused("model after the upload", use=grant.use)
         url, network, owner = current.proxy_url, current.tailnet_id, current.user_id
         auth = None
@@ -786,7 +838,7 @@ async def _relay_request(
             client = httpx.AsyncClient(transport=pool, timeout=600, trust_env=False)
             reply = await stack.enter_async_context(
                 client.stream(
-                    "POST",
+                    "GET" if surface == "models" else "POST",
                     url + upstream_path,
                     headers=headers,
                     params=str(request.query_params),

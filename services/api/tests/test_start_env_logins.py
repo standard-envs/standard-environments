@@ -29,7 +29,7 @@ ADMIN = CredentialKind.ADMIN_KEY
 API_KEY = CredentialKind.API_KEY
 OAUTH = CredentialKind.OAUTH_SUBSCRIPTION
 PROXY = CredentialKind.API_PROXY
-RUN = ProxyUse("job", str(uuid4()), (), "run-1")
+RUN = ProxyUse("start_sh", str(uuid4()), (), "run-1")
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ async def test_a_private_proxy_gives_our_address_and_a_key_for_this_run(
         ["sub", "jti"],
     )
     assert json.loads(claims["sub"]) == {
-        "kind": "job",
+        "kind": "start_sh",
         "subject": RUN.subject,
         "models": [],
         "generation": "run-1",

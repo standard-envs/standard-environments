@@ -67,6 +67,13 @@ the machine. No table was added and no typed secret is accepted: a secret comes 
 from a saved credential. What the launcher prints is masked by the exact text of the
 submitter's saved secrets, as saved and as `.env` holds them.
 
+The launcher picks each seat's model, and one team can use models of several providers.
+So a private proxy's key for such a run opens any model of that one saved proxy while the
+run is running. That is no more than the same person's public proxy login gives a
+launcher, which gets the proxy's own key.
+[ADR-0040](adr-0040-cli-api-proxy.md#the-key-of-a-startsh-run-and-geminis-own-path-2026-12-24-sta-1585)
+says what the platform checks on each call.
+
 ## Who may launch
 
 A launcher with the Docker socket controls its machine, and that machine holds
