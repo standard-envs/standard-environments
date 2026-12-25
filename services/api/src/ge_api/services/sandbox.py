@@ -640,6 +640,9 @@ async def _resolve_sandbox(
             kwargs[key] = value
     if start_sh:
         # Batch reruns a preempted SPOT task, which would pay for the whole team twice.
+        # Review finding (refuse or override SPOT here) shown invalid: a launch naming
+        # SPOT chose it, the default is STANDARD, and the guide says a Spot machine can
+        # start the whole run again.
         kwargs.setdefault("provisioning_model", "STANDARD")
         kwargs.setdefault(
             "disk_gb", max(START_SH_DISK_GB, settings.gcpbatch.boot_disk_gb)

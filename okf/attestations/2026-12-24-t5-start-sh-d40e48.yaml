@@ -103,3 +103,52 @@
   status: pass
   method: "Re-read the start.sh subsection after its machine and disk sentence was added, against sandbox._resolve_sandbox and sandbox._start_sh_machine; test_start_sh_launch.py passes. The rest of the note was not re-read."
   details: "A start.sh launch that names no machine or disk stores 8 vCPUs, 16 GB and 100 GB, or more when the task declares more (STA-1585)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-25T00:16:50.247993Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start.sh section after its live-steps item was added, against live/vm.py's tick, run and finish, start_sh.launched_folder and adopt_job_folder, and runner.run_phase; test_gcp_batch_start_sh.py passes. The rest of the note was not re-read."
+  details: "The live steps of a start.sh run are read from the one folder its launcher writes, live and in the final snapshot (STA-1585)."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-25T00:16:51.907155Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Decision section after its sentence on the launcher's own folder changed, against start_sh.launched_folder, adopt_job_folder and runner.run_phase. The other sections were not re-read."
+  details: "A launcher's own-named job folder is read live under its name and renamed after the launcher ends (STA-1585)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-25T00:16:53.603887Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start.sh subsection's last lines after the guide was named there, against docs_seed/import-from-github.json; its example validates in test_docs_seed_content.py. The rest of the note was not re-read."
+  details: "The Import from GitHub guide describes the start_sh request (STA-1585)."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-25T00:18:41.368930Z"
+  kind: reread
+  status: pass
+  method: "Re-read the start.sh section's first item after its sentence on the execute bit was added, against start_sh._restore; the 0644 test in test_gcp_batch_start_sh.py passes. The rest of the note was not re-read."
+  details: "A start.sh stored without its execute bit is made executable for its owner on the machine (STA-1585)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-25T00:18:43.063560Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on the Import from GitHub and Upload requirements guides and the added sentences against both seed files, StartShLaunchRequest and JobSubmitRequest's validator; test_docs_seed_content.py passes. The rest of the note was not re-read."
+  details: "The Import from GitHub guide gained the start.sh section, and Upload requirements speaks of an ordinary run (STA-1585)."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-25T00:18:44.908891Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR whole against the changed sentences of landing/public/llms.txt; the file's form and what it leaves out are unchanged. Its landing tests were not run."
+  details: "llms.txt says an import runs nothing and that a package's start.sh can be run through the API (STA-1585)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/t5-start-sh"
+  at: "2026-12-25T00:18:46.825678Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for llms: one line, which says where the file is served and that it is hand-written. The rest was not read."
+  details: "Named because landing/public/llms.txt changed two sentences; where it is served did not change."

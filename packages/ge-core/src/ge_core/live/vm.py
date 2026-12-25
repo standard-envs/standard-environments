@@ -40,10 +40,13 @@ class VmLivePublication:
         poll_seconds: float,
         prefix: str | None = None,
         create_only: bool = False,
+        find_output: Callable[[], Path] | None = None,
     ) -> None:
-        """Retain the legacy interval argument as failure retry backoff only."""
+        """Retain the legacy interval argument as failure retry backoff only.
+        *find_output* names the folder beside *output_dir* that each snapshot reads."""
         self._job_id = job_id
         self._output_dir = output_dir
+        self._find_output = find_output
         self._harbor_log = harbor_log
         self._scrub = scrub
         self._retry_seconds = poll_seconds
@@ -59,6 +62,8 @@ class VmLivePublication:
     async def tick(self, *, final: bool = False) -> int:
         """Tail, fold, publish locally, then push the delta; objects written. *final*
         says Harbor has exited, so held agent lines are folded."""
+        if self._find_output is not None:
+            self._output_dir = self._find_output()
         worker = asyncio.create_task(
             asyncio.to_thread(
                 self._watcher.watch_job,
@@ -89,7 +94,8 @@ class VmLivePublication:
         changes: _AsyncTreeChanges | None = None
         if changed is None:
             try:
-                watched = [self._output_dir]
+                follows = self._find_output is not None
+                watched = [self._output_dir.parent if follows else self._output_dir]
                 if self._harbor_log is not None:
                     watched.append(self._harbor_log)
                 changes = _AsyncTreeChanges(watched, predicate=_live_source_event)

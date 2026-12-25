@@ -1545,7 +1545,8 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   `<work>/.operator-<job>/package` in its author's layout (`restore_package`, which
   `se task pull` shares) and creates a container of the runner image with the VM's
   Docker socket. Both folders are mounted at the VM's own paths, since the daemon
-  resolves the launcher's mounts there. `uv` comes from the image's
+  resolves the launcher's mounts there. `start.sh` is made executable for its owner,
+  whatever mode it was stored with. `uv` comes from the image's
   `/opt/ge/hub-runtime.tar`.
 - **Supervision.** `LocalHarborRunner` attaches to that container as to Harbor, so
   its exit code is the phase's. Stop sends it TERM and
@@ -1554,6 +1555,10 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
 - **What ships.** The package's `jobs` is a link to `runner/<job>/jobs`, and only
   the runner folder ships. The package and its container are removed when the phase
   ends, whatever the outcome.
+- **Live steps.** `VmLivePublication` watches `jobs` and before each snapshot asks
+  `launched_folder` which folder to read: the job id's own, or the only one there.
+  The final snapshot asks too, and `adopt_job_folder` renames that folder afterwards.
+  Two folders without the job id's show nothing further and are left as they are.
 - **What is skipped.** No image is approved, pulled or tagged for the task, and
   `done.json` carries no `harbor_commit`.
 - **Refused.** `run_phase` raises `PhaseSetupError` for a grader phase, for more

@@ -50,7 +50,8 @@ is deleted when the launcher ends.
 
 Empty `args` become `--yes --job-name <job id>`. Given ones are passed word for
 word. A launcher that names its own job folder has that folder renamed to the job
-id when it is the only one.
+id after it ends, when it is the only one. Until then the live steps are read from
+it under its own name.
 
 The job is graded in place: the launcher runs its own verifier.
 

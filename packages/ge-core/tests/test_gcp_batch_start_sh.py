@@ -21,8 +21,14 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
 from ge_core.gcp_batch.runner import PhaseSetupError, run_phase
-from ge_core.gcp_batch.start_sh import adopt_job_folder, start_sh_args
+from ge_core.gcp_batch.start_sh import (
+    adopt_job_folder,
+    launched_folder,
+    start_sh_args,
+)
 from ge_core.gcp_batch.testing import Harness
+from ge_core.live import vm
+from ge_core.live_relay import LiveRelayReader
 from ge_core.ports.runner import RunStatus
 
 CONTAINER = "a" * 64
@@ -68,6 +74,7 @@ async def _phase(
     launcher: bool = True,
     phase: BatchPhase = BatchPhase.AGENT,
     stop: asyncio.Event | None = None,
+    named: LocalNamedObjectStore | None = None,
 ) -> tuple[PhaseManifest, PhaseDone, list[str]]:
     """Run one stored package's phase; its manifest, result and shipped paths."""
     view = tmp_path / "view"
@@ -84,8 +91,9 @@ async def _phase(
     for name, text in files.items():
         (view / name).parent.mkdir(parents=True, exist_ok=True)
         (view / name).write_text(text)
+        (view / name).chmod(0o644)
     cas = LocalFileStorage(tmp_path / "cas")
-    named = LocalNamedObjectStore(tmp_path / "named")
+    named = named or LocalNamedObjectStore(tmp_path / "named")
     digest = (await cas.put_dir_layered(view)).digest
     location = CasLocation(bucket="cas", project="p")
     manifest = PhaseManifest(
@@ -152,6 +160,16 @@ async def test_the_launcher_runs_and_only_its_job_folder_ships(
     assert not [arg for arg in argv if "SECRET" in arg]
 
 
+async def test_a_start_sh_stored_without_its_execute_bit_still_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An author who starts it as `bash start.sh` may have committed it as 0644."""
+    _docker(tmp_path, monkeypatch, folder="any", then="[ -x start.sh ] || exit 126")
+    _manifest, done, _paths = await _phase(tmp_path, args=[])
+    assert (tmp_path / "view/team/launcher/start.sh").stat().st_mode & 0o777 == 0o644
+    assert (done.status, done.harbor_exit_code) == (RunStatus.SUCCEEDED, 0)
+
+
 async def test_a_launch_without_arguments_starts_a_live_run_under_the_jobs_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -174,8 +192,9 @@ async def test_stop_ends_the_launcher_and_ships_what_it_wrote(
 
     async def press() -> None:
         """Press Stop once the launcher is up."""
-        while not (tmp_path / "up").exists():
-            await asyncio.sleep(0.01)
+        async with asyncio.timeout(5):
+            while not (tmp_path / "up").exists():
+                await asyncio.sleep(0.01)
         stop.set()
 
     pressed = asyncio.create_task(press())
@@ -185,6 +204,51 @@ async def test_stop_ends_the_launcher_and_ships_what_it_wrote(
     assert f"jobs/{manifest.job_id}/result.json" in paths
     # Looked for before the create and again after the launcher ended.
     assert (state / "calls").read_text().split() == ["ps", "create", "start", "ps"]
+
+
+class _LiveStore(LocalNamedObjectStore):
+    """Let the launcher go on once its first live step is published."""
+
+    def __init__(self, root: Path, go: Path) -> None:
+        """Keep the file the launcher waits for."""
+        super().__init__(root)
+        self._go = go
+
+    async def write(self, name: str, data: bytes) -> None:
+        """Store the object; a live batch lets the launcher finish."""
+        await super().write(name, data)
+        if "/batches/" in name:
+            self._go.touch()
+
+
+@pytest.mark.parametrize("own_name", [True, False])
+async def test_the_live_steps_follow_the_folder_the_launcher_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_name: bool
+) -> None:
+    """A step shows while the launcher runs, and its last one after it ended, whether
+    the folder has the launcher's own name or the job's."""
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0)
+    go, seen = tmp_path / "go", tmp_path / "seen"
+    folder = "its-own-name" if own_name else f"$(tail -1 {tmp_path}/state/argv)"
+    trial = f"jobs/{folder}/task__one"
+    then = f"""\
+mkdir "{trial}/agent"
+  echo '{{"agent": {{"name": "antigravity-cli"}}}}' > "{trial}/config.json"
+  echo first > "{trial}/agent/antigravity-cli.txt"
+  n=0; while [ ! -e {go} ] && [ $n -lt 200 ]; do n=$((n+1)); sleep 0.01; done
+  [ ! -e {go} ] || touch {seen}
+  echo last >> "{trial}/agent/antigravity-cli.txt"
+  exit 0"""
+    _docker(tmp_path, monkeypatch, folder=folder, then=then)
+    named = _LiveStore(tmp_path / "named", go)
+    args = ["--preflight"] if own_name else []
+    manifest, done, paths = await _phase(tmp_path, args=args, named=named)
+    assert done.status is RunStatus.SUCCEEDED
+    assert seen.exists()
+    reader = LiveRelayReader(named, job_id=manifest.job_id, phase="agent")
+    steps, _ = await reader.steps("task__one", after_sequence=0, after_step=0)
+    assert "last" in str(steps[-1]["message"])
+    assert f"jobs/{manifest.job_id}/task__one/config.json" in paths
 
 
 @pytest.mark.parametrize(
@@ -229,7 +293,17 @@ async def test_the_key_and_the_named_machine_reach_the_one_batch_job(
 
 def test_two_job_folders_are_left_as_they_are(tmp_path: Path) -> None:
     """Only a single folder is the job's; a guess would file one run as another."""
+    job_id = uuid4()
     for name in ("one", "two"):
         (tmp_path / name).mkdir()
-    adopt_job_folder(tmp_path, uuid4())
+    adopt_job_folder(tmp_path, job_id)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["one", "two"]
+    assert launched_folder(tmp_path, job_id) == tmp_path / str(job_id)
+
+
+def test_the_jobs_own_folder_wins_over_another(tmp_path: Path) -> None:
+    """A launcher that keeps something beside the job's folder is still followed."""
+    job_id = uuid4()
+    for name in ("one", str(job_id)):
+        (tmp_path / name).mkdir()
+    assert launched_folder(tmp_path, job_id) == tmp_path / str(job_id)

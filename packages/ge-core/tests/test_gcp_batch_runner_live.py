@@ -208,6 +208,38 @@ def cancellation_delivered(monkeypatch):
     return delivered
 
 
+async def test_an_ordinary_run_watches_the_jobs_own_folder_only(
+    tmp_path: Path, rig, monkeypatch
+):
+    """Following whichever folder appears is for a package's own `start.sh`."""
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    rig.prepare(manifest.job_id)
+    watched = []
+
+    def watch(paths, *, predicate):
+        """Keep what the live publication subscribes to."""
+        watched.append(list(paths))
+        return Changes(paths, predicate=predicate)
+
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", watch)
+    await asyncio.wait_for(
+        run_phase(
+            job_id=manifest.job_id,
+            phase=BatchPhase.AGENT,
+            named=named,
+            task_cas_for=_stores(task_cas, trees),
+            work=tmp_path / "work",
+            secret=None,
+            collect_image_digests=lambda _dir, _refs, **_kw: {},
+            stage=lambda _images: None,
+            on_started=rig.complete_started,
+        ),
+        5,
+    )
+    job = rig.runner.job_dir(manifest.job_id)
+    assert watched == [[job / "jobs" / str(manifest.job_id), job / "harbor.log"]]
+
+
 async def test_agent_phase_pushes_scrubbed_live_batches_before_done(
     tmp_path: Path, rig, monkeypatch
 ):

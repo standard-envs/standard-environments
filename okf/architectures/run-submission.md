@@ -6043,7 +6043,7 @@ no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes th
 declares already take more (`_start_sh_machine`), and one that names no `disk_gb` stores
 100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher. Such a
 job has no lineup row, so `runs_team` does not count it as a team run; its trials name
-`team-harness` and read as a team's. No page offers this launch yet.
+`team-harness` and read as a team's. The Import from GitHub guide describes the request; no page offers this launch yet.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 

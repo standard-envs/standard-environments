@@ -96,6 +96,7 @@ from ge_core.gcp_batch.shape import declared_task
 from ge_core.gcp_batch.start_sh import (
     StartShLaunch,
     adopt_job_folder,
+    launched_folder,
     start_sh_args,
     start_sh_container,
 )
@@ -1613,14 +1614,18 @@ async def run_phase(
         live_stop = asyncio.Event()
         live_task: asyncio.Task[None] | None = None
         if phase is BatchPhase.AGENT:
+            jobs = runner.job_dir(job_id) / LOCAL_JOBS_SUBDIR
             live = VmLivePublication(
                 named,
                 job_id=job_id,
                 phase=phase.value,
-                output_dir=runner.job_dir(job_id) / LOCAL_JOBS_SUBDIR / str(job_id),
+                output_dir=jobs / str(job_id),
                 harbor_log=runner.job_dir(job_id) / "harbor.log",
                 scrub=Scrubber(scrub_materials(spec)),
                 poll_seconds=live_poll_seconds,
+                find_output=partial(launched_folder, jobs, job_id)
+                if start_args is not None
+                else None,
             )
             live_task = asyncio.create_task(live.run(live_stop))
         # Wake sources can coalesce; run_phase owns cancellation, status, and rearming.

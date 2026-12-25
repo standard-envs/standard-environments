@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 import shutil
+import stat
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -76,6 +77,9 @@ def _restore(bundle: Path, private: Path, jobs: Path) -> Path:
     package = restore_package(content)
     if package == content:
         raise ValueError("this task version has no start.sh")
+    script = package / "start.sh"
+    # An author who starts it as `bash start.sh` may have stored it without the bit.
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
     jobs.mkdir(mode=0o700, parents=True, exist_ok=True)
     (package / LOCAL_JOBS_SUBDIR).symlink_to(jobs, target_is_directory=True)
     return package
@@ -149,16 +153,21 @@ async def start_sh_container(
             logger.exception("start.sh cleanup failed during error handling")
 
 
+def launched_folder(jobs: Path, job_id: UUID) -> Path:
+    """The folder a launcher's run writes: the job id's own, or the only one under
+    *jobs* when the launcher names its own runs."""
+    found = [path for path in jobs.iterdir() if path.is_dir()] if jobs.is_dir() else []
+    return found[0] if len(found) == 1 else jobs / str(job_id)
+
+
 def adopt_job_folder(jobs: Path, job_id: UUID) -> None:
     """Give the only folder a launcher left under *jobs* the job's id, for one that
     names its own runs."""
     # Review finding (a rerun could ship an earlier attempt's folder) shown invalid:
     # Batch reruns a task only after a preemption, on a new machine with an empty disk.
     expected = jobs / str(job_id)
-    found = [path for path in jobs.iterdir() if path.is_dir()] if jobs.is_dir() else []
-    if len(found) == 1 and found[0] != expected:
-        found[0].rename(expected)
-    elif found and expected not in found:
-        logger.warning(
-            "start.sh left %d job folders, none named %s", len(found), job_id
-        )
+    launched = launched_folder(jobs, job_id)
+    if launched != expected:
+        launched.rename(expected)
+    elif not expected.is_dir() and any(path.is_dir() for path in jobs.glob("*")):
+        logger.warning("start.sh left several job folders, none named %s", job_id)
