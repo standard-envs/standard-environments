@@ -265,6 +265,7 @@ async def test_regrade_parent_is_visible_during_ingest(monkeypatch):
             {}, history._TrialEvidence(), meta | {"fingerprint": "digest"}, b"manifest"
         ),
         None,
+        history._Versions(session, store, task),
     )
 
 
@@ -376,14 +377,16 @@ async def test_foreign_regrade_source_is_not_linked():
         dict(parent=str(uuid4()), source=str(uuid4()), executed=None),
         b"",
     )
+    task = Task(org="team", name="task", contributor_id="one")
     assert (
         await history._project(
             session,
             AsyncMock(),
             Principal(user_id="one", role=Role.CONTRIBUTOR),
-            Task(org="team", name="task", contributor_id="one"),
+            task,
             attempt,
             None,
+            history._Versions(session, AsyncMock(), task),
         )
         == "incomplete"
     )
@@ -478,7 +481,7 @@ async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatc
             events.append("read")
         return blobs[key]
 
-    async def project(session, storage, principal, task, attempt, revision):
+    async def project(session, storage, principal, task, attempt, revision, versions):
         """Record writes at the database boundary."""
         events.append("grade" if attempt.provenance["parent"] else "original")
         return "imported"
@@ -811,7 +814,7 @@ def _reimport(purged_at):
             TeamMemberEvidence("agent2", lifecycle_status="unknown", n_steps=7),
         ),
     )
-    meta = dict(source="s", parent=None, fingerprint="f")
+    meta = dict(source="s", parent=None, fingerprint="f", executed=None)
     return session, history.Attempt({}, evidence, meta, b""), stored
 
 
@@ -823,13 +826,15 @@ async def _import_again(session, attempt):
     from ge_api.services import task_history as history
     from ge_core.ports.identity import Principal, Role
 
+    task = Task(org="team", name="task", contributor_id="one")
     return await history._project(
         session,
         AsyncMock(),
         Principal(user_id="one", role=Role.CONTRIBUTOR),
-        Task(org="team", name="task", contributor_id="one"),
+        task,
         attempt,
         None,
+        history._Versions(session, AsyncMock(), task),
     )
 
 

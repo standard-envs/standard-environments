@@ -87,10 +87,17 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
-from ge_cli_core.repo_manifest import LAUNCHER, package_version
+from ge_cli_core.repo_manifest import LAUNCHER, authored_package_task, package_version
 from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
+from ge_core.bundle import (
+    DIGEST_FILES,
+    REQUIRED_TASK_FILES,
+    OpenedBundle,
+    derive_bundle,
+    open_bundle,
+    parse_view,
+)
 from ge_core.file_digest import sha256_file
 from ge_core.gcp_batch.shape import (
     InvalidHostKernelMin,
@@ -813,6 +820,54 @@ async def _store_plugin_version(
         size_bytes=stored.size_bytes + added,
         content_type=CONTENT_TYPE,
     )
+
+
+async def authored_hashes(
+    storage: ObjectStorage, archive_digest: str
+) -> tuple[str, str]:
+    """Harbor's lock digest and `Task.checksum` of a version's task folder as its owner
+    has it: without our stamps and the launcher, its overrides back in the task."""
+    patterns = ("task.toml", *DIGEST_FILES)
+    async with open_bundle(storage, archive_digest, patterns) as opened:
+        entries, files = opened.entries, opened.files
+    if any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries):
+        overrides = f"{LAUNCHER}/task/"
+        entries = tuple(
+            replace(entry, path=entry.path.removeprefix(overrides))
+            for entry in entries
+            if entry.path.startswith(overrides)
+            or not entry.path.startswith(f"{LAUNCHER}/")
+        )
+    task = _unstamped(authored_package_task(files["task.toml"]))
+    tree = ManifestTree(entries, files, {"task.toml": task})
+    return harbor_content_digest(tree.root), _folder_checksum(tree)
+
+
+def _folder_checksum(tree: ManifestTree) -> str:
+    """Harbor's `Task.checksum` of *tree*, dirhash's SHA-256 over every file's path and
+    bytes. A link, or a file a `.harborignore` rule hides, makes it miss Harbor's."""
+    file_digest = _manifest_file_digest(tree)
+    root: dict[str, Any] = {}
+    for entry in tree.entries:
+        *parents, name = entry.path.split("/")
+        if entry.directory or name == ".harborignore":
+            continue
+        folder = root
+        for parent in parents:
+            folder = folder.setdefault(parent, {})
+        folder[name] = file_digest(None, entry.path)
+
+    def checksum(folder: dict[str, Any]) -> str:
+        """One folder's hash, from the sorted name and hash of all it holds."""
+        rows = sorted(
+            f"data:{held}\0name:{name}"
+            if isinstance(held, str)
+            else f"dirhash:{checksum(held)}\0name:{name}"
+            for name, held in folder.items()
+        )
+        return hashlib.sha256("\0\0".join(rows).encode()).hexdigest()
+
+    return checksum(root)
 
 
 async def prepare_stored_bundle(

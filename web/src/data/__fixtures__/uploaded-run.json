@@ -1,0 +1,54 @@
+{
+  "result": {
+    "id": "8c4d4f0e-0000-4000-8000-000000000001",
+    "started_at": "2026-01-05T09:00:00Z",
+    "finished_at": "2026-01-05T09:30:00Z",
+    "agent_info": {
+      "name": "codex",
+      "version": "1",
+      "model_info": {
+        "provider": "openai",
+        "name": "gpt-6"
+      }
+    },
+    "verifier_result": {
+      "rewards": {
+        "reward": 1
+      }
+    }
+  },
+  "proven": {
+    "task_org": "team",
+    "task_name": "task",
+    "task_version": 1,
+    "status": "succeeded",
+    "imported": {
+      "version": 1,
+      "label": null,
+      "executed": null,
+      "grader": null,
+      "earned": 1,
+      "available": 1,
+      "usage_usd": null,
+      "unpriced": null,
+      "comparison": null
+    }
+  },
+  "unknown": {
+    "task_org": "team",
+    "task_name": "task",
+    "task_version": null,
+    "status": "succeeded",
+    "imported": {
+      "version": null,
+      "label": null,
+      "executed": null,
+      "grader": null,
+      "earned": 1,
+      "available": 1,
+      "usage_usd": null,
+      "unpriced": null,
+      "comparison": null
+    }
+  }
+}
