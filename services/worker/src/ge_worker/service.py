@@ -126,6 +126,7 @@ from ge_api.services.credentials import (
     resolve_for_run,
     resolve_gateway_api_key,
     resolve_job_credentials,
+    resolve_start_env,
     resolve_task_secrets,
     settings_secret_refs,
 )
@@ -348,7 +349,7 @@ from ge_core.gcp_batch.placement import (
     quota_paced_payload,
 )
 from ge_core.gcp_batch.shape import LaunchNeed
-from ge_core.gcp_batch.start_sh import start_sh_args
+from ge_core.gcp_batch.start_sh import START_SH_KEY, start_sh_args
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     BUDGET_ZERO_KEY,
@@ -774,6 +775,12 @@ async def _bind_queued_proxy(
 def _judge_selector(job: JobSubmission) -> str | None:
     """The job's `REWARDKIT_JUDGE` value, when it names a judge."""
     return next((row.value for row in job.env if row.name == "REWARDKIT_JUDGE"), None)
+
+
+def _takes_unbound_logins(config: dict[str, Any]) -> bool:
+    """Whether a job's machine gets saved logins no agent or judge role names: a team's
+    seats, or what a package's own `start.sh` was given."""
+    return runs_team(config) or start_sh_args(config) is not None
 
 
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
@@ -5749,7 +5756,7 @@ class JobService:
         if (
             secret_owner_id is None
             and job.gateway_route is None
-            and not runs_team(job.harbor_job_config)
+            and not _takes_unbound_logins(job.harbor_job_config)
         ):
             return source, shape_scrub, None
 
@@ -7022,18 +7029,31 @@ class JobService:
     async def _task_secrets(
         self, session: AsyncSession, job: JobSubmission, names: set[str]
     ) -> tuple[dict[str, str], set[UUID]]:
-        """Saved values for *names* from the submitter's own vault, and the
-        credentials they came from; `TaskSecretMissing` when one has none."""
-        if not names:
+        """Saved values for *names* and for the logins a start.sh run picked, from the
+        submitter's own vault, and their credentials; `TaskSecretMissing` for none."""
+        start_env = (job.harbor_job_config.get(START_SH_KEY) or {}).get("env") or {}
+        # A name the run fills itself needs no saved token of the task's own.
+        names = names - start_env.keys()
+        # Plain values are in the job row: they need no vault, and so no submitter.
+        if not names and not any("credential" in entry for entry in start_env.values()):
             return {}, set()
         if job.submitted_by is None:
             raise TaskSecretMissing("the job has no submitter to read saved tokens for")
         # No task-ownership gate, by design: a task the user runs already gets their
         # judge credential in its verifier, and the token gets the same trust, which
         # the Settings add form states.
-        return await resolve_task_secrets(
+        values, used = await resolve_task_secrets(
             session, self._services.secrets, user_id=job.submitted_by, names=names
         )
+        picked, picked_ids = await resolve_start_env(
+            session,
+            self._services.secrets,
+            user_id=job.submitted_by,
+            env=start_env,
+            # No model named: the launcher picks its own from those the proxy serves.
+            use=ProxyUse("job", str(job.job_id), (), job.workflow_run_id),
+        )
+        return values | picked, used | picked_ids
 
     async def _capture_log_redaction_context(
         self,
@@ -7136,7 +7156,7 @@ class JobService:
         if (
             not has_bound
             and job.gateway_route is None
-            and not runs_team(job.harbor_job_config)
+            and not _takes_unbound_logins(job.harbor_job_config)
         ):
             return shape_scrub
         try:

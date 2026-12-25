@@ -443,6 +443,7 @@
     {"method":"GET","path":"/tasks/{task_id}/shares","tag":"tasks","summary":"Who this task is shared with","kind":"api-read","files":[]},
     {"method":"POST","path":"/tasks/{task_id}/shares","tag":"tasks","summary":"Share a task version with one user","kind":"write","files":[]},
     {"method":"DELETE","path":"/tasks/{task_id}/shares/{user_id}","tag":"tasks","summary":"Revoke a share","kind":"write","files":[]},
+    {"method":"GET","path":"/tasks/{task_id}/start-env","tag":"tasks","summary":"The names and saved logins for a task's own start.sh","kind":"page-read","files":["src/data/start-env-client.ts"]},
     {"method":"GET","path":"/tasks/{task_id}/tree","tag":"tasks","summary":"Browse a published task's file tree","kind":"page-read","files":["src/data/dataset-client.ts"]},
     {"method":"POST","path":"/tasks/{task_id}/trust","tag":"tasks","summary":"Record the author's local gate scores for a private version","kind":"write","files":[]},
     {"method":"PATCH","path":"/tasks/{task_id}/visibility","tag":"tasks","summary":"Move a task along the visibility ladder","kind":"write","files":[]},

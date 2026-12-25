@@ -9,10 +9,12 @@ timestamp: "2026-12-24"
 sources:
   - "packages/ge-core/src/ge_core/gcp_batch/start_sh.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/src/ge_core/models/start_env.py"
   - "packages/ge-core/tests/test_gcp_batch_start_sh.py"
   - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
   - "services/api/src/ge_api/services/owner_trust.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "services/api/src/ge_api/services/start_env.py"
   - "services/api/tests/test_start_sh_launch.py"
 related:
   - "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
@@ -38,8 +40,8 @@ asked for the option to launch from `start.sh`, for
 
 ## Decision
 
-`POST /jobs` takes `start_sh: {"args": [...]}`. The job config keeps it under the
-same key. Without the key nothing changes.
+`POST /jobs` takes `start_sh: {"args": [...], "env": {...}}`. The job config keeps it
+under the same key. Without the key nothing changes.
 
 The Batch agent phase restores the package's own layout and runs `start.sh` in a
 container of the runner image, with the machine's Docker socket. The phase runner
@@ -54,6 +56,16 @@ id after it ends, when it is the only one. Until then the live steps are read fr
 it under its own name.
 
 The job is graded in place: the launcher runs its own verifier.
+
+`env` fills the package's `.env` (STA-1585). Each name takes a plain value, or the id of
+one of the submitter's saved credentials and which part of it, its key or a proxy's
+address. The names come from the package's own `.env.example`, never from a list in our
+code. A plain value is stored with the run and anyone who can open the run can read it.
+A login is resolved by the worker for the person who submitted, travels in the run's
+secret payload beside the task's own secrets, and is written to `.env` at mode 0600 on
+the machine. No table was added and no typed secret is accepted: a secret comes only
+from a saved credential. What the launcher prints is masked by the exact text of the
+submitter's saved secrets, as saved and as `.env` holds them.
 
 ## Who may launch
 

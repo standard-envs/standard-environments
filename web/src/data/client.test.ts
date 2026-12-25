@@ -2191,6 +2191,31 @@ describe("platform jobs", () => {
     });
   });
 
+  it("sends the .env of a start.sh run beside its harness, and no model", async () => {
+    const fetch = vi.fn(async (url: string) => Response.json(
+      url.endsWith("/jobs")
+        ? { job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb", status: "pending" }
+        : { task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" },
+    ));
+    vi.stubGlobal("fetch", fetch);
+
+    // Only the request is under test; the reply above is not a whole job.
+    await client.startRun({
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agent: "team-harness",
+      sandbox: "gcpbatch",
+      startEnv: { JUDGE: { value: "claude-code" } },
+    }).catch(() => undefined);
+
+    const [, init] = fetch.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agents: ["team-harness"],
+      sandbox: { provider: "gcpbatch" },
+      start_sh: { env: { JUDGE: { value: "claude-code" } } },
+    });
+  });
+
   it("sends launch options as agent_options on a single-agent run (layer 3)", async () => {
     const fetch = vi
       .fn()

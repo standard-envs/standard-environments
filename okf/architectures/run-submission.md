@@ -805,6 +805,17 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   override. A `${HF_TOKEN:-x}` default is not filled. The Batch lane carries the values
   in the per-job Secret Manager payload (`SecretPayload.task_secrets`), never in a
   phase manifest.
+- A `start_sh` launch also carries the logins picked for its `.env` in `task_secrets`
+  (`resolve_start_env`; [vaulting](oidc-byok-vaulting.md)). On the VM `start_env_text`
+  joins them with the plain values in the job config's `start_sh.env`, and `_write_env`
+  writes the file beside the package's `start.sh`, mode 0600, before the container is
+  created. `env_quoted` quotes each value for a shell, so a launcher that sources the file
+  reads it exactly. One that parses the file and strips a pair of quotes does too, except
+  that in a value holding an apostrophe it also gets the backslash written before each
+  `\`, `"`, `$` and backtick. The file is in no Docker argument and in no shipped file. A
+  name filled this way is not also asked of `TASK_SECRETS`. A login that cannot be used
+  fails the job as `task_secret_missing`, naming the line. Plain values alone read no
+  vault, so this step refuses a job with no submitter only when it needs a saved value.
 - With no usable saved token, or two live rows and no default, that job fails before
   `submit` with `failure_reason = task_secret_missing` and an error naming the
   Settings entry; sibling jobs of a run group launch. Both lanes refuse the same way.
@@ -6049,7 +6060,7 @@ A seat whose binding says a saved key paid never does: without that key the retr
 
 ### A launch from the package's own start.sh (2026-12-24)
 
-`POST /jobs` with `start_sh: {"args": [...]}` runs the version's own launcher
+`POST /jobs` with `start_sh: {"args": [...], "env": {...}}` runs the version's own launcher
 ([ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md)). The request must name
 a stored task and `agents: ["team-harness"]`, and may add only `sandbox` and
 `estimated_usd`, since the launcher sees no other choice (422 otherwise). Submit answers 409 when the caller is not the version's
@@ -6063,7 +6074,9 @@ no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes th
 declares already take more (`_start_sh_machine`), and one that names no `disk_gb` stores
 100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher. Such a
 job has no lineup row, so `runs_team` does not count it as a team run; its trials name
-`team-harness` and read as a team's. The Import from GitHub guide describes the request; no page offers this launch yet.
+`team-harness` and read as a team's. The task page offers this launch to the person who
+added the version and names no machine, so it takes the defaults above; no other page
+does. The Import from GitHub guide describes the page and the request.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 

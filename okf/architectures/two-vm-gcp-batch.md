@@ -1045,7 +1045,8 @@ and immediately closes any fallback ([fallback source](https://github.com/samuel
 [backend representation](https://github.com/samuelcolvin/watchfiles/blob/v1.2.0/src/lib.rs#L330-L332)). The
 scrubber comes from the VM's own secret payload (`scrub_materials(spec)`, including
 seat and judge credentials, signed proxy tokens, virtual keys, task secrets
-and nested tokens that meet the scrubber's length and variety thresholds).
+and nested tokens that meet the scrubber's length and variety thresholds) and from
+`login_texts`, the other texts a start.sh run's `.env` can hold a login in.
 Raw agent and verifier output keeps possible credential prefixes behind the
 committed cursor until the next write or final drain. The API builds the final
 document when the stream closes. The grader phase publishes nothing.

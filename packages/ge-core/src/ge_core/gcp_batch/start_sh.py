@@ -31,7 +31,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The job config's key for a launch from the package's `start.sh`: `{"args": [...]}`.
+#: The job config's key for a launch from the package's `start.sh`: its `args`, and its
+#: `env`, a `StartEnv` whose saved logins come in the phase's own secrets.
 START_SH_KEY = "start_sh"
 
 #: The runner image packs its `uv` in the hub runtime; a launcher looks for it on PATH.
@@ -85,14 +86,28 @@ def _restore(bundle: Path, private: Path, jobs: Path) -> Path:
     return package
 
 
+def _write_env(package: Path, text: str) -> None:
+    """Write the names the run fills to the `.env` the launcher reads, for it alone."""
+    if text:
+        path = package / ".env"
+        path.touch(mode=0o600)
+        # `touch` keeps the mode of a `.env` the version already holds. Review findings
+        # (that file's other names are lost, or it is a link) shown invalid: an import
+        # and `se push` drop `.env`, the run's names replace a hand-uploaded one on
+        # purpose, and an upload and the layered store both refuse a link.
+        path.chmod(0o600)
+        path.write_text(text, encoding="utf-8")
+
+
 async def _create(
-    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str]
+    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str], env: str
 ) -> StartShLaunch:
     """Create the launcher's container, its folders at the VM's own paths, since the
     Docker daemon it drives resolves every mount there."""
     private = _private(work, job_id)
     jobs = work / "runner" / str(job_id) / LOCAL_JOBS_SUBDIR
     package = await asyncio.to_thread(_restore, bundle, private, jobs)
+    await asyncio.to_thread(_write_env, package, env)
     environment = {
         **harbor_telemetry_env(),
         "HOME": str(private / "home"),
@@ -136,13 +151,14 @@ async def _create(
 
 @asynccontextmanager
 async def start_sh_container(
-    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str]
+    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str], env: str = ""
 ) -> AsyncIterator[StartShLaunch]:
-    """Hold one launcher container; its package and settings go with it, unshipped."""
+    """Hold one launcher container; its package and settings go with it, unshipped.
+    *env* is its `.env`, as `start_env_text` writes it."""
     await recover_operator(work, job_id)
     completed = False
     try:
-        yield await _create(work, job_id, bundle, image, args)
+        yield await _create(work, job_id, bundle, image, args, env)
         completed = True
     finally:
         try:

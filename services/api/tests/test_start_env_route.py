@@ -1,0 +1,194 @@
+"""What the task page is told about the `.env` of a version's own start.sh."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from credential_vault_support import NOW, Vault, stored_key
+from fastapi import HTTPException
+
+from ge_api.db.tables import Task
+from ge_api.routers.tasks import get_task_start_env
+from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.identity import Principal, Role
+
+OPENAI = CredentialProvider.OPENAI
+OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+START = "team/launcher/start.sh"
+
+
+class PageSession(Vault):
+    """The saved logins, and the one task row its visibility query finds."""
+
+    def __init__(self, task: Task | None, *rows: Any) -> None:
+        """Hold *task* beside the vault's *rows*."""
+        super().__init__(*rows)
+        self.task = task
+        self.closed = False
+
+    async def scalar(self, statement: Any) -> Any:
+        """The task the page asks for, as the visibility query would return it."""
+        assert statement.column_descriptions[0]["entity"] is Task
+        return self.task
+
+    async def close(self) -> None:
+        """Note that the connection went back before storage was read."""
+        self.closed = True
+
+
+async def _version(storage: Any, files: dict[str, bytes]) -> Task:
+    """A stored version holding *files*, added by `owner`."""
+    entries = []
+    for path, data in sorted({"task.toml": b"", **files}.items()):
+        blob = await storage.put_bytes(data)
+        entries.append(LayerEntry(path=path, digest=blob.digest, size=blob.size_bytes))
+    manifest = await storage.put_bytes(encode_layer_manifest(tuple(entries)))
+    return Task(task_id=uuid4(), contributor_id="owner", archive_digest=manifest.digest)
+
+
+async def _ask(
+    session: PageSession, storage: Any, principal: Principal = OWNER
+) -> dict[str, Any]:
+    """The route's answer as the page receives it."""
+    task_id = session.task.task_id if session.task else uuid4()
+    answer = await get_task_start_env(principal, session.session, storage, task_id)
+    return answer.model_dump(mode="json")
+
+
+@pytest.mark.anyio
+async def test_the_page_gets_the_names_and_the_logins_that_fit(
+    bundle_storage: Any,
+) -> None:
+    """The package's own names, live ones first, and what each saved login of the caller
+    can fill: never a sign-in file, a dead login or another person's."""
+    task = await _version(
+        bundle_storage,
+        {
+            START: b"#!/bin/sh\n",
+            ".env.example": b"# SEAT=\nPROXY=\n",
+            "team/launcher/.env.example": b"PROXY=\nJUDGE=claude\n",
+        },
+    )
+    key = stored_key(secret_ref="vault-key", label="work")
+    proxy = stored_key(
+        OPENAI, CredentialKind.API_PROXY, secret_ref="vault-proxy", label="box"
+    )
+    session = PageSession(
+        task,
+        key,
+        proxy,
+        stored_key(OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="vault-file"),
+        stored_key(secret_ref="vault-old", revoked_at=NOW),
+        stored_key(secret_ref="vault-past", expires_at=NOW - timedelta(days=1)),
+        stored_key(secret_ref="vault-theirs", user_id="stranger"),
+    )
+
+    answer = await _ask(session, bundle_storage)
+
+    assert answer["names"] == [
+        {"name": "PROXY", "optional": False},
+        {"name": "JUDGE", "optional": False},
+        {"name": "SEAT", "optional": True},
+    ]
+    assert {
+        (UUID(login["credential_id"]), login["label"], login["part"])
+        for login in answer["logins"]
+    } == {
+        (key.credential_id, "work", "key"),
+        (proxy.credential_id, "box", "address"),
+        (proxy.credential_id, "box", "key"),
+    }
+    assert "vault-" not in str(answer)
+    assert session.closed
+
+
+@pytest.mark.anyio
+async def test_a_package_with_no_example_still_offers_the_logins(
+    bundle_storage: Any,
+) -> None:
+    """A start.sh with no `.env.example` runs too: its names are the person's to add."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
+
+    answer = await _ask(
+        PageSession(task, stored_key(secret_ref="vault-key")), bundle_storage
+    )
+
+    assert answer["names"] == []
+    assert len(answer["logins"]) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "principal"),
+    [
+        (START, Principal(user_id="stranger", role=Role.CONTRIBUTOR)),
+        (START, Principal(user_id="admin", role=Role.ADMIN)),
+        ("start.sh", OWNER),
+    ],
+    ids=["someone-else", "admin", "no-launcher"],
+)
+async def test_whoever_the_launch_would_refuse_is_told_nothing(
+    bundle_storage: Any, path: str, principal: Principal
+) -> None:
+    """Another person, an admin included, and a version with no launcher get a 404, so
+    the page shows no option."""
+    task = await _version(bundle_storage, {path: b"#!/bin/sh\n"})
+
+    with pytest.raises(HTTPException) as refused:
+        await _ask(PageSession(task), bundle_storage, principal)
+
+    assert refused.value.status_code == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "damaged", ["file", "manifest", "layout", "size", "file-gone", "manifest-gone"]
+)
+async def test_a_bundle_that_cannot_be_read_is_a_conflict(
+    bundle_storage: Any, monkeypatch: pytest.MonkeyPatch, damaged: str
+) -> None:
+    """An object that is gone or no longer matches and a manifest that does not decode
+    answer 409, as the tree and file routes do, and so does a file over its cap."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
+    if damaged == "layout":
+        task.archive_digest = (await bundle_storage.put_bytes(b"{}")).digest
+    elif damaged == "size":
+        monkeypatch.setattr("ge_core.task_tree.SMALL_OBJECT_BYTES", 1)
+    elif damaged == "manifest-gone":
+        bundle_storage._path_for(task.archive_digest).unlink()
+    elif damaged == "file-gone":
+        start = await bundle_storage.put_bytes(b"#!/bin/sh\n")
+        bundle_storage._path_for(start.digest).unlink()
+    else:
+        read = bundle_storage.get_prefix
+
+        async def changed(digest: str, size: int) -> bytes:
+            """The stored bytes, one of them changed in the damaged object."""
+            data = await read(digest, size)
+            hit = (digest == task.archive_digest) == (damaged == "manifest")
+            return data[:-1] + b"?" if hit and size > 1 else data
+
+        monkeypatch.setattr(bundle_storage, "get_prefix", changed)
+
+    with pytest.raises(HTTPException) as refused:
+        await _ask(PageSession(task), bundle_storage)
+
+    assert refused.value.status_code == 409
+
+
+@pytest.mark.anyio
+async def test_a_version_stored_as_one_tarball_shows_no_option(
+    bundle_storage: Any,
+) -> None:
+    """A tarball is not read file by file, so its page gets a 404 and shows no error."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
+    task.archive_digest = (await bundle_storage.put_bytes(b"\x1f\x8bmade up")).digest
+
+    with pytest.raises(HTTPException) as refused:
+        await _ask(PageSession(task), bundle_storage)
+
+    assert refused.value.status_code == 404

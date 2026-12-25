@@ -94,6 +94,7 @@ from ge_core.gcp_batch.registry import (
 )
 from ge_core.gcp_batch.shape import declared_task
 from ge_core.gcp_batch.start_sh import (
+    START_SH_KEY,
     StartShLaunch,
     adopt_job_folder,
     launched_folder,
@@ -119,6 +120,7 @@ from ge_core.harbor_runtime import (
 from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
+from ge_core.models.start_env import login_texts, start_env_text
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -1535,7 +1537,17 @@ async def run_phase(
         if start_args is not None:
             assert runner_image is not None
             launch = await resources.enter_async_context(
-                start_sh_container(work, job_id, task_root, runner_image, start_args)
+                start_sh_container(
+                    work,
+                    job_id,
+                    task_root,
+                    runner_image,
+                    start_args,
+                    start_env_text(
+                        manifest.harbor_job_config[START_SH_KEY].get("env"),
+                        secret.task_secrets if secret else {},
+                    ),
+                )
             )
         elif operator is not None:
             build = hosted_team_image(
@@ -1615,13 +1627,17 @@ async def run_phase(
         live_task: asyncio.Task[None] | None = None
         if phase is BatchPhase.AGENT:
             jobs = runner.job_dir(job_id) / LOCAL_JOBS_SUBDIR
+            # A start.sh run's `.env` can hold a login in another text than its own.
+            shown = [
+                t for login in spec.task_secrets.values() for t in login_texts(login)
+            ]
             live = VmLivePublication(
                 named,
                 job_id=job_id,
                 phase=phase.value,
                 output_dir=jobs / str(job_id),
                 harbor_log=runner.job_dir(job_id) / "harbor.log",
-                scrub=Scrubber(scrub_materials(spec)),
+                scrub=Scrubber([*scrub_materials(spec), *shown]),
                 poll_seconds=live_poll_seconds,
                 find_output=partial(launched_folder, jobs, job_id)
                 if start_args is not None

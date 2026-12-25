@@ -54,6 +54,8 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 STA-280 adds ten operations tagged `traces`. Since STA-284 (2026-12-04) `web/src/data/traces-client.ts` reads the four GET operations, so they are `page-read`; the six mutations stay `write`. The scan matches path literals regardless of method, so it also lists that file under `DELETE /trace-groups/{group_id}`, which the client never sends. STA-1244 (2026-12-23) adds `GET /trace-folders/{folder_id}/shares` (`page-read`), and the same file sends the folder's rename, delete, share and unshare. Since STA-284-DROP (2026-12-05) `web/src/data/traces-client.ts` also drives the five `/uploads` session routes (`POST /uploads`, `GET /uploads/{session_id}/targets`, `PUT /uploads/{session_id}/files/{ordinal}`, `POST /uploads/{session_id}/finalize`, `DELETE /uploads/{session_id}`), moving `GET /uploads/{session_id}/targets` from `api-read` to `page-read`. [Trace data model](trace-data.md)
 
+STA-1585 (2026-12-24) adds `GET /tasks/{task_id}/start-env` (`page-read`), which `web/src/data/start-env-client.ts` reads for the task page's start.sh option.
+
 Since STA-1421 (2026-12-23) `web/src/data/refinement-client.ts` reads
 `GET /refinement/workflows/{workflow_id}/events`, so it is `page-read`.
 

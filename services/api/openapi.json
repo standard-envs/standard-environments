@@ -19972,6 +19972,22 @@
         "title": "PersonNameRead",
         "type": "object"
       },
+      "PlainValue": {
+        "additionalProperties": false,
+        "description": "A name filled with text stored with the run: an `.env` line holds no break, and\nthe job row no NUL.",
+        "properties": {
+          "value": {
+            "pattern": "\\A[^\\x00\\r\\n]*\\z",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "PlainValue",
+        "type": "object"
+      },
       "PlanApproval": {
         "additionalProperties": false,
         "description": "The version the page showed, and `plan` when its text was edited there.",
@@ -29943,6 +29959,31 @@
         "title": "SandboxStage",
         "type": "string"
       },
+      "SavedLogin": {
+        "additionalProperties": false,
+        "description": "A name filled from one of the submitter's saved credentials.",
+        "properties": {
+          "credential": {
+            "format": "uuid",
+            "title": "Credential",
+            "type": "string"
+          },
+          "part": {
+            "default": "key",
+            "enum": [
+              "key",
+              "address"
+            ],
+            "title": "Part",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "title": "SavedLogin",
+        "type": "object"
+      },
       "SeatChoices": {
         "additionalProperties": false,
         "description": "One configuration per named seat. Omitted seats keep their defaults.",
@@ -30443,6 +30484,54 @@
         "title": "SourceUnavailableView",
         "type": "object"
       },
+      "StartEnvLoginRead": {
+        "description": "What one of the caller's saved logins can fill a name with, never its secret.",
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "part": {
+            "enum": [
+              "key",
+              "address"
+            ],
+            "title": "Part",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id",
+          "label",
+          "part"
+        ],
+        "title": "StartEnvLoginRead",
+        "type": "object"
+      },
+      "StartEnvNameRead": {
+        "description": "One name a package's `.env.example` declares; a commented line is optional.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "optional": {
+            "title": "Optional",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "optional"
+        ],
+        "title": "StartEnvNameRead",
+        "type": "object"
+      },
       "StartShLaunchRequest": {
         "additionalProperties": false,
         "description": "Run the task's own `start.sh` on the run's machine.",
@@ -30453,6 +30542,22 @@
             },
             "title": "Args",
             "type": "array"
+          },
+          "env": {
+            "patternProperties": {
+              "\\A[A-Za-z_][A-Za-z0-9_]*\\z": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SavedLogin"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PlainValue"
+                  }
+                ]
+              }
+            },
+            "title": "Env",
+            "type": "object"
           }
         },
         "title": "StartShLaunchRequest",
@@ -32283,6 +32388,31 @@
           "limit"
         ],
         "title": "TaskRunPage",
+        "type": "object"
+      },
+      "TaskStartEnvRead": {
+        "description": "What the task page offers for the `.env` of a version's own `start.sh`.",
+        "properties": {
+          "logins": {
+            "items": {
+              "$ref": "#/components/schemas/StartEnvLoginRead"
+            },
+            "title": "Logins",
+            "type": "array"
+          },
+          "names": {
+            "items": {
+              "$ref": "#/components/schemas/StartEnvNameRead"
+            },
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "required": [
+          "names",
+          "logins"
+        ],
+        "title": "TaskStartEnvRead",
         "type": "object"
       },
       "TaskTaxonomyAssignmentRead": {
@@ -65819,6 +65949,50 @@
           }
         },
         "summary": "Revoke a share",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/start-env": {
+      "get": {
+        "description": "What the person who added this version may fill in for its launcher.",
+        "operationId": "getTaskStartEnv",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStartEnvRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The names and saved logins for a task's own start.sh",
         "tags": [
           "tasks"
         ]

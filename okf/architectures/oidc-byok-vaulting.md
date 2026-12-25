@@ -404,6 +404,37 @@ the Python scrubber (`linear_shapes.LinearShape`) try the `oauth-jwt` and `priva
 only where a match can start. Hostile text then masks in linear time, with the same
 matches (2026-11-21: 256 KiB of `eyJ-` had taken 17 s in the browser).
 
+## Logins for a package's own start.sh (STA-1585, 2026-12-24)
+
+A `start_sh` launch names each line of its `.env` itself: a saved credential's id and
+which part of it (`key` or `address`), or a plain value (`StartEnv` in
+`ge_core/models/start_env.py`). The job row and the phase manifest hold ids and plain
+values, never a secret. The worker's `resolve_start_env` reads each id through
+`_runnable_secret` for the person who submitted the job, so someone else's id, a
+removed login and a revoked or expired one raise `TaskSecretMissing` naming the line.
+`login_parts` says what a login can fill: an API proxy its address and its key, another
+login its key or token, and an admin key or a sign-in kept as a file (`sign_in_is_file`)
+nothing. Each value is cleaned as a save cleans it (`without_stray_whitespace`), since a key
+saved before 2026-11-08 can end in a line break. A break the cleaning leaves, inside a JSON
+secret, and a NUL are refused by the name they were picked for: `.env` holds one line a name,
+and a shell drops a NUL.
+
+A log can so show a login in another text than the saved one: cleaned, or escaped when its
+`.env` line does not hold it as it is (`env_quoted`: an apostrophe beside `\`, `"`, `$` or a
+backtick). `login_texts` in `ge_core/models/start_env.py` names those texts, and both lists of
+exact values that mask such a run add them: `current_secrets`, for what the API and the worker
+mask, and `run_phase` on the machine, for the live steps and the log tail it publishes.
+
+A public proxy gives its saved address and key. A proxy on a private network gives the
+platform's `/api/cli-proxy/<credential id>` and a key signed for this job
+(`ProxyUse("job", ...)`) with no model named, which works while the job runs. Resolved
+values join `task_secrets`, so they travel, are masked and are fenced against a late
+revoke as the saved token above is. A plain value stays out of `task_secrets`: masking
+a word such as `claude-code` would blank it everywhere in the run's logs. No agent or
+judge role names these logins, so the live preview and the ingest ask
+`_takes_unbound_logins` and mask such a run by the submitter's saved secrets, not by
+shape alone.
+
 ## Provider allowance (2026-11-05)
 
 Settings → Credentials offers **Check usage** in the header when a live credential

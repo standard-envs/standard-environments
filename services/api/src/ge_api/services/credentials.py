@@ -35,7 +35,7 @@ from weakref import WeakSet
 
 import httpx
 import sqlalchemy as sa
-from pydantic import SecretStr
+from pydantic import SecretStr, TypeAdapter
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -70,6 +70,8 @@ from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.api_proxy import (
     ProxyUse,
+    proxy_address,
+    proxy_key,
     proxy_material,
     store_proxy_catalog,
 )
@@ -105,6 +107,7 @@ from ge_cli_core.scrubber import (
     fingerprint,
     hint,
     require_credential_shape,
+    without_stray_whitespace,
 )
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.cli_listing import listing_provider_id, model_to_json
@@ -149,8 +152,10 @@ from ge_core.models.credential import (
     reject_wrong_cursor_login,
     reject_wrong_grok_session,
     reject_wrong_muse_login,
+    sign_in_is_file,
 )
 from ge_core.models.saved_key_routes import saved_key_name
+from ge_core.models.start_env import LoginPart, SavedLogin, StartEnv, login_texts
 from ge_core.models.task_secrets import provider_for_env
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.model_gateway import (
@@ -2731,8 +2736,8 @@ async def _replacing_secret(
 async def current_secrets(
     session: AsyncSession, store: SecretStore, credentials: Sequence[UserCredential]
 ) -> list[str]:
-    """Each credential's current secret, missing ones skipped. The loaded refs are read
-    together, then each miss's row is read again on the session, one at a time."""
+    """Each credential's current secret for the log maskers, missing ones skipped: the
+    loaded refs are read together, then each miss's row again, one at a time."""
     # Review note: `secret_ref` is unique, so a list repeats no ref, and the reads
     # have no cap because no incident has called for one (Code rule 12).
     reads = await asyncio.gather(
@@ -2748,7 +2753,7 @@ async def current_secrets(
             raise read
         else:
             secrets.append(read)
-    return secrets
+    return [*secrets, *(text for secret in secrets for text in login_texts(secret))]
 
 
 async def resolve_for_run(
@@ -2763,9 +2768,10 @@ async def resolve_for_run(
 ) -> CredentialMaterial:
     """A credential, turned into the environment a run needs.
 
-    **The vault is the whole consumption path: this and `resolve_task_secrets`,
-    both through `_runnable_secret`, and the plugin launches in `ge_worker`, which
-    read it outside their transaction and stamp `last_used_at` themselves.** Reading
+    **The vault is the whole consumption path: this, `resolve_task_secrets` and
+    `resolve_start_env`, all through `_runnable_secret`, and the plugin launches in
+    `ge_worker`, which read it outside their transaction and stamp `last_used_at`
+    themselves.** Reading
     `~/.codex-platform/auth.json` or the login keychain directly is a one-time import
     into the vault (`ge-ingest credentials import`), never a runtime fallback:
     a runner that can reach the operator's home directory produces runs whose
@@ -2919,4 +2925,73 @@ async def resolve_task_secrets(
         await session.flush()
         values[name] = secret
         credential_ids.add(chosen.credential_id)
+    return values, credential_ids
+
+
+def login_parts(credential: UserCredential) -> tuple[LoginPart, ...]:
+    """What a saved login can put on one `.env` line: a proxy's address and key, another
+    login's key, and nothing for an admin key or a sign-in kept as a file."""
+    if credential.kind is CredentialKind.API_PROXY:
+        return ("address", "key")
+    if credential.kind is CredentialKind.ADMIN_KEY or sign_in_is_file(
+        credential.provider, credential.kind
+    ):
+        return ()
+    return ("key",)
+
+
+async def resolve_start_env(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    user_id: str,
+    env: Mapping[str, Any],
+    use: ProxyUse,
+) -> tuple[dict[str, str], set[UUID]]:
+    """Values for the names of a start.sh run's *env* that picked a saved login, and the
+    logins used, or `TaskSecretMissing`. A private proxy's key is signed for *use*."""
+    values: dict[str, str] = {}
+    credential_ids: set[UUID] = set()
+    picks: StartEnv = TypeAdapter(StartEnv).validate_python(env)
+    for name, entry in picks.items():
+        if not isinstance(entry, SavedLogin):
+            continue
+        try:
+            credential, secret, moment = await _runnable_secret(
+                session, store, credential_id=entry.credential, user_id=user_id
+            )
+            parts = login_parts(credential)
+            if entry.part not in parts:
+                # Review finding (an admin key is called a sign-in file) shown invalid:
+                # `_runnable_secret` above refuses an admin key in its own words.
+                why = "has no address" if parts else "is a sign-in file"
+                raise CredentialUnusable(f"credential {credential.label!r} {why}")
+            if entry.part == "address":
+                values[name] = proxy_address(credential)
+            elif credential.kind is CredentialKind.API_PROXY:
+                # Review finding (no masker knows a private proxy's signed key) shown
+                # invalid: the machine masks it by its text, the server by its shape.
+                values[name] = proxy_key(credential, secret, use)
+            else:
+                # Review finding (a raw login reaches the package's own script) shown
+                # invalid: by decision every login type is used as it is. The submitter
+                # picks each one, and only the person who added the version may launch.
+                values[name] = secret
+            # As a save cleans it: a key saved before 2026-11-08 can end in a break.
+            values[name] = without_stray_whitespace(values[name])
+            if any(mark in values[name] for mark in "\r\n\0"):
+                raise CredentialUnusable(
+                    f"credential {credential.label!r} holds a line break or a NUL"
+                )
+        except (CredentialNotFound, CredentialForbidden) as exc:
+            raise TaskSecretMissing(
+                f"{name}: the saved login picked for it is not yours or was removed"
+            ) from exc
+        except (CredentialUnusable, CredentialShapeRejected) as exc:
+            raise TaskSecretMissing(f"{name}: {exc}") from exc
+        await record_credential_use(
+            session, credential.credential_id, moment, credential
+        )
+        await session.flush()
+        credential_ids.add(credential.credential_id)
     return values, credential_ids

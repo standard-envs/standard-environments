@@ -71,6 +71,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { tokenCount } from "@/lib/atif";
 import { modelOrFallback, readRunEnding, TEAM_HARNESS } from "@/lib/team-run";
 import { sandboxStageSchema, type SandboxStage } from "./runs-client";
+import type { StartEnv } from "./start-env-client";
 
 export type PlatformJobStatus =
   | "pending"
@@ -139,6 +140,8 @@ export type StartRunInput = RunSubject & {
   readonly compaction?: Readonly<Record<string, true>>;
   /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
   readonly sandboxDiskGb?: number;
+  /** The `.env` of a run of the version's own start.sh; absent for an ordinary run. */
+  readonly startEnv?: StartEnv;
 };
 
 /** A lane provider from the server registry (`fetchRunGroupLaneReadiness`). */
@@ -920,6 +923,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
       ...(input.compaction && Object.keys(input.compaction).length > 0
         ? { compaction: input.compaction }
         : {}),
+      ...(input.startEnv ? { start_sh: { env: input.startEnv } } : {}),
     }),
   });
 }

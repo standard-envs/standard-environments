@@ -102,6 +102,7 @@ __all__ = [
     "reject_wrong_cursor_login",
     "reject_wrong_grok_session",
     "reject_wrong_muse_login",
+    "sign_in_is_file",
     "subscription_max_concurrency_default",
     "usable_kinds_for",
 ]
@@ -525,6 +526,17 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
             pass  # the path exists; it refused the placeholder as material
         usable.add(candidate)
     return frozenset(usable)
+
+
+def sign_in_is_file(provider: CredentialProvider, kind: CredentialKind) -> bool:
+    """Whether this pair's saved secret is a file its CLI reads, not one line."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+
+    files = {file.harness for file in AGENT_CREDENTIAL_FILES}
+    return kind is CredentialKind.OAUTH_SUBSCRIPTION and any(
+        row.credential_provider is provider and row.harness in files
+        for row in MODEL_PROVIDERS.values()
+    )
 
 
 def reject_kind_without_a_path(
