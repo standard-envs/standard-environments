@@ -39,6 +39,13 @@ variable "sandbox_egress_alarm_bytes" {
   sensitive   = true
 }
 
+# The principal asked for a level that acts (2026-12-24). Its number is a deployment secret.
+variable "sandbox_egress_stop_bytes" {
+  description = "Bytes one sandbox VM may send in 24 hours before the sandbox worker is told to stop it; empty makes none."
+  type        = string
+  sensitive   = true
+}
+
 variable "gateway_outside_port" {
   description = "Where the gateway machine takes requests from the load balancer."
   type        = number

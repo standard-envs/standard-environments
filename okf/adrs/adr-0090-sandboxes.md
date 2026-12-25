@@ -178,10 +178,16 @@ only: other work can still spend the balance first, and accepted work may still 
 
 ### Outbound alarm
 
-Google measures what each sandbox VM sends, outside the VM, and one alert policy in the sandbox
+Google measures what each sandbox VM sends, outside the VM, and an alert policy in the sandbox
 project emails a person when a VM passes a level within 24 hours. It only alerts: a person decides
 what to suspend. The level is a deployment secret, so the repository does not tell a sender how
 much goes unnoticed. [`infra/sandboxes`](../../infra/sandboxes/README.md) declares it.
+
+A second level stops the sandbox. Past it, a second policy publishes to the sandbox events topic,
+and the sandbox worker is to stop the sandbox and keep its files. There are two policies because a
+policy sends to all its channels, so one cannot email at one level and publish at another. Google
+sends the stop again every 30 minutes while the incident stays open. Both levels are deployment
+secrets.
 
 ### Runs
 
