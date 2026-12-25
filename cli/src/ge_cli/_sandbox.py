@@ -194,8 +194,9 @@ def _upload_and_build(
     user_id: str,
     organization_id: UUID | None,
     as_json: bool,
+    pull: bool = False,
 ) -> tuple[str, str, dict[str, Any]]:
-    """Save the folder as a setup, build its image and follow it to ready or failed."""
+    """Save the folder as a setup, build or rebuild its image, and follow it."""
     saved = request(
         "POST",
         "/sandbox-setups",
@@ -272,7 +273,7 @@ def _upload_and_build(
                 f"/sandbox-setups/{setup_id}/images",
                 login=login,
                 client=client,
-                json={"revision_id": revision_id},
+                json={"revision_id": revision_id} | ({"pull": True} if pull else {}),
             )
             image_id = str(_field(started, "id"))
         except (httpx.TransportError, ServerError, InvalidResponse) as exc:
@@ -305,6 +306,9 @@ def build(
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON instead of text.")
     ] = False,
+    pull: Annotated[
+        bool, typer.Option("--pull", help="Build again with the newest base image.")
+    ] = False,
 ) -> None:
     """Save a sandbox setup folder and build its image."""
     with _errors():
@@ -328,6 +332,7 @@ def build(
                 user_id=user_id,
                 organization_id=org_id,
                 as_json=as_json,
+                pull=pull,
             )
     if as_json:
         typer.echo(

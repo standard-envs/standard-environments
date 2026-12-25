@@ -167,7 +167,10 @@ or invalid configuration exits with code 2. A valid check prints the settings
 for `linux/amd64`. Rebuild ARM-only images for that platform.
 
 `se sandbox build`, `create` and `run` read the same table and save the setup in
-the workspace that `GET /sandbox-workspace` names. `create` and `run` send the
+the workspace that `GET /sandbox-workspace` names. `se sandbox build --pull`
+sends `pull: true` to join a running build or build again from the newest base
+image; without the flag the request and reuse are unchanged, and `create` and
+`run` never send `pull`. `create` and `run` send the
 launch only the options given on the command line, so the uploaded file decides
 the rest, and `--secret` or `--static-mcp` replaces the file's list. In a shared
 organization, the caller's own keys that the file names are confirmed once before
