@@ -157,7 +157,7 @@ export function TaskQaWorkspace({
         items: Pick<QaSession, "session_id" | "title">[];
         next_offset: number | null;
       }>(
-        `/sessions${params.size ? `?${params}` : ""}`,
+        `/sessions${params.toString() ? `?${params}` : ""}`,
         "GET",
         undefined,
         signal,

@@ -239,6 +239,20 @@ it.each([
   await expect(fetchAnalysisLaunchOptions(undefined, "trace-to-skill", true)).rejects.toThrow();
 });
 
+// Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
+it.each([true, false])("sends the chat plugin's query without URLSearchParams.size (size: %s)", async (sized) => {
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+  if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
+  try {
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await fetchAnalysisLaunchOptions(undefined, "trace-to-skill", true)).toBeNull();
+    expect(fetch.mock.calls[0][0]).toBe("/api/ge/analyses/launch-options?plugin=trace-to-skill&empty_if_absent=true");
+  } finally {
+    Object.defineProperty(URLSearchParams.prototype, "size", size);
+  }
+});
+
 it("leaves the default Analyze request unchanged", async () => {
   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ plugin: "run-analysis", version: "0.3.0", targets: [], refusal: null }), { status: 200 }));
   vi.stubGlobal("fetch", fetch);

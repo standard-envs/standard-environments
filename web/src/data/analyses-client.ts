@@ -336,7 +336,7 @@ export async function fetchAnalysisLaunchOptions(
   const params = new URLSearchParams();
   if (plugin) params.set("plugin", plugin);
   if (emptyIfAbsent) params.set("empty_if_absent", "true");
-  const query = params.size ? `?${params}` : "";
+  const query = params.toString() ? `?${params}` : "";
   const payload = await datasetJson(`/analyses/launch-options${query}`, signal, emptyIfAbsent);
   if (emptyIfAbsent && payload === undefined) return null;
   const wire = launchOptionsWireSchema.parse(payload);

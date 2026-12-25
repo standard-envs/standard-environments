@@ -36,6 +36,20 @@ describe("workflow run client", () => {
     expect(runs[0]?.estimated_cost_usd).toBeNull();
   });
 
+  // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
+  it.each([true, false])("asks for the next page of runs with its cursor (URLSearchParams.size: %s)", async (sized) => {
+    const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+    if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
+    try {
+      const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => Response.json({ runs: [] }, { status: 200 }));
+      vi.stubGlobal("fetch", fetchMock);
+      await fetchWorkflowRuns(WORKFLOW_ID, "cursor-1");
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(apiUrl(`/workflows/${WORKFLOW_ID}/runs?before=cursor-1`));
+    } finally {
+      Object.defineProperty(URLSearchParams.prototype, "size", size);
+    }
+  });
+
   it("parses optional gateway_cost and helper marker on runs and sessions", async () => {
     const run = makeRun({
       gateway_cost: {

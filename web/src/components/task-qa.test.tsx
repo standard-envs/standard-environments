@@ -22,6 +22,21 @@ let notify: Parameters<typeof qa.qaStream>[2];
 
 setupTaskQaTest(() => row, (value) => { row = value; }, (value) => { notify = value; });
 
+// Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
+it.each([true, false])("lists the benchmark's sessions with its query (URLSearchParams.size: %s)", async (sized) => {
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+  if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
+  try {
+    const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+    vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => (path.startsWith("/sessions?") ? { items: [row] } : previous(path, ...args)));
+    mount("benchmark");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
+    await waitFor(() => expect(vi.mocked(qa.qaRequest).mock.calls.map(([path]) => path)).toContain("/sessions?benchmark_id=benchmark"));
+  } finally {
+    Object.defineProperty(URLSearchParams.prototype, "size", size);
+  }
+});
+
 /** A completed Prompts save refreshes the mounted chat scope and refinement defaults. */
 it("refreshes mounted Task QA selections after a successful Prompts view save", async () => {
   const fixture = createPromptWorkspaceTestFixture();

@@ -72,7 +72,7 @@ export function duplicateGroupName(name: string, groups: readonly { name: string
 /** Address a saved setup, page or preview in the selected dataset audience. */
 function route(ownerKind: GroupOwnerKind, ownerId: string, audience: ModelGroupAudience, suffix = "", params = new URLSearchParams()) {
   if (ownerKind === "dataset") params.set("kind", audience);
-  return `${GROUP_OWNERS[ownerKind].modelGroupsPath(ownerId)}${suffix}${params.size ? `?${params}` : ""}`;
+  return `${GROUP_OWNERS[ownerKind].modelGroupsPath(ownerId)}${suffix}${params.toString() ? `?${params}` : ""}`;
 }
 
 /** Read exact saved rules and current choices without expanding the saved setup. */
