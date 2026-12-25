@@ -146,6 +146,7 @@ def _key(
         ("v1/responses", "grok-4.7", "authorization", "authorization"),
         ("v1/chat/completions", "deepseek-flash", "authorization", "authorization"),
         ("v1/messages", "claude-sonnet-5-5", "x-api-key", "x-api-key"),
+        ("v1/chat/completions", "vendor/model-7b", "authorization", "authorization"),
     ],
     ids=[
         "claude",
@@ -156,6 +157,7 @@ def _key(
         "grok-responses",
         "pi",
         "claude-judge",
+        "a-name-with-its-vendor",
     ],
 )
 @pytest.mark.parametrize("saved", [["gpt-6-luna"], None], ids=["one-family", "no-list"])
@@ -239,6 +241,7 @@ async def test_the_key_opens_no_other_login(reached: list[httpx.Request]) -> Non
         b'{"model":["gpt-6-luna"]}',
         b'{"model":""}',
         b'{"model":"../v1/files"}',
+        b'{"model":"vendor//model"}',
         b'{"model":"two words"}',
         b'{"model":"' + b"m" * 7000 + b'"}',
         b'{"model":"gpt-6-luna"} {}',
@@ -250,6 +253,7 @@ async def test_the_key_opens_no_other_login(reached: list[httpx.Request]) -> Non
         "a-list",
         "empty",
         "a-path",
+        "an-empty-part",
         "a-space",
         "too-long",
         "two-objects",

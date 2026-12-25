@@ -338,8 +338,8 @@ class _SentModel:
 
 
 def _plain_model(name: str) -> bool:
-    """Whether *name* could be one a proxy lists, as discovery saves them."""
-    return ".." not in name and PROXY_MODEL_SLUG_RE.fullmatch(name) is not None
+    """Whether *name* is shaped like a model's, with a vendor's in front or without."""
+    return ".." not in name and all(map(PROXY_MODEL_SLUG_RE.fullmatch, name.split("/")))
 
 
 def _scan_top_level_model(

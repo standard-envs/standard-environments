@@ -180,10 +180,10 @@ The worker now signs that key with a kind of its own, `ProxyUse("start_sh", ...)
 call must carry a signature made for this saved proxy, and its job must be `RUNNING`, be
 launched with `start_sh`, have the same `workflow_run_id` and no `cancel_requested_at`. A
 call with a body is checked again after the upload. The body names one plain model
-(letters, digits, `.`, `_`, `:` and `-`), or the Gemini path does, and that name goes to
-the proxy as sent. The key opens any model that this one proxy serves until the run ends.
-That is no more than a public proxy login gives the same launcher, which then holds the
-proxy's own key. A key signed as `job` with no model still opens the login's saved list.
+(letters, digits, `.`, `_`, `:` and `-`, in parts joined by `/`), or the Gemini path does,
+and that name goes to the proxy as sent. The key opens any model that this one proxy
+serves until the run ends. That is no more than a public proxy login gives the same
+launcher, which then holds the proxy's own key. A key signed as `job` with no model still opens the login's saved list.
 
 `GET /v1/models` is passed on for this kind and answers 403 for every other, because the
 list names models that their keys do not open. A CLI may ask for it when it starts.
