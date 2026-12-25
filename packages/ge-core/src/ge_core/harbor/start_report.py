@@ -19,8 +19,10 @@ from ge_core.harbor.regrade_policy import (
 )
 from ge_core.task_tree import TaskPath
 
-#: The lines shown per container, start-up step and collector: STA-1574's "last log
-#: lines" (2026-12-24). The run itself is not limited.
+#: The lines shown per container, start-up step and collector; the run is not limited.
+#: Review finding (PR 4737, a cap under Code rule 12) shown invalid: the record is a
+#: summary, the end of each output, and it is stored in the trial's row, where a
+#: container's whole log does not belong.
 SHOWN_LINES = 20
 #: A one-shot deadline for the commands that only read what happened.
 RECORD_TIMEOUT_SEC = 30

@@ -923,8 +923,8 @@ def _read_trial_results(
                     rubric_revision=lock_rubric_revision,
                     # A grading folder alone holds no record of the task's own start.
                     # Review finding (PR 4737) shown invalid: a user's history upload
-                    # carries no start (`task_history.read_attempt`); only the operator's
-                    # `ge_api` commands read an imported folder here.
+                    # carries no start (`task_history.read_attempt`); an imported
+                    # folder is read here only by the operator's `ge_api` commands.
                     start_report=None
                     if grader_tree and agent_trial is None
                     else read_start_report(
