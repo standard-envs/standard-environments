@@ -757,15 +757,10 @@ def run_sandbox(
             raise _push.PushRefused(
                 "--json needs --detach (-d): without it `run` opens a shell"
             )
-        if running := _named_running(target):
+        if not detach and (running := _named_running(target)):
             if running["state"] in (*_STARTABLE, "stopping"):
                 _note_running(target, running, fields)
-                code = _open_existing(running, detach=detach, as_json=as_json)
-            elif detach:
-                _note_running(target, running, fields)
-                code = 0
-                if as_json:
-                    _emit_row(running)
+                code = _open_existing(running, detach=False)
             else:
                 _note_running(target, running, fields)
                 if running.get("error"):

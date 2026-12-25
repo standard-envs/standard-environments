@@ -3037,13 +3037,13 @@ def test_run_detach_of_a_stopped_name_starts_it_without_a_shell(
     assert server.starts == [f"/sandboxes/{SANDBOX}/start"]
     assert f"ssh {SANDBOX}.sandbox" in res.stdout
 
+    _write_setup_folder(tmp_path / "my-team")
+    monkeypatch.chdir(tmp_path)
     server.rows = [server.ready()]
-    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "my-team"])
     assert res.exit_code == 0, res.output
     assert opened == []
-    assert server.starts == [f"/sandboxes/{SANDBOX}/start"]
-    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
-    assert "Starting" not in res.stdout
+    assert len(server.launch_calls) == 1
 
 
 def test_run_detach_json_of_a_stopped_name_prints_the_row(
