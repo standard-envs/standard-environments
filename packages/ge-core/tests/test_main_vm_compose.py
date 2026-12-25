@@ -340,10 +340,9 @@ install() { mkdir -p "${!#}"; }
 chown() { :; }
 systemctl() { [[ "$*" != "restart ge-web-egress" || "$FAULT" != nft ]]; }
 curl() {
-  local out="" write_code=0 key="${!#}" arg
+  local write_code=0 key="${!#}"
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      -o) out="$2"; shift 2 ;;
       -w) write_code=1; shift 2 ;;
       *) key="$1"; shift ;;
     esac
@@ -351,25 +350,22 @@ curl() {
   key="${key##*/}"
   if ((write_code)); then
     if [[ "$key" == "$FAULT" ]]; then
-      printf '500'
+      printf '\n500'
       return 0
     fi
     if [[ "$key" == ge-sandbox-* ]]; then
       if [[ "$key" == ge-sandbox-project && "$FAULT" == "sandbox-set" ]]; then
-        printf 'sandboxes-test' >"$out"
-        printf '200'
+        printf 'sandboxes-test\n200'
         return 0
       fi
       if [[ "$key" == ge-sandbox-gateway-domain && "$FAULT" == "sandbox-set" ]]; then
-        : >"$out"
-        printf '200'
+        printf '\n200'
         return 0
       fi
-      printf '404'
+      printf '\n404'
       return 0
     fi
-    printf '%s' "$key" >"$out"
-    printf '200'
+    printf '%s\n200' "$key"
     return 0
   fi
   [[ "$key" != "$FAULT" && "$key" != ge-plugin-run-* ]] || return 1
@@ -754,13 +750,8 @@ def test_startup_metadata_optional_handles_200_404_and_errors(
     fn = text[text.index("metadata_optional() {") : text.index("secret() {")]
     stub = f"""
 curl() {{
-  local out=""
-  while [[ $# -gt 0 ]]; do
-    if [[ "$1" == -o ]]; then out="$2"; shift 2; else shift; fi
-  done
   (( {exit_code} == 0 )) || return {exit_code}
-  printf '%s' {body!r} >"$out"
-  printf '%s' {code!r}
+  printf '%s\n%s' {body!r} {code!r}
 }}
 """
     done = subprocess.run(

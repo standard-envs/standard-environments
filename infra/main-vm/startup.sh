@@ -17,23 +17,18 @@ metadata() {
 }
 # Optional metadata returns empty on HTTP 404 and fails on any other error.
 metadata_optional() {
-  local body status
-  body="$(mktemp)"
-  status="$(curl -sS -o "$body" -w '%{http_code}' -H "Metadata-Flavor: Google" \
-    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1")" || {
-    rm -f "$body"
-    return 1
-  }
+  local response status
+  response="$(curl -sS -w $'\n%{http_code}' -H "Metadata-Flavor: Google" \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1")" || return 1
+  status="${response##*$'\n'}"
   case "$status" in
-    200) cat "$body" ;;
+    200) printf '%s' "${response%$'\n'*}" ;;
     404) ;;
     *)
-      rm -f "$body"
       echo "startup: metadata $1 answered HTTP $status" >&2
       return 1
       ;;
   esac
-  rm -f "$body"
 }
 secret() { gcloud secrets versions access latest --secret="$1"; }
 
