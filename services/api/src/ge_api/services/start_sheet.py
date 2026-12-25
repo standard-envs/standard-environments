@@ -292,8 +292,8 @@ def _main_source(
     recipe: str | None,
     sources: ImageSources | None,
 ) -> tuple[str, str | None]:
-    """What `main` runs: on demand what launch read, else a Compose image, then
-    `docker_image`, then a build. Harbor builds nothing beside a `docker_image`."""
+    """What `main` runs: on demand what launch read. Else, with `docker_image` set, a
+    Compose image or that one, and Harbor builds nothing; without it, a build."""
     image = config.environment.docker_image
     if sources is not None:
         image = sources.image_services.get("environment/main")

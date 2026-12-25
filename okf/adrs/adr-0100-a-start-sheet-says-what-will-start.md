@@ -53,9 +53,9 @@ Agents, Images, Files for the grader and Keys.
   | Keys | `environment_fills`, `verifier_fills`, `_resolve_compose_image_interpolation`, `task_secret_choice` |
 
   Three rules are the sheet's own, written from Harbor's and Docker's: which image `main`
-  runs when the task is not built on demand (a Compose `image`, then `docker_image`, then
-  a build), that a limit Compose sets on `main` replaces the one in `task.toml`, and when
-  a health check counts as switched off.
+  runs when the task is not built on demand (with `docker_image` set, a Compose `image` or
+  else that one; without it, a build), that a limit Compose sets on `main` replaces the one
+  in `task.toml`, and when a health check counts as switched off.
 - **A key is judged where it is named.** A saved token that `[verifier.env]` names goes to
   the grader alone; one that `[environment.env]` names with no default goes into Harbor's
   own process, which Compose reads too. So one name can be saved in one place and missing

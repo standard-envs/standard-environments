@@ -142,3 +142,10 @@
   status: pass
   method: "Read the paragraph on the sheet's own rules against _main_source, _containers and _checked in services/start_sheet.py, and the size order against Harbor's _docker_compose_paths and a merge with docker compose config. The rest was read for the earlier stamp."
   details: "Says a limit Compose sets on main replaces task.toml's."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:48:38.651682Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the sheet's own rules against _main_source, _limits, _containers and _checked in services/start_sheet.py. The rest was read for the earlier stamps."
+  details: "Says a Compose image replaces docker_image only when docker_image is set."
