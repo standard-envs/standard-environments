@@ -54,7 +54,11 @@ from ge_core.models.credential import (
     CredentialProvider,
     env_for,
 )
-from ge_core.models.start_env import ENV_EXAMPLES, declared_names
+from ge_core.models.start_env import (
+    ENV_EXAMPLES,
+    JUDGE_ENV_PREFIX,
+    declared_names,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
@@ -134,7 +138,7 @@ def judge_login_env(key: UserCredential) -> dict[str, Any] | None:
     saved = {"credential": str(key.credential_id)}
     filled = {_KEY: saved | {"part": "key"}, _ADDRESS: saved | {"part": "address"}}
     return {
-        f"JUDGE_ENV_{name}": filled.get(value, {"value": value})
+        f"{JUDGE_ENV_PREFIX}{name}": filled.get(value, {"value": value})
         for name, value in names.items()
     }
 

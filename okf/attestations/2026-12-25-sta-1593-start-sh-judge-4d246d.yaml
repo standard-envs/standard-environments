@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1593-start-sh-judge"
+  at: "2026-12-25T14:25:28.837037Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (STA-1593): searched the body for start.sh, start_sh, JUDGE_ENV, judge_selectors_for_jobs and grading_source_judge (no hit) and looked over its lines naming a regrade; the rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, gained a passage on where a start.sh run's judge is read and which judge and saved login a regrade of it takes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1593-start-sh-judge"
+  at: "2026-12-25T14:25:32.025574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (STA-1593): searched the body for start.sh, start_sh, JUDGE_ENV, judge_selectors_for_jobs and grading_source_judge (no hit) and looked over its lines naming a regrade; the rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, gained a passage on where a start.sh run's judge is read and which judge and saved login a regrade of it takes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1593-start-sh-judge"
+  at: "2026-12-25T14:25:35.663501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (STA-1593): searched the body for start.sh, start_sh, JUDGE_ENV, judge_selectors_for_jobs and grading_source_judge (no hit) and looked over its lines naming a regrade; the rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, gained a passage on where a start.sh run's judge is read and which judge and saved login a regrade of it takes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1593-start-sh-judge"
+  at: "2026-12-25T14:25:39.875271Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (STA-1593): searched the body for start.sh, start_sh, JUDGE_ENV, judge_selectors_for_jobs and grading_source_judge (no hit) and looked over its lines naming a regrade; the rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, gained a passage on where a start.sh run's judge is read and which judge and saved login a regrade of it takes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1593-start-sh-judge"
+  at: "2026-12-25T14:25:43.578669Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Attestation only (STA-1593): searched the body for start.sh, start_sh, JUDGE_ENV, judge_selectors_for_jobs and grading_source_judge (no hit) and looked over its lines naming a regrade; the rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, gained a passage on where a start.sh run's judge is read and which judge and saved login a regrade of it takes."

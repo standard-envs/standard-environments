@@ -42,6 +42,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from functools import partial
+from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -164,6 +165,7 @@ from ge_cli_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     effort_selector,
     judge_provider_for_selector,
+    safe_job_env_selectors,
     with_default_judge_effort,
 )
 from ge_cli_core.models.model_providers import (
@@ -266,6 +268,7 @@ from ge_core.models.credential import (
 from ge_core.models.load_settings import LoadSettingValues, configuration_settings
 from ge_core.models.review import ReviewState
 from ge_core.models.sampling import SamplingValues, carried_sampling
+from ge_core.models.start_env import JUDGE_ENV_PREFIX
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -2775,11 +2778,18 @@ async def retry_grading_job(
     inherits = grading.submitted_by == submitted_by
     if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
         raise JobSubmissionRefused(JUDGE_REQUIRED)
-    env_rows = regrade_env(grading.env if inherits else [], env)
+    # A start.sh run keeps its judge and that judge's login in its `.env` picks. Review
+    # finding shown invalid: this copy cannot refuse, only reviewed picks reach it.
+    launch = grading.harbor_job_config.get(START_SH_KEY)
+    source_rows = grading.env or _copy_env(start_sh_judge_env(launch))
+    source_key = grading.credential_for(CredentialRole.JUDGE) or (
+        start_sh_judge_login(launch) if source_rows else None
+    )
+    env_rows = regrade_env(source_rows if inherits else [], env)
     # The judge and key that will grade, inherited or named, take the own-key route,
     # so regrading an older run never hands its grader the saved key.
     effective = {row.name: row.value for row in env_rows}
-    inherited_key = grading.credential_for(CredentialRole.JUDGE) if inherits else None
+    inherited_key = source_key if inherits else None
     grading_key = judge_credential_id or (
         None
         if _judge_rides_platform_gateway(effective.get("REWARDKIT_JUDGE"))
@@ -2934,6 +2944,8 @@ async def retry_grading_job(
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
     )
+    # Review finding shown invalid: "read a start.sh source's judge here too". It froze
+    # no judge route, so it counts as switched and a gateway judge gets one built.
     source_selector = next(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
@@ -2941,7 +2953,6 @@ async def retry_grading_job(
     # keeps only the source judge's route. Another user's judge always builds its own.
     judge_switched = judge_selector != source_selector or not inherits
     routed_judge = _judge_rides_platform_gateway(judge_selector)
-    source_judge = grading.credential_for(CredentialRole.JUDGE)
     if judge_credential_id is not None and (
         routed_judge is not None
         or (
@@ -2965,7 +2976,7 @@ async def retry_grading_job(
         )
     # A gateway-routed judge carries no credential, so the source's is dropped; only the
     # graded job's own submitter falls back to its credential, never another user.
-    own_source_judge = source_judge if grading.submitted_by == submitted_by else None
+    own_source_judge = source_key if grading.submitted_by == submitted_by else None
     selected_judge_id = (
         None if routed_judge is not None else judge_credential_id or own_source_judge
     )
@@ -3387,17 +3398,42 @@ async def regrade_root_trial(
     return root.trial
 
 
+def start_sh_judge_env(launch: Mapping[str, Any] | None) -> dict[str, str]:
+    """The judge a `start.sh` launch's `.env` picks name, from plain values that are a
+    reviewed selection, as a job's rows are; a saved login is never read."""
+    env = (launch or {}).get("env") or {}
+    judge = env.get("REWARDKIT_JUDGE", {}).get("value")
+    if not judge:
+        return {}
+    names = ("REWARDKIT_JUDGE", "REWARDKIT_MODEL", effort_selector(judge) or "")
+    return safe_job_env_selectors(
+        {n: env[n]["value"] for n in names if "value" in env.get(n, {})}
+    )
+
+
+def start_sh_judge_login(launch: Mapping[str, Any] | None) -> UUID | None:
+    """The one saved login a `start.sh` launch gave its judge, by id; None when its
+    judge names pick none, or two."""
+    env = (launch or {}).get("env") or {}
+    # Review finding shown invalid: "say why two logins carry none". The regrade's own
+    # check then asks for a login; `part` is only which half of one a name takes.
+    picked = {
+        entry["credential"]
+        for name, entry in env.items()
+        if name.startswith(JUDGE_ENV_PREFIX) and "credential" in entry
+    }
+    return UUID(picked.pop()) if len(picked) == 1 else None
+
+
 async def grading_source_judge(
     session: AsyncSession, source: JobSubmission | None
 ) -> str | None:
     """The source job's `REWARDKIT_JUDGE` selector, None when it ran no judge."""
     if source is None:
         return None
-    return await session.scalar(
-        sa.select(JobEnv.value).where(
-            JobEnv.job_id == source.job_id, JobEnv.name == "REWARDKIT_JUDGE"
-        )
-    )
+    judges = await judge_selectors_for_jobs(session, [source.job_id])
+    judge = judges.get(source.job_id)
+    return judge.backend if judge else None
 
 
 #: The reviewed judge env selectors a `JudgeSelectorsRead` is built from (430).
@@ -3407,24 +3443,46 @@ JUDGE_ENV_NAMES = tuple(sorted(JOB_ENV_SELECTOR_NAMES))
 async def judge_selectors_for_jobs(
     session: AsyncSession, job_ids: Iterable[UUID]
 ) -> dict[UUID, JudgeSelectorsRead]:
-    """One job's reviewed judge selectors, batched over a page (430).
-
-    Reads the same `JobEnv` rows `grading_source_judge` reads one at a time --
-    the launch snapshot a job actually ran with, never re-derived from the
-    current judge registry. A job with no `REWARDKIT_JUDGE` row is absent from
-    the result, not present with an empty backend.
-    """
+    """One job's reviewed judge selectors, batched over a page (430): its `JobEnv`
+    rows, else its `start.sh` picks; a job naming no judge is absent."""
     ids = {job_id for job_id in job_ids if job_id is not None}
     if not ids:
         return {}
-    rows = await session.execute(
-        sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
-            JobEnv.job_id.in_(ids), JobEnv.name.in_(JUDGE_ENV_NAMES)
+    # `args` and other values have no size limit, so of a `start.sh` block the database
+    # sends only the entries under the judge names.
+    picks = sa.func.jsonb_strip_nulls(
+        sa.func.jsonb_build_object(
+            *chain.from_iterable(
+                (
+                    sa.literal(name, sa.Text),
+                    JobSubmission.harbor_job_config[(START_SH_KEY, "env", name)],
+                )
+                for name in JUDGE_ENV_NAMES
+            )
+        )
+    )
+    rows: sa.Result[Any] = await session.execute(
+        sa.union_all(
+            sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
+                JobEnv.job_id.in_(ids), JobEnv.name.in_(JUDGE_ENV_NAMES)
+            ),
+            # A start.sh run keeps its judge in its config: a row with no name.
+            sa.select(JobSubmission.job_id, sa.null(), sa.cast(picks, sa.Text)).where(
+                JobSubmission.job_id.in_(ids),
+                JobSubmission.harbor_job_config.has_key(START_SH_KEY),
+            ),
         )
     )
     by_job: dict[UUID, dict[str, str]] = {}
+    # Review finding shown invalid: "rows and picks merge in no fixed order". No job
+    # has both: a start.sh request refuses `env`, and a regrade drops `start_sh`.
     for job_id, name, value in rows:
-        by_job.setdefault(job_id, {})[name] = value
+        env = by_job.setdefault(job_id, {})
+        env.update(
+            start_sh_judge_env({"env": json.loads(value)})
+            if name is None
+            else {name: value}
+        )
     return {
         job_id: JudgeSelectorsRead(
             backend=env["REWARDKIT_JUDGE"],
