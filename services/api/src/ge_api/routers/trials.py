@@ -1654,9 +1654,10 @@ async def list_trial_artifacts(
     trial_id: UUID,
     response: Response,
     cursor: str = "",
+    outputs: bool = True,
 ) -> list[TrialArtifactRead]:
-    """Return visible trace groups. Pass X-Next-Cursor as cursor for the next page,
-    including after an empty page. Trial-wide artifacts appear on the first page."""
+    """Visible trace groups; follow X-Next-Cursor as `cursor`, even past an empty page.
+    Trial-wide files are on the first page; `outputs=false` skips the output files."""
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
@@ -1670,7 +1671,9 @@ async def list_trial_artifacts(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    rows, following = await _read_resolved_artifact(resolved, artifact_page, cursor)
+    rows, following = await _read_resolved_artifact(
+        resolved, artifact_page, cursor, outputs
+    )
     if following:
         response.headers["X-Next-Cursor"] = following
     return rows

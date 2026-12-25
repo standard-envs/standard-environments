@@ -17,8 +17,10 @@ import {
   parseRecordedTrajectoryText,
   streamTrial,
   traceDownloadName,
+  tracesQueryKey,
   type TrialStreamEvent,
 } from "./trial-stream";
+import { QueryClient } from "@tanstack/react-query";
 import { deriveVerdict } from "@/lib/verifier";
 import { API_BASE, apiUrl } from "./test-support";
 import { trialDetail } from "./trial.test-support";
@@ -636,6 +638,33 @@ describe("trial traces", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect((await fetchTrialTraces(TRIAL)).map((trace) => trace.name)).toEqual([name]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
+  it.each([true, false])("asks every page of the list without outputs that way (URLSearchParams.size: %s)", async (sized) => {
+    const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+    if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
+    try {
+      const path = `/trials/${TRIAL}/artifacts`;
+      const fetchMock = routed({
+        [`${path}?outputs=false`]: Response.json([], { headers: { "X-Next-Cursor": "abcd" } }),
+        [`${path}?outputs=false&cursor=abcd`]: [],
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(fetchTrialTraces(TRIAL, { outputs: false })).resolves.toEqual([]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(URLSearchParams.prototype, "size", size);
+    }
+  });
+
+  it("re-reads the list without outputs when the trial's list is re-read", async () => {
+    const client = new QueryClient();
+    client.setQueryData(tracesQueryKey(TRIAL, "dev", false), []);
+    client.setQueryData(tracesQueryKey("another-trial", "dev", false), []);
+    await client.invalidateQueries({ queryKey: tracesQueryKey(TRIAL, "dev") });
+    expect(client.getQueryState(tracesQueryKey(TRIAL, "dev", false))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(tracesQueryKey("another-trial", "dev", false))?.isInvalidated).toBe(false);
   });
 
   it("lists traces and maps the wire shape to camel case", async () => {

@@ -106,6 +106,29 @@ export function resolveOutputHref(
     : href;
 }
 
+/** What stands in for the outputs while they are still being listed. */
+export function OutputsReadPending() {
+  return <p className="p-3 font-mono text-[11.5px] text-faint">loading outputs…</p>;
+}
+
+/** Why the outputs could not be listed, and a Retry. */
+export function OutputsReadError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <div className="p-3">
+      <p role="alert" className="font-mono text-[11.5px] text-err">
+        Failed to load outputs: {error.message}
+      </p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-2 font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
+
 /** Wrap a trial pane so output links jump to their files, and anchor its optional docs target. */
 export function OutputLinkBoundary({
   rows,

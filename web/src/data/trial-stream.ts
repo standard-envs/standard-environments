@@ -720,20 +720,25 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
   };
 }
 
-/** The cache key of a trial's trace list, one entry for every part of a page that reads it. */
-export function tracesQueryKey(trialId: string | undefined, devUserId: string) {
-  return ["trial", trialId, "traces", devUserId] as const;
+/** The cache key of a trial's trace list. The list without outputs sits under it, so one re-read covers both. */
+export function tracesQueryKey(trialId: string | undefined, devUserId: string, outputs = true) {
+  const key = ["trial", trialId, "traces", devUserId] as const;
+  return outputs ? key : ([...key, "without-outputs"] as const);
 }
 
-/** Every trace this trial produced. Empty when the run left nothing on disk. */
+/** Every trace and output file of a trial; `outputs: false` leaves the outputs, and their archive read, out. Empty when nothing was left. */
 export async function fetchTrialTraces(
   trialId: string,
+  { outputs = true }: { readonly outputs?: boolean } = {},
 ): Promise<readonly TrialTrace[]> {
   const path = `/trials/${encodeURIComponent(trialId)}/artifacts`;
   const traces: TrialTrace[] = [];
   let cursor = "";
   for (;;) {
-    const response = await traceResponse(cursor ? `${path}?cursor=${encodeURIComponent(cursor)}` : path);
+    const query = new URLSearchParams(outputs ? {} : { outputs: "false" });
+    if (cursor) query.set("cursor", cursor);
+    const search = query.toString();
+    const response = await traceResponse(search ? `${path}?${search}` : path);
     if (!response) return [];
     const rows = z.array(artifactSchema).parse(await response.json());
     for (const row of rows) traces.push(toTrace(row));

@@ -43,7 +43,7 @@ function imported(overrides: Record<string, unknown> = {}) {
 /** Answer the traces read with *names*, everything else stays absent. */
 function stubTraces(names: string[]) {
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
-    String(url).endsWith("/artifacts")
+    new URL(url, "http://test").pathname.endsWith("/artifacts")
       ? Response.json(names.map((name) => ({
           name, kind: "agent-trajectory", media_type: "application/json", size_bytes: 4,
         })))
@@ -58,7 +58,7 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail" | 403, transcriptRead?: TranscriptReadState) {
+function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail" | 403 | ReturnType<typeof listReads>, transcriptRead?: TranscriptReadState) {
   /** Keep the detail observer the real workspace mounts while stubbing panel data. */
   function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
     useQuery({
@@ -93,11 +93,12 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
   // The page's other reads (verifier, grading retry) are not this test's subject.
   if (traces === "fail" || traces === 403) {
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
-      String(url).endsWith("/artifacts")
+      new URL(url, "http://test").pathname.endsWith("/artifacts")
         ? new Response("{}", { status: traces === 403 ? 403 : 500 })
         : new Response("{}", { status: 404 }),
     )));
-  } else if (traces) stubTraces(traces);
+  } else if (typeof traces === "function") vi.stubGlobal("fetch", vi.fn(traces));
+  else if (traces) stubTraces(traces);
   else vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const page = render(
@@ -498,6 +499,38 @@ it.each([["fail", 500], [403, 403]] as const)("shows the error and Retry, not an
   expect(screen.getByText("loading traces…")).toBeInTheDocument();
   await act(async () => answer(Response.json([{ name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json", size_bytes: 4 }])));
   expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+});
+
+/** The trial page's two list reads: *traces* answers the one without outputs, *outputs* the full one. */
+function listReads(traces: () => Promise<Response>, outputs: () => Promise<Response>) {
+  return (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://test");
+    if (!url.pathname.endsWith("/artifacts")) return Promise.resolve(new Response("{}", { status: 404 }));
+    return url.searchParams.get("outputs") === "false" ? traces() : outputs();
+  };
+}
+
+const TRACE_ROW = { name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json", size_bytes: 4 };
+const OUTPUT_ROW = { name: "artifacts/report.md", kind: "output-file", media_type: "text/markdown", size_bytes: 9 };
+
+it("shows the traces, and says the outputs are loading, while the outputs are still being listed", async () => {
+  renderPage(TRIAL, undefined, {}, null, listReads(async () => Response.json([TRACE_ROW]), () => new Promise<Response>(() => undefined)));
+
+  expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+  expect(screen.getByText("loading outputs…")).toBeInTheDocument();
+});
+
+it("says the outputs could not be listed, keeps the traces, and lists them on Retry", async () => {
+  renderPage(TRIAL, undefined, {}, null, listReads(async () => Response.json([TRACE_ROW]), async () => new Response("{}", { status: 503 })));
+
+  const failure = await screen.findByText("Failed to load outputs: Trial traces request failed with HTTP 503");
+  expect(screen.getByText("agent/trajectory.json")).toBeInTheDocument();
+  expect(screen.queryByText(/^Failed to load traces/)).toBeNull();
+
+  vi.mocked(fetch).mockImplementation(listReads(async () => Response.json([TRACE_ROW]), async () => Response.json([TRACE_ROW, OUTPUT_ROW])));
+  await userEvent.click(within(failure.parentElement!).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("heading", { name: "outputs" })).toBeInTheDocument();
+  expect(screen.queryByText("loading outputs…")).toBeNull();
 });
 
 it("says a run left no readable files when the list read answers empty", async () => {

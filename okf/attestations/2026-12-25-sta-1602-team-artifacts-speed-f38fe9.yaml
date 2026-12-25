@@ -1,0 +1,42 @@
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1602"
+  at: "2026-12-25T16:05:19.526876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for trials/{id}/artifacts, trials/{trial_id}/artifacts, outputs= and list_trial_artifacts: no line matches. Read run-outcome-classification.md lines 254-268 (the workbench tabs, Outputs included), which still hold. pnpm rest-inventory:check reports web/rest-inventory.json up to date. Not re-read otherwise."
+  details: "Attestation only (STA-1602): services/api/openapi.json adds the optional outputs query parameter, default true, to GET /trials/{trial_id}/artifacts and rewrites that route's description."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1602"
+  at: "2026-12-25T16:05:19.526876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for trials/{id}/artifacts, trials/{trial_id}/artifacts, outputs= and list_trial_artifacts: no line matches. Read run-outcome-classification.md lines 254-268 (the workbench tabs, Outputs included), which still hold. pnpm rest-inventory:check reports web/rest-inventory.json up to date. Not re-read otherwise."
+  details: "Attestation only (STA-1602): services/api/openapi.json adds the optional outputs query parameter, default true, to GET /trials/{trial_id}/artifacts and rewrites that route's description."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1602"
+  at: "2026-12-25T16:05:19.526876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for trials/{id}/artifacts, trials/{trial_id}/artifacts, outputs= and list_trial_artifacts: no line matches. Read run-outcome-classification.md lines 254-268 (the workbench tabs, Outputs included), which still hold. pnpm rest-inventory:check reports web/rest-inventory.json up to date. Not re-read otherwise."
+  details: "Attestation only (STA-1602): services/api/openapi.json adds the optional outputs query parameter, default true, to GET /trials/{trial_id}/artifacts and rewrites that route's description."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1602"
+  at: "2026-12-25T16:05:19.526876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for trials/{id}/artifacts, trials/{trial_id}/artifacts, outputs= and list_trial_artifacts: no line matches. Read run-outcome-classification.md lines 254-268 (the workbench tabs, Outputs included), which still hold. pnpm rest-inventory:check reports web/rest-inventory.json up to date. Not re-read otherwise."
+  details: "Attestation only (STA-1602): services/api/openapi.json adds the optional outputs query parameter, default true, to GET /trials/{trial_id}/artifacts and rewrites that route's description."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1602"
+  at: "2026-12-25T16:05:19.526876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for trials/{id}/artifacts, trials/{trial_id}/artifacts, outputs= and list_trial_artifacts: no line matches. Read run-outcome-classification.md lines 254-268 (the workbench tabs, Outputs included), which still hold. pnpm rest-inventory:check reports web/rest-inventory.json up to date. Not re-read otherwise."
+  details: "Attestation only (STA-1602): services/api/openapi.json adds the optional outputs query parameter, default true, to GET /trials/{trial_id}/artifacts and rewrites that route's description."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1602"
+  at: "2026-12-25T16:05:19.526876Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for trials/{id}/artifacts, trials/{trial_id}/artifacts, outputs= and list_trial_artifacts: no line matches. Read run-outcome-classification.md lines 254-268 (the workbench tabs, Outputs included), which still hold. pnpm rest-inventory:check reports web/rest-inventory.json up to date. Not re-read otherwise."
+  details: "Attestation only (STA-1602): services/api/openapi.json adds the optional outputs query parameter, default true, to GET /trials/{trial_id}/artifacts and rewrites that route's description."

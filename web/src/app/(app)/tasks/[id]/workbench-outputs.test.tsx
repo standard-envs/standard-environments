@@ -1360,6 +1360,23 @@ it("shows a team run's lead first and reads another agent's transcript only when
   expect(asked).not.toContain("agent/agent10/trajectory.json");
 });
 
+it("shows a team run's agents without waiting for the list that reads its outputs", async () => {
+  const { fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
+  await renderActiveWorkbench({
+    transcript: { agent: "team-harness", model: null },
+    /** The list with the outputs never answers. */
+    fetchImpl: async (input) => {
+      const url = new URL(String(input), "http://test");
+      return url.pathname.endsWith("/artifacts") && url.searchParams.get("outputs") !== "false"
+        ? new Promise<Response>(() => undefined)
+        : fetchImpl(input);
+    },
+  });
+
+  expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+  expect(agentButtons()).toEqual(["orchestrator", "agent2", "agent10"]);
+});
+
 it("reads no agent's transcript of a team run while another tab is open", async () => {
   const user = userEvent.setup();
   const { asked, fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
@@ -1400,7 +1417,7 @@ it("says why a team run's transcripts could not be listed and lists them on Retr
   let refuse = true;
   await renderActiveWorkbench({
     transcript: { agent: "team-harness", model: null },
-    fetchImpl: async (input) => refuse && String(input).endsWith("/artifacts")
+    fetchImpl: async (input) => refuse && new URL(String(input), "http://test").pathname.endsWith("/artifacts")
       ? new Response(null, { status: 503 })
       : fetchImpl(input),
   });

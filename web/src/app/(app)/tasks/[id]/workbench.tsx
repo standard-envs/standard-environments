@@ -25,7 +25,7 @@ import {
   TaskPageSection,
   TaskRunsSection,
 } from "@/components/task-sections/task-sections";
-import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
+import { OutputLinkBoundary, OutputsReadError, OutputsReadPending, TrialOutputs } from "@/components/trial-outputs";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
 import { useRouter } from "next/navigation";
@@ -905,26 +905,9 @@ export function WorkbenchOutputsTab({
     queryFn: () => fetchTrialTraces(trialId),
   });
 
-  if (traces.isPending) {
-    return (
-      <p className="p-3 font-mono text-[11.5px] text-faint">loading outputs…</p>
-    );
-  }
+  if (traces.isPending) return <OutputsReadPending />;
   if (traces.isError) {
-    return (
-      <div className="p-3">
-        <p role="alert" className="font-mono text-[11.5px] text-err">
-          Failed to load outputs: {(traces.error as Error).message}
-        </p>
-        <button
-          type="button"
-          onClick={() => void traces.refetch()}
-          className="mt-2 font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
-        >
-          Retry
-        </button>
-      </div>
-    );
+    return <OutputsReadError error={traces.error} onRetry={() => void traces.refetch()} />;
   }
   /* An output-archive row is not itself an output: every member over the
      archive's cap is dropped server-side (_archive_members), which leaves

@@ -40,7 +40,7 @@ import {
   shouldOfferAgentPhaseFolder,
   shouldOfferRunFolder,
 } from "@/components/run-folder";
-import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
+import { OutputLinkBoundary, OutputsReadError, OutputsReadPending, TrialOutputs } from "@/components/trial-outputs";
 import { TASK_ID } from "@/data/fixtures";
 import { fetchJob, isApiTrialId } from "@/data/client";
 import { referenceFailureMeaning } from "@/data/failure-reasons";
@@ -54,6 +54,7 @@ import {
   AGENT_MESSAGE_KINDS,
   fetchTrialTraceDownload,
   fetchTrialTraces,
+  tracesQueryKey,
   type TrialTrace,
 } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
@@ -167,7 +168,13 @@ export function TrialReview({ trialId }: { trialId: string }) {
   });
   /* "you see all traces available in the run" (principal, round 2). */
   const traces = useQuery({
-    queryKey: ["trial", trialId, "traces", identity.userId],
+    queryKey: tracesQueryKey(trialId, identity.userId, false),
+    queryFn: () => fetchTrialTraces(trialId, { outputs: false }),
+    enabled: apiTrial,
+  });
+  /* The API reads an archive whole to name its files (STA-1602), so only the outputs wait for it. */
+  const outputs = useQuery({
+    queryKey: tracesQueryKey(trialId, identity.userId),
     queryFn: () => fetchTrialTraces(trialId),
     enabled: apiTrial,
   });
@@ -317,7 +324,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
         <OutputLinkBoundary
           className="min-h-0 overflow-auto"
           docsTarget="trial-transcript"
-          rows={traces.data}
+          rows={outputs.data}
         >
           {transcript ? (
             <TranscriptReadContext.Provider value={transcriptRead}>
@@ -367,11 +374,17 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 transcript={transcript}
                 capabilities={capabilities}
               />
-              <TrialOutputs
-                trialId={trialId}
-                devUserId={identity.userId}
-                rows={traces.data}
-              />
+              {outputs.isPending ? (
+                <OutputsReadPending />
+              ) : outputs.error && !outputs.data ? (
+                <OutputsReadError error={outputs.error} onRetry={() => void outputs.refetch()} />
+              ) : (
+                <TrialOutputs
+                  trialId={trialId}
+                  devUserId={identity.userId}
+                  rows={outputs.data}
+                />
+              )}
               {/* The folder is the submitter's and an admin's only (PR 445 C5). */}
               {shouldOfferRunFolder(apiTrial, transcript) ? (
                 <RunFolder trialId={trialId} devUserId={identity.userId} />
