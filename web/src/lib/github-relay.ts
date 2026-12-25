@@ -1,8 +1,8 @@
 import { authConfiguration } from "@/lib/auth-config";
 import { MAX_BODY_BYTES, readBoundedBody } from "@/lib/request-limits";
 
-/** GitHub's signature over the raw body, and the event's name; the API checks the first and reads the second. */
-const FORWARDED = ["x-hub-signature-256", "x-github-event"] as const;
+/** GitHub's signature over the raw body, the event's name and the delivery id; the API checks the first and may read the others. */
+const FORWARDED = ["x-hub-signature-256", "x-github-event", "x-github-delivery"] as const;
 
 /** Relay a signed GitHub delivery to *path* under *limit*; the API holds the secret and checks the signature, and the answer is its status alone. */
 export async function relayGitHubDelivery(request: Request, path: string, limit = MAX_BODY_BYTES): Promise<Response> {

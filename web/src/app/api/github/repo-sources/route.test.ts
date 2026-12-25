@@ -9,7 +9,7 @@ const sent = { "X-Hub-Signature-256": "sha256=757107ea0eb2509fc211221cce984b8a37
 const url = "https://app.example/api/github/repo-sources";
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-it("forwards the raw bytes, the signature and the event name, with no cookie or authorization, and returns the upstream status", async () => {
+it("forwards the raw bytes, the signature, the event name and the delivery id, with no cookie or authorization, and returns the upstream status", async () => {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const fetch = vi.fn(async () => new Response("{\"detail\":\"ignored\"}", { status: 202 }));
   vi.stubGlobal("fetch", fetch);
@@ -20,7 +20,7 @@ it("forwards the raw bytes, the signature and the event name, with no cookie or 
   const [target, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
   expect(target).toBe("http://127.0.0.1:8001/repo-sources/github/webhook");
   expect(init).toMatchObject({ method: "POST", redirect: "error" });
-  expect(init.headers).toStrictEqual({ "Content-Type": "application/json", "x-hub-signature-256": sent["X-Hub-Signature-256"], "x-github-event": "push" });
+  expect(init.headers).toStrictEqual({ "Content-Type": "application/json", "x-hub-signature-256": sent["X-Hub-Signature-256"], "x-github-event": "push", "x-github-delivery": "72d3162e" });
   expect(init.signal).toBeInstanceOf(AbortSignal);
   expect(Buffer.from(init.body as Uint8Array).equals(Buffer.from(body))).toBe(true);
 });
