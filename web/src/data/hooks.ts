@@ -378,6 +378,7 @@ export function usePlatformRun(
       gateway,
       compaction,
       startEnv,
+      teamSeats,
     }: RunLaunchRequest) => {
       const requestKey = `${subjectKey}\u0000${devUserId}`;
       setPending((current) => ({
@@ -412,6 +413,7 @@ export function usePlatformRun(
           ...(gateway ? { gateway } : {}),
           ...(compaction ? { compaction } : {}),
           ...(startEnv ? { startEnv } : {}),
+          ...(teamSeats ? { teamSeats } : {}),
         });
         await queryClient.invalidateQueries({
           queryKey: queryKeys.activeRun(subjectKey, devUserId),

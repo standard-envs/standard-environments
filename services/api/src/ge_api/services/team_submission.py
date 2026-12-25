@@ -4,6 +4,7 @@ a single job of one task, and copy a job's lineup onto its retry."""
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -84,6 +85,7 @@ from ge_api.services.owner_key_spend import (
 from ge_api.services.plugin_runs import SeatGateway
 from ge_api.services.run_groups import PreparedRunGroup, RunGroupRefused, SelectedTask
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.start_env import agent_login_env
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.settings import ApiSettings
 from ge_cli_core.models.job_env import judge_provider_for_selector
@@ -94,6 +96,7 @@ from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_cli_core.team import (
     TEAM_HARNESS,
     Experiment,
+    LineupChoices,
     LineupPlan,
     SeatCredential,
     SeatTarget,
@@ -110,6 +113,7 @@ from ge_core.bundle import LegacyTarballBundle, read_bundle_files
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
     TeamCatalogUnread,
     TeamCliRoute,
     TeamCredential,
@@ -121,7 +125,12 @@ from ge_core.harbor.provider_support import (
     team_owner_route,
 )
 from ge_core.harbor.team_contract import authored_workflow
-from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.load_settings import configuration_settings
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
@@ -1246,6 +1255,74 @@ async def submit_team_job(
     job.organization_id = await admit_launch(session, user_id=user_id)
     await _write_team_jobs(session, [(job, task, target, team)], context.seat_gateway)
     return job
+
+
+def _launcher_member(
+    stored: Mapping[str, Any],
+    picked: Mapping[str, Any],
+    binding: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """An agent's *stored* roster entry as *picked*. On its own CLI it keeps its command
+    and an effort left unpicked; on another it is named by the program that starts."""
+    cli = picked["cli"]
+    if cli != stored["cli"] and cli not in seat_harnesses(stored["cli"]):
+        row = PINNED_HARNESS_PROVIDER_SUPPORT.get(cli)
+        member = {**picked, "cli": row.programs[0] if row and row.programs else cli}
+        return member | _frozen_runtime(member, binding)
+    model, effort = stored.get("model") or "", stored.get("reasoning")
+    member = {**stored, "model": picked.get("model") or model}
+    member["reasoning"] = picked.get("reasoning")
+    member |= _frozen_runtime(member, binding)
+    if effort and model.endswith(f"-{effort}") and not command_inputs(member)[1]:
+        # Its command has no other place for a level than the model's name.
+        level = f"-{member['reasoning'] or ''}"
+        if level != "-" and not member["model"].endswith(level):
+            member["model"] = member["model"].removesuffix(f"-{effort}") + level
+    else:
+        member["reasoning"] = member["reasoning"] or effort
+    # A command that names the provider before the model would name it twice.
+    if named := re.search(r"([^\s\"'=]+/)\{model\}", stored.get("command") or ""):
+        member["model"] = member["model"].removeprefix(named[1])
+    return member
+
+
+async def start_sh_picks(
+    context: TeamLaunch, launch: JobSubmitRequest, task: Task
+) -> dict[str, Any]:
+    """The `start_sh` a job keeps when its launch picked agents: what each changes in
+    the package's roster, and the names of its login. The rest stay the launcher's."""
+    assert launch.start_sh is not None
+    source = context.services.storage, f"{task.org}/{task.name}", task.archive_digest
+    authored = launch.model_copy(update={"team_lineup": LineupChoices()})
+    _, [stored] = await _read_lineups(*source, authored, context.versions)
+    [target], [team] = await _read_lineups(*source, launch, context.versions)
+    # An agent with no login picked runs on the launcher's own, so none is chosen here.
+    keyed = tuple(seat for seat in target.seats if seat.credential_id)
+    [admitted] = await context.admit(launch, [replace(target, seats=keyed)])
+    bindings = {seat.seat_name: seat.binding for seat in admitted.seats}
+    chosen, members = launch.start_sh.model_dump(), {}
+    for seat, old, new in zip(
+        target.seats, stored["members"], team["members"], strict=True
+    ):
+        binding = bindings.get(seat.seat_name)
+        if seat.is_override:
+            changed = _launcher_member(old, new, binding)
+            members[seat.seat_name] = {
+                name: changed.get(name)
+                for name in old.keys() | changed.keys()
+                if changed.get(name) != old.get(name)
+            }
+        if binding is not None and seat.credential_id is not None:
+            # Review finding (a login with no route is a 500) shown invalid: `admit`
+            # above asks `team_cli_route` first, and its refusal is a 409 by agent.
+            chosen["env"] |= agent_login_env(
+                seat.seat_name,
+                binding["harness"],
+                seat.credential_id,
+                CredentialProvider(binding["provider"]),
+                CredentialKind(binding["kind"]),
+            )
+    return chosen | ({"members": members} if members else {})
 
 
 async def _job_seats(session: AsyncSession, job_id: UUID) -> list[JobTeamSeat]:

@@ -605,13 +605,16 @@ package. It lists the files excluded on push, the local override mapping,
 the scan and trust options and the layout restored by pull. Its section
 "Run a package's own start.sh" (STA-1585) starts with the task page: who gets the
 option, which names the page lists, what a saved login or a plain value fills, what a
-private proxy's key opens, which logins are not listed, where the `.env` goes, the
-machine the run gets, what is kept and what a regrade does. The `start_sh` request of
-`POST /jobs` follows under its own heading: who may send it, where it runs, what `args`
-and `env` hold, and what may stand beside it. A change to `read_start_env`, `login_parts`, `start_env_text`,
-`StartShLaunchRequest`, the checks beside it or `_start_sh_machine` updates it, and
-`test_docs_seed_content.py` validates its example. The Upload requirements guide links
-to it and says that an ordinary run does not start such a script. The Credentials guide
+private proxy's key opens, which logins are not listed, where the `.env` goes, the machine the run gets, what is kept
+and what a regrade does. "Pick its agents and judge" follows: what the team panel's
+picks change in the run's `task.toml`, the names a picked login and judge are written
+under, which this guide alone lists, and what is not offered. The `start_sh` request of
+`POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
+hold, and what may stand beside it. A change to `read_start_env`, `login_parts`,
+`start_env_text`, `StartShLaunchRequest`, the checks beside it, `_start_sh_machine`,
+`start_sh_picks`, `agent_login_env`, `judge_login_env` or the page's
+`lib/start-sh-picks.ts` updates it, and `test_docs_seed_content.py` validates its example.
+The Upload requirements guide links to it and says that an ordinary run does not start such a script. The Credentials guide
 names a private proxy's key for such a run beside an ordinary run's. The Tasks guide's New task section says when such a run counts as
 the authored run a submission needs, so a change to `services/authored_runs.py` updates it.
 

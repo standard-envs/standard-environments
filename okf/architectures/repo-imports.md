@@ -135,7 +135,10 @@ or does not decode, as the tree and file routes give, and for one of these files
 read cap. Otherwise it returns the names declared in the stored
 `.env.example`, `team/launcher/task/.env.example` and `team/launcher/.env.example`
 (`declared_names`: a commented line is optional) and what each of the viewer's own live
-logins can fill, by id and label, never a secret. The benchmark pages and the Tasks
+logins can fill, by id and label, never a secret. For the team panel it also returns the CLIs
+whose agents can take each login (`agent_clis`), and the names that give the package's judge
+each login (`judge_login_env`) whose address the verifier may call: `verifier_reaches` reads
+the network from the stored `task.toml` as Harbor does. The benchmark pages and the Tasks
 selection do not offer it.
 
 An import reads jobs under the selected task root separately. The CLI reads

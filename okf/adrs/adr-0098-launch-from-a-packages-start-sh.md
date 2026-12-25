@@ -15,7 +15,9 @@ sources:
   - "services/api/src/ge_api/services/owner_trust.py"
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/services/start_env.py"
+  - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/tests/test_start_sh_launch.py"
+  - "services/api/tests/test_start_sh_picks.py"
 related:
   - "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
   - "okf/adrs/adr-0073-committed-team-packages.md"
@@ -73,6 +75,19 @@ run is running. That is no more than the same person's public proxy login gives 
 launcher, which gets the proxy's own key.
 [ADR-0040](adr-0040-cli-api-proxy.md#the-key-of-a-startsh-run-and-geminis-own-path-2026-12-24-sta-1585)
 says what the platform checks on each call.
+
+The person picks this run's agents and judge in the task page's team panel, as for any
+team run. Submit takes `team_lineup` beside `start_sh` and turns each agent's pick into
+what a launcher already reads. A harness, model or effort becomes that agent's changed
+fields in the job config's `start_sh.members`. A login becomes entries of `start_sh.env`,
+so it travels as every other login there does. The machine sets the fields in the run's
+own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
+that file, and the stored version never changes. The judge needs no field: the page writes
+it to `start_sh.env`. An agent nobody changed keeps the package's CLI, model, effort and
+login.
+
+The names a login is written under are the same for every package. The Import from GitHub
+guide lists them for package authors. A launcher that does not read a name ignores that pick.
 
 ## Who may launch
 

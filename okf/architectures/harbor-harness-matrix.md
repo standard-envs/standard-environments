@@ -477,7 +477,10 @@ The Plugins page's drop-down (below) shows each full refusal on its row and has 
 
 Model route labels use the roster provider name. Unpriced native API-key models
 say **metered by the provider**; other unpriced options say **pricing unavailable**
-rather than assuming a subscription. A usable alternate route suppresses a
+rather than assuming a subscription. For a run of a package's own `start.sh`, a team
+agent's card starts on the **Task default** route, which names no saved login
+(`unpickedLogin`), and an unpriced model on it says nothing about who bills it.
+A usable alternate route suppresses a
 refusal left over from a failed route; disabled rows retain their current reason.
 Priced rows convert the server's per-token decimals to USD per million tokens,
 avoiding scientific notation while preserving the server snapshot. Catalog

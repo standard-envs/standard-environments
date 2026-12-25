@@ -2216,6 +2216,28 @@ describe("platform jobs", () => {
     });
   });
 
+  it("sends the agents changed for a start.sh run beside its names", async () => {
+    const task_id = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const fetch = vi.fn(async () => Response.json({ task_id }));
+    vi.stubGlobal("fetch", fetch);
+
+    // Only the request is under test; the reply above is not a job.
+    await client.startRun({
+      taskId: task_id, agent: "team-harness", sandbox: "gcpbatch", startEnv: {},
+      teamSeats: { lead: { harness: "codex", providerModelId: "gpt-5", options: { reasoning_effort: "low" } }, worker: { credentialId } },
+    }).catch(() => undefined);
+
+    const [, init] = fetch.mock.calls[1] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id, agents: ["team-harness"], sandbox: { provider: "gcpbatch" }, start_sh: { env: {} },
+      team_lineup: { seats: {
+        lead: { harness: "codex", provider_model_id: "gpt-5", options: { reasoning_effort: "low" } },
+        worker: { credential_id: credentialId },
+      } },
+    });
+  });
+
   it("sends launch options as agent_options on a single-agent run (layer 3)", async () => {
     const fetch = vi
       .fn()

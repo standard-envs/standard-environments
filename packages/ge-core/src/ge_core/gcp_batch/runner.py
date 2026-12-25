@@ -1547,6 +1547,7 @@ async def run_phase(
                         manifest.harbor_job_config[START_SH_KEY].get("env"),
                         secret.task_secrets if secret else {},
                     ),
+                    manifest.harbor_job_config[START_SH_KEY].get("members"),
                 )
             )
         elif operator is not None:

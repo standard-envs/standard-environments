@@ -706,8 +706,8 @@ export function Workbench({
               start={startPackage}
               disabled={runBlocked}
               refusal={taskRunRefusal ?? run.unavailableReason}
-            >
-            <TeamSetup devUserId={identity.userId} tasks={[task]}>
+            >{(startSh) =>
+            <TeamSetup devUserId={identity.userId} tasks={[task]} startSh={startSh}>
               <EmptyRun
                 picker={picker}
                 agentsLoading={agentsLoading}
@@ -763,7 +763,7 @@ export function Workbench({
                 unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
               />
             </TeamSetup>
-            </StartShSetup>
+            }</StartShSetup>
           )}
           </div>
           {/* task.toml shares the run pane, so the run stays in view while it is open. */}

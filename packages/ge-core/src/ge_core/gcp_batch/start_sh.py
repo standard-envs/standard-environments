@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+import tomlkit
+
 from ge_cli_core import harbor_telemetry_env
 from ge_cli_core.repo_manifest import restore_package
 from ge_core.gcp_batch.operator_exec import (
@@ -31,8 +33,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The job config's key for a launch from the package's `start.sh`: its `args`, and its
-#: `env`, a `StartEnv` whose saved logins come in the phase's own secrets.
+#: The job config's key for a launch from the package's `start.sh`: its `args`, its
+#: `env` (a `StartEnv`, logins in the phase's secrets) and the `members` it changes.
 START_SH_KEY = "start_sh"
 
 #: The runner image packs its `uv` in the hub runtime; a launcher looks for it on PATH.
@@ -99,8 +101,32 @@ def _write_env(package: Path, text: str) -> None:
         path.write_text(text, encoding="utf-8")
 
 
+def _write_members(package: Path, members: Mapping[str, Mapping[str, Any]]) -> None:
+    """Set each picked agent's fields in this run's own roster, dropping a null one; the
+    file's other text stays, and all of it when nothing was picked."""
+    if not members:
+        return
+    path = package / "task" / "task.toml"
+    # `Any`, as tomlkit types every lookup as a union with `str`. Review finding
+    # (`parse` takes text only) shown invalid: it takes bytes too, as a test here runs.
+    document: Any = tomlkit.parse(path.read_bytes())
+    for member in document["metadata"]["team"]["members"]:
+        for name, value in members.get(member["name"], {}).items():
+            if value is None:
+                member.pop(name, None)
+            else:
+                member[name] = value
+    path.write_bytes(tomlkit.dumps(document).encode())
+
+
 async def _create(
-    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str], env: str
+    work: Path,
+    job_id: UUID,
+    bundle: Path,
+    image: str,
+    args: list[str],
+    env: str,
+    members: Mapping[str, Mapping[str, Any]],
 ) -> StartShLaunch:
     """Create the launcher's container, its folders at the VM's own paths, since the
     Docker daemon it drives resolves every mount there."""
@@ -108,6 +134,7 @@ async def _create(
     jobs = work / "runner" / str(job_id) / LOCAL_JOBS_SUBDIR
     package = await asyncio.to_thread(_restore, bundle, private, jobs)
     await asyncio.to_thread(_write_env, package, env)
+    await asyncio.to_thread(_write_members, package, members)
     environment = {
         **harbor_telemetry_env(),
         "HOME": str(private / "home"),
@@ -151,14 +178,20 @@ async def _create(
 
 @asynccontextmanager
 async def start_sh_container(
-    work: Path, job_id: UUID, bundle: Path, image: str, args: list[str], env: str = ""
+    work: Path,
+    job_id: UUID,
+    bundle: Path,
+    image: str,
+    args: list[str],
+    env: str = "",
+    members: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> AsyncIterator[StartShLaunch]:
     """Hold one launcher container; its package and settings go with it, unshipped.
-    *env* is its `.env`, as `start_env_text` writes it."""
+    *env* is its `.env`, as `start_env_text` writes it; *members*, the picked agents."""
     await recover_operator(work, job_id)
     completed = False
     try:
-        yield await _create(work, job_id, bundle, image, args, env)
+        yield await _create(work, job_id, bundle, image, args, env, members or {})
         completed = True
     finally:
         try:

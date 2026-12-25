@@ -1,11 +1,12 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { fetchStartEnv, type StartEnv, type StartEnvOptions } from "@/data/start-env-client";
+import type { Choices } from "@/data/team-plans-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 /** The page's own way to start a run, and why it cannot right now. */
@@ -14,15 +15,21 @@ type Launch = {
 };
 /** What one name holds while it is edited: a login's option value, or typed text. */
 type Pick = { login?: string; value?: string };
+/** The names form while it is edited: what each name holds, the names added by hand, and the one being typed. */
+type Names = { picks: Record<string, Pick>; added: string[]; draft: string };
+/** What a team's own panel fills: the agents changed, the judge's names, the names the form leaves to it, and why it cannot start. */
+type Panel = { seats?: Choices["seats"]; env: StartEnv; names: ReadonlySet<string>; refusal: string | null };
+/** A start.sh run being set up: what it can take, and the form that starts it. */
+export type StartSh = { offer: StartEnvOptions; form: (panel?: Panel) => ReactNode };
 
 /** A login's option value: the credential and which part of it the name takes. */
 function loginId({ credential_id, part }: StartEnvOptions["logins"][number]) {
   return `${credential_id}:${part}`;
 }
 
-/** The option to run this version's own start.sh, over the ordinary setup it replaces. */
+/** The option to run this version's own start.sh, over the setup that shows its form. */
 export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, children, ...launch }: {
-  taskId: string; contributorId: string; devUserId: string; children: ReactNode;
+  taskId: string; contributorId: string; devUserId: string; children: (startSh?: StartSh) => ReactNode;
   on: boolean; onToggle: (on: boolean) => void;
 } & Launch) {
   const key = ["start-env", devUserId, taskId];
@@ -31,7 +38,9 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
     queryKey: key, queryFn: ({ signal }) => fetchStartEnv(taskId, signal), enabled: own, retry: false,
   });
   useLiveSubjects([own && Boolean(offer.data) && liveSubject.credentials(devUserId)], key);
-  const shown = on && Boolean(offer.data);
+  // Held here, so switching the option loses nothing picked or typed.
+  const [names, setNames] = useState<Names>({ picks: {}, added: [], draft: "" });
+  const options = on ? offer.data : undefined;
   return <>
     {offer.data ? <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text">
       <input type="checkbox" checked={on} onChange={(event) => onToggle(event.target.checked)} />
@@ -39,26 +48,33 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
     </label> : offer.isError && <p role="alert" className="p-3 text-xs text-err">
       {offer.error.message} <Button type="button" size="sm" onClick={() => void offer.refetch()}>Retry</Button>
     </p>}
-    {/* The hidden side keeps its state, so a switch loses nothing picked or typed. */}
-    {offer.data && <Activity mode={shown ? "visible" : "hidden"}><StartEnvForm offer={offer.data} {...launch} /></Activity>}
-    <Activity mode={shown ? "hidden" : "visible"}>{children}</Activity>
+    {children(options ? {
+      offer: options,
+      form: (panel) => <StartEnvForm offer={options} names={names} onNames={setNames} panel={panel} {...launch} />,
+    } : undefined)}
   </>;
 }
 
-/** One row per name of the package's `.env`; a name left empty is not written. */
-function StartEnvForm({ offer, start, disabled, refusal }: { offer: StartEnvOptions } & Launch) {
+/** One row per name of the package's `.env` the panel does not fill; a name left empty is not written. */
+function StartEnvForm({ offer, names, onNames, panel, start, disabled, refusal: blocked }: {
+  offer: StartEnvOptions; names: Names; onNames: (names: Names) => void; panel?: Panel;
+} & Launch) {
   const note = useId();
-  const [picks, setPicks] = useState<Record<string, Pick>>({});
-  const [added, setAdded] = useState<string[]>([]);
-  const [draft, setDraft] = useState("");
-  const live = [...offer.names.filter((row) => !row.optional).map((row) => row.name), ...added];
-  const optional = offer.names.filter((row) => row.optional).map((row) => row.name)
-    .filter((name) => !added.includes(name));
+  const { picks, added, draft } = names;
+  const declared = offer.names.filter(({ name }) => !panel?.names.has(name) && !added.includes(name));
+  const live = [...declared.filter((row) => !row.optional).map((row) => row.name), ...added];
+  const optional = declared.filter((row) => row.optional).map((row) => row.name);
+  const refusal = blocked ?? panel?.refusal;
   const canAdd = /^[A-Za-z_][A-Za-z0-9_]*$/.test(draft) && !live.includes(draft);
   /** The saved login picked for *name*, if the person still has it. */
   const loginOf = (name: string) => offer.logins.find((login) => loginId(login) === picks[name]?.login);
 
-  /** Start the run with every name that holds something. */
+  /** Keep what one name holds. */
+  function edit(name: string, pick: Pick) {
+    onNames({ ...names, picks: { ...picks, [name]: pick } });
+  }
+
+  /** Start the run with every name that holds something and the panel's picks, which win. */
   function run() {
     // No prototype, so the name `__proto__` is sent like any other.
     const startEnv: StartEnv = Object.create(null);
@@ -70,8 +86,11 @@ function StartEnvForm({ offer, start, disabled, refusal }: { offer: StartEnvOpti
       // knows whether it has a default, so the name is left out (Code rule 14).
       else if (value) startEnv[name] = { value };
     }
-    // The API starts a package's own launcher on this lane only, and it picks its own models.
-    void start({ selection: "team-harness", sandbox: "gcpbatch", startEnv }).catch(() => undefined);
+    Object.assign(startEnv, panel?.env);
+    // The API starts a package's own launcher on this lane only.
+    void start({
+      selection: "team-harness", sandbox: "gcpbatch", startEnv, ...(panel?.seats && { teamSeats: panel.seats }),
+    }).catch(() => undefined);
   }
 
   /** The saved login and the typed value one name can take. */
@@ -81,13 +100,13 @@ function StartEnvForm({ offer, start, disabled, refusal }: { offer: StartEnvOpti
       <span className="break-all font-mono text-[11px] text-muted">{name}</span>
       <div className="flex min-w-0 flex-wrap gap-2">
         <select aria-label={`${name} login`} className="input min-w-0 flex-1" value={login ? loginId(login) : ""}
-          onChange={(event) => setPicks({ ...picks, [name]: { ...picks[name], login: event.target.value } })}>
+          onChange={(event) => edit(name, { ...picks[name], login: event.target.value })}>
           <option value="">No saved login</option>
           {offer.logins.map((one) => <option key={loginId(one)} value={loginId(one)}>{one.label} · {one.part}</option>)}
         </select>
         {!login && <input aria-label={`${name} value`} aria-describedby={note} className="input min-w-0 flex-1"
           autoComplete="off" value={picks[name]?.value ?? ""}
-          onChange={(event) => setPicks({ ...picks, [name]: { value: event.target.value } })} />}
+          onChange={(event) => edit(name, { value: event.target.value })} />}
       </div>
     </div>;
   }
@@ -105,11 +124,11 @@ function StartEnvForm({ offer, start, disabled, refusal }: { offer: StartEnvOpti
       </details>}
       <div className="flex gap-2">
         <input aria-label="Add a name" placeholder="ANOTHER_NAME" className="input min-w-0 flex-1 font-mono"
-          value={draft} onChange={(event) => setDraft(event.target.value.trim())} />
-        <Button type="button" disabled={!canAdd} onClick={() => { setAdded([...added, draft]); setDraft(""); }}>Add</Button>
+          value={draft} onChange={(event) => onNames({ ...names, draft: event.target.value.trim() })} />
+        <Button type="button" disabled={!canAdd} onClick={() => onNames({ picks, added: [...added, draft], draft: "" })}>Add</Button>
       </div>
       {refusal && <p role="status" className="text-warn">{refusal}</p>}
-      <Button type="button" variant="primary" disabled={disabled} onClick={run}>▸ Run start.sh</Button>
+      <Button type="button" variant="primary" disabled={disabled || Boolean(panel?.refusal)} onClick={run}>▸ Run start.sh</Button>
     </div>
   </section>;
 }

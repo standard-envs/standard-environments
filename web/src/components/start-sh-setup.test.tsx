@@ -7,6 +7,7 @@ import type { StartEnvOptions } from "@/data/start-env-client";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { StartShSetup } from "./start-sh-setup";
+import { TeamSetup } from "./team-planner";
 
 const TASK = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const KEY = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
@@ -23,6 +24,8 @@ const OFFER: StartEnvOptions = {
     { credential_id: PROXY, label: "box", part: "key" },
     { credential_id: KEY, label: "work", part: "key" },
   ],
+  agent_logins: [],
+  judge_logins: [],
 };
 
 const start = vi.fn();
@@ -36,15 +39,17 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-/** The setup for one version, seen by the person who added it unless *contributor* differs. */
+/** The setup of a version with no team, seen by the person who added it unless *contributor* differs. */
 function show(contributor = "me", disabled = false) {
   /** The page around the option, which holds whether it is on. */
   function Page() {
     const [on, setOn] = useState(false);
     return <StartShSetup taskId={TASK} contributorId={contributor} devUserId="me" on={on} onToggle={setOn}
       start={start} disabled={disabled} refusal={disabled ? "This run cannot start." : null}>
-      <p>Agent and judge</p>
-      <input aria-label="Seat model" />
+      {(startSh) => <TeamSetup devUserId="me" startSh={startSh} tasks={[{ id: TASK, title: "Solo", version: 1 }]}>
+        <p>Agent and judge</p>
+        <input aria-label="Seat model" />
+      </TeamSetup>}
     </StartShSetup>;
   }
   const { client, Wrapper } = liveWrapper();
@@ -83,6 +88,7 @@ it("keeps what was picked on either side when the option is switched", async () 
   await act(async () => respond(Response.json(OFFER)));
   await switchOption();
   await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
+  await userEvent.type(screen.getByLabelText("Add a name"), "HALF_TYP");
 
   await switchOption();
   expect(screen.getByLabelText("Seat model")).toBeVisible();
@@ -91,6 +97,7 @@ it("keeps what was picked on either side when the option is switched", async () 
   await switchOption();
   expect(screen.getByLabelText("JUDGE value")).toBeVisible();
   expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
+  expect(screen.getByLabelText("Add a name")).toHaveValue("HALF_TYP");
 });
 
 it("sends each filled name as a saved login or a plain value, and leaves out the empty ones", async () => {

@@ -9,12 +9,16 @@ import { Button } from "@/components/ui/button";
 import type { Credential, ModelEndpoint } from "@/contracts";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { usePickerRoster } from "@/data/hooks";
+import type { StartEnvOptions } from "@/data/start-env-client";
 import type { SeatPick } from "@/data/team-plans-client";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { selectorVerdictsWithCatalog } from "@/lib/harness-routing";
+import { loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
 /** Offer one ordinary harness card or a credential for the authored command. */
-export function TeamSeatPicker({ user, credentials, endpoints, vaultError, pick, change }: {
+export function TeamSeatPicker({ user, credentials: saved, endpoints, vaultError, pick, change, startSh }: {
+  /** A start.sh run: the program its package starts for this agent, and the agents each login can go to. */
+  startSh?: { cli: string; logins: StartEnvOptions["agent_logins"] };
   credentials?: readonly Credential[]; endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
 }) {
@@ -24,6 +28,19 @@ export function TeamSeatPicker({ user, credentials, endpoints, vaultError, pick,
   const agents = usePickerRoster(user, targets);
   const catalog = useAgentCatalog(user);
   const options = selectorVerdictsWithCatalog(agents, catalog.data?.items);
+  const credentials = startSh
+    ? saved?.filter(({ id }) => loginGoesTo(startSh.logins, id, authored ? startSh.cli : targets[0]?.harness))
+    : saved;
+  const strips = Boolean(startSh);
+  const rows = useMemo(
+    () => strips ? new Map([...agents.rows].map(([key, row]) => [key, startShRow(row)])) : agents.rows, [agents.rows, strips]);
+  /** A harness read in full, as start.sh can use it. */
+  const load: typeof agents.loadAgentModels = async (...args) => startShRow(await agents.loadAgentModels(...args));
+  /** The same for one already read. */
+  const held: typeof agents.heldAgentModels = (...args) => {
+    const row = agents.heldAgentModels(...args);
+    return row && startShRow(row);
+  };
 
   return <div className="@container min-w-0">
     <div className="grid min-w-0 gap-3">
@@ -52,11 +69,12 @@ export function TeamSeatPicker({ user, credentials, endpoints, vaultError, pick,
         {!vaultError && credentials && !credentials.some((item) => item.usable) &&
           <Link className="text-accent hover:underline" href={settingsSectionHref("credentials")}>Add a credential</Link>}
       </div> : <>
-        <AgentSelector agents={options} rows={agents.rows} rowErrors={agents.rowErrors}
+        <AgentSelector agents={options} rows={rows} rowErrors={agents.rowErrors}
           unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => change(next[0])}
           isLoading={agents.isPending} devUserId={user} credentials={credentials} endpoints={endpoints}
-          maxTargets={1} offerCompaction={false} onLoadAgentModels={agents.loadAgentModels}
-          heldAgentModels={agents.heldAgentModels} />
+          maxTargets={1} offerCompaction={false} unpickedLogin={strips ? "Task default" : undefined}
+          onLoadAgentModels={strips ? load : agents.loadAgentModels}
+          heldAgentModels={strips ? held : agents.heldAgentModels} />
         {!pick && <Button type="button" size="sm" className="justify-self-start"
           onClick={() => setKeepingTask(true)}>Keep task harness</Button>}
       </>}

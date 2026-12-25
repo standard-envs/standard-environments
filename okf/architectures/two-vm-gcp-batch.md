@@ -1548,7 +1548,9 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   Docker socket. Both folders are mounted at the VM's own paths, since the daemon
   resolves the launcher's mounts there. `start.sh` is made executable for its owner,
   whatever mode it was stored with. `uv` comes from the image's
-  `/opt/ge/hub-runtime.tar`.
+  `/opt/ge/hub-runtime.tar`. When the job's `start_sh.members` changes agents,
+  `_write_members` sets their fields in that copy's `task/task.toml` before the
+  container is created, keeping the file's other text. Without it the file is not opened.
 - **Supervision.** `LocalHarborRunner` attaches to that container as to Harbor, so
   its exit code is the phase's. Stop sends it TERM and
   waits up to 60 s for it to end. The containers a launcher started are its own to stop; a launcher that

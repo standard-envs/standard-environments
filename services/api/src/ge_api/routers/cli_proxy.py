@@ -357,6 +357,9 @@ def _scan_top_level_model(
     beside = False
     previous = b""
     root_end = -1
+    # Review finding (#4745, refuse a name over 500 characters) shown invalid: 500 is
+    # our own gateway's row, which a start.sh key's call never reaches. The person's
+    # proxy answers a name it does not know. A refusal is a cap with no incident.
     # One Unicode scalar occupies at most two JSON \u escapes plus quotes.
     longest = 2 + 12 * (
         BYOK_MODEL_NAME_LENGTH

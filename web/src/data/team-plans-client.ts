@@ -31,7 +31,7 @@ export type TeamRequest = {
 };
 
 /** Keep the credential reference and the chosen launch values, never a catalog snapshot. */
-export function wirePick(pick: SeatPick) {
+function wirePick(pick: SeatPick) {
   if (!("harness" in pick)) return { credential_id: pick.credentialId };
   return {
     harness: pick.harness, provider_model_id: pick.providerModelId, credential_id: pick.credentialId,
@@ -39,10 +39,15 @@ export function wirePick(pick: SeatPick) {
   };
 }
 
+/** A lineup's seats as every launch and preview sends them. */
+export function wireLineup(seats: NonNullable<Choices["seats"]>) {
+  return { seats: Object.fromEntries(Object.entries(seats).map(([name, pick]) => [name, wirePick(pick)])) };
+}
+
 /** The server owns authorization, runtime equivalence and the CLI export. */
 async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<(Preview & { next_offset?: number | null }) | null> {
   const tasks = Object.fromEntries(Object.entries(body.tasks).map(([id, { seats }]) => [
-    id, seats ? { seats: Object.fromEntries(Object.entries(seats).map(([name, pick]) => [name, wirePick(pick)])) } : {},
+    id, seats ? wireLineup(seats) : {},
   ]));
   const response = await fetch(`${API_BASE_URL}/tasks/team-plans`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, tasks }), signal,
