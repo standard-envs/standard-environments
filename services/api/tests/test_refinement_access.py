@@ -47,6 +47,7 @@ from ge_api.db.tables import (
     RepoSource,
     TraceFolder,
     UserCredential,
+    UserPluginPick,
     WorkflowRepository,
 )
 from ge_api.routers import cli_proxy, internal_refinement
@@ -278,8 +279,8 @@ class App:
         self.held: list[bool] = []
         #: Whether the owner's account may still sign in.
         self.active = True
-        #: The lane every job is admitted for.
-        self.lane = ""
+        #: The lane every job is admitted for, and whether it may push.
+        self.lane, self.may_write = "", False
         #: Where a sign-in the owner saves later is kept.
         self.newer = ""
         self.store = Store(
@@ -321,6 +322,20 @@ class App:
             RefinementCredentialChoice(
                 **scope | {"role": "writer", "cli": "codex"} | where,
                 credential_id=credential and credential.credential_id,
+            )
+        )
+
+    def pick(self, plugin: str, role: str, cli: str, on: UserCredential | None) -> None:
+        """Have the owner pick *cli* on *on* for a plugin's role, under Settings."""
+        self.store.rows.append(
+            UserPluginPick(
+                user_id=OWNER,
+                plugin=plugin,
+                role=role,
+                agent=cli,
+                model="gpt-6-luna",
+                agent_options={},
+                credential_id=on and on.credential_id,
             )
         )
 
@@ -385,7 +400,7 @@ class App:
             "region": "us-east1",
             "disk_gib": 100,
             "external_ip": True,
-            "may_write": False,
+            "may_write": self.may_write,
             "key_sha256": hashlib.sha256(KEYS[job].encode()).hexdigest(),
             "roles": roles or ROLES,
         }
@@ -1001,6 +1016,58 @@ async def test_the_nearest_choice_wins(
         app.choose(credential, **scope)
     assert (await app.admit(writer=CODEX)).status_code == 200
     assert app.role().credential_id == saved[wins].credential_id
+
+
+REFINES, EVALS = ("workflow-refinement", "agent"), ("eval-creator", "builder")
+
+
+@pytest.mark.parametrize(
+    ("chosen", "picks", "may_write", "wins"),
+    [
+        (True, {REFINES: "codex"}, True, "chosen"),
+        (False, {REFINES: "codex"}, True, REFINES),
+        (False, {REFINES: "claude-code"}, True, "default"),
+        (False, {REFINES: "codex", EVALS: "codex"}, True, REFINES),
+        (False, {REFINES: "codex", EVALS: "codex"}, False, EVALS),
+        (False, {REFINES: "codex", EVALS: "claude-code"}, False, REFINES),
+    ],
+    ids=[
+        "the workflow's choice over the plugin's pick",
+        "the plugin's pick over the default",
+        "a pick for another CLI",
+        "a refinement's builder",
+        "an eval's builder",
+        "an eval's builder with no pick of its own",
+    ],
+)
+async def test_a_plugins_pick_comes_after_the_workflows_choice(
+    app: App,
+    chosen: bool,
+    picks: dict[tuple[str, str], str],
+    may_write: bool,
+    wins: str | tuple[str, str],
+) -> None:
+    """What the owner picked under Settings, Plugins runs a role that nothing nearer was
+    chosen for, before their default."""
+    saved = {name: await app.codex() for name in ("chosen", *picks)}
+    saved["default"] = await app.codex(is_default=True)
+    if chosen:
+        app.choose(saved["chosen"], role="builder")
+    for (plugin, role), cli in picks.items():
+        app.pick(plugin, role, cli, saved[plugin, role])
+    app.may_write = may_write
+    assert (await app.admit(builder=CODEX)).status_code == 200
+    assert app.role("builder").credential_id == saved[wins].credential_id
+
+
+async def test_a_plugins_pick_that_was_removed_is_never_replaced(app: App) -> None:
+    """The refusal says where to pick another; the default is not spent instead."""
+    await app.codex(is_default=True)
+    app.pick(*REFINES, "codex", None)
+    answer = await app.admit(planner=CODEX)
+    assert _code(answer) == (409, "choice_removed")
+    where = "Workflow refinement, under Settings, Plugins"
+    assert where in answer.json()["detail"]["message"]
 
 
 async def _gone(app: App) -> UserCredential | None:

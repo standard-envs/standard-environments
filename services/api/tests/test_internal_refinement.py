@@ -43,6 +43,7 @@ from ge_api.db.tables import (
     RefinementRound,
     RepoSource,
     TraceFolder,
+    UserPluginPick,
     WorkflowRepository,
 )
 from ge_api.routers import internal_refinement
@@ -286,6 +287,7 @@ async def test_only_the_service_admits_jobs_and_reads_with_no_job(store, github,
     for path, body in (
         ("/jobs", _asked()),
         (f"/workflows/{WORKFLOW}/github-token", None),
+        (f"/workflows/{WORKFLOW}/agent", None),
     ):
         assert (await call(path, body, account=JOB, key=KEY)).status_code == 403
     assert (store.of(RefinementJob), github.asked) == ([], [])
@@ -1112,6 +1114,28 @@ async def test_the_service_reads_a_linked_repository_with_no_job(github, call):
     assert github.alive() == [PULLS_TOKEN]
     unlinked = await call(f"/workflows/{SECOND_WORKFLOW}/github-token")
     assert _code(unlinked) == (409, "no_repository")
+
+
+async def test_the_service_hears_which_agent_the_owner_picked(store, call):
+    """The CLI, its model and effort as picked under Settings, Plugins, and no
+    credential; with nothing picked the service runs its own default."""
+    path = f"/workflows/{WORKFLOW}/agent"
+    nothing = await call(path)
+    assert (nothing.status_code, nothing.json()) == (200, {"agent": None})
+    store.rows.append(
+        UserPluginPick(
+            user_id=OWNER,
+            plugin="workflow-refinement",
+            role="agent",
+            agent="claude-code",
+            model="claude-opus-5-5",
+            agent_options={"reasoning_effort": "high"},
+        )
+    )
+    picked = {"cli": "claude-code", "model": "claude-opus-5-5", "effort": "high"}
+    assert (await call(path)).json() == {"agent": picked}
+    unknown = await call(f"/workflows/{UUID(int=77)}/agent")
+    assert _code(unknown) == (404, "workflow_missing")
 
 
 @pytest.mark.parametrize(

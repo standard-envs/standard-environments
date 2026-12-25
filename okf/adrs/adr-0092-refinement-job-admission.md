@@ -114,6 +114,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
    | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
+   | `POST /workflows/{id}/agent`: the CLI, model and effort its owner picked | yes | no |
    | `POST /notices`: something of a person's changed | yes | no |
    | `POST /jobs/{id}/notices`: something the job works on changed | yes | its own |
 
@@ -170,7 +171,7 @@ another: every job's machine runs as the same Google account.
    key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
    ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these ten routes and no other. It stops waiting when its caller
+   web app passes on these eleven routes and no other. It stops waiting when its caller
    leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
    door: Google's signature, its expiry, the app's own address as the audience, and one of
@@ -348,7 +349,17 @@ another: every job's machine runs as the same Google account.
     | 1 | this one eval | the owner, on the form that starts it (STA-1399), for any of its roles |
     | 2 | the lane whose settings the job runs with | the owner, for the roles `planner` and `builder` |
     | 3 | the whole workflow | the owner, for the same roles |
-    | 4 | none saved | the default, or the only one that fits; else the job is refused |
+    | 4 | all their workflows, picked under Settings, Plugins | the owner, once for `planner` and `builder` and once for each role of an eval |
+    | 5 | none saved | the default, or the only one that fits; else the job is refused |
+
+    A pick under Settings, Plugins (line 4) counts only when it is for the job's CLI. An
+    eval's builder goes by the pick for evals, and without one by the pick for refinements.
+    The app knows it as an eval's because only a refinement's builder may push. The two
+    entries that save these picks are not there yet, so today nobody has one.
+
+    That pick also names an agent. For a round whose lane and workflow name no CLI, model or
+    effort, the service can ask `POST /workflows/{id}/agent` for all three. The answer names
+    no credential and doesn't say whether the picked one still works; admission does.
 
     The eval form picks one eval's choices. Its start takes each role's `credential_id` out of
     the request, refuses one that the owner can't spend on that CLI, keeps the rest under the
@@ -469,7 +480,7 @@ another: every job's machine runs as the same Google account.
   workflows.
 - Google does not check the app's own token when it narrows it. If that token were no
   longer good, the job would hear so from the bucket, not from the app.
-- `web/src/proxy.ts` lists the same ten routes, since they carry no session. A route added
+- `web/src/proxy.ts` lists the same eleven routes, since they carry no session. A route added
   later needs a line there, in the relay and in the table above.
 - GitHub is asked during the request, so a job cannot start while GitHub is down. The
   service gets a 502 and may ask again.
