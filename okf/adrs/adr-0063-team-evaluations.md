@@ -157,8 +157,9 @@ alone and left it empty; results stored since the next release fill it.
 A team's reasoning is its agents' own (2026-12-25, STA-1591). The harness is asked for no level, so its
 `provider_default` never stands for the team. The runs list, a run's trials and the trial read take the
 levels of the stored agents through `team_levels`. An agent counts at the level it ran at, else the planned one,
-and as `default effort` only when it has a planned harness with no level. A recorded value that is no known level counts as
-not recorded. Ingest writes the levels of the agents it has stored, also when a replay kept earlier ones, under the lineup's digest in `configuration_observed_efforts`, which labels its
+and as `default effort` only when it has a planned harness with no level. Each value is judged by the CLI it
+belongs to, since some have levels of their own (`off` on Pi). A value that is neither a level of that CLI
+nor one of a model provider counts as not recorded. Ingest writes the levels of the agents it has stored, also when a replay kept earlier ones, under the lineup's digest in `configuration_observed_efforts`, which labels its
 leaderboard and board rows, and a re-key moves them to the new digest.
 [Run outcomes](../architectures/run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
 says where each value comes from.

@@ -30,17 +30,19 @@ _UNION: sa.ColumnElement[list[str]] = sa.literal_column(
     "configuration_observed_efforts.efforts || excluded.efforts) AS e ORDER BY e)"
 )
 
+#: What `team_levels` takes of an agent, in its order; every read of one uses this.
+SEAT_COLUMNS = (
+    TrialTeamMember.planned_cli,
+    TrialTeamMember.planned_reasoning,
+    TrialTeamMember.observed_cli,
+    TrialTeamMember.observed_reasoning,
+)
 #: A trial's agents by name, as `team_levels` takes them; null for a trial with none.
 TEAM_SEATS: sa.ScalarSelect[Any] = (
     sa.select(
         sa.func.jsonb_agg(
             aggregate_order_by(
-                sa.func.jsonb_build_array(
-                    TrialTeamMember.planned_cli,
-                    TrialTeamMember.planned_reasoning,
-                    TrialTeamMember.observed_reasoning,
-                ),
-                TrialTeamMember.seat_name,
+                sa.func.jsonb_build_array(*SEAT_COLUMNS), TrialTeamMember.seat_name
             )
         )
     )
@@ -51,13 +53,14 @@ TEAM_SEATS: sa.ScalarSelect[Any] = (
 
 
 def team_levels(seats: Iterable[Sequence[str | None]] | None) -> list[str]:
-    """The levels of a team's agents, each a planned harness, planned effort and effort
-    it ran at: as it ran, else as planned; a default only where the plan names none."""
+    """The levels of a team's agents, each as `SEAT_COLUMNS`: as it ran, else as
+    planned; a default only where the plan names none."""
     levels = []
-    for cli, planned, ran in seats or ():
+    for cli, planned, ran_cli, ran in seats or ():
+        # A CLI can have levels no other has, so each value is judged by its own.
         known = (
-            explicit_reasoning_effort(harness=TEAM_HARNESS, value=value)
-            for value in (ran, planned)
+            explicit_reasoning_effort(harness=harness or TEAM_HARNESS, value=value)
+            for harness, value in ((ran_cli or cli, ran), (cli, planned))
         )
         level = next(filter(None, known), None)
         if level is None and planned is None and cli and cli != "script":

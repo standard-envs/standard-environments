@@ -704,23 +704,35 @@ async def test_the_owners_detail_has_scores_criteria_judge_payload_analysis() ->
     ("efforts", "requested", "shown"),
     [
         (
-            [("claude", "xhigh", "high"), ("codex", "max", None)],
+            [("claude", "xhigh", "claude", "high"), ("codex", "max", None, None)],
             "provider_default",
             "Mixed (high, max)",
         ),
         (
-            [("claude", "high", "high"), ("codex", "high", None)],
+            [("claude", "high", "claude", "high"), ("codex", "high", None, None)],
             "provider_default",
             "high",
         ),
-        ([("pi", None, None)], "provider_default", "default effort"),
-        ([(None, None, None)], None, None),
+        (
+            [(None, None, "pi", "off"), ("codex", "high", None, None)],
+            "provider_default",
+            "Mixed (high, off)",
+        ),
+        ([("pi", None, None, None)], "provider_default", "default effort"),
+        ([(None, None, None, None)], None, None),
         ([], None, None),
     ],
-    ids=["two levels", "one level", "nobody set one", "no plan", "no agents"],
+    ids=[
+        "two levels",
+        "one level",
+        "its own CLI's level",
+        "nobody set one",
+        "no plan",
+        "no agents",
+    ],
 )
 async def test_a_teams_detail_shows_its_agents_efforts_not_the_harness_default(
-    efforts: list[tuple[str | None, str | None, str | None]],
+    efforts: list[tuple[str | None, str | None, str | None, str | None]],
     requested: str | None,
     shown: str | None,
 ) -> None:
@@ -734,10 +746,11 @@ async def test_a_teams_detail_shows_its_agents_efforts_not_the_harness_default(
             seat_name=f"agent{number}",
             planned_cli=cli,
             planned_reasoning=planned,
+            observed_cli=ran_cli,
             observed_reasoning=ran,
             lifecycle_status="completed",
         )
-        for number, (cli, planned, ran) in enumerate(efforts, 1)
+        for number, (cli, planned, ran_cli, ran) in enumerate(efforts, 1)
     )
     session = _detail_session(
         trial, job=JobSubmission(job_id=trial.job_id), team_members=members
@@ -748,7 +761,7 @@ async def test_a_teams_detail_shows_its_agents_efforts_not_the_harness_default(
         shown,
     )
     assert [m.observed_reasoning for m in detail.team_members] == [
-        ran for _cli, _planned, ran in efforts
+        ran for *_, ran in efforts
     ]
 
 

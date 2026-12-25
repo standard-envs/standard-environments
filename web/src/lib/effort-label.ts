@@ -5,6 +5,8 @@ export const PROVIDER_DEFAULT = "provider_default";
 
 /** Harnesses with no effort of their own: a team's agents each have theirs, and a control
  *  run calls no model (`has_own_effort` in evaluation_config.py). */
+// Review finding (typed by hand, so a new control is missed) shown invalid: `public_run_labels.json`
+// needs a case for each harness the registry calls a control, and the runs table's test reads it.
 export const NO_OWN_EFFORT: ReadonlySet<string> = new Set([TEAM_HARNESS, "nop", "oracle"]);
 
 /** What a page shows for a default whose own log named no level (`DEFAULT_EFFORT_LABEL` in effective_effort.py). */

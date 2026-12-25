@@ -63,6 +63,7 @@ from ge_api.schemas import (
     UnrecordedReasonRead,
 )
 from ge_api.services.effective_effort import (
+    SEAT_COLUMNS,
     effective_effort,
     logged_levels,
     team_effort_label,
@@ -368,7 +369,8 @@ async def load_trial_detail(
             ]
         detail.team_members = members
         levels = team_levels(
-            (m.planned_cli, m.planned_reasoning, m.observed_reasoning) for m in members
+            [getattr(member, column.key) for column in SEAT_COLUMNS]
+            for member in members
         )
         # A team's harness is asked for no level, as its stored configuration says.
         detail.reasoning_effort = PROVIDER_DEFAULT if levels else None

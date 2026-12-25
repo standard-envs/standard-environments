@@ -222,12 +222,15 @@ async def test_a_teams_summary_lists_the_efforts_of_its_agents() -> None:
         _summary_row(
             team,
             agent_name="team-harness",
-            team_seats=[["claude", "xhigh", "high"], ["codex", "max", None]],
+            team_seats=[
+                ["claude", "xhigh", "claude", "high"],
+                ["codex", "max", None, None],
+            ],
         ),
         _summary_row(
             unknown,
             agent_name="team-harness",
-            team_seats=[[None, None, None]],
+            team_seats=[[None, None, None, None]],
             efforts=None,
             configured_effort="provider_default",
         ),

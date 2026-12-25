@@ -2869,8 +2869,13 @@ async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
     assert states == ["unknown", "completed", "completed"]
 
 
+@pytest.mark.parametrize(
+    ("cli", "harness", "ran"),
+    [("claude", "claude-code", "high"), ("pi", "pi", "off")],
+    ids=["shared-level", "its-own-level"],
+)
 async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli: str, harness: str, ran: str
 ) -> None:
     """An agent that ran below its plan keeps that level once its trace is gone."""
     job_id, trial_id = uuid4(), uuid4()
@@ -2879,7 +2884,7 @@ async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
             JobTeamSeat(
                 job_id=job_id,
                 seat_name="orchestrator",
-                cli="claude",
+                cli=cli,
                 model="claude-opus-5-5",
                 reasoning="xhigh",
                 options={},
@@ -2896,10 +2901,10 @@ async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
     trace.parent.mkdir(parents=True)
     result = tmp_path / "t1" / "result.json"
     payload = _team_payload(
-        trial_id=trial_id, seats={"orchestrator": {"cli": "claude", "exit": 0}}
+        trial_id=trial_id, seats={"orchestrator": {"cli": cli, "exit": 0}}
     )
     result.write_text(json.dumps(payload))
-    agent = {"name": "claude-code", "extra": {"reasoning_effort": "high"}}
+    agent = {"name": harness, "extra": {"reasoning_effort": ran}}
     trace.write_text(json.dumps({"agent": agent, "steps": []}))
     for _ in range(2):
         [read] = results._read_trial_results(tmp_path).candidates
@@ -2912,7 +2917,7 @@ async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
         )
         trace.unlink(missing_ok=True)
 
-    assert [call.args[3] for call in labelled.await_args_list] == [["high"], ["high"]]
+    assert [call.args[3] for call in labelled.await_args_list] == [[ran], [ran]]
 
 
 async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_delete(

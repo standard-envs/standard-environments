@@ -82,7 +82,11 @@ from ge_api.db.tables import (
     TrialTeamMember,
 )
 from ge_api.services.bundles import harbor_content_digest_from_entries
-from ge_api.services.effective_effort import record_default_efforts, team_levels
+from ge_api.services.effective_effort import (
+    SEAT_COLUMNS,
+    record_default_efforts,
+    team_levels,
+)
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     PROVIDER_DEFAULT,
@@ -958,6 +962,9 @@ async def stored_roster(
         return {}
     try:
         files = await read_bundle_files(storage, archive_digest, ("task.toml",))
+    # Review finding (another storage error stops the ingest) shown invalid: the worker
+    # rolls back and tries it again. Caught here, the trial would be stored with no plan
+    # for good. `_task_trees` reads a job's manifests by the same rule.
     except (OSError, ValueError, LayerManifestError) as exc:
         logger.warning("task %s unreadable for its roster: %s", archive_digest, exc)
         return {}
@@ -967,8 +974,8 @@ async def stored_roster(
 async def _job_roster(
     session: AsyncSession, job_id: UUID, storage: ObjectStorage
 ) -> dict[str, PlannedSeatSpec]:
-    """The agents a job with no seat rows was started with: those of the one version it
-    names, or of the run it grades, as its launch picked them."""
+    """The agents a job with no seat rows was started with: its one version's or its
+    graded run's, as picked. Every trial gets this plan, so several tasks have none."""
     job = await session.get(JobSubmission, job_id)
     if job is not None and job.source_agent_job_id is not None:
         job = await session.get(JobSubmission, job.source_agent_job_id)
@@ -3542,11 +3549,7 @@ async def ingest_trial_result(
         # A lineup's leaderboard and board rows are labelled by the agents stored now,
         # which a replay may have kept from an earlier read.
         stored_seats = await session.execute(
-            sa.select(
-                TrialTeamMember.planned_cli,
-                TrialTeamMember.planned_reasoning,
-                TrialTeamMember.observed_reasoning,
-            ).where(TrialTeamMember.trial_id == trial_id)
+            sa.select(*SEAT_COLUMNS).where(TrialTeamMember.trial_id == trial_id)
         )
         label_efforts = team_levels(stored_seats.all()) or efforts_ran
     if isinstance(evaluated, UnrecordedReason):

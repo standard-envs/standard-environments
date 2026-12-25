@@ -1341,11 +1341,12 @@ def _trial_reasoning_efforts(
     identity and agent kwargs, which only a harness with one effort has."""
     if levels := team_levels(seats):
         return tuple(levels)
+    # Ingest keeps a team's logged levels only as each agent's own CLI names them.
     efforts = [
-        accepted
+        value
         for value in (retained if isinstance(retained, list) else [])
-        if (accepted := explicit_reasoning_effort(harness=harness, value=value))
-        is not None
+        if harness == TEAM_HARNESS
+        or explicit_reasoning_effort(harness=harness, value=value) is not None
     ]
     fallback = None
     if has_own_effort(harness):

@@ -20,12 +20,19 @@ from ge_api.services.effective_effort import (
     team_effort_label,
     team_levels,
 )
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
+    has_own_effort,
+    reasoning_effort_kwarg,
+)
 from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.launch_options import user_facing_launch_options
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 
-#: One agent each: the harness planned for it, its planned effort, the effort it ran at.
-RAN, PLANNED = ["claude", "xhigh", "high"], ["codex", "max", None]
-UNSET, UNKNOWN, SCRIPT = ["pi", None, None], [None, None, None], ["script", None, None]
+#: One agent each: its planned harness and effort, then those it ran at.
+RAN, PLANNED = ["claude", "xhigh", "claude", "high"], ["codex", "max", None, None]
+UNSET, UNKNOWN = ["pi", None, None, None], [None, None, None, None]
+SCRIPT = ["script", None, None, None]
 
 
 @pytest.mark.parametrize(
@@ -35,11 +42,17 @@ UNSET, UNKNOWN, SCRIPT = ["pi", None, None], [None, None, None], ["script", None
         ([PLANNED, PLANNED], ["max"], "max"),
         ([UNSET, UNSET], [PROVIDER_DEFAULT], "default effort"),
         ([UNSET, PLANNED], [PROVIDER_DEFAULT, "max"], "Mixed (default effort, max)"),
-        ([[None, None, "low"]], ["low"], "low"),
+        ([[None, None, "codex", "low"]], ["low"], "low"),
+        ([["pi", "off", None, None], PLANNED], ["off", "max"], "Mixed (max, off)"),
+        ([["pi", None, "pi", "off"], PLANNED], ["off", "max"], "Mixed (max, off)"),
+        ([[None, None, "pi", "off"], PLANNED], ["off", "max"], "Mixed (max, off)"),
+        ([["pi", "high", None, "off"]], ["off"], "off"),
+        ([["codex", "high", "pi", "off"]], ["off"], "off"),
+        ([["codex", "off", None, None]], [], None),
         ([UNKNOWN, SCRIPT], [], None),
-        ([["codex", "sk-secret", None]], [], None),
-        ([["codex", "high", "sk-secret"]], ["high"], "high"),
-        ([["codex", None, "sk-secret"]], [PROVIDER_DEFAULT], "default effort"),
+        ([["codex", "sk-secret", None, None]], [], None),
+        ([["codex", "high", "codex", "sk-secret"]], ["high"], "high"),
+        ([["codex", None, "codex", "sk-secret"]], [PROVIDER_DEFAULT], "default effort"),
         (None, [], None),
     ],
     ids=[
@@ -48,6 +61,12 @@ UNSET, UNKNOWN, SCRIPT = ["pi", None, None], [None, None, None], ["script", None
         "nobody set one",
         "one agent unset",
         "ran with no plan",
+        "planned at its own CLI's level",
+        "ran at its own CLI's level, with none planned",
+        "ran at its own CLI's level, with no plan",
+        "ran at its planned CLI's level",
+        "ran at the level of another CLI than planned",
+        "a level its CLI does not have",
         "no plan, or a script",
         "a value that is no level",
         "ran at a value that is no level",
@@ -63,11 +82,45 @@ def test_a_teams_levels_are_its_agents(
     assert team_effort_label(levels) == label
 
 
+def _offered() -> list[tuple[str, str]]:
+    """Each harness that runs a model, with every level it offers and one all share."""
+    return [
+        (harness, level)
+        for harness in sorted(filter(has_own_effort, PINNED_HARNESS_PROVIDER_SUPPORT))
+        for level in sorted(
+            {"high"}
+            | {
+                str(choice)
+                for option in user_facing_launch_options(harness)
+                if option.name == reasoning_effort_kwarg(harness)
+                for choice in option.choices
+            }
+        )
+    ]
+
+
+@pytest.mark.parametrize(("harness", "level"), _offered())
+def test_a_team_of_one_shows_what_its_harness_shows_alone(
+    harness: str, level: str
+) -> None:
+    """Whether the plan, the agent's record or only its logs name the level."""
+    agent = {"name": harness, "kwargs": {reasoning_effort_kwarg(harness): level}}
+    assert runs.config_reasoning_efforts({"agents": [agent]}) == [level]
+    assert team_levels([[harness, level, None, None]]) == [level]
+    assert team_levels([[None, None, harness, level]]) == [level]
+    assert runs._trial_reasoning_efforts(
+        harness=TEAM_HARNESS, retained=[level], kwargs=None, seats=None
+    ) == (level,)
+
+
 @pytest.mark.parametrize(
     ("harness", "seats", "retained", "shown"),
     [
         (TEAM_HARNESS, [RAN, PLANNED], ["low"], ("high", "max")),
         (TEAM_HARNESS, None, ["low"], ("low",)),
+        (TEAM_HARNESS, None, ["off", "high"], ("off", "high")),
+        ("pi", None, ["off"], ("off",)),
+        ("codex", None, ["off", "high"], ("high",)),
         (TEAM_HARNESS, [UNKNOWN], None, ()),
         ("nop", None, None, ()),
         ("oracle", None, None, ()),
@@ -112,13 +165,13 @@ def test_a_run_row_stored_with_the_harness_default_is_asked_again() -> None:
 
 
 def test_the_agents_are_read_in_order_by_the_trial_beside_them() -> None:
-    """The read names the three columns in the order `team_levels` takes them, and stays
+    """The read names the four columns in the order `team_levels` takes them, and stays
     tied to the outer trial."""
     sql = str(
         sa.select(Trial.trial_id, TEAM_SEATS).compile(dialect=postgresql.dialect())
     )
     built = sql[sql.index("jsonb_build_array(") : sql.index("ORDER BY")]
-    columns = ("planned_cli", "planned_reasoning", "observed_reasoning")
+    columns = ("planned_cli", "planned_reasoning", "observed_cli", "observed_reasoning")
     places = [built.index(f"trial_team_members.{column}") for column in columns]
     assert places == sorted(places)
     assert "trial_team_members.trial_id = trials.trial_id" in sql
