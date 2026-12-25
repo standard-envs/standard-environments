@@ -159,14 +159,6 @@ class _FakeWorkflowDb:
     async def execute(self, statement: Any) -> Any:
         """Answer anchor lookups, grouped session aggregates, and stream resolution."""
         sql, params = self._compile(statement)
-        if "FROM trace_folders" in sql:
-            user = params["owner_id_1"]
-            allowed = user == self.owner_id or (
-                "trace_folder_shares" in sql and user in self.readers
-            )
-            if allowed and params["folder_id_1"] == WORKFLOW:
-                return [(self.owner_id, WORKFLOW)]
-            return []
         if "FROM gateway_key_runs" in sql:
             self.gateway_reads += 1
             prefixes, ids = (v for v in params.values() if isinstance(v, list))
@@ -252,8 +244,16 @@ class _FakeWorkflowDb:
         raise AssertionError(f"Unexpected execute SQL: {sql}")
 
     async def scalar(self, statement: Any) -> Any:
-        """Answer single-row run, session, and parent-session lookups."""
+        """Answer who opens the workflow, and single-row run and session lookups."""
         sql, params = self._compile(statement)
+        if "FROM trace_folders" in sql:
+            user = params["owner_id_1"]
+            allowed = user == self.owner_id or (
+                "trace_folder_shares" in sql and user in self.readers
+            )
+            if allowed and params["folder_id_1"] == WORKFLOW:
+                return user == self.owner_id
+            return None
         if "FROM trace_sessions JOIN trace_runs" in sql:
             self.read_session_calls += 1
             wf_id = params.get("workflow_id_1")

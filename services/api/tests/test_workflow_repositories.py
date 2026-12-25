@@ -51,7 +51,6 @@ def _workflow(workflow_id: UUID, owner: Principal) -> TraceFolder:
         folder_id=workflow_id,
         owner_id=owner.user_id,
         name="Nightly",
-        keeps_refinement=False,
         created_at=NOW,
     )
 

@@ -6,7 +6,6 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from functools import partial
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
@@ -27,12 +26,10 @@ from ge_api import deps
 from ge_api.db.base import Base
 from ge_api.db.tables import (
     TraceFolder,
-    TraceFolderShare,
     TraceGroup,
     TraceGroupStatus,
     TraceLane,
     TraceSource,
-    User,
 )
 from ge_api.routers import traces
 from ge_api.services import traces as trace_service
@@ -64,7 +61,6 @@ def _folder() -> TraceFolder:
         folder_id=FOLDER_ID,
         owner_id=OWNER.user_id,
         name="Workflow",
-        keeps_refinement=False,
         created_at=NOW,
     )
 
@@ -175,108 +171,44 @@ async def test_operator_lists_own_folders_and_cannot_open_another(role: Role) ->
     assert session.scalars.await_count == 2
 
 
-ADMIN = Principal(user_id="admin", role=Role.ADMIN)
-
-
 @pytest.mark.parametrize(
-    ("reader", "reads"),
+    ("reader", "opens"),
     [
-        (ADMIN, True),
-        (Principal(user_id="other-admin", role=Role.ADMIN), True),
-        (Principal(user_id="admin", role=Role.DEV), False),
+        (Principal(user_id="admin", role=Role.ADMIN), True),
         (Principal(user_id="developer", role=Role.DEV), False),
         (SHAREE, False),
     ],
-    ids=["its owner", "another admin", "an owner no longer admin", "dev", "other"],
+    ids=["admin", "dev", "other"],
 )
-async def test_only_admins_read_the_workflow_with_everybodys_refinement_sessions(
-    reader: Principal, reads: bool
+async def test_the_collected_refinement_sessions_are_nobodys_workflow(
+    reader: Principal, opens: bool
 ) -> None:
-    """It holds other people's work, so its owner loses it with the role, and nobody who
-    lost it can download it, though each still has their own workflows."""
-    marked = _folder()
-    marked.owner_id, marked.keeps_refinement = ADMIN.user_id, True
-    own = _folder()
+    """They are other people's work: an admin opens them by their id alone, so nothing
+    that offers a person's own workflows, refinement's pages included, has them."""
+    collected, own = _folder(), _folder()
+    collected.owner_id, collected.keeps_refinement = None, True
     own.folder_id, own.owner_id = UUID(int=7), reader.user_id
-    session = cast(AsyncSession, Store(marked, own))
+    session = cast(AsyncSession, Store(collected, own))
 
-    listed = await trace_service.list_trace_folders(session, reader)
-    assert (marked in listed, own in listed) == (reads, True)
-    if not reads:
-        with pytest.raises(trace_service.TraceNotFound):
-            await trace_service.require_owned_folder(session, reader, FOLDER_ID)
+    assert await trace_service.list_trace_folders(session, reader) == [own]
+    assert await trace_service.readable_workflow_owners(session, reader) == [
+        (reader.user_id, own.folder_id)
+    ]
+    opened = await trace_service.readable_trace_folders(session, reader, {FOLDER_ID})
+    assert opened == ({FOLDER_ID} if opens else set())
 
 
-async def test_removing_a_workflow_tells_the_one_its_kept_runs_go_from(
+async def test_removing_a_workflow_tells_the_page_its_kept_runs_go_from(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An admin's open list of refinement's sessions would keep runs that are gone, and
-    the refinement service its copy of them: nothing says later which lanes they had."""
+    """An admin's open list of the collected sessions would keep runs that are gone."""
     monkeypatch.setattr(trace_service, "notify_trace_folder", tell := AsyncMock())
     session, kept_in = AsyncMock(spec=AsyncSession), UUID(int=9)
-    session.scalars.return_value = []
-    session.execute.side_effect = [
-        [(kept_in, "admin", ["Nightly", "Nightly evals"])],
-        *[None] * 3,
-    ]
+    session.scalars.side_effect = [[], [kept_in]]
     await trace_service.remove_trace_folder(session, FOLDER_ID)
     tell.assert_awaited_once_with(session, kept_in)
-    _, dated, delete = _writes(session)
-    assert dated.startswith("INSERT INTO data_removals ")
-    for value in ("'admin'", f"'{FOLDER_ID}'", f"'{kept_in}'", "'Nightly evals'"):
-        assert value in dated
-    assert " days" not in dated and "now()" in dated
+    (delete,) = _writes(session)
     assert delete.startswith("DELETE FROM trace_folders ")
-
-
-async def test_a_workflow_that_keeps_refinements_sessions_is_shared_with_nobody(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Sharing it would show other people's work to a customer, so neither comes after
-    the other; and there is one such workflow, which only an admin marks."""
-    monkeypatch.setattr(trace_service, "notify_trace_folder", AsyncMock())
-    folder, second = _folder(), _folder()
-    folder.owner_id = second.owner_id = ADMIN.user_id
-    second.folder_id = UUID(int=7)
-    share = TraceFolderShare(folder_id=FOLDER_ID, user_id="sharee")
-    store = Store(folder, second, share, User(user_id="sharee", role=Role.CONTRIBUTOR))
-    session = cast(AsyncSession, store)
-    mark = partial(trace_service.keep_refinement_sessions, session, keeps=True)
-
-    with pytest.raises(trace_service.TraceConflict, match="stop sharing"):
-        await mark(ADMIN, FOLDER_ID)
-    store.rows.remove(share)
-    with pytest.raises(trace_service.TraceNotFound):
-        await mark(Principal(user_id="admin", role=Role.DEV), FOLDER_ID)
-    await mark(ADMIN, FOLDER_ID)
-
-    with pytest.raises(trace_service.TraceConflict, match="not shared"):
-        await trace_service.share_trace_folder(session, ADMIN, FOLDER_ID, "sharee")
-    with pytest.raises(trace_service.TraceConflict, match="'Workflow' keeps"):
-        await mark(ADMIN, second.folder_id)
-    assert (folder.keeps_refinement, second.keeps_refinement) == (True, False)
-
-
-async def test_the_second_of_two_admins_who_mark_at_once_is_told_why(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Neither sees the other's mark, so the database's one-workflow index decides."""
-    monkeypatch.setattr(trace_service, "notify_trace_folder", AsyncMock())
-    folder = _folder()
-    folder.owner_id = ADMIN.user_id
-    store = Store(folder)
-    index = RuntimeError('constraint "uq_trace_folders_keeps_refinement"')
-    taken = AsyncMock(side_effect=IntegrityError("update folder", {}, index))
-    monkeypatch.setattr(store, "flush", taken)
-    with pytest.raises(HTTPException) as refused:
-        await traces.keep_refinement_sessions(
-            ADMIN,
-            cast(AsyncSession, store),
-            FOLDER_ID,
-            traces.RefinementSessionsWrite(keeps=True),
-        )
-    assert refused.value.status_code == 409
-    assert "keeps refinement's sessions already" in refused.value.detail
 
 
 async def test_folder_list_is_scoped_to_owner_or_share() -> None:
@@ -478,7 +410,7 @@ async def test_delete_records_cas_roots_before_the_database_cascade(
     session = AsyncMock(spec=AsyncSession)
     lane_rows = [_lane(), _lane(CHILD_ID, LEAD_ID, 1, atif_digest=None)]
     if delete_folder:
-        session.scalars.side_effect = [[_group()], lane_rows]
+        session.scalars.side_effect = [[_group()], lane_rows, []]
         await trace_service.remove_trace_folder(session, FOLDER_ID)
         table, key, row_id = "trace_folders", "folder_id", FOLDER_ID
     else:
@@ -544,7 +476,7 @@ async def test_closing_empties_every_link_that_deleting_empties() -> None:
     assert not [sql for sql in writes if sql.startswith("DELETE FROM trace_folders ")]
     assert writes[-1] == (
         "UPDATE trace_folders SET owner_id=NULL, "
-        "former_owner_id=trace_folders.owner_id, keeps_refinement=false "
+        "former_owner_id=trace_folders.owner_id "
         f"WHERE trace_folders.folder_id = '{FOLDER_ID}'"
     )
 
@@ -1209,10 +1141,7 @@ async def test_each_owner_write_notifies_the_folder_and_every_reader(
         f"WHERE trace_folders.folder_id = '{FOLDER_ID}' "
         "AND trace_folders.owner_id IS NOT NULL UNION "
         "SELECT trace_folder_shares.user_id AS user_id FROM trace_folder_shares "
-        f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}' UNION "
-        "SELECT users.user_id AS user_id FROM users JOIN trace_folders "
-        f"ON trace_folders.folder_id = '{FOLDER_ID}' "
-        "WHERE trace_folders.keeps_refinement AND users.role = 'admin'"
+        f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}'"
     )
     viewers = r"'trace_folders:' \|\| (\w+)\.user_id AS subject FROM \({}\) AS \1\)"
     assert re.search(viewers.format(re.escape(readers)), notice)

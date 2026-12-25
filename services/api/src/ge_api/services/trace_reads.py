@@ -24,8 +24,8 @@ from ge_api.db.tables import (
 )
 from ge_api.services.traces import (
     TraceNotFound,
+    opens_workflow,
     readable_trace_folders,
-    readable_workflow_owners,
 )
 from ge_core.gateway_key_runs import gateway_run_id
 from ge_core.live_relay import workflow_run_prefix
@@ -151,7 +151,10 @@ async def resolve_saved_run(
     row = (
         await session.execute(
             sa.select(
-                TraceFolder.owner_id, TraceRun.lane, TraceRun.folder, TraceRun.ended_at
+                TraceFolder.files_owner,
+                TraceRun.lane,
+                TraceRun.folder,
+                TraceRun.ended_at,
             )
             .select_from(TraceRun)
             .join(TraceFolder, TraceFolder.folder_id == TraceRun.workflow_id)
@@ -369,10 +372,10 @@ async def _require_workflow_read(
     session: AsyncSession, principal: Principal, workflow_id: UUID
 ) -> bool:
     """Return whether the reader owns the workflow, raising for an unreadable ID."""
-    owners = await readable_workflow_owners(session, principal, workflow_id)
-    if not owners:
+    owned = await opens_workflow(session, principal, workflow_id)
+    if owned is None:
         raise TraceNotFound
-    return owners[0][0] == principal.user_id
+    return owned
 
 
 async def list_workflow_runs(
@@ -567,7 +570,7 @@ async def resolve_workflow_session_stream(
     row = (
         await session.execute(
             sa.select(
-                TraceFolder.owner_id,
+                TraceFolder.files_owner,
                 TraceRun.run_id,
                 TraceRun.lane,
                 TraceRun.folder,

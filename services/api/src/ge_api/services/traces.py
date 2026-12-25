@@ -51,24 +51,14 @@ class TraceDisplayTooLarge(Exception):
     """The ATIF exceeds the existing trial playback limits."""
 
 
-def _own(principal: Principal) -> sa.ColumnElement[bool]:
-    """The caller's folders. The one with other people's refinement sessions is theirs
-    only while they are an admin (ADR-0099)."""
+def _listed(principal: Principal) -> sa.ColumnElement[bool]:
+    """The caller's own workflows and those shared with them. Operators see only their
+    own and cannot use earlier shares."""
     owned = TraceFolder.owner_id == principal.user_id
-    if principal.is_owner:
-        return owned
-    return sa.and_(owned, ~TraceFolder.keeps_refinement)
-
-
-def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
-    """Operators can read their own folders but cannot use earlier shares; admins also
-    read the one that keeps refinement's sessions, which has no shares."""
-    if principal.is_owner:
-        return sa.or_(_own(principal), TraceFolder.keeps_refinement)
     if principal.is_admin:
-        return _own(principal)
+        return owned
     return sa.or_(
-        _own(principal),
+        owned,
         sa.select(TraceFolderShare.folder_id)
         .where(
             TraceFolderShare.folder_id == TraceFolder.folder_id,
@@ -78,14 +68,22 @@ def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
     )
 
 
+def _opened(principal: Principal) -> sa.ColumnElement[bool]:
+    """What the caller can open by its id. For an admin that is one more, which is
+    nobody's workflow: the collected refinement sessions (ADR-0099)."""
+    if principal.is_owner:
+        return sa.or_(_listed(principal), TraceFolder.keeps_refinement)
+    return _listed(principal)
+
+
 async def list_trace_folders(
     session: AsyncSession, principal: Principal
 ) -> list[TraceFolder]:
-    """List each folder the caller can read once."""
+    """List each workflow of the caller's, or shared with them, once."""
     return list(
         await session.scalars(
             sa.select(TraceFolder)
-            .where(_read_access(principal))
+            .where(_listed(principal))
             .order_by(TraceFolder.created_at.desc(), TraceFolder.folder_id)
         )
     )
@@ -98,7 +96,7 @@ async def readable_trace_folders(
     return set(
         await session.scalars(
             sa.select(TraceFolder.folder_id).where(
-                TraceFolder.folder_id.in_(folder_ids), _read_access(principal)
+                TraceFolder.folder_id.in_(folder_ids), _opened(principal)
             )
         )
     )
@@ -109,7 +107,7 @@ async def readable_trace_runs(
 ) -> set[UUID]:
     """The live runs among *run_ids* whose workflow folder the caller may read."""
     # Review, shown invalid: "return early for an admin, who can probe run ids here". An
-    # admin reads their own workflows (`_read_access`), so that would end their live run
+    # admin reads their own workflows (`_opened`), so that would end their live run
     # page, and a run they may not read is left out exactly as one that does not exist.
     rows = await session.execute(
         sa.select(TraceRun.run_id, TraceRun.workflow_id).where(
@@ -124,14 +122,26 @@ async def readable_trace_runs(
 async def readable_workflow_owners(
     session: AsyncSession, principal: Principal, workflow_id: UUID | None = None
 ) -> list[tuple[str, UUID]]:
-    """The owner and id of each workflow the caller may read, or of the one named."""
+    """The owner and id of each workflow `list_trace_folders` has, or of one of them."""
     query = sa.select(TraceFolder.owner_id, TraceFolder.folder_id).where(
-        _read_access(principal)
+        _listed(principal)
     )
     if workflow_id is not None:
         query = query.where(TraceFolder.folder_id == workflow_id)
     rows = await session.execute(query)
     return [(owner_id, folder_id) for owner_id, folder_id in rows]
+
+
+async def opens_workflow(
+    session: AsyncSession, principal: Principal, workflow_id: UUID
+) -> bool | None:
+    """Whether the workflow is the caller's own; None when they may not open it."""
+    owned: bool | None = await session.scalar(
+        sa.select(TraceFolder.owner_id.is_not_distinct_from(principal.user_id)).where(
+            TraceFolder.folder_id == workflow_id, _opened(principal)
+        )
+    )
+    return owned
 
 
 async def list_trace_folder_shares(
@@ -162,7 +172,7 @@ async def read_trace_folder(
     """Authorize the folder before reading its uploaded groups."""
     folder = await session.scalar(
         sa.select(TraceFolder).where(
-            TraceFolder.folder_id == folder_id, _read_access(principal)
+            TraceFolder.folder_id == folder_id, _listed(principal)
         )
     )
     if folder is None:
@@ -184,7 +194,7 @@ async def read_trace_group(
     group = await session.scalar(
         sa.select(TraceGroup)
         .join(TraceFolder, TraceFolder.folder_id == TraceGroup.folder_id)
-        .where(TraceGroup.group_id == group_id, _read_access(principal))
+        .where(TraceGroup.group_id == group_id, _listed(principal))
     )
     if group is None:
         raise TraceNotFound
@@ -209,7 +219,7 @@ async def read_trace_lane_display(
         sa.select(TraceLane)
         .join(TraceGroup, TraceGroup.group_id == TraceLane.group_id)
         .join(TraceFolder, TraceFolder.folder_id == TraceGroup.folder_id)
-        .where(TraceLane.lane_id == lane_id, _read_access(principal))
+        .where(TraceLane.lane_id == lane_id, _listed(principal))
     )
     if lane is None or lane.atif_digest is None:
         raise TraceNotFound
@@ -248,7 +258,10 @@ async def _owned_folder(
     """Lock the owning folder before changing any of its grants or descendants."""
     folder = await session.scalar(
         sa.select(TraceFolder)
-        .where(TraceFolder.folder_id == folder_id, _own(principal))
+        .where(
+            TraceFolder.folder_id == folder_id,
+            TraceFolder.owner_id == principal.user_id,
+        )
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -290,7 +303,7 @@ async def create_trace_folder(
     """Create a private folder owned by the authenticated account."""
     folder = TraceFolder(owner_id=principal.user_id, name=name)
     session.add(folder)
-    await _flush_folder(session)
+    await _flush_folder_name(session)
     await notify_trace_folder(session, folder.folder_id)
     return folder
 
@@ -301,52 +314,18 @@ async def rename_trace_folder(
     """Rename a folder after locking and verifying its exact owner."""
     folder = await _owned_folder(session, principal, folder_id)
     folder.name = name
-    await _flush_folder(session)
+    await _flush_folder_name(session)
     await notify_trace_folder(session, folder_id)
     return folder
 
 
-async def keep_refinement_sessions(
-    session: AsyncSession, principal: Principal, folder_id: UUID, *, keeps: bool
-) -> TraceFolder:
-    """Have an admin's own folder keep the sessions of everybody's refinement jobs, or
-    stop: with what it has it is then an ordinary one, to share again (ADR-0099)."""
-    if not principal.is_owner:
-        raise TraceNotFound
-    folder = await _owned_folder(session, principal, folder_id)
-    if keeps and not folder.keeps_refinement:
-        if await list_trace_folder_shares(session, principal, folder_id):
-            raise TraceConflict("stop sharing this workflow first")
-        marked = await session.scalar(
-            sa.select(TraceFolder.name).where(TraceFolder.keeps_refinement)
-        )
-        if marked is not None:
-            raise TraceConflict(f"{marked!r} keeps refinement's sessions already")
-    # Before the change too, so the admins who read it no longer get the notice.
-    await notify_trace_folder(session, folder_id)
-    folder.keeps_refinement = keeps
-    await _flush_folder(session)
-    await notify_trace_folder(session, folder_id)
-    return folder
-
-
-#: What to say when another workflow has a folder's place in one of these indexes.
-_TAKEN = {
-    "uq_trace_folders_owner_id_name": "you already have a workflow with that name",
-    "uq_trace_folders_keeps_refinement": (
-        "another workflow keeps refinement's sessions already"
-    ),
-}
-
-
-async def _flush_folder(session: AsyncSession) -> None:
-    """Translate only the database's own collisions of `_TAKEN` into a conflict."""
+async def _flush_folder_name(session: AsyncSession) -> None:
+    """Translate only the database's owner/name collision into a named conflict."""
     try:
         await session.flush()
     except IntegrityError as exc:
-        for index, why in _TAKEN.items():
-            if index in str(exc):
-                raise TraceConflict(why) from exc
+        if "uq_trace_folders_owner_id_name" in str(exc):
+            raise TraceConflict("you already have a workflow with that name") from exc
         raise
 
 
@@ -427,11 +406,7 @@ async def close_trace_folder(session: AsyncSession, folder: TraceFolder) -> None
     await session.execute(
         sa.update(TraceFolder)
         .where(TraceFolder.folder_id == folder_id)
-        .values(
-            owner_id=None,
-            former_owner_id=TraceFolder.owner_id,
-            keeps_refinement=False,
-        )
+        .values(owner_id=None, former_owner_id=TraceFolder.owner_id)
         .execution_options(synchronize_session=False)
     )
 
@@ -448,28 +423,14 @@ async def remove_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
         )
     )
     await _remember_group_roots(session, groups)
-    # Its own readers were told when it was closed. The runs that refinement's workflow
-    # keeps of it go now, and the admins still read that one.
-    kept = [
-        {"owner_id": owner_id, "kept_in": kept_in, "lanes": lanes}
-        for kept_in, owner_id, lanes in await session.execute(
-            sa.select(
-                TraceFolder.folder_id,
-                sa.func.coalesce(TraceFolder.owner_id, TraceFolder.former_owner_id),
-                sa.func.array_agg(sa.distinct(TraceRun.lane)),
-            )
-            .join(TraceRun, TraceRun.workflow_id == TraceFolder.folder_id)
-            .where(TraceRun.source_workflow_id == folder_id)
-            .group_by(TraceFolder.folder_id)
-        )
-    ]
-    for one in kept:
-        await notify_trace_folder(session, one["kept_in"])
-    # Only these runs say which lanes the refinement service may hold copies in.
-    await date_removals(
-        session,
-        [{**one, "workflow_id": folder_id, "remove_at": sa.func.now()} for one in kept],
-    )
+    # Its own readers were told when it was closed. The runs collected of it go now, and
+    # an admin may have that page open.
+    for kept_in in await session.scalars(
+        sa.select(TraceRun.workflow_id)
+        .where(TraceRun.source_workflow_id == folder_id)
+        .distinct()
+    ):
+        await notify_trace_folder(session, kept_in)
     await session.execute(
         sa.delete(TraceFolder).where(TraceFolder.folder_id == folder_id)
     )
@@ -513,9 +474,7 @@ async def share_trace_folder(
     email: str | None = None,
 ) -> None:
     """Idempotently grant a non-operator reader under folder and recipient locks."""
-    folder = await _owned_folder(session, principal, folder_id)
-    if folder.keeps_refinement:
-        raise TraceConflict("a workflow that keeps refinement's sessions is not shared")
+    await _owned_folder(session, principal, folder_id)
     # Review note: 409 for an operator's email, not 422, is ADR-0038's decision 4.
     refusal = "workflows cannot be shared with their owner or operators"
     if email is not None:

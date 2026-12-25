@@ -680,10 +680,11 @@ Every signed-in user can create folders and read and upload to their own folders
 Contributors and lab accounts can also read folders shared with them. Admins and
 devs get 404 for another user's folder, even with a grant from before a role
 change. This keeps other users' private traces out of operator access (STA-1136). The one
-exception is the workflow that keeps
-[refinement's sessions](#refinements-sessions-kept-for-the-admins), which every admin reads.
-`_read_access` checks the folder list, folder details, groups and lane displays
-on each read. The REST routes return 404 for both missing and denied IDs.
+exception is what was [collected of refinement jobs](#refinements-sessions-collected-for-the-admins),
+which every admin reads and nobody owns.
+`_listed` checks the folder list, folder details, groups and lane displays
+on each read. `_opened` checks a run, its sessions and the subscription, which are asked for by
+the folder's id; it alone lets an admin into the collection. The REST routes return 404 for both missing and denied IDs.
 The stream checks `trace_folder` access when the subscription opens.
 Only the owner can rename or delete a folder, grant or revoke a share, upload
 a group or delete one. The owner reads its sharees with `GET /trace-folders/{id}/
@@ -1305,10 +1306,10 @@ or unmapped key gets the same 403 whether or not the workflow exists, and on
 the batch route before the body is read. A browser session without a key gets 403 on
 the connection check and batch route. `end` also takes the workflow owner's browser session.
 A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
-Run list, detail and saved files use `readable_workflow_owners`. The session stream
+Run list, detail and saved files use `opens_workflow`. The session stream
 uses `readable_trace_folders`. Both apply the same folder rule. Owners of any role and
-explicit readers other than admins and devs have access, and every admin to the workflow that
-keeps [refinement's sessions](#refinements-sessions-kept-for-the-admins). Other callers and
+explicit readers other than admins and devs have access, and every admin to the
+[collected refinement sessions](#refinements-sessions-collected-for-the-admins). Other callers and
 missing or cross-workflow IDs get 404.
 
 **Reading and streaming (STA-1209).** `GET /workflows/{workflow_id}/runs` pages by
@@ -1683,42 +1684,48 @@ was 14 to 24 ms for a user's own `/tasks`, 25 to 35 ms for forks and 43 to 61 ms
 at 10 batches a second in total 31, 33 and 74 ms; at 50 a second 293, 401 and 448 ms. The main cost
 is the event loop's work for each batch (key check, database steps, framework), not masking.
 
-### Refinement's sessions, kept for the admins
+### Refinement's sessions, collected for the admins
 
-An admin can mark one of their workflows to keep the sessions of everybody's refinement and eval
-jobs ([ADR-0099](../adrs/adr-0099-refinement-sessions-kept-for-the-admins.md)). A job sends them
+While an admin has collecting on, the sessions of everybody's refinement and eval jobs are kept in
+one row of `trace_folders` that belongs to nobody
+([ADR-0099](../adrs/adr-0099-refinement-sessions-kept-for-the-admins.md)). A job sends them
 to `POST /internal/refinement/jobs/{job_id}/session`, one batch of one session at a time, with
 its `work` (`refinement` or `eval`) and no lane, run or workflow. `collected_in` takes those from
 the job's rows, and `add_batch` stores the batch as it stores any other.
 
 | Column | Holds |
 | -- | -- |
-| `trace_folders.keeps_refinement` | the mark; a unique partial index allows one |
-| `trace_runs.source_workflow_id` | the workflow a kept run is of; its deletion deletes the run |
+| `trace_folders.keeps_refinement` | that the row is this one; a unique partial index allows one, and a check lets it alone have no owner |
+| `trace_folders.collecting` | whether new sessions come in |
+| `trace_runs.source_workflow_id` | the workflow a collected run is of; its deletion deletes the run |
 | `trace_runs.source_job_id` | the job, one run each |
 
-- **Mark:** `PUT /trace-folders/{id}/refinement-sessions` with `{"keeps": true}` or `false`, for
-  an admin's own workflow; anyone else gets 404. A workflow that is shared, or a second one, is a
-  409, and so is sharing the marked one. Deleting it takes the mark away. In the page it is in
-  the workflow's Actions menu.
-- **Nothing kept:** the route answers 204, before it reads the body, when no workflow is marked,
-  when the job works on the marked one, or when another was marked after the job's first batch.
+- **For the role `admin` alone:** `GET /refinement-sessions` says whether sessions are collected
+  and under which id. `PUT` with `{"collecting": true}` or `false` turns it on or off; the first
+  `true` makes the row, and off leaves what is there. The runs are read through the workflow
+  routes by that id. `GET /refinement-sessions/runs/{run_id}/archive` is one run's saved files as
+  a zip, for a signed-in browser and not for an API key. In the page all of it is in Evaluations →
+  Refinement sessions.
+- **Never refined:** the row has no owner, and every check in front of a job asks for one. No
+  run-ended event is written for a collected run, and `named_run` refuses one by its
+  `source_workflow_id`.
+- **Nothing collected:** the route answers 204, before it reads the body, while collecting is off.
   The first batch of a session also gets 204 when the job ended while it was sent.
+- **Files:** under `users/app/workflows/`, where a workflow's have its owner's id
+  (`TraceFolder.files_owner`).
 - **Lane and run:** `<workflow's name> <first 8 of its id>`, with ` evals` behind it for an eval,
   and the run `<first 8 of the round>-<first 8 of the job>`. A `/`, a `\` or a character that
   doesn't print becomes `-`, and the name is cut so that the lane fits 255 bytes.
 - **Size:** 64 MiB, as for any batch. The web relay passes the body on as it comes, so the API
   checks the caller before anything holds it, and then counts.
-- **End:** `finish_job` ends the run, which saves its files and writes its run-ended event. The
+- **End:** `finish_job` ends the run, which saves its files. The
   transaction that makes a run or a session holds the job's row (`FOR SHARE`) until it commits,
   so a job never ends beside a run it can't see yet, which would stay open. It locks the job's
   workflow before the job, as a workflow's deletion does.
-- **Deletion:** such a run can go while the workflow it is kept in stays. The trigger
+- **Deletion:** such a run goes while the collection stays. The trigger
   `kept_session_run_deletion_ask` then queues a 4-element `workflow` row
-  `[owner, workflow, lane, folder]`, and the control worker deletes that run's folder alone. A
-  worker older than this fails on the row and leaves it queued. `remove_trace_folder` calls
-  `notify_trace_folder` for the workflow the runs were kept in, whose admins still read it, and
-  dates the removal of their lanes at the refinement service in `data_removals`, due at once.
+  `["app", collection, lane, folder]`, and the control worker deletes that run's folder alone.
+  `remove_trace_folder` calls `notify_trace_folder` for the collection, whose admins still read it.
 
 ### Downloading a workflow (STA-1417)
 
@@ -1741,8 +1748,8 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
   cannot be reached is a 503 and no zip. After a 404 the app asks the service for the workflow,
   and only an answer that it holds none counts as nothing to include. A copy of the app with no
   service address does not ask.
-- What the admins [keep](#refinements-sessions-kept-for-the-admins) of the workflow's refinement
-  jobs is not in the zip.
+- What was [collected for the admins](#refinements-sessions-collected-for-the-admins) of the
+  workflow's refinement jobs is not in the zip.
 - An upload still `uploaded` or `converting` has only its unmasked original, so it is left out.
 
 Download is in the Actions menu and in the header of the workflow's own page, both through

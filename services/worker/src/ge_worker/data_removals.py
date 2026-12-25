@@ -63,17 +63,6 @@ def _due(row: DataRemoval) -> datetime | None:
     return max((time for time in times if time is not None), default=None)
 
 
-def _bodies(row: DataRemoval) -> list[dict[str, str]]:
-    """What the row's stop and its removal ask for: one call, or one for each lane."""
-    if row.kept_in is not None:
-        of = {"type": "lane", "owner": row.owner_id, "workflow": str(row.kept_in)}
-        return [of | {"lane": lane} for lane in row.lanes or ()]
-    if row.workflow_id is not None:
-        workflow = str(row.workflow_id)
-        return [{"type": "workflow", "owner": row.owner_id, "workflow": workflow}]
-    return [{"type": "account", "owner": row.owner_id}]
-
-
 class DataRemovals(Outbox[UUID]):
     """Asks for each stop until it is confirmed, and then for the removal."""
 
@@ -98,12 +87,11 @@ class DataRemovals(Outbox[UUID]):
         due = _due(row)
         if due is not None and due > self._clock():  # Another worker took it further.
             return
+        body = {"type": "account", "owner": row.owner_id}
+        if row.workflow_id is not None:
+            body |= {"type": "workflow", "workflow": str(row.workflow_id)}
         path = STOP_PATH if row.stopped_at is None else REMOVE_PATH
-        # One lane's open job holds up no other's stop. All are asked again until each
-        # is done, which the service answers for one that is gone too.
-        answers = [await self._send(path, body) for body in _bodies(row)]
-        undone = (answer for answer in answers if answer.error is not None)
-        await self._keep(row, next(undone, answers[0]))
+        await self._keep(row, await self._send(path, body))
 
     async def _keep(self, sent: DataRemoval, answer: Answer) -> None:
         """Write how far *sent* came, or why not and when it is asked again."""
@@ -120,7 +108,7 @@ class DataRemovals(Outbox[UUID]):
                 if row.stopped_at is None:
                     row.stopped_at = now
                 else:
-                    row.removed_at, row.name, row.lanes = now, None, None
+                    row.removed_at, row.name = now, None
                 row.attempts, row.next_attempt_at, row.last_error = 0, None, None
                 return
             error = _ERRORS.get(answer.status, answer.error)

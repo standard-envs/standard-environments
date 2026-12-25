@@ -1107,35 +1107,6 @@ it("offers rename, share, download and delete actions to the workflow owner", as
   ]);
 });
 
-it("lets an admin pick the workflow that keeps refinement sessions, and says why it can't", async () => {
-  identityStore.setIdentity(identityStore.PRESETS.admin);
-  const own = { ...FOLDER, owner_id: identityStore.PRESETS.admin.userId };
-  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([own]);
-  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...own, groups: [] });
-  const fetched = vi.fn()
-    .mockResolvedValueOnce(Response.json({ detail: "stop sharing this workflow first" }, { status: 409 }))
-    .mockResolvedValueOnce(Response.json({ ...own, keeps_refinement: true }));
-  vi.stubGlobal("fetch", fetched);
-  renderSection();
-  const row = await screen.findByRole("listitem", { name: FOLDER.name });
-  /** Choose *item* in the row's menu. */
-  const choose = (item: string) => {
-    fireEvent.click(within(row).getByRole("button", { name: `Actions for ${FOLDER.name}` }));
-    fireEvent.click(screen.getByRole("menuitem", { name: item }));
-  };
-
-  choose("Keep refinement sessions here");
-  expect(await within(row).findByRole("alert")).toHaveTextContent("stop sharing this workflow first");
-  choose("Keep refinement sessions here");
-  expect(await within(row).findByText(/Every admin can read it/)).toBeInTheDocument();
-  expect(fetched.mock.calls[1]).toMatchObject([
-    `/api/ge/trace-folders/${FOLDER.folder_id}/refinement-sessions`,
-    { method: "PUT", body: JSON.stringify({ keeps: true }) },
-  ]);
-  fireEvent.click(within(row).getByRole("button", { name: `Actions for ${FOLDER.name}` }));
-  expect(screen.getByRole("menuitem", { name: "Stop keeping refinement sessions" })).toBeInTheDocument();
-});
-
 it("saves a workflow's zip from its row only once all of it came", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));

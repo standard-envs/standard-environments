@@ -491,13 +491,14 @@ turned unrunnable included.
 
 My tasks and Forks render through the same table, with one selection across both
 lists and their pages (`selection-run.tsx`). Evaluations (`/tasks`) uses a left-sidebar layout (`tasks-sections.ts`, `tasks-surface.tsx`,
-[ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)) with four core sections
+[ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)) with core sections
 (`CORE_TASKS_SECTIONS`): My benchmarks (default,
 `benchmarks-pane.tsx`, hosting My benchmarks with conditional Shared with me and My
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
 hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Evals
-(`?section=evals`, blank), and Workflows (`?section=workflows`, which shows
-`AgentTraces` for every signed-in user), plus any build-time deployment sections appended
+(`?section=evals`), Workflows (`?section=workflows`, which shows
+`AgentTraces` for every signed-in user), and for the role `admin` alone Refinement sessions
+(`?section=refinement-sessions`, `refinement-sessions.tsx`), plus any build-time deployment sections appended
 from `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx`
 (`EXTRA_TASKS_SECTION_BODY`, verified at module load by `verifyTasksSectionBodies`,
 optionally gated by `audience`, and receiving raw `?tab=`), while keeping

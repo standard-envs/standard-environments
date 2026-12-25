@@ -24061,17 +24061,44 @@
         "title": "RefinementExperiment",
         "type": "object"
       },
+      "RefinementSessionsRead": {
+        "description": "Whether sessions are collected now, and under which id their runs are listed.",
+        "properties": {
+          "collecting": {
+            "title": "Collecting",
+            "type": "boolean"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id"
+          }
+        },
+        "required": [
+          "collecting",
+          "workflow_id"
+        ],
+        "title": "RefinementSessionsRead",
+        "type": "object"
+      },
       "RefinementSessionsWrite": {
         "additionalProperties": false,
-        "description": "Whether a workflow keeps the sessions of everybody's refinement jobs.",
+        "description": "Whether the sessions of the jobs that run from now on are collected.",
         "properties": {
-          "keeps": {
-            "title": "Keeps",
+          "collecting": {
+            "title": "Collecting",
             "type": "boolean"
           }
         },
         "required": [
-          "keeps"
+          "collecting"
         ],
         "title": "RefinementSessionsWrite",
         "type": "object"
@@ -33223,10 +33250,6 @@
             "title": "Groups",
             "type": "array"
           },
-          "keeps_refinement": {
-            "title": "Keeps Refinement",
-            "type": "boolean"
-          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -33250,7 +33273,6 @@
           "folder_id",
           "owner_id",
           "name",
-          "keeps_refinement",
           "created_at",
           "groups",
           "refinement"
@@ -33286,10 +33308,6 @@
             "title": "Folder Id",
             "type": "string"
           },
-          "keeps_refinement": {
-            "title": "Keeps Refinement",
-            "type": "boolean"
-          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -33303,7 +33321,6 @@
           "folder_id",
           "owner_id",
           "name",
-          "keeps_refinement",
           "created_at"
         ],
         "title": "TraceFolderRead",
@@ -54243,6 +54260,108 @@
         ]
       }
     },
+    "/refinement-sessions": {
+      "get": {
+        "description": "Whether the sessions of refinement jobs are collected, for an admin alone.",
+        "operationId": "readRefinementSessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefinementSessionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Refinement Sessions",
+        "tags": [
+          "refinement-sessions"
+        ]
+      },
+      "put": {
+        "description": "Turn collecting on or off, as any admin may. Off leaves what is there.",
+        "operationId": "turnRefinementSessions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefinementSessionsWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefinementSessionsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Turn Refinement Sessions",
+        "tags": [
+          "refinement-sessions"
+        ]
+      }
+    },
+    "/refinement-sessions/runs/{run_id}/archive": {
+      "get": {
+        "description": "All files of the run, zipped as they are sent: whole or broken off, and free as a\nworkflow's own download is.",
+        "operationId": "downloadRefinementSessionRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not one of the collected runs"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download one collected run, as one .zip",
+        "tags": [
+          "refinement-sessions"
+        ]
+      }
+    },
     "/refinement/evals": {
       "get": {
         "description": "The service's page of the caller's evals: those made before the eval *before*.",
@@ -66666,60 +66785,6 @@
           }
         },
         "summary": "Rename Trace Folder",
-        "tags": [
-          "traces"
-        ]
-      }
-    },
-    "/trace-folders/{folder_id}/refinement-sessions": {
-      "put": {
-        "description": "Keep the sessions of refinement jobs in a workflow of an admin's own, or stop.",
-        "operationId": "keepRefinementSessions",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "folder_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Folder Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RefinementSessionsWrite"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraceFolderRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Keep Refinement Sessions",
         "tags": [
           "traces"
         ]

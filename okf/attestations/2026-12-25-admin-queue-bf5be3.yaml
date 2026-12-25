@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "claude/admin-queue"
+  at: "2026-12-25T12:33:47.093341Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against services/refinement_collected.py, services/traces.py (_listed, _opened, opens_workflow, remove_trace_folder), services/refinement_jobs.py (named_run), routers/refinement_sessions.py, db/tables/traces.py, db/tables/data_removals.py, migration 20261225_refinement_collection.py, ge_worker/data_removals.py and components/refinement-sessions.tsx; walked in a browser on a local stack as two admins, a dev and a customer. The refinement service was a stand-in."
+  details: "The sessions no longer lie in a workflow an admin marks. They have a row of the app's own with no owner, which only admins read, in a section of their own, and nothing in it is refined. A removal no longer names lanes."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "claude/admin-queue"
+  at: "2026-12-25T12:33:48.892126Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against tasks-sections.ts and tasks-surface.tsx. The panes of the other four sections were not re-read."
+  details: "A fifth core section, Refinement sessions, for the role admin alone."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/admin-queue"
+  at: "2026-12-25T12:33:50.605861Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the first 150 lines, with Live subjects, and searched the whole note for trace_folder (0 hits). The rest was not read."
+  details: "The live-events.md change is about the subjects trace_folder and trace_folders alone."

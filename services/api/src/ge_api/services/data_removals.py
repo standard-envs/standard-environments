@@ -21,14 +21,14 @@ ACCOUNTS_SINCE = datetime(2026, 12, 25, tzinfo=UTC)
 
 
 async def date_removals(session: AsyncSession, gone: list[dict[str, Any]]) -> None:
-    """Keep each of *gone* until its `remove_at`, else for `KEPT_DAYS`, one dated before
-    as it is, and wake the worker, which stops its work, in the caller's transaction."""
+    """Keep each of *gone* for `KEPT_DAYS`, one dated before as it is, and wake the
+    worker, which stops its work now, in the caller's transaction."""
     if not gone:
         return
     remove_at = sa.func.now() + timedelta(days=KEPT_DAYS)
     await session.execute(
         pg_insert(DataRemoval)
-        .values([{"remove_at": remove_at, **one} for one in gone])
+        .values([{**one, "remove_at": remove_at} for one in gone])
         .on_conflict_do_nothing()
     )
     await wake(session)

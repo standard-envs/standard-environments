@@ -15,8 +15,6 @@ const folderSchema = z.object({
   folder_id: z.string(),
   owner_id: z.string(),
   name: z.string(),
-  // Keeps the sessions of everybody's refinement jobs, for admins; absent from an older API.
-  keeps_refinement: z.boolean().optional(),
   created_at: z.string(),
 });
 const folderShareSchema = z.object({
@@ -147,20 +145,16 @@ export async function renameTraceFolder(folderId: string, name: string): Promise
   );
 }
 
-/** Keep the sessions of everybody's refinement jobs in an admin's own workflow, or stop; returns the stored folder. */
-export async function keepRefinementSessions(folderId: string, keeps: boolean): Promise<TraceFolder> {
-  return folderSchema.parse(
-    await datasetJson(`/trace-folders/${encodeURIComponent(folderId)}/refinement-sessions`, undefined, false, "PUT", { keeps }),
-  );
+/** Everything kept of a workflow the caller owns, as one zip. */
+export async function fetchWorkflowArchive(folderId: string): Promise<Blob> {
+  return fetchZip(`${API_BASE_URL}/workflows/${encodeURIComponent(folderId)}/archive`);
 }
 
-/** Everything kept of a workflow the caller owns, as one zip. It is held in memory until it is
- * whole, so that one that broke off is never saved. */
-export async function fetchWorkflowArchive(folderId: string): Promise<Blob> {
+/** The zip at *path*. It is held in memory until it is whole, so that one that broke off is never saved. */
+export async function fetchZip(path: string): Promise<Blob> {
   const broke = () => {
     throw new Error("The download broke off. Try again.");
   };
-  const path = `${API_BASE_URL}/workflows/${encodeURIComponent(folderId)}/archive`;
   const response = await fetch(path, { cache: "no-store" }).catch(broke);
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);

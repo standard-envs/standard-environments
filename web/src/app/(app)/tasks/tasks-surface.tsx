@@ -11,6 +11,7 @@ import {
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
 import { markRepoImportWrite, repoImportKeys, useFreeRepoSets } from "@/components/repo-imports";
+import { RefinementSessions } from "@/components/refinement-sessions";
 import { BUILDER } from "@/components/task-qa/builder";
 import {
   isSelectable,
@@ -65,6 +66,7 @@ const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   tasks: "tasks-table",
   evals: "tasks-evals",
   workflows: "tasks-agent-traces",
+  "refinement-sessions": undefined,
 };
 
 /** Mount an extension section renderer in its own component fiber so hooks stay isolated. */
@@ -331,11 +333,19 @@ function IdentityTasksSurface({
     tasks: tasksQuery.data?.total,
     evals: undefined,
     workflows: undefined,
+    "refinement-sessions": undefined,
   };
   const current = TASKS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === section);
 
   /** Render the active Evaluations sidebar section body. */
   function renderSection() {
+    if (current && !sectionVisibleTo(current.audience ?? "all", capabilities)) {
+      return (
+        <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
+          {current.label}: not available for this identity.
+        </p>
+      );
+    }
     switch (section) {
       case "benchmarks":
         return (
@@ -367,15 +377,9 @@ function IdentityTasksSurface({
             <AgentTraces />
           </section>
         );
+      case "refinement-sessions":
+        return <RefinementSessions userId={identity.userId} />;
       default: {
-        if (!current) return null;
-        if (!sectionVisibleTo(current.audience ?? "all", capabilities)) {
-          return (
-            <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
-              {current.label}: not available for this identity.
-            </p>
-          );
-        }
         const body = (EXTRA_TASKS_SECTION_BODY as TasksSectionBodies<string>)[section];
         return body ? <ExtensionSectionBody key={section} renderBody={body} tab={tab} /> : null;
       }

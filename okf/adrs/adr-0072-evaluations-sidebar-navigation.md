@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0072: Evaluations sidebar navigation and category views on /tasks"
-description: "Convert /tasks into a four-item left-sidebar workspace backed by ?section= and ?tab= query parameters while placing each existing section inside its category."
+description: "Convert /tasks into a left-sidebar workspace backed by ?section= and ?tab= query parameters while placing each existing section inside its category."
 resource: "web/src/app/(app)/tasks/page.tsx"
 tags: [adr, frontend, tasks, evaluations, navigation]
 status: stable
@@ -43,12 +43,13 @@ Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on
 
 Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar + scrollable main-pane workspace driven by `?section=` and `?tab=` query parameters, mirroring `/settings` (`settings-sections.ts`, `settings-surface.tsx`) and `replaceUrl` (`web/src/lib/url-view.ts`):
 
-1. **Four-item core left sidebar plus build-time deployment sections** (core items ordered top to bottom in `CORE_TASKS_SECTIONS`):
+1. **Core left sidebar plus build-time deployment sections** (core items ordered top to bottom in `CORE_TASKS_SECTIONS`):
    - **My benchmarks** (`benchmarks`, default on `/tasks`) — shows the benchmark count badge and hosts **My benchmarks**, conditional **Shared with me** (`?tab=shared`), and conditional **My organization** benchmarks (`?tab=organization`).
    - **Tasks** (`?section=tasks`) — shows the authored-task count badge and consolidates **Tasks** (default), **Drafts** (`?tab=drafts`), **Forks** (`?tab=forks`), and conditional **My organization** tasks (`?tab=organization`) into a `role="tablist"` sub-tab bar inside the pane.
    - **Evals** (`?section=evals`) — no count badge; lists the caller's evals where refinement is set up and is blank elsewhere (STA-1394, [ADR-0086](adr-0086-refinement-service.md)). The `tasks-evals` docs target points here.
    - **Workflows** (`?section=workflows`) — shows **Agent traces** (`AgentTraces`) without a count badge for every signed-in user. The API checks folder access independently of plugin settings ([STA-1136](https://linear.app/standard-environments/issue/STA-1136)).
-   - **Deployment sections** — `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx` (`EXTRA_TASKS_SECTION_BODY`) let a deployment append sections after the four core ones at build time via `composeTasksSections` (verified at module load by `verifyTasksSectionBodies`), optionally filtered by `audience` (`sectionVisibleTo`, refusing disallowed direct URLs with `"{label}: not available for this identity."`) and receiving the raw `?tab=` parameter without docs follow targets or sidebar counts; `audience` hides a section on the page and is not an access check (the API behind a section enforces access). A server may add sections below the four ([ADR-0090](adr-0090-sandboxes.md)).
+   - **Refinement sessions** (`?section=refinement-sessions`, `audience: "owner"`) — only for the role `admin`: the sessions collected from refinement jobs, and the switch that collects them ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)). It has no count badge and no docs follow target. The API behind it answers nobody else.
+   - **Deployment sections** — `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx` (`EXTRA_TASKS_SECTION_BODY`) let a deployment append sections after the core ones at build time via `composeTasksSections` (verified at module load by `verifyTasksSectionBodies`), optionally filtered by `audience` (`sectionVisibleTo`, refusing disallowed direct URLs with `"{label}: not available for this identity."`) and receiving the raw `?tab=` parameter without docs follow targets or sidebar counts; `audience` hides a section on the page and is not an access check (the API behind a section enforces access). A server may add sections below the core ones ([ADR-0090](adr-0090-sandboxes.md)).
 2. **Category-aligned placement and scoped reads**:
    - Split `OrganizationWork` (`web/src/app/(app)/tasks/organization-work.tsx`) around one shared `useSharedOrganization` hook so `BenchmarksPane` reads teammates' benchmarks into `OrganizationBenchmarksCard` (under **My benchmarks**) and `OrganizationTasks` reads teammates' tasks (under **Tasks**), preserving zero reads for accounts not in a shared organization.
    - Scope section-specific queries (`useSharedBenchmarks`, `useOrganizationBenchmarks`, `useDraftList`, `usePersonNames`, `OrganizationTasks`, `AgentTraces`) to their owning section while keeping header/sidebar counts on the shared shell.

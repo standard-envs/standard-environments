@@ -9,14 +9,12 @@ import { useWorkflowDownload } from "@/components/workflow-download";
 import {
   deleteTraceFolder,
   fetchTraceFolderShares,
-  keepRefinementSessions,
   renameTraceFolder,
   shareTraceFolder,
   traceKeys,
   unshareTraceFolder,
   type TraceFolder,
 } from "@/data/traces-client";
-import { useIdentity } from "@/lib/identity";
 import { trapTab, useRestoreFocus } from "@/lib/modal-focus";
 import { SITE_NAME } from "@/lib/site";
 
@@ -278,8 +276,7 @@ export function WorkflowSharing({
   );
 }
 
-/** Owner actions and inline panels for one workflow row: rename, share, download and delete,
- * and for an admin whether it keeps the sessions of refinement jobs. */
+/** Owner actions and inline panels for one workflow row: rename, share, download and delete. */
 export function WorkflowManage({
   folder,
   userId,
@@ -294,16 +291,6 @@ export function WorkflowManage({
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
   const download = useWorkflowDownload(folder);
-  const { identity } = useIdentity();
-  const queryClient = useQueryClient();
-  const keep = useMutation({
-    mutationFn: () => keepRefinementSessions(folder.folder_id, !folder.keeps_refinement),
-    onSuccess: (updated) => {
-      queryClient.setQueryData<TraceFolder[]>(traceKeys.folders(userId), (rows) =>
-        rows?.map((row) => (row.folder_id === folder.folder_id ? updated : row)),
-      );
-    },
-  });
   if (folder.owner_id !== userId) return null;
   return (
     <>
@@ -327,13 +314,6 @@ export function WorkflowManage({
               },
             },
             { label: "Download", disabled: download.running, onSelect: () => void download.start() },
-            ...(identity.role === "admin"
-              ? [{
-                  label: folder.keeps_refinement ? "Stop keeping refinement sessions" : "Keep refinement sessions here",
-                  disabled: keep.isPending,
-                  onSelect: () => keep.mutate(),
-                }]
-              : []),
             { label: "Delete…", tone: "danger", onSelect: deletion.ask },
           ]}
         />
@@ -352,11 +332,6 @@ export function WorkflowManage({
           {download.error ? (
             <p role="alert" className="w-full font-mono text-[11.5px] text-err">
               {download.error}
-            </p>
-          ) : null}
-          {keep.error ? (
-            <p role="alert" className="w-full font-mono text-[11.5px] text-err">
-              {errorText(keep.error, "Could not change what this workflow keeps.")}
             </p>
           ) : null}
           {deletion.error ? (

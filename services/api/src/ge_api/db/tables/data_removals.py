@@ -12,14 +12,14 @@ from ge_api.db.base import Base, Timestamp, created_at
 
 
 class DataRemoval(Base):
-    """One deleted workflow or closed account, or the lanes that kept such a workflow's
-    sessions, and how far its removal has come. It outlives every row it names."""
+    """One deleted workflow or closed account, and how far its removal has come. It
+    names no other table's row, since it is still needed once those are gone."""
 
     __tablename__ = "data_removals"
     __table_args__ = (
         # Postgres 15+: an account's row has no workflow, and must be the only one.
         sa.UniqueConstraint(
-            "owner_id", "workflow_id", "kept_in", postgresql_nulls_not_distinct=True
+            "owner_id", "workflow_id", postgresql_nulls_not_distinct=True
         ),
     )
 
@@ -27,11 +27,6 @@ class DataRemoval(Base):
     owner_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: Empty for a closed account.
     workflow_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
-    #: The owner's workflow that kept the sessions of `workflow_id`, someone else's or
-    #: their own. Only its `lanes` are removed then (ADR-0099).
-    kept_in: Mapped[UUID | None] = mapped_column(sa.Uuid)
-    #: They hold the deleted workflow's name, so they are emptied as `name` is.
-    lanes: Mapped[list[str] | None] = mapped_column(sa.ARRAY(sa.Text))
     #: What its owner called the workflow, until it is removed.
     name: Mapped[str | None] = mapped_column(sa.Text)
     #: Not removed before this time.
