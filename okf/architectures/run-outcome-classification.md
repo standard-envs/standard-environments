@@ -1307,7 +1307,9 @@ in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. 
 `effective_effort` (`services/effective_effort.py`), decides what shows: an explicit request as
 sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
 differ, else `default effort`. A `team-harness` trial takes its levels from its stored agents instead
-(`team_levels`, STA-1591), and `ge-ingest backfill-reasoning-efforts` does not read those.
+(`team_levels`, STA-1591), each judged by that agent's own CLI, and `ge-ingest backfill-reasoning-efforts`
+does not read those. When no agent has a level, the runs list, a run's trials, ingest's label and a re-key
+use the trial's `_ge_reasoning_efforts`; the trial read does not.
 A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default. So the runs list
 shows `—`, and the trial read names no effort, for a team with nothing known, for a team run whose results are not
 stored yet and for a control run. The Reasoning cell of the graded runs table falls back to the evaluated

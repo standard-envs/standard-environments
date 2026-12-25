@@ -131,3 +131,31 @@
   status: pass
   method: "Read the sentence on the Reasoning cell's fallback against NO_OWN_EFFORT, runReasoningLabel and has_own_effort after the second review. The rest of the note was not read."
   details: "A control run's configuration names no effort in the cell either."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:35:55.178692Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, SEAT_COLUMNS, explicit_reasoning_effort and the ingest label in results.py, and the sentence on a seat with no plan against seatEffortLabel and _roster. The rest of the note was not read."
+  details: "Each effort is judged by its own agent's CLI, and an imported seat has a plan when its version is known."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:35:58.664560Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on naming the version that ran and on each seat's plan against _Versions.executed, _roster, _project and authored_hashes. The rest of the note was not read."
+  details: "Where an imported team run's plan comes from, also when only the digest matched."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:36:02.067737Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort against effective_effort.py, _trial_reasoning_efforts, _rekey_recent_trials and the ingest label, and the sentences on a seat's planned values against planned_roster, _job_roster and _roster. The rest of the note was not read."
+  details: "A team's fallback to its logged levels, and the plan of an imported run."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:36:05.288872Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the trial guide's team figures against read-a-trial.json. The rest of the note was not read."
+  details: "The guide says where an imported trial's plan comes from."

@@ -457,7 +457,7 @@ different token count than the header. `test_docs_seed_content.py` holds the sta
 seat's one row, `read-a-trial-team-traces` names a step's trace path, and `read-a-trial-imported` says a
 seat's trace may be in any step.
 Since STA-1591 (2026-12-25) `read-a-trial-team-seat-figures` says a seat shows the level it ran at, else the planned
-one, and both when they differ. The Runs guide's `runs-list-reasoning` paragraph says what the Reasoning column shows and
+one, and both when they differ, and that an imported trial's plan is the roster of the version that ran. The Runs guide's `runs-list-reasoning` paragraph says what the Reasoning column shows and
 when it reads `—`, and the benchmark guide's `benchmarks-open-a-benchmark-rows` says a team's row shows its seats' levels.
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-team-why` paragraph says what a team trial shows about
 why it ended, a failed seat and its messages, and who sees each; `read-a-trial-no-trajectory` leaves team trials out.
