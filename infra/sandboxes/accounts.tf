@@ -140,6 +140,10 @@ locals {
     read = {
       id    = "seSandboxGatewayRead"
       title = "Sandbox gateway deployer: read and manage group membership"
+      # Review note (PR 4749, rows 4 & 12): InstanceGroup supports neither resource.name
+      # conditions nor resource-level IAM (compute.instanceGroups.setIamPolicy does not
+      # exist; cloud.google.com/iam/docs/conditions-resource-attributes#resource-type),
+      # so these three group permissions stay project-wide.
       permissions = [
         "compute.globalOperations.get",
         "compute.instanceGroups.get",
@@ -163,6 +167,7 @@ locals {
         "compute.instances.delete",
         "compute.instances.setLabels",
         "compute.instances.setMetadata",
+        "compute.instances.setServiceAccount",
         "compute.instances.setTags",
         "compute.instances.use",
       ]
@@ -260,8 +265,9 @@ resource "google_project_iam_member" "deployer_gateway_oslogin" {
   }
 }
 
-# Verify on the first live deploy whether IAP matches instance name or numeric ID;
-# admin-ssh-to-gateway also restricts port 22 to tag sandbox-gateway.
+# IAP does not support resource.name (cloud.google.com/iam/docs/conditions-attribute-reference);
+# restrict to TunnelInstance port 22. admin-ssh-to-gateway limits port 22 to tag
+# sandbox-gateway, and deployer_gateway_oslogin limits OS Login to se-gateway- names.
 resource "google_project_iam_member" "deployer_gateway_iap" {
   for_each = local.gateway_toggle
   project  = var.sandbox_project_id
@@ -269,6 +275,6 @@ resource "google_project_iam_member" "deployer_gateway_iap" {
   member   = local.deployer_member
   condition {
     title      = "se-gateway-iap-only"
-    expression = "resource.type == \"iap.googleapis.com/TunnelInstance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
+    expression = "resource.type == \"iap.googleapis.com/TunnelInstance\" && destination.port == 22"
   }
 }

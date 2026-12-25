@@ -498,29 +498,36 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
   assert {
     condition = (
       strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "--network host")
-      && strcontains(split("[Service]", google_compute_instance_template.gateway["enabled"].metadata["startup-script"])[0], "SuccessAction=poweroff")
-      && !strcontains(split("[Service]", google_compute_instance_template.gateway["enabled"].metadata["startup-script"])[1], "SuccessAction=poweroff")
+      # On Debian 12, SuccessAction=poweroff powered the VM off at its first restart on exit 1.
+      && !strcontains(split("sandbox-gateway.service <<UNIT", google_compute_instance_template.gateway["enabled"].metadata["startup-script"])[1], "SuccessAction=")
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "ExecStop=-/usr/bin/docker stop sandbox-gateway")
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "ExecStopPost=/usr/local/bin/sandbox-gateway-post-stop")
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "SERVICE_RESULT")
+      && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "systemctl --no-block poweroff")
       && startswith(google_compute_instance_template.gateway["enabled"].name_prefix, "se-gateway-")
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-audience"] == "https://app.example.com"
     )
-    error_message = "Gateway template uses se-gateway- prefix, host networking and SuccessAction=poweroff in [Unit]."
+    error_message = "Gateway template uses se-gateway- prefix, host networking, no SuccessAction=, guarded ExecStop, and ExecStopPost poweroff on success only."
   }
 
   assert {
-    condition = google_project_iam_member.deployer_gateway_writes["enabled"].condition[0].expression == join(" || ", [
-      "(resource.type == \"compute.googleapis.com/Disk\" && resource.name.extract(\"/disks/{name}\").startsWith(\"se-gateway-\"))",
-      "(resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\"))",
-    ])
-    error_message = "Deployer write rights hold only on se-gateway- instances and disks."
+    condition = (
+      google_project_iam_member.deployer_gateway_writes["enabled"].condition[0].expression == join(" || ", [
+        "(resource.type == \"compute.googleapis.com/Disk\" && resource.name.extract(\"/disks/{name}\").startsWith(\"se-gateway-\"))",
+        "(resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\"))",
+      ])
+      && contains(google_project_iam_custom_role.gateway_deployer["write"].permissions, "compute.instances.setServiceAccount")
+    )
+    error_message = "Deployer write rights hold only on se-gateway- instances and disks and include setServiceAccount."
   }
 
   assert {
     condition = (
       google_project_iam_member.deployer_gateway_oslogin["enabled"].condition[0].expression == "resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
-      && google_project_iam_member.deployer_gateway_iap["enabled"].condition[0].expression == "resource.type == \"iap.googleapis.com/TunnelInstance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
+      && google_project_iam_member.deployer_gateway_iap["enabled"].condition[0].expression == "resource.type == \"iap.googleapis.com/TunnelInstance\" && destination.port == 22"
       && contains(google_project_iam_custom_role.gateway_deployer["read"].permissions, "compute.projects.get")
     )
-    error_message = "Deployer OS Login and IAP tunnel rights hold only on se-gateway- instances, with compute.projects.get for gcloud compute ssh."
+    error_message = "Deployer OS Login holds only on se-gateway- instances, IAP restricts to TunnelInstance port 22, and compute.projects.get is granted."
   }
 
   assert {

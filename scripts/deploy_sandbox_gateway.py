@@ -453,7 +453,7 @@ def _retire_older_instances(
                     project,
                     zone,
                     name,
-                    "docker kill --signal=USR1 sandbox-gateway",
+                    "sudo -n docker kill --signal=USR1 sandbox-gateway",
                 ),
                 check=False,
             )

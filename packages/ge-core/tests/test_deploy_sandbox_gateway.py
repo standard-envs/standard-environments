@@ -198,6 +198,10 @@ def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() ->
         < usr1_idx
     )
     assert "se-gateway-us-east1-b-old1" in calls[usr1_idx][0]
+    assert (
+        "--command=sudo -n docker kill --signal=USR1 sandbox-gateway"
+        in calls[usr1_idx][0]
+    )
     assert "se-gateway-us-east1-b-dead" in calls[del_idx][0]
     assert "gcloud compute instances create" in summary
     # Token is never put on command lines or printed by the probe script.

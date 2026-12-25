@@ -43,6 +43,7 @@ outside_port="$(metadata se-gateway-outside-port)"
 inside_port="$(metadata se-gateway-inside-port)"
 registry_host="${image%%/*}"
 
+# Stock debian-cloud/debian-12 ships /usr/bin/gcloud (596.0.1 on the probe VM).
 gcloud auth configure-docker "${registry_host:?missing registry host in se-gateway-image}" --quiet
 docker pull "${image:?missing se-gateway-image}"
 
@@ -55,17 +56,28 @@ printf '%s\n' \
   >/etc/se-gateway/gateway.env.new
 mv /etc/se-gateway/gateway.env.new /etc/se-gateway/gateway.env
 
+cat >/usr/local/bin/sandbox-gateway-post-stop <<'POST'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "sandbox-gateway post-stop: SERVICE_RESULT=${SERVICE_RESULT:-} EXIT_CODE=${EXIT_CODE:-} EXIT_STATUS=${EXIT_STATUS:-}"
+if [[ "${SERVICE_RESULT:-}" == "success" ]]; then
+  exec systemctl --no-block poweroff
+fi
+POST
+chmod 0755 /usr/local/bin/sandbox-gateway-post-stop
+
+# No SuccessAction=: on Debian 12, exit 1 powered the VM off at its first restart.
 cat >/etc/systemd/system/sandbox-gateway.service <<UNIT
 [Unit]
 Description=Sandbox gateway container
 After=docker.service network-online.target
 Requires=docker.service
-SuccessAction=poweroff
 
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f sandbox-gateway
 ExecStart=/usr/bin/docker run --rm --name sandbox-gateway --network host --log-driver=gcplogs --env-file /etc/se-gateway/gateway.env ${image}
-ExecStop=/usr/bin/docker stop sandbox-gateway
+ExecStop=-/usr/bin/docker stop sandbox-gateway
+ExecStopPost=/usr/local/bin/sandbox-gateway-post-stop
 Restart=on-failure
 RestartSec=5
 

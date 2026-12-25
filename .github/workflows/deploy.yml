@@ -200,6 +200,8 @@ jobs:
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
     environment: production
     runs-on: [self-hosted, beast]
+    outputs:
+      superseded: ${{ steps.supersession.outputs.superseded }}
     env: &release-env
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
@@ -692,6 +694,11 @@ jobs:
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
+      - name: Export whether this release was superseded
+        id: supersession
+        if: always()
+        run: echo "superseded=${SUPERSEDED:-false}" >> "$GITHUB_OUTPUT"
+
   # The billing job's image moves right after Migrate, ahead of apply's release queue (STA-66).
   # Skipped unless Build succeeded; a rollback leaves the job to apply's own repoint.
   billing:
@@ -1052,6 +1059,7 @@ jobs:
     if: >-
       !cancelled() && needs.pending.result == 'success'
       && needs.pending.outputs.noop != 'true'
+      && needs.apply.outputs.superseded != 'true'
       && vars.SANDBOX_GATEWAY_PROJECT != ''
       && (needs.build.result == 'success' || needs.build.result == 'skipped')
       && (needs.apply.result == 'success' || needs.apply.result == 'skipped')

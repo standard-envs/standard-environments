@@ -549,7 +549,10 @@ def test_apply_checks_merge_order_before_releasing() -> None:
     assert "deploy_decide.py superseded" in skip["run"]
     assert "last-release.sh newest-sha" in skip["run"]
     for later in steps[order + 1 :]:
-        if later.get("name") == "Record the outcome":
+        if later.get("name") in (
+            "Record the outcome",
+            "Export whether this release was superseded",
+        ):
             continue
         assert "env.SUPERSEDED != 'true'" in later.get("if", ""), later
 
@@ -812,6 +815,16 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
     for name in ("gateway", "terraform", "sandbox-gateway"):
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
     assert "vars.SANDBOX_GATEWAY_PROJECT != ''" in jobs["sandbox-gateway"]["if"]
+    assert "needs.apply.outputs.superseded != 'true'" in jobs["sandbox-gateway"]["if"]
+    assert (
+        jobs["apply"]["outputs"]["superseded"]
+        == "${{ steps.supersession.outputs.superseded }}"
+    )
+    supersession = next(
+        s for s in jobs["apply"]["steps"] if s.get("id") == "supersession"
+    )
+    assert supersession["if"] == "always()"
+    assert 'superseded=${SUPERSEDED:-false}" >> "$GITHUB_OUTPUT"' in supersession["run"]
     for name in ("build", "apply"):
         assert "needs.pending.outputs.deploy == 'true'" in jobs[name]["if"], name
     assert jobs["billing"]["needs"] == ["pending", "build"]
