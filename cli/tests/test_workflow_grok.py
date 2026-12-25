@@ -180,7 +180,7 @@ def grok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Grok:
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     """Capture requests behind a stand-in server enforcing contiguous step ids."""
     requests: list[tuple[str, dict[str, Any]]] = []
-    counts: dict[str, int] = {}
+    counts: dict[tuple[str, str], int] = {}
 
     def accept(request: httpx.Request) -> httpx.Response:
         """Accept batches and ends as the platform does."""
@@ -189,15 +189,16 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
         requests.append((route, body))
         if route == "end":
             return httpx.Response(200, json={"run_id": str(uuid4()), "ended_at": "now"})
+        session = (body["run"], body["session"])
         for step in body["steps"]:
-            assert step["step_id"] == counts.get(body["session"], 0) + 1
-            counts[body["session"]] = step["step_id"]
+            assert step["step_id"] == counts.get(session, 0) + 1
+            counts[session] = step["step_id"]
         return httpx.Response(
             200,
             json=dict(
                 stored=True,
                 last_batch=body["batch"],
-                last_step_id=counts.get(body["session"], 0),
+                last_step_id=counts.get(session, 0),
             ),
         )
 

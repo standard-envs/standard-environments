@@ -500,8 +500,15 @@ per-PID agent-host process, so Grok is not in `SHARED_SERVERS`, hooks inherit th
 terminal's `SE_WORKFLOW_` variables, and folder trust is required before hooks run.
 Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
 holds prompts, assistant text and tool calls without tool results, timestamps, model
-names or token counts (so Grok sessions show no estimated cost), and rewrites the
-trailing assistant record in place. The `grok` row masks each `PostToolUse` /
+names or token counts, and rewrites the trailing assistant record in place. The model
+and tokens come from `agent-host/sessions/<session>/usage.json`, which Grok writes
+before a turn's `Stop` hook, one entry per finished turn under the prompt's id.
+`_grok_count` adds the turns not counted before to a piece's `total_tokens`, and keeps
+their ids as `counted` in `carried`, so a run cut from a session starts at zero and a
+batch sent again gives its first total. A fork's file opens with its parent's turns,
+which are skipped, and after a tracing switch only a turn whose text can be sent
+counts. The file counts turns, not steps, so Grok sessions show no estimated cost.
+The `grok` row masks each `PostToolUse` /
 `PostToolUseFailure` result with `credential_materials` (including env vars ending in
 KEY, SECRET, TOKEN or PASSWORD) before writing it privately (mode `0600`) under the
 session's state folder. It masks the same inline, saved and login keys as the uploader.
