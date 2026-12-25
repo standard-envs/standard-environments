@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent2/sta-1186-7-cli"
+  at: "2026-12-25T07:23:47.173742Z"
+  kind: reread
+  status: pass
+  method: "Read lines 163-219 of okf/architectures/repo-sources.md (the sandbox passages) against this PR's diff of cli/src/ge_cli/_sandbox.py, _sandbox_template.py and sandbox_manifest.py. The rest of the note was not read."
+  details: "Added on_timeout in se.toml and --on-timeout, se sandbox stop and resume, and what ls, inspect, ttl and template inspect show for a stopped sandbox."
