@@ -667,7 +667,7 @@ def _named_existing(target: str) -> dict[str, Any] | None:
     """The stopped or stopping sandbox *target* names, for `run --detach`."""
     if Path(target).name != target or target == "..":
         return None
-    rows = _listed(ended=True)
+    rows = request("GET", "/sandboxes")
     named = _matches(target, rows)
     if named and named[0]["state"] in (*_STARTABLE, "stopping"):
         return find(target, rows=named)
@@ -680,7 +680,7 @@ def _named_running(target: str) -> dict[str, Any] | None:
         return None
     # Review (a failed list stops `run NAME`), invalid: taking that for "not running"
     # would start a second paid sandbox, and `./NAME` asks for no list.
-    rows = _listed(ended=True)
+    rows = request("GET", "/sandboxes")
     named = _matches(target, rows)
     # The server lets the owner in once it is ready, or to look at its error.
     running = [
@@ -859,15 +859,19 @@ def request(
         ) from exc
 
 
-def _listed(
-    *,
-    ended: bool = False,
-    login: _push.Login | None = None,
-    client: httpx.Client | None = None,
-) -> list[dict[str, Any]]:
-    """The sandboxes the server lists, including the ended ones when asked."""
-    params = {"ended": "true"} if ended else None
-    return request("GET", "/sandboxes", login=login, client=client, params=params)
+def _row_for_attach(name: str) -> dict[str, Any]:
+    """The live sandbox *name* has, or the newest ended one, to say why it ended."""
+    try:
+        return find(name)
+    except _push.PushRefused:
+        ended = request("GET", "/sandboxes", params={"ended": "true"})
+    # The list is newest first, and it includes the live rows.
+    matches = _matches(name, ended)
+    if not matches:
+        raise _push.PushRefused(
+            f"no sandbox named {name.lower().removesuffix('.sandbox')}"
+        )
+    return matches[0]
 
 
 def find(
@@ -1276,66 +1280,56 @@ def _settled(row: dict[str, Any]) -> bool:
     return bool(row.get("ready_at") or row.get("error"))
 
 
-def _follow_mine(
-    row: dict[str, Any],
-    *,
-    mine: bool,
-    user_id: str,
-    login: _push.Login,
-    client: httpx.Client,
-) -> None:
-    """Follow *row* when it is this person's; a teammate's notices never arrive."""
-    if not mine:
-        raise _push.PushRefused(f"{_cell(row['name'])} is {_cell(row['state'])}")
-    _follow_start(row, user_id=user_id, login=login, client=client)
+def _why_not(row: dict[str, Any]) -> str:
+    """Why *row* cannot be opened: it ended, or the state it is still in."""
+    name = _cell(row["name"])
+    if row["state"] in ("ended", "failed"):
+        reason = _cell(row.get("error") or row.get("end_reason") or row["state"])
+        return f"{name} has ended: {reason}"
+    # Running with neither mark is still being set up.
+    state = "starting" if row["state"] == "running" else row["state"]
+    return f"{name} is {_cell(state)}"
 
 
 def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) -> int:
     """Start the sandbox *row* names, once, and open its shell unless *detach*."""
-    login = _push.load_login()
-    sandbox_id = row["sandbox_id"]
+    login, sandbox_id = _push.load_login(), row["sandbox_id"]
     with _push.client() as http:
         user_id = _push.whoami(login, http)
-        current = request("GET", f"/sandboxes/{sandbox_id}", login=login, client=http)
-        mine = current["user_id"] == user_id
-        state = current["state"]
-        if state in ("ended", "failed"):
-            reason = _cell(current.get("error") or current.get("end_reason") or state)
-            raise _push.PushRefused(f"{_cell(current['name'])} has ended: {reason}")
-        if state == "stopping":
-            _follow_mine(current, mine=mine, user_id=user_id, login=login, client=http)
-            if current["state"] in ("ended", "failed"):
-                reason = _cell(current.get("error") or current.get("end_reason"))
-                raise _push.PushRefused(f"{_cell(current['name'])} has ended: {reason}")
-            state = current["state"]
-        if state in _STARTABLE:
-            current = _ask_move(current, "start", login=login, client=http)
-            if current["state"] in ("ended", "failed"):
-                reason = _cell(current.get("error") or current.get("end_reason"))
-                raise _push.PushRefused(f"{_cell(current['name'])} has ended: {reason}")
-            # The start answers once the row runs, and a stop keeps ready_at.
-            unsettled = current["state"] == "running" and not _settled(current)
-            if detach and mine and (unsettled or current["state"] != "running"):
-                try:
-                    _follow_start(current, user_id=user_id, login=login, client=http)
-                except _push.PushRefused as exc:
-                    if as_json:
-                        _emit_row(current)
-                    remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
-                    raise _push.PushRefused(
-                        f"{exc}; {_cell(current['name'])} may still be running, "
-                        f"delete it with {remove}"
-                    ) from exc
-        elif state == "saving":
-            raise _push.PushRefused(f"{_cell(current['name'])} is saving")
-        elif not detach and not _settled(current):
-            _follow_mine(current, mine=mine, user_id=user_id, login=login, client=http)
-    if detach:
-        return _report_start(current, as_json=as_json)
-    if current.get("error"):
-        _print_error(_cell(current["error"]))
-    typer.echo(f"Opening {_cell(current['name'])}.", err=True)
-    return _sandbox_ssh.run(sandbox_id, [])
+        row = request("GET", f"/sandboxes/{sandbox_id}", login=login, client=http)
+        mine = row["user_id"] == user_id
+        if row["state"] == "stopping" and mine:
+            _follow_start(row, user_id=user_id, login=login, client=http)
+        started = row["state"] in _STARTABLE
+        if started:
+            row = _ask_move(row, "start", login=login, client=http)
+        if mine and row["state"] in ("starting", "running") and not _settled(row):
+            try:
+                _follow_start(row, user_id=user_id, login=login, client=http)
+            except _push.PushRefused as exc:
+                if not started:
+                    raise
+                if as_json:
+                    _emit_row(row)
+                remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
+                raise _push.PushRefused(
+                    f"{exc}; {_cell(row['name'])} may still be running, delete it "
+                    f"with {remove}"
+                ) from exc
+    if row["state"] == "running" and _settled(row):
+        if detach:
+            return _report_start(row, as_json=as_json)
+        if row.get("error"):
+            _print_error(_cell(row["error"]))
+        typer.echo(f"Opening {_cell(row['name'])}.", err=True)
+        return _sandbox_ssh.run(sandbox_id, [])
+    if detach and started and not mine and row["state"] == "running":
+        if as_json:
+            _emit_row(row)
+        else:
+            typer.echo(f"{_cell(row['name'])} is starting.", err=True)
+        return 0
+    raise _push.PushRefused(_why_not(row))
 
 
 def _ask_move(
@@ -1438,7 +1432,7 @@ def attach(
 ) -> None:
     """Open a sandbox's shell, starting it first when it is stopped."""
     with _errors():
-        code = _open_existing(find(name, rows=_listed(ended=True)), detach=False)
+        code = _open_existing(_row_for_attach(name), detach=False)
     raise typer.Exit(code)
 
 
