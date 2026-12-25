@@ -15,6 +15,7 @@ const TASK = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const KEY = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
 const FILE = "c44d6bba-372d-4645-be3d-1867299e9067";
 const TOKEN = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+const ROUTER = "5f0c1f0e-6d0b-4c39-9d5e-2f6a0f1f7f11";
 
 /** One saved login as the vault lists it. */
 function login(id: string, label: string, provider: string, kind: string): Credential {
@@ -24,6 +25,7 @@ const VAULT = [
   login(KEY, "work key", "openai", "api_key"),
   login(FILE, "codex sign-in", "openai", "oauth_subscription"),
   login(TOKEN, "claude token", "anthropic", "oauth_subscription"),
+  login(ROUTER, "router key", "openrouter", "api_key"),
 ];
 /** The API sends a login only for the agents and judges it can go to: the sign-in file has neither. */
 const OFFER: StartEnvOptions = {
@@ -33,7 +35,10 @@ const OFFER: StartEnvOptions = {
   ],
   logins: [{ credential_id: KEY, label: "work key", part: "key" }],
   agent_logins: [{ credential_id: KEY, clis: ["codex"] }, { credential_id: TOKEN, clis: ["claude", "claude-code"] }],
-  judge_logins: [{ credential_id: TOKEN, env: { JUDGE_ENV_CLAUDE_CODE_OAUTH_TOKEN: { credential: TOKEN, part: "key" } } }],
+  judge_logins: [
+    { credential_id: TOKEN, env: { JUDGE_ENV_CLAUDE_CODE_OAUTH_TOKEN: { credential: TOKEN, part: "key" } } },
+    { credential_id: ROUTER, env: { JUDGE_ENV_OPENROUTER_API_KEY: { credential: ROUTER, part: "key" } } },
+  ],
 };
 
 /** A direct login's list carries no price (191). */
@@ -211,4 +216,8 @@ it("names a judge by its provider's own route, never our gateway's", async () =>
   expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeDisabled();
   await userEvent.selectOptions(screen.getByRole("combobox", { name: /^judge model/ }), "m1");
   expect((await run()).startEnv).toEqual({ REWARDKIT_JUDGE: { value: "openrouter/m1" } });
+
+  // An ordinary run on the person's own key adds our gateway's prefix here.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), ROUTER);
+  expect((await run()).startEnv).toEqual({ REWARDKIT_JUDGE: { value: "openrouter/m1" }, ...OFFER.judge_logins[1]!.env });
 });
