@@ -584,7 +584,10 @@ async def _authorize_grant(
         if not await _active(session, use):
             raise refused("active launch", use=use)
         if use.kind == "start_sh":
-            # The launcher picks each seat's model, as it does on a public proxy's key.
+            # Review finding (#4745, keep a model list) not built: the launcher picks
+            # each seat's model, as on a public proxy's own key. A VM that can read this
+            # key in another job's secret reads every login there (TM-27, accepted until
+            # ADR-0036 step 3), and this key ends with its run.
             return _AuthorizedGrant(models=None, team=False, protocol=None, use=use)
         if surface == "models":
             raise refused("model list", use=use)
