@@ -527,11 +527,15 @@ it("lists a lane the service knows that has no finished run loaded, with its cou
 
 it("gives someone the workflow is shared with the same statuses and counts", async () => {
   app({ owner: "someone-else" });
+  const switched = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: null });
   service(doc(refinedBy("pr_opened")));
   renderPage();
   expect(await within(await row("nightly")).findByText("PR opened")).toBeInTheDocument();
   expect(screen.getByText("12 runs · 3 not refined yet")).toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  // The page's records ask the switch for every reader, and its yes to them makes them no owner.
+  await waitFor(() => expect(switched).toHaveResolved());
+  expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
 });
 
 it("reads the rounds when the list had cached the workflow without them", async () => {

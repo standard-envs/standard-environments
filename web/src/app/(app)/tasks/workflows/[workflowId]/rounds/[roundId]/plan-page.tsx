@@ -66,6 +66,7 @@ function RoundView({
   const round = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchRoundPlan(workflowId, roundId, signal),
+    // Review note: comments and edits go too, as decided: they are only for a revision or a build, which are jobs.
     select: starts ? undefined : withoutPresses,
     // A round's document holds every version's text, so only its own notices read it again. A page opened
     // again subscribes anew, and a newly ready stream re-reads what it newly hears.

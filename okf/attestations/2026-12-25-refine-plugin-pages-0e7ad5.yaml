@@ -68,3 +68,31 @@
   status: unknown
   method: "Dependency-only: Searched the notes for WorkflowCredentialsRead and refinement/workflows/{id}/credentials and found nothing. The notes were not read otherwise."
   details: "openapi.json: the credentials answer of a workflow gains picks."
+- note: "okf/architectures/trace-data.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T06:39:37.329995Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on Sign-in or key again after its edit, against useRefinementCredentials, WorkflowAgentRows and eval-form.tsx. The paragraphs read for this PR's earlier entry were not read again, nor the rest."
+  details: "The settings page and the eval form read the credentials answer again when the owner's own picks change in Zero."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T06:39:38.834054Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs on plugin cards and saved picks against useZeroPluginPicks, plugin-cards-hooks.ts and useRefinementCredentials. The rest was not re-read."
+  details: "Two more pages watch plugins.picks, as a sign to read over REST again."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T06:40:21.231667Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugins.picks, plugin card, saved pick, credentials answer and useRefinementCredentials, and found nothing. The notes were not read otherwise."
+  details: "zero-display-sync.md: two more pages watch plugins.picks."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T06:40:21.231667Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugins.picks, plugin card, saved pick, credentials answer and useRefinementCredentials, and found nothing. The notes were not read otherwise."
+  details: "zero-display-sync.md: two more pages watch plugins.picks."

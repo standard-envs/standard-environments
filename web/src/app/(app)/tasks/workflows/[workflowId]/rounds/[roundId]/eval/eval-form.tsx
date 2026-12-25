@@ -6,12 +6,12 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
+import { useRefinementCredentials } from "@/components/workflow-credential-field";
 import { Failure, SwitchedOn, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   fetchEvalForm,
-  fetchRefinementCredentials,
   fetchRefinementSettings,
   fetchRoundPlan,
   picksFor,
@@ -137,13 +137,8 @@ function EvalLoad(place: Place) {
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane || undefined, signal),
     enabled: Boolean(round.data),
   });
-  const credentials = useQuery({
-    queryKey: [...refinementKeys.credentials(userId, workflowId), lane],
-    queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane || undefined, signal),
-    enabled: Boolean(round.data),
-  });
+  const credentials = useRefinementCredentials(userId, workflowId, lane || undefined, Boolean(round.data));
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], formKey);
-  useLiveSubjects([liveSubject.credentials(userId), liveSubject.refinement(workflowId)], refinementKeys.credentials(userId, workflowId));
   useLiveSubjects([liveSubject.refinement(workflowId)], refinementKeys.settings(userId, workflowId));
 
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
@@ -212,6 +207,7 @@ function firstAgent(role: EvalFormRole, saved: RefinementSetting | undefined, pi
   const theirs = pick && role.clis.find((each) => appCli(each.value) === appCli(pick.cli));
   const builds = role.role === "builder" && theirs ? { cli: theirs.value, model: pick.model || theirs.model, effort: pick.effort } : null;
   if (builds && saved?.inheritedFrom !== "default") return builds;
+  // Review note: a pick names its CLI as the app does (`claude-code`), and only the service's own name needs `appCli`.
   for (const { agent } of picks) {
     const cli = role.clis.find((each) => appCli(each.value) === agent.cli);
     if (cli) return { cli: cli.value, model: agent.model || cli.model, effort: agent.effort };

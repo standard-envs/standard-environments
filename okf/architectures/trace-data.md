@@ -827,11 +827,12 @@ of lanes that are off to the list of workflows. It re-reads on `refinement:<id>`
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
 record and not the service's (ADR-0092). The page reads
 `GET /refinement/workflows/{id}/credentials` with the lane, saves one role's pick through
-`PUT /refinement/workflows/{id}/credentials/{role}`, re-reads on `credentials:<owner>` and on
-`refinement:<id>`, which a saved or cleared choice queues, and draws
-no row where that read answers 404. That read also has the owner's picks under Settings,
-Plugins: a workflow or lane with no agent of its own shows the picked one, and the first entry
-of each list names the picked sign-in or key. The eval form starts its roles on them too.
+`PUT /refinement/workflows/{id}/credentials/{role}`, re-reads on `credentials:<owner>`, on
+`refinement:<id>`, which a saved or cleared choice queues, and when the owner's own picks
+change in Zero (`plugins.picks`), and draws no row where that read answers 404. That read also
+has the owner's picks under Settings, Plugins: a workflow or lane with no agent of its own
+shows the picked one, and the first entry of each list names the picked sign-in or key. The
+eval form starts its roles on them too.
 
 A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
 the workflow's page links to from each round whose planner has started, and an event log

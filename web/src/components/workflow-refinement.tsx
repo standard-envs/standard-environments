@@ -42,8 +42,8 @@ export function Failure({ text, onRetry }: { text: string; onRetry?: () => void 
   );
 }
 
-/** Whether Settings, Plugins lets the reader start *plugin*'s jobs; null until that is known. Until then no
- * press is drawn, so none shows and then goes. */
+/** Whether Settings, Plugins lets the reader start *plugin*'s jobs; null until that is known or while not *asked*.
+ * Until then no press is drawn, so none shows and then goes. */
 export function useSwitchedOn(plugin: JobPlugin, asked = true): boolean | null {
   const { identity } = useIdentity();
   const options = useQuery({
@@ -51,8 +51,10 @@ export function useSwitchedOn(plugin: JobPlugin, asked = true): boolean | null {
     queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal, plugin),
     enabled: asked,
   });
-  if (options.isPending) return null;
+  // A part of the page that doesn't ask can still find another part's answer in the cache.
+  if (!asked || options.isPending) return null;
   // With no answer the presses are drawn: a job the switch refuses is refused at its admission too.
+  // Review note: `unknown_plugin` is no answer either, and needs an image without this repository's own manifests.
   return !options.data?.refusal;
 }
 

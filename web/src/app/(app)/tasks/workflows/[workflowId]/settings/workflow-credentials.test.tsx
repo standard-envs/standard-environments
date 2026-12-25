@@ -8,6 +8,13 @@ import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from 
 
 import { WorkflowSettingsView } from "./workflow-settings";
 
+/** The viewer's own picks as the app's live rows hold them. */
+const live = vi.hoisted(() => ({ picks: undefined as object[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginPicks: () => live.picks,
+}));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 const CREDENTIALS = `/refinement/workflows/${WF}/credentials`;
@@ -61,6 +68,7 @@ function app({
   const made = {
     clis,
     choices,
+    picks,
     /** Every read of the credential route. */
     reads: [] as string[],
     saves: [] as { path: string; body: unknown }[],
@@ -83,7 +91,7 @@ function app({
       made.reads.push(path);
       if (made.status !== 200) return new Response(JSON.stringify({ detail: "Made up." }), { status: made.status });
     }
-    return new Response(JSON.stringify({ clis: made.clis, choices: made.choices, picks }));
+    return new Response(JSON.stringify({ clis: made.clis, choices: made.choices, picks: made.picks }));
   }));
   return made;
 }
@@ -105,6 +113,7 @@ async function select(role: "Planner" | "Builder") {
 
 beforeEach(() => {
   installFakeEventSource();
+  live.picks = undefined;
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
@@ -355,4 +364,21 @@ it("says that the picked key was removed when it was the only one for its CLI", 
 
   expect((await select("Planner")).shows).toBe("From Settings, Plugins: codex_account (removed)");
   expect(screen.getAllByText("The one picked under Settings, Plugins was removed. The next refinement won't start until you choose another.")).toHaveLength(2);
+});
+
+it("reads again when another tab saves a pick under Settings, Plugins", async () => {
+  /** The planner's pick, on *credential*. */
+  const picked = (credential: Saved) => [{
+    plugin: "workflow-refinement", role: "planner", agent: { cli: "claude-code", model: "made-up", effort: "" }, credential, problem: null,
+  }];
+  const made = app({ picks: picked(TEAM) });
+  live.picks = [{ credentialId: TEAM.credential_id }];
+  const view = renderPage();
+  expect((await select("Planner")).shows).toBe("From Settings, Plugins: team_key");
+
+  made.picks = picked(WORK);
+  live.picks = [{ credentialId: WORK.credential_id }];
+  view.rerender(<WorkflowSettingsView workflowId={WF} lane={undefined} />);
+
+  await waitFor(async () => expect((await select("Planner")).shows).toBe("From Settings, Plugins: work_account"));
 });

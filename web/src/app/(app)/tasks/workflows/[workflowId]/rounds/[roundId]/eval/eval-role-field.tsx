@@ -37,6 +37,7 @@ export function signInOf(
   const mine = read.choices.filter((choice) => choice.role === role && choice.cli === name);
   const saved = mine.find((choice) => choice.lane === lane) ?? mine.find((choice) => choice.lane === "");
   const fallback = offered.credentials.find((each) => each.credential_id === offered.default_id);
+  // Review note: an eval's builder and solver find the refinement pick here too, after the eval creator's own.
   const plugins = picksFor(read, "eval-creator", role).find((pick) => pick.agent.cli === name);
   let unpicked = fallback ? `Your default: ${fallback.label}` : "Your default";
   if (saved) unpicked = `Saved for ${saved.lane || workflowName}: ${choiceName(saved)}`;
