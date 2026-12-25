@@ -4,6 +4,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from
 
 import { Button } from "@/components/ui/button";
 import { useLiveTranscript } from "@/data/hooks";
+import { isLiveTrialReference } from "@/data/trial-stream";
 import { redactSecrets } from "@/lib/atif";
 import { cn } from "@/lib/utils";
 
@@ -55,7 +56,11 @@ export function LiveLog({ trialId, devUserId, running, cancel }: {
   running: boolean;
   cancel: ReactNode;
 }) {
-  const { steps, error, isPending, transcript } = useLiveTranscript(trialId, devUserId);
+  // The open stream carries its run's end, so the stored id that then arrives opens no second one.
+  const [reference, setReference] = useState(trialId);
+  const { steps, error, isPending, transcript } = useLiveTranscript(reference, devUserId);
+  const nowStored = isLiveTrialReference(reference) && !isLiveTrialReference(trialId);
+  if (reference !== trialId && (error || !nowStored)) setReference(trialId);
   const [only, setOnly] = useState<string | null>(null);
   // The request a stream opens on and the grader's output are not the log's.
   const entries = useMemo(
@@ -78,8 +83,9 @@ export function LiveLog({ trialId, devUserId, running, cancel }: {
   /** Why the live text stops short: too long to stream on, or the connection is gone. */
   const notice = transcript?.steps.find((step) => step.id === "notice:degraded" || step.id === "notice:disconnected");
 
-  // A running log opens at its newest line and stays there until the reader scrolls up.
+  // A log opened while it runs stays at its newest line, past the run's end, until the reader scrolls up.
   const box = useRef<HTMLDivElement>(null);
+  const openedLive = useRef(running);
   const follow = useRef(running);
   useLayoutEffect(() => {
     if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
@@ -117,7 +123,7 @@ export function LiveLog({ trialId, devUserId, running, cancel }: {
         data-testid="live-log-text"
         className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11.5px] leading-relaxed"
         onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
-          follow.current = running && scrollHeight - scrollTop - clientHeight < 40;
+          follow.current = openedLive.current && scrollHeight - scrollTop - clientHeight < 40;
         }}
       >
         {blocks.map((text, index) => <LogBlock key={index} text={text} />)}

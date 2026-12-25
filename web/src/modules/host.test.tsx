@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -421,6 +421,24 @@ it("selects the host's failure Logs tab without mounting other tabs", async () =
   await userEvent.click(screen.getByRole("tab", { name: "Transcript" }));
   expect(screen.queryByText("Docker pull access denied")).not.toBeInTheDocument();
 });
+
+it.each([["transcript", "Transcript", "Logs"], ["live", "Live", "Live"]])(
+  "moves a reader on %s to the tab a new reopenKey opens on, unless their tab stays open", (_name, on, endsOn) => {
+    /** The run pane before and after its run has failed. */
+    const pane = (failed: boolean) => (
+      <ModuleHost layout={workbenchLayout} slot="run" resources={resources} actions={{}} capabilities={CAPS.admin}
+        initialTabId={failed ? "logs" : undefined} reopenKey={String(failed)}
+        additionalTabs={[{ id: "live", title: "Live", content: null, staysOpen: true }, { id: "logs", title: "Logs", content: null }]} />
+    );
+    const { rerender } = render(pane(false));
+    fireEvent.click(screen.getByRole("tab", { name: on }));
+    rerender(pane(true));
+    expect(screen.getByRole("tab", { name: endsOn })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+    rerender(pane(true));
+    expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
+  },
+);
 
 it("does not mount log readers before the Logs tab is selected", async () => {
   const mounted = vi.fn();

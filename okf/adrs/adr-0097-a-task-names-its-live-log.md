@@ -57,7 +57,8 @@ that raw agent output takes today. There is no new route, event, table or stored
 | What is masked | The run's own secrets, and text shaped like a credential, before the text leaves the machine. The page masks credential shapes once more, as a transcript does. |
 | How fresh it is | On the cloud lanes, a write to the file is published as it happens. On the Docker lane, the worker reads the files when the job's row wakes it, as it does for an agent's own output, so new lines can wait until the run ends. |
 | When the page loads it | Only while the `Live log` tab is open. The tab opens the stream and leaving it ends the request. Opening it again reads the log from its first line. A live run still opens on that tab. |
-| After the end | The same tab replays the same stream. It is kept where live previews are kept: in the lane's bucket, or in the stored run folder of a Docker run. |
+| When the run ends | A tab that is open keeps its text and the reader's place, also when the run fails. Its stream brings the last lines and closes, and the page opens no second one. |
+| After the end | A tab opened then replays the same stream. It is kept where live previews are kept: in the lane's bucket, or in the stored run folder of a Docker run. |
 
 ## What the page knows about a line
 

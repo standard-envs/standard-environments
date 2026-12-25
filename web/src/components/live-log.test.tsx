@@ -161,6 +161,35 @@ it("says that the stream paused, and that a log could not be read", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the live log: Trial stream request failed with HTTP 404");
 });
 
+it("moves on to a new live reference of the same run, and keeps its stream when the trial is stored", async () => {
+  const next = `${LIVE.split(":")[0]}:hello__def5678`;
+  const stream = vi.spyOn(trialStream, "streamTrial").mockImplementation(async (reference, onEvent) => {
+    await onEvent({ type: "step", id: 1, data: step(1, `10:00:01  planner  says  ${reference}\n`) });
+    return new Promise(() => undefined);
+  });
+  const { rerender } = render(<LiveLog {...props} />);
+  await waitFor(() => expect(shown()).toBe(`10:00:01  planner  says  ${LIVE}`));
+
+  rerender(<LiveLog {...props} trialId={next} />);
+  await waitFor(() => expect(shown()).toBe(`10:00:01  planner  says  ${next}`));
+  rerender(<LiveLog {...props} trialId={TRIAL} running={false} />);
+  expect(shown()).toBe(`10:00:01  planner  says  ${next}`);
+  expect(stream.mock.calls.map(([reference]) => reference)).toEqual([LIVE, next]);
+});
+
+it("reads the stored trial's log when the live one could not be read", async () => {
+  vi.spyOn(trialStream, "streamTrial").mockImplementation(async (reference, onEvent) => {
+    if (reference === LIVE) throw new trialStream.TrialStreamError("Trial stream request failed with HTTP 404", 404, false);
+    await onEvent({ type: "step", id: 1, data: step(1, LOG) });
+    return new Promise(() => undefined);
+  });
+  const { rerender } = render(<LiveLog {...props} />);
+  await screen.findByRole("alert");
+  rerender(<LiveLog {...props} trialId={TRIAL} running={false} />);
+  await waitFor(() => expect(shown()).toContain("Start with the parser."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("follows the newest line until the reader scrolls up, and opens an ended log at its start", async () => {
   const size = { scrollHeight: 1000, clientHeight: 200 };
   for (const [name, value] of Object.entries(size)) {

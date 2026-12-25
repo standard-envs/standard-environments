@@ -229,7 +229,9 @@ export interface ModuleHostProps {
   /** Rendered to the right of the tab strip, e.g. a model chip. */
   toolbar?: ReactNode;
   initialTabId?: string;
-  additionalTabs?: readonly { id: string; title: string; content: ReactNode }[];
+  /** A change opens `initialTabId` again, unless the open tab is one that `staysOpen`. */
+  reopenKey?: string;
+  additionalTabs?: readonly { id: string; title: string; content: ReactNode; staysOpen?: boolean }[];
   /** Content the host puts under a module in its own tab, by instance id. */
   below?: Readonly<Record<string, ReactNode>>;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
@@ -245,11 +247,17 @@ export function ModuleHost({
   toolbar,
   missingResourceFallback,
   initialTabId,
+  reopenKey,
   additionalTabs = [],
   below,
 }: ModuleHostProps) {
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
+  const [openedFor, setOpenedFor] = useState(reopenKey);
+  if (openedFor !== reopenKey) {
+    setOpenedFor(reopenKey);
+    if (!additionalTabs.some((tab) => tab.id === selectedTab && tab.staysOpen)) setSelectedTab(initialTabId);
+  }
 
   if (!slotConfig) {
     return (

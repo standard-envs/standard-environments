@@ -621,7 +621,8 @@ export function Workbench({
           ) : !showRunSetup && activeTrial ? (
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
-              key={`${run.job?.id}:${runHasError}`}
+              key={run.job?.id}
+              reopenKey={String(runHasError)}
               initialTabId={runHasError ? "wb-logs" : task.liveLog && !(sourceJobTerminal && retainedTrial) ? "wb-live-log" : undefined}
               layout={workbenchLayout}
               slot="run"
@@ -630,9 +631,9 @@ export function Workbench({
                 ...(task.liveLog ? [{
                   id: "wb-live-log",
                   title: "Live log",
+                  staysOpen: true,
                   content: (
                     <LiveLog
-                      key={activeTrial}
                       trialId={activeTrial}
                       devUserId={identity.userId}
                       running={!sourceJobTerminal}
