@@ -9,6 +9,11 @@ overrides:
   undici@^7: 7.30.1
   uuid: 11.1.1
 
+patchedDependencies:
+  '@xterm/xterm@6.0.0':
+    hash: 32c3ca65317d7491b65e5424c6d29214117ae87df12588a53390bfd885a2d307
+    path: patches/@xterm__xterm@6.0.0.patch
+
 importers:
 
   .:
@@ -51,7 +56,7 @@ importers:
         version: 0.11.0
       '@xterm/xterm':
         specifier: 6.0.0
-        version: 6.0.0
+        version: 6.0.0(patch_hash=32c3ca65317d7491b65e5424c6d29214117ae87df12588a53390bfd885a2d307)
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -9603,7 +9608,7 @@ snapshots:
 
   '@xterm/addon-fit@0.11.0': {}
 
-  '@xterm/xterm@6.0.0': {}
+  '@xterm/xterm@6.0.0(patch_hash=32c3ca65317d7491b65e5424c6d29214117ae87df12588a53390bfd885a2d307)': {}
 
   abstract-logging@2.0.1: {}
 

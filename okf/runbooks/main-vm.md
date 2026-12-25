@@ -612,7 +612,10 @@ The web image has no Docker Hub base. Its `node` stage starts from this registry
 `images/web/fetch_node.py` refuses the tarball unless its SHA256 matches the row in
 `images/web/node-releases.json`. A Node bump edits `.nvmrc` and `web/.npmrc` and adds
 that release's `x64` and `arm64` checksums; `test_build_hosted_image_script` fails until
-all three agree. The runtime stage copies only the `node` binary and creates the `node`
+all three agree. Before installing packages, the build stage copies `web/patches`
+beside the manifests, where `web/pnpm-workspace.yaml` declares `@xterm/xterm@6.0.0`'s patch
+(STA-1177-4; drop it at the first xterm release with upstream xterm.js `e2f45b5f4`).
+The runtime stage copies only the `node` binary and creates the `node`
 user as uid 1000, which compose's `user:` and `ge-web-egress` key on. The base's
 own bundle still trusts the emSign G3 root. The web image installs `ca-certificates`
 from bookworm-security. The content tag hashes the resolved bundle and its dependencies.
