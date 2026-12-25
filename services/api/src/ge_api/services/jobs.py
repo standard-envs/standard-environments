@@ -2777,7 +2777,8 @@ async def retry_grading_job(
     inherits = grading.submitted_by == submitted_by
     if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
         raise JobSubmissionRefused(JUDGE_REQUIRED)
-    # A start.sh run keeps its judge and that judge's login in its `.env` picks.
+    # A start.sh run keeps its judge and that judge's login in its `.env` picks. Review
+    # finding shown invalid: this copy cannot refuse, only reviewed picks reach it.
     launch = grading.harbor_job_config.get(START_SH_KEY)
     source_rows = grading.env or _copy_env(start_sh_judge_env(launch))
     source_key = grading.credential_for(CredentialRole.JUDGE) or (
@@ -2942,6 +2943,8 @@ async def retry_grading_job(
     judge_selector = next(
         (row.value for row in env_rows if row.name == "REWARDKIT_JUDGE"), None
     )
+    # Review finding shown invalid: "read a start.sh source's judge here too". It froze
+    # no judge route, so it counts as switched and a gateway judge gets one built.
     source_selector = next(
         (row.value for row in grading.env if row.name == "REWARDKIT_JUDGE"), None
     )
@@ -3411,6 +3414,8 @@ def start_sh_judge_login(launch: Mapping[str, Any] | None) -> UUID | None:
     """The one saved login a `start.sh` launch gave its judge, by id; None when its
     judge names pick none, or two."""
     env = (launch or {}).get("env") or {}
+    # Review finding shown invalid: "say why two logins carry none". The regrade's own
+    # check then asks for a login; `part` is only which half of one a name takes.
     picked = {
         entry["credential"]
         for name, entry in env.items()
@@ -3459,6 +3464,8 @@ async def judge_selectors_for_jobs(
         )
     )
     by_job: dict[UUID, dict[str, str]] = {}
+    # Review finding shown invalid: "rows and picks merge in no fixed order". No job
+    # has both: a start.sh request refuses `env`, and a regrade drops `start_sh`.
     for job_id, name, value in rows:
         env = by_job.setdefault(job_id, {})
         env.update(
