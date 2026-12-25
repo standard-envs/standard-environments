@@ -653,3 +653,199 @@ def test_harness_metadata_is_read_from_the_newest_manifest_name(names):
     """A project on `ge.toml` keeps its `[harness]`; given both, `se.toml` is read."""
     files = {name: f'[harness]\nname="{name[:2]}"\n'.encode() for name in names}
     assert manifest(files).name == names[0][:2]
+
+
+def _repo_archive(entries):
+    """Build a gzip tar under `repo/` from (kind, path, payload[, mode]) tuples."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        root = tarfile.TarInfo("repo")
+        root.type = tarfile.DIRTYPE
+        archive.addfile(root)
+        for item in entries:
+            kind, path, payload = item[:3]
+            mode = item[3] if len(item) > 3 else 0o644
+            member = tarfile.TarInfo(f"repo/{path}")
+            if kind == "file":
+                member.size = len(payload)
+                member.mode = mode
+                archive.addfile(member, io.BytesIO(payload))
+            elif kind == "link":
+                member.type = tarfile.SYMTYPE
+                member.linkname = payload
+                archive.addfile(member)
+            else:
+                member.type = kind
+                archive.addfile(member)
+    return data.getvalue()
+
+
+def test_unpack_repository_keeps_symlinks_when_requested():
+    """`links=True` preserves symlink targets verbatim; default still refuses them."""
+    from ge_cli_core.harness_package import unpack_repository
+
+    long_target = "a/" * 60 + "end"
+    data = _repo_archive(
+        [
+            ("file", "main.py", b"x", 0o755),
+            ("link", "rel", "main.py"),
+            ("link", "esc", "../../etc/passwd"),
+            ("link", "abs", "/abs/target"),
+            ("link", "long", long_target),
+        ]
+    )
+    imported = unpack_repository(data, links=True)
+    assert dict(imported) == {"main.py": b"x"}
+    assert imported.executables == {"main.py"}
+    assert imported.links == {
+        "rel": "main.py",
+        "esc": "../../etc/passwd",
+        "abs": "/abs/target",
+        "long": long_target,
+    }
+    with pytest.raises(ValueError, match="non-regular"):
+        unpack_repository(data)
+
+
+@pytest.mark.parametrize(
+    "kind", [tarfile.LNKTYPE, tarfile.FIFOTYPE, tarfile.CHRTYPE, tarfile.BLKTYPE]
+)
+def test_unpack_repository_with_links_still_refuses_other_special_files(kind):
+    """Hard links, FIFOs and devices stay refused even when `links=True`."""
+    from ge_cli_core.harness_package import unpack_repository
+
+    data = _repo_archive([("file", "main.py", b"x"), (kind, "special", "")])
+    with pytest.raises(ValueError, match="non-regular"):
+        unpack_repository(data, links=True)
+
+
+def test_unpack_repository_links_count_against_file_limit(monkeypatch):
+    """Links share MAX_FILES with regular files during both unpack and pack."""
+    from ge_cli_core import harness_package
+    from ge_cli_core.harness_package import SourceFiles, unpack_repository
+
+    monkeypatch.setattr(harness_package, "MAX_FILES", 2)
+    allowed = _repo_archive([("file", "a.py", b"x"), ("link", "b", "a.py")])
+    imported = unpack_repository(allowed, links=True)
+    assert dict(imported) == {"a.py": b"x"}
+    assert imported.links == {"b": "a.py"}
+    assert pack(imported)
+    too_many_links = _repo_archive(
+        [("file", "a.py", b"x"), ("link", "b", "a.py"), ("link", "c", "a.py")]
+    )
+    with pytest.raises(harness_package.SourceBudgetExceeded, match="file count"):
+        unpack_repository(too_many_links, links=True)
+    too_many_files = _repo_archive(
+        [("link", "b", "a.py"), ("link", "c", "a.py"), ("file", "a.py", b"x")]
+    )
+    with pytest.raises(harness_package.SourceBudgetExceeded, match="file count"):
+        unpack_repository(too_many_files, links=True)
+    over = SourceFiles()
+    over["a.py"] = b"x"
+    over.links = {"b": "a.py", "c": "a.py"}
+    with pytest.raises(ValueError, match="file count"):
+        pack(over)
+
+
+@pytest.mark.parametrize(
+    "entries,match",
+    [
+        ([("link", "a", "t"), ("file", "a/b.py", b"x")], "collid"),
+        ([("link", "A", "t"), ("file", "a/b.py", b"x")], "collid"),
+        ([("file", "a", b"x"), ("link", "a/b", "t")], "collid"),
+        ([("link", "a", "t1"), ("link", "a/b", "t2")], "collid"),
+        ([("file", "a", b"x"), ("link", "a", "t")], "Duplicate"),
+        ([("link", "a", "t1"), ("file", "a", b"x")], "Duplicate"),
+        ([("link", "a", "t1"), ("link", "a", "t2")], "Duplicate"),
+        ([("link", "Foo", "t"), ("file", "foo", b"x")], "collid"),
+    ],
+)
+def test_unpack_repository_links_participate_in_collisions(entries, match):
+    """Links cannot duplicate, alias or sit above/below files or other links."""
+    from ge_cli_core.harness_package import unpack_repository
+
+    data = _repo_archive(entries)
+    with pytest.raises(ValueError, match=match):
+        unpack_repository(data, links=True)
+
+
+@pytest.mark.parametrize(
+    "files,links",
+    [
+        ({"a/b.py": b"x"}, {"a": "t"}),
+        ({"a/b.py": b"x"}, {"A": "t"}),
+        ({"a": b"x"}, {"a": "t"}),
+        ({"foo": b"x"}, {"Foo": "t"}),
+        ({"a": b"x"}, {"a/b": "t"}),
+        ({}, {"a": "t1", "a/b": "t2"}),
+    ],
+)
+def test_pack_rejects_link_collisions(files, links):
+    """Packing refuses links that collide with or shadow files or other links."""
+    from ge_cli_core.harness_package import SourceFiles
+
+    source = SourceFiles()
+    source.update(files)
+    source.links = dict(links)
+    with pytest.raises(ValueError, match="collid"):
+        pack(source)
+
+
+def test_unpack_repository_accepts_link_only_repository():
+    """A repository containing only a symlink is accepted when `links=True`."""
+    from ge_cli_core.harness_package import unpack_repository
+
+    data = _repo_archive([("link", "only", "../elsewhere")])
+    imported = unpack_repository(data, links=True)
+    assert dict(imported) == {}
+    assert imported.executables == set()
+    assert imported.links == {"only": "../elsewhere"}
+    with pytest.raises(ValueError, match="non-regular"):
+        unpack_repository(data)
+
+
+def test_pack_writes_links_and_preserves_plain_digests():
+    """Plain and executable-only digests match `main`; links pack deterministically."""
+    import hashlib
+
+    from ge_cli_core.harness_package import SourceFiles
+
+    plain = {
+        "main.py": b"print(1)\n",
+        "pkg/helper.py": b"x = 2\n",
+        "se.toml": b'[harness]\nname="demo"\nentrypoint="main:Harness"\n',
+    }
+    assert (
+        hashlib.sha256(pack(plain)).hexdigest()
+        == "740150bf916d5ce84114a5e0f540b438f6d9cdacb7976d755616ebfac159126e"
+    )
+    executable = SourceFiles()
+    executable.update(plain)
+    executable["run.sh"] = b"#!/bin/sh\necho ok\n"
+    executable.executables.add("run.sh")
+    assert (
+        hashlib.sha256(pack(executable)).hexdigest()
+        == "7ab816aa967b6fa7fd5abe17e2e89eadac41db2511578684c25b9a99af9d2435"
+    )
+
+    long_target = "d/" * 60 + "target"
+    first = SourceFiles()
+    first["z.py"] = b"z"
+    first["run.sh"] = b"#!/bin/sh\n"
+    first.executables.add("run.sh")
+    first.links = {"a-esc": "../../etc/passwd", "m-long": long_target}
+    second = SourceFiles()
+    second["run.sh"] = b"#!/bin/sh\n"
+    second["z.py"] = b"z"
+    second.executables.add("run.sh")
+    second.links = {"m-long": long_target, "a-esc": "../../etc/passwd"}
+    archive = pack(first)
+    assert pack(second) == archive
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+        members = tar.getmembers()
+    assert [m.name for m in members] == ["a-esc", "m-long", "run.sh", "z.py"]
+    assert members[0].issym() and members[0].linkname == "../../etc/passwd"
+    assert members[0].size == 0
+    assert members[1].issym() and members[1].linkname == long_target
+    assert members[2].isfile() and members[2].mode == 0o755
+    assert members[3].isfile() and members[3].mode == 0o644
