@@ -214,9 +214,11 @@ async def test_a_start_sh_run_counts_by_its_job_once_an_agent_ran() -> None:
         "trial_team_members.observed_cli IS DISTINCT FROM 'script' AND "
         "trial_team_members.assigned IS DISTINCT FROM false AND "
         "(trial_team_members.planned_cli IS NULL OR "
-        "trial_team_members.observed_cli IS NOT NULL OR "
+        "trial_team_members.lifecycle_status != 'unknown' OR "
         "trial_team_members.assigned IS NOT NULL OR "
-        "trial_team_members.lifecycle_status != 'unknown'))"
+        "trial_team_members.observed_cli IS NOT NULL OR "
+        "trial_team_members.observed_model IS NOT NULL OR "
+        "trial_team_members.observed_reasoning IS NOT NULL))"
     )
     assert (
         f"CASE WHEN {launched} THEN {agent_ran} "

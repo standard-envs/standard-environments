@@ -117,3 +117,17 @@
   status: pass
   method: "Read the note's body in full against trial_policy.py's new recorded_agent and the ingest of a team's agents: its four decisions stand, and what a team's reasoning is stays in ADR-0063."
   details: "trial_policy.py gained the rule on an agent known only from its plan."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T15:06:21.058581Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against ingest_trial_result's label, _ingest_team_members and record_default_efforts after the second review. The rest of the note was not read."
+  details: "A replay labels a lineup by the agents it kept."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T15:06:22.620095Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the Reasoning cell's fallback against NO_OWN_EFFORT, runReasoningLabel and has_own_effort after the second review. The rest of the note was not read."
+  details: "A control run's configuration names no effort in the cell either."

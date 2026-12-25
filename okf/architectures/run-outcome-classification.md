@@ -1308,7 +1308,8 @@ differ, else `default effort`. A `team-harness` trial takes its levels from its 
 A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default. So the runs list
 shows `—`, and the trial read names no effort, for a team with nothing known, for a team run whose results are not
 stored yet and for a control run. The Reasoning cell of the graded runs table falls back to the evaluated
-configuration when a run lists no level, and skips a team's there. `reasoning_effort` keeps meaning the request, and every match
+configuration when a run lists no level, and skips those harnesses there (`NO_OWN_EFFORT` in `web/src/lib/effort-label.ts`).
+`reasoning_effort` keeps meaning the request, and every match
 (rounds, campaigns, model-group matching, round completion) still reads it; the digest, stored
 configuration and `completed_rounds` do not move. When no log states a level (a default Codex
 run, OpenCode, Pi, purged files), ingest takes the level the agent's route froze at submission:
