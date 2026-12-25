@@ -25,6 +25,7 @@ from ge_core.harbor.batch_evidence import (
     _CANCELLATION_PREFIX,
     tree_digest,
 )
+from ge_core.harbor.team_evidence import planned_roster
 from ge_core.models.market import CredentialSource
 
 #: The launcher's copy of the task, whose added files give it a digest no task has.
@@ -199,9 +200,14 @@ def stored_version(monkeypatch: pytest.MonkeyPatch) -> str:
 
 
 @pytest.mark.parametrize(
-    ("picked", "cancelled"),
-    [(False, False), (True, False), (True, True)],
-    ids=["authored", "picked", "cancelled"],
+    ("picked", "cancelled", "uploaded"),
+    [
+        (False, False, False),
+        (True, False, False),
+        (True, True, False),
+        (False, False, True),
+    ],
+    ids=["authored", "picked", "cancelled", "uploaded"],
 )
 async def test_a_job_with_no_seat_rows_stores_the_roster_of_the_version_it_ran(
     tmp_path: Path,
@@ -209,13 +215,14 @@ async def test_a_job_with_no_seat_rows_stores_the_roster_of_the_version_it_ran(
     stored_version: str,
     picked: bool,
     cancelled: bool,
+    uploaded: bool,
 ) -> None:
-    """Each agent keeps its version's role, harness, model and effort, or its pick's,
-    and a run whose files are not trusted keeps no more than that."""
+    """Each agent keeps its version's role, harness, model and effort, or its pick's. An
+    uploaded run's import hands the roster over; untrusted files add no more to it."""
     job_id, trial_id = uuid4(), uuid4()
     picks = {"agent1": {"model": "gpt-6.3-astra", "reasoning": "max"}}
     config = {
-        "tasks": [{"path": f"cas:{stored_version}"}],
+        "tasks": [] if uploaded else [{"path": f"cas:{stored_version}"}],
         "start_sh": {"members": picks} if picked else {},
     }
     session = _MockIngestSession(job_submission=_roster_job(job_id, config))
@@ -235,9 +242,10 @@ async def test_a_job_with_no_seat_rows_stores_the_roster_of_the_version_it_ran(
         {"id": str(uuid4()), "n_total_trials": 1},
         credential_source=CredentialSource.OWNER_KEYS,
         output_dir=_launcher_run(tmp_path, job_id, trial_id, cancelled=cancelled),
-        task_storage=cast(Any, object()),
+        task_storage=None if uploaded else cast(Any, object()),
         resolve_task_by_digest=False,
         slot_task_id=uuid4(),
+        _roster=planned_roster(ROSTER) if uploaded else None,
     )
 
     columns = ("role", "planned_cli", "planned_model", "planned_reasoning")

@@ -110,6 +110,13 @@ one imported beside its original takes the original's answer. **An older run kee
 its files are imported again, even if a team's plugin was edited.** On 2026-12-25 the site owner's newest
 6,000 runs held 7 uploads, none with a version. Other users' uploads were not visible that way.
 
+Each seat's planned role, harness, model and effort come from the roster in the `task.toml` of the version
+that ran (`_roster`, 2026-12-25, [STA-1591](https://linear.app/standard-environments/issue/STA-1591)), on a
+first import and on a repeated one. A version named by the digest alone gives its roster too, since the
+digest counts `task.toml`. A launcher that changes the roster before Harbor starts changes the digest and
+the checksum, so such a run matches no version. A run whose version is unknown gets no plan, and a regrade
+keeps no seats.
+
 List an import beside the owner's hosted runs (2026-12-22,
 [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). Two rules decide what is graded.
 `completed_graded_run()` refuses every import and still decides rankings, what a visitor

@@ -1578,6 +1578,7 @@ async def ingest_job_result(
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
+    _roster: Mapping[str, PlannedSeatSpec] | None = None,
     slot_task_id: UUID | None = None,
     gateway_usage: GatewayUsage | None = None,
     judge_usage: GatewayUsage | None = None,
@@ -1598,6 +1599,7 @@ async def ingest_job_result(
     Draft-gate callers disable it because identical Harbor bytes do not make an
     unminted draft revision the same subject as an immutable ``Task`` row.
     ``slot_task_id`` is the run-group member a draft revision ran for, if any.
+    ``_roster`` is the plan of an uploaded run, whose job names no stored version.
     """
     # Raw/programmatic mappings carry Harbor aggregates only. Filesystem
     # sidecars travel separately in private typed candidates so a mapping cannot
@@ -1636,7 +1638,7 @@ async def ingest_job_result(
     job_roster = (
         await _job_roster(session, job_id, task_storage)
         if task_storage is not None and _any_team_trial(trial_candidates)
-        else {}
+        else _roster
     )
 
     # Serialize the compare-and-write boundary even for the first relational

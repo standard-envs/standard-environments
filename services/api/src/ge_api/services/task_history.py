@@ -31,6 +31,7 @@ from ge_api.services.results import (
     _TrialCandidate,
     _TrialEvidence,
     ingest_job_result,
+    stored_roster,
 )
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES
@@ -40,8 +41,10 @@ from ge_cli_core.team import TEAM_HARNESS, is_seat_trace
 from ge_core.bundle import task_reference
 from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.team_evidence import (
+    PlannedSeatSpec,
     TeamEvidence,
     TeamMemberEvidence,
+    merge_team_member_evidence,
     parse_team_evidence,
     step_records,
 )
@@ -524,6 +527,20 @@ async def _fill_version(
     )
 
 
+async def _roster(
+    storage: ObjectStorage, attempt: Attempt, version: Task | None
+) -> dict[str, PlannedSeatSpec]:
+    """The agents the *version* a team run matched starts it with. A regrade keeps no
+    seats, and a run whose version is unknown has no plan."""
+    if (
+        version is None
+        or attempt.provenance["parent"]
+        or not _is_team_payload(attempt.payload)
+    ):
+        return {}
+    return await stored_roster(storage, version.archive_digest)
+
+
 async def _project(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -554,8 +571,19 @@ async def _project(
                 version, exact = await versions.executed(attempt, source)
                 if version:
                     await _fill_version(session, old, trial_id, version, exact)
-            if attempt.evidence.team_members:
-                await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
+            else:
+                version = await session.get(Task, old.task_id)
+            evidence = attempt.evidence
+            members = evidence.team_members
+            if roster := await _roster(storage, attempt, version):
+                # As a first import adds the plan to what the run recorded.
+                members = merge_team_member_evidence(
+                    members if evidence.team_evidence_authoritative else (),
+                    planned_seats=roster,
+                    result_payload=attempt.payload,
+                )
+            if members:
+                await _fill_team_seats(session, trial_id, members)
         return "reused"
     if parent:
         if (
@@ -602,6 +630,7 @@ async def _project(
         _trial_candidates=[_TrialCandidate(payload, attempt.evidence)],
         _record_harbor_job_id=False,
         _task_id_overrides={trial_id: target.task_id},
+        _roster=await _roster(storage, attempt, version),
     )
     if summary.n_trials != 1 or summary.n_quarantined:
         raise ValueError("historical trial could not be projected")
