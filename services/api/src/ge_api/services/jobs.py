@@ -3398,8 +3398,8 @@ async def regrade_root_trial(
 
 
 def start_sh_judge_env(launch: Mapping[str, Any] | None) -> dict[str, str]:
-    """The judge a `start.sh` launch's `.env` picks name, as plain values that are a
-    reviewed selection; a saved login or a pasted secret is never read as one."""
+    """The judge a `start.sh` launch's `.env` picks name, from plain values that are a
+    reviewed selection, as a job's rows are; a saved login is never read."""
     env = (launch or {}).get("env") or {}
     judge = env.get("REWARDKIT_JUDGE", {}).get("value")
     if not judge:

@@ -171,7 +171,7 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
     ],
 )
 async def test_the_shared_reader_reads_a_start_sh_runs_judge(env, expected):
-    """Only a reviewed selection of plain values is read, never a login or a secret."""
+    """Only a reviewed selection of plain values is read, never a saved login."""
     session = _session(_launch_row(env))
 
     found = (await jobs.judge_selectors_for_jobs(session, [JOB])).get(JOB)
