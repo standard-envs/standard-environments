@@ -270,7 +270,7 @@ async def cli_gemini(
 async def cli_models(
     request: Request, session: DbSession, services: CoreServices, credential_id: UUID
 ) -> Response:
-    """Pass on the proxy's model list, which a team's CLI may read when it starts."""
+    """Pass on the proxy's model list, for the key of a start.sh run alone."""
     key = _extract_token(request)
     if not key:
         raise HTTPException(401)
