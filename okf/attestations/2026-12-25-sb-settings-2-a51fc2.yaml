@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: named by ge-okf impact because both list gcp-control-plane.md as a source. Searched both with grep -n -i -E 'sandbox|GE_SANDBOX|sandbox_settings_enabled|remote_state|subscription': no match. Neither note was read through."
   details: "SB-SETTINGS-2 changes the sandbox paragraphs of gcp-control-plane.md."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-25T06:32:04.626460Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded sentence against infra/sandboxes/accounts.tf's launcher_token_creators and the hosted event reader, which impersonates the launcher account. The rest of the runbook was not re-read."
+  details: "SB-SETTINGS-2: says the VM's account acts as the launcher to read the two subscriptions."
