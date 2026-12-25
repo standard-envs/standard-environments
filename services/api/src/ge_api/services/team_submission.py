@@ -1313,6 +1313,8 @@ async def start_sh_picks(
                 if changed.get(name) != old.get(name)
             }
         if binding is not None and seat.credential_id is not None:
+            # Review finding (a login with no route is a 500) shown invalid: `admit`
+            # above asks `team_cli_route` first, and its refusal is a 409 by agent.
             chosen["env"] |= agent_login_env(
                 seat.seat_name,
                 binding["harness"],

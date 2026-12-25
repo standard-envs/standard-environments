@@ -165,6 +165,8 @@ def _judge_logins(
 ) -> list[StartEnvJudgeLoginRead]:
     """The logins of *keys* that can be written as names and whose host the task's
     verifier may call; none when Harbor cannot read its network."""
+    # Review finding (other errors, or no file) shown invalid: Harbor's reader raised
+    # only `ValueError` on 22,554 odd tables, and ingest requires a task.toml.
     try:
         reaches = verifier_reaches(task_toml)
     except ValueError:

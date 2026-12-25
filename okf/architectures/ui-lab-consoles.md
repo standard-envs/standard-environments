@@ -104,8 +104,9 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   lane pickers. The form's Run sends `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names, and the
   agents changed as `team_lineup`. The judge picker fills its own names (`judgeNames`), so the form does not ask for
   them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled in.
-  Switching the option alone loses nothing picked or typed; an edit made in the panel while it is on keeps the lineup as
-  it is then shown. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the
+  Switching the option loses nothing picked or typed. An edit made in the panel while it is on changes that agent alone
+  (`editedChoices`), so another agent keeps a pick start.sh cannot take for an ordinary run. When the team cannot be read,
+  the form stays under Retry team setup, without the panel's picks. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the
   API runs a stored version's launcher only.
 - **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
   an agent nobody changed shows the package's CLI, model and effort, and Task default as its login. A changed one keeps

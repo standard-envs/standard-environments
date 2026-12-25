@@ -34,7 +34,9 @@ export function TeamSeatPicker({ user, credentials: saved, endpoints, vaultError
   const strips = Boolean(startSh);
   const rows = useMemo(
     () => strips ? new Map([...agents.rows].map(([key, row]) => [key, startShRow(row)])) : agents.rows, [agents.rows, strips]);
+  /** A harness read in full, as start.sh can use it. */
   const load: typeof agents.loadAgentModels = async (...args) => startShRow(await agents.loadAgentModels(...args));
+  /** The same for one already read. */
   const held: typeof agents.heldAgentModels = (...args) => {
     const row = agents.heldAgentModels(...args);
     return row && startShRow(row);

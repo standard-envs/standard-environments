@@ -59,6 +59,18 @@ export function startShChoices(
   return kept.length ? { seats: Object.fromEntries(kept) } : {};
 }
 
+/** The picks held for both modes after an edit of those shown: an agent the edit left alone keeps its own, whole. */
+export function editedChoices(held: Choices, shown: Choices, next: Choices): Choices {
+  const [seats, before, after] = [held, shown, next].map((choices) => new Map(Object.entries(choices.seats ?? {})));
+  for (const name of [...before!.keys(), ...after!.keys()]) {
+    const pick = after!.get(name);
+    if (pick === before!.get(name)) continue;
+    if (pick) seats!.set(name, pick);
+    else seats!.delete(name);
+  }
+  return seats!.size ? { seats: Object.fromEntries(seats!) } : {};
+}
+
 /** Whether a package's own grader can call this judge: our gateway makes its key per job for our runner alone.
  *  Such a judge needs no saved login, or its route is wrapped in the gateway's own prefix. */
 function graderCanCall(source: JudgeSourceCatalog): boolean {
@@ -74,6 +86,7 @@ export function startShJudge<Judge extends JudgePick>(judge: Judge, offer?: Star
   return {
     ...judge, judgeSources, judgeChoices, judgeBackend,
     judgeCredentialId: judgeBackend && judgeChoices.some(({ id }) => id === judge.judgeCredentialId) ? judge.judgeCredentialId : "",
+    /** Pick a judge without the login an ordinary run would fill in. */
     pickJudgeBackend: (backend: string) => {
       judge.pickJudgeBackend(backend);
       judge.setJudgeCredentialId("");

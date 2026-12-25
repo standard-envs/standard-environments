@@ -12,7 +12,7 @@ import { seatEffortLabel } from "@/lib/effort-label";
 import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
-import { judgeNames, startShChoices, startShJudge } from "@/lib/start-sh-picks";
+import { editedChoices, judgeNames, startShChoices, startShJudge } from "@/lib/start-sh-picks";
 import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
@@ -93,11 +93,13 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const picks = useMemo(() => harnessPicks(shown).filter((pick) => !offer || pick.credentialId), [offer, shown]);
   // Review #4173: a failed read leaves the workflow unknown. Retry keeps the
   // same selection. A verified non-team response restores ordinary submission.
-  if (!initial.data) return (
+  // A start.sh run needs none of this read, so its names stay when the read fails.
+  if (!initial.data) return <>
     <div className="p-3 text-xs text-muted">
       {initial.isError ? <Button type="button" onClick={() => void initial.refetch()}>Retry team setup</Button> : "Reading team workflows…"}
     </div>
-  );
+    {initial.isError && startSh?.form()}
+  </>;
   const plans = initial.data.tasks;
   const teams = versions.filter(({ id }) => plans[id]);
   if (!teams.length) return <Ordinary startSh={startSh}>{children}</Ordinary>;
@@ -123,7 +125,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   /** Copy only across identical workflow seats, retaining task-specific rules. */
   function update(next: Choices, ids = [id]) {
     const tasks = { ...draft.tasks };
-    for (const key of ids) tasks[key] = next;
+    for (const key of ids) tasks[key] = offer ? editedChoices(draft.tasks[key], shown.tasks[key], next) : next;
     setDraft({ ...draft, tasks });
   }
 

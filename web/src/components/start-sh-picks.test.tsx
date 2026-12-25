@@ -93,17 +93,17 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+/** The page around the option, which holds whether it is on. */
+function Page() {
+  const [on, setOn] = useState(false);
+  return <StartShSetup taskId={TASK} contributorId="me" devUserId="me" on={on} onToggle={setOn}
+    start={start} disabled={false} refusal={null}>
+    {(startSh) => <TeamSetup devUserId="me" startSh={startSh}
+      tasks={[{ id: TASK, title: "Team", version: 1, tags: ["team-harness"] }]}>Ordinary</TeamSetup>}
+  </StartShSetup>;
+}
 /** A team package's setup as its own page shows it. */
 async function show() {
-  /** The page around the option, which holds whether it is on. */
-  function Page() {
-    const [on, setOn] = useState(false);
-    return <StartShSetup taskId={TASK} contributorId="me" devUserId="me" on={on} onToggle={setOn}
-      start={start} disabled={false} refusal={null}>
-      {(startSh) => <TeamSetup devUserId="me" startSh={startSh}
-        tasks={[{ id: TASK, title: "Team", version: 1, tags: ["team-harness"] }]}>Ordinary</TeamSetup>}
-    </StartShSetup>;
-  }
   render(<Page />, { wrapper: liveWrapper().Wrapper });
   await screen.findByRole("region", { name: "Team lineup" });
 }
@@ -189,6 +189,31 @@ it("carries over what was picked before the option went on, without what start.s
   await toggle();
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("codex sign-in");
   expect((await run()).teamSeats).toEqual({ lead: { harness: "codex", providerModelId: "gpt-5" } });
+});
+
+it("keeps what start.sh cannot take for the ordinary run when another agent is edited", async () => {
+  await show();
+  await edit("worker");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex route" }), "owner_keys:openrouter");
+  const picked = screen.getByLabelText("Configure worker").textContent;
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  expect((await run()).teamSeats).toEqual({ lead: { harness: "codex", providerModelId: "gpt-5" } });
+  await toggle();
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent(picked!);
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("codex");
+});
+
+it("still starts a package whose team the panel cannot read", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/start-env")
+    ? Response.json(OFFER) : Response.json({ detail: "a hosted team cannot use members.0.image" }, { status: 409 })));
+  render(<Page />, { wrapper: liveWrapper().Wrapper });
+  await toggle();
+  await screen.findByRole("button", { name: "Retry team setup" });
+  await userEvent.type(screen.getByLabelText("REWARDKIT_JUDGE value"), "codex");
+  expect(await run()).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: { REWARDKIT_JUDGE: { value: "codex" } } });
 });
 
 it("leaves a judge its package's login until one its grader can reach is picked", async () => {

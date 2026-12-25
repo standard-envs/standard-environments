@@ -141,3 +141,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: landing/public/llms.txt says that a start.sh run takes the agents and judge picked in the team panel. Searched this note for start.sh, start_sh and team_lineup; its one match, line 99, is the Zero VM's own start.sh. The rest was not read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T04:21:25.715883Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on the form of a package's start.sh against update and the failed read in team-planner.tsx and editedChoices in lib/start-sh-picks.ts. The rest of the note was not re-read."
+  details: "An edit in the panel changes that agent alone, and the form stays when the team cannot be read."
