@@ -703,23 +703,14 @@ def _named_running(target: str) -> dict[str, Any] | None:
     return None
 
 
-def _note_existing(target: str, fields: dict[str, Any]) -> None:
-    """Say so when a name that is already there leaves options or a folder unused."""
-    unused = ["the options are not used"] if fields else []
-    if Path(target).is_dir():
-        unused.append(f"to start from the folder, write ./{_cell(target)}")
-    if unused:
-        typer.echo(f"{_cell(target)} is already there; " + "; ".join(unused), err=True)
-
-
-def _note_running(target: str, fields: dict[str, Any]) -> None:
+def _note_running(target: str, row: dict[str, Any], fields: dict[str, Any]) -> None:
     """Say so when `run NAME` leaves options, or a folder of that name, unused."""
     unused = ["the options are not used"] if fields else []
     if Path(target).is_dir():
         unused.append(f"to start from the folder, write ./{_cell(target)}")
     if unused:
-        said = f"{_cell(target)} is running: opening its shell"
-        typer.echo("; ".join([said, *unused]), err=True)
+        state = "running" if row["state"] == "running" else "already there"
+        typer.echo(f"{_cell(target)} is {state}; " + "; ".join(unused), err=True)
 
 
 @app.command("run")
@@ -768,15 +759,15 @@ def run_sandbox(
             )
         if not detach and (running := _named_running(target)):
             if running["state"] in (*_STARTABLE, "stopping"):
-                _note_existing(target, fields)
+                _note_running(target, running, fields)
                 code = _open_existing(running, detach=False)
             else:
-                _note_running(target, fields)
+                _note_running(target, running, fields)
                 if running.get("error"):
                     _print_error(_cell(running["error"]))
                 code = _sandbox_ssh.run(running["sandbox_id"], [])
         elif detach and (existing := _named_existing(target)):
-            _note_existing(target, fields)
+            _note_running(target, existing, fields)
             code = _open_existing(existing, detach=True, as_json=as_json)
         else:
             row, code = _create(Path(target), fields, as_json=as_json)
@@ -1273,7 +1264,6 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
     """Start the sandbox *row* names, once, and open its shell unless *detach*."""
     login = _push.load_login()
     sandbox_id = row["sandbox_id"]
-    current = dict(row)
     with _push.client() as http:
         user_id = _push.whoami(login, http)
         current = request("GET", f"/sandboxes/{sandbox_id}", login=login, client=http)
@@ -1297,7 +1287,8 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
         elif state in ("starting", "running") and not _connectable(current):
             _follow_start(current, user_id=user_id, login=login, client=http)
     code = _report_start(current, as_json=as_json)
-    if not detach and (current.get("error") or _connectable(current)):
+    # Only a running sandbox gets a shell: a failed or ended one has nothing to open.
+    if not detach and current["state"] == "running":
         code = _sandbox_ssh.run(sandbox_id, [])
     return code
 
