@@ -221,17 +221,22 @@ class GuardedDockerEnvironment(DockerEnvironment):
             for container in containers:
                 if container["up"]:
                     continue
-                logs = await self._run_docker_compose_command(
-                    [
-                        "logs",
-                        "--no-color",
-                        "--no-log-prefix",
-                        f"--tail={SHOWN_LINES}",
-                        container["service"],
-                    ],
-                    check=False,
-                    timeout_sec=RECORD_TIMEOUT_SEC,
-                )
+                try:
+                    logs = await self._run_docker_compose_command(
+                        [
+                            "logs",
+                            "--no-color",
+                            "--no-log-prefix",
+                            f"--tail={SHOWN_LINES}",
+                            container["service"],
+                        ],
+                        check=False,
+                        timeout_sec=RECORD_TIMEOUT_SEC,
+                    )
+                except Exception:
+                    # A time limit raises despite `check=False`; the row stays.
+                    self.logger.warning("could not read a log", exc_info=True)
+                    continue
                 container["log"] = last_lines([logs.stdout or ""])
         except Exception:
             self.logger.warning("could not record the containers", exc_info=True)

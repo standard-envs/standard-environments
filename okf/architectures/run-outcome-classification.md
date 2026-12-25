@@ -3308,7 +3308,7 @@ one is a grader's, and without the task's own there is no start at all. A file h
   the last 20 log lines of a service that is neither running (healthy, or with no health check) nor
   exited 0. A start that raised with no service listed (a build or early Compose failure, or a `ps`
   that failed) gets one row instead, `environment`, `did not start`, with the last 20 lines of the
-  error (`start_report.not_started`);
+  error (`start_report.not_started`). A log that cannot be read is left empty and its row stays;
 - the `[environment.healthcheck]` step: passed, or its error and last 20 output lines, a step ended by
   its time limit included;
 - each declared `[[verifier.collect]]` command's exit or error and last 20 lines.
@@ -3335,18 +3335,20 @@ A container can print what a task keeps private, so only the task's author and a
 - `GET /tasks/{id}` and `/tasks/{id}/workspace` set `validity_gate.start` from the newest nop or
   Harbor checks run; while that run has no record there is none, never an earlier run's. They read
   the run's `nop` trial alone, never the oracle's.
-- On those answers and the draft's, a run submitted by neither the viewer nor the task's or draft's
-  author gets the facts alone (`gate_read.read_gate_start`), because a task's containers can print the
-  key that paid the run. `start_report.facts_only` is an allow-list: service, command, state, health,
-  exit code, up, grader and passed. Every other field of a part is emptied, log lines and error
-  messages among them, and no missing file is named, since a container can write rows into the
-  manifest under `/logs/artifacts`. A Harbor checks run is submitted as its key's owner.
+- On those answers, the draft's and the trial record, a run submitted by neither the viewer nor the
+  task's or draft's author gets the facts alone (`gate_read.shown_start`, the one rule for who reads
+  what), because a task's containers can print the key that paid the run. `start_report.facts_only`
+  is an allow-list: service, command, state, health, exit code, up, grader and passed. Every other
+  field of a part is emptied, log lines and error messages among them, and no missing file is named,
+  since a container can write rows into the manifest under `/logs/artifacts`. A Harbor checks run is
+  submitted as its key's owner.
 - A draft's gate sets it for the draft's author or an admin, not for someone who may only edit its
   base task.
 - `GET /trials/{id}`, whose `harbor_payload` already goes only to the trial's owner
   (`visibility.viewer_owns`: the submitter, or an admin unless the trial is owner-only), drops
-  `_ge_start` unless that viewer wrote the task or is an admin. A trial that names no task keeps it
-  only for an admin.
+  `_ge_start` unless that viewer wrote the task or is an admin, and gives an admin the facts alone of
+  a run that neither they nor the author submitted. A trial that names no task keeps it only for an
+  admin.
 - Trial analysis is never given it.
 
 Lanes: `docker` and `gcpbatch` record it for every launch that uses our environment class, not only

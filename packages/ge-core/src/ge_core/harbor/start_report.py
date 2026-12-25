@@ -43,6 +43,8 @@ def report_path(trial_dir: Path, session_id: str) -> Path:
 
 def last_lines(chunks: Iterable[str]) -> list[str]:
     """The last `SHOWN_LINES` lines of command output."""
+    # Review (PR 4737), declined: no byte cap on a long line, as no measured or
+    # experienced incident asks for one (CLAUDE.md Code rule 12).
     return "".join(chunks).splitlines()[-SHOWN_LINES:]
 
 

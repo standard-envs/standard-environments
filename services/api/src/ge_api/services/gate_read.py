@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -96,9 +96,17 @@ def _harbor_checks_rungs(
     return rungs
 
 
-def reads_start(principal: Principal, contributor_id: str) -> bool:
-    """Whether *principal* reads what a start printed: the author or an operator."""
-    return principal.is_admin or contributor_id == principal.user_id
+def shown_start(
+    principal: Principal, submitter: str | None, author: str, report: dict[str, Any]
+) -> dict[str, Any] | None:
+    """A run's recorded start as *principal* reads it: None unless the task's *author*
+    or an admin, and facts alone unless they or the author submitted the run."""
+    if not (principal.is_admin or author == principal.user_id):
+        return None
+    if submitter in (principal.user_id, author):
+        return report
+    # A task's containers can print the key that paid the run: facts only here.
+    return facts_only(report)
 
 
 async def read_gate_start(
@@ -109,8 +117,6 @@ async def read_gate_start(
 ) -> GateStartRead | None:
     """What *subject*'s newest nop or Harbor checks run recorded of its start; None
     while that run has no record, never an earlier run's."""
-    if not reads_start(principal, contributor_id):
-        return None
     run = (
         await session.execute(
             sa.select(ValidityGateRun.job_id, JobSubmission.submitted_by)
@@ -146,10 +152,8 @@ async def read_gate_start(
     # folder (compose_networks.py), so this report is our environment's own.
     if report is None:
         return None
-    if runner not in (principal.user_id, contributor_id):
-        # A task's containers can print the key that paid the run: facts only here.
-        report = facts_only(report)
-    return GateStartRead.model_validate(report)
+    shown = shown_start(principal, runner, contributor_id, report)
+    return None if shown is None else GateStartRead.model_validate(shown)
 
 
 async def read_task_validity_gate(

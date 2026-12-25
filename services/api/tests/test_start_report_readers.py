@@ -87,28 +87,40 @@ async def test_the_task_gate_reads_the_start_only_when_asked(with_start: bool) -
 
 
 @pytest.mark.parametrize(
-    ("viewer", "role", "reads"),
+    ("viewer", "role", "submitter", "shown"),
     [
-        ("author", Role.CONTRIBUTOR, True),
-        ("runner", Role.CONTRIBUTOR, False),
-        ("operator", Role.ADMIN, True),
+        ("author", Role.CONTRIBUTOR, "author", "whole"),
+        ("runner", Role.CONTRIBUTOR, "runner", "nothing"),
+        ("operator", Role.ADMIN, "operator", "whole"),
+        ("operator", Role.ADMIN, "author", "whole"),
+        ("operator", Role.ADMIN, "runner", "facts"),
     ],
 )
-async def test_the_trial_payload_keeps_the_start_for_the_task_author(
-    viewer: str, role: Role, reads: bool
+async def test_the_trial_page_shows_printed_lines_only_of_a_trusted_run(
+    viewer: str, role: Role, submitter: str, shown: str
 ) -> None:
-    """A run of someone else's task never shows what that task's containers printed."""
+    """An admin reads another person's run there, so the gate answers' rule holds."""
     session = AsyncMock()
     session.scalar.return_value = "author"
     trial = SimpleNamespace(
-        task_id=uuid4(), harbor_payload={"id": "t", "_ge_start": REPORT}
+        task_id=uuid4(),
+        submitted_by=submitter,
+        harbor_payload={"id": "t", "_ge_start": PRINTED},
     )
 
     payload = await trial_projection._readable_payload(
         session, Principal(user_id=viewer, role=role), trial
     )
 
-    assert payload == ({"id": "t", "_ge_start": REPORT} if reads else {"id": "t"})
+    if shown == "nothing":
+        assert payload == {"id": "t"}
+        return
+    start = payload["_ge_start"]
+    row = start["containers"][0]
+    said = (row["log"], start["startup"]["error"], start["missing_files"])
+    whole = (["container line"], "step said", ["/app/report.md"])
+    assert said == (([], None, []) if shown == "facts" else whole)
+    assert (payload["id"], row["exit_code"]) == ("t", 3)
 
 
 @pytest.mark.parametrize(("viewer", "reads"), [("author", True), ("editor", False)])

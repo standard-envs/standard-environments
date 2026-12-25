@@ -74,7 +74,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
-from ge_api.services.gate_read import reads_start
+from ge_api.services.gate_read import shown_start
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.imported_runs import imported_run_read
 from ge_api.services.jobs import (
@@ -159,19 +159,18 @@ def apply_trial_grade_summary(
 async def _readable_payload(
     session: AsyncSession, principal: Principal, trial: Trial
 ) -> dict:
-    """The stored trial document, with what the start printed only for the task's author
-    or an operator."""
+    """The stored trial document, with as much of its recorded start as *principal*
+    reads (`shown_start`)."""
     payload = trial.harbor_payload
-    # Review finding shown invalid: the caller passes only an unredacted trial, so the
-    # viewer is the run's submitter or an admin (`viewer_owns`), who reads all of it.
     if START_REPORT_KEY not in payload:
         return payload
     author = await session.scalar(
         sa.select(Task.contributor_id).where(Task.task_id == trial.task_id)
     )
-    if reads_start(principal, author or ""):
-        return payload
-    return {key: value for key, value in payload.items() if key != START_REPORT_KEY}
+    rest = {key: value for key, value in payload.items() if key != START_REPORT_KEY}
+    record = payload[START_REPORT_KEY]
+    start = shown_start(principal, trial.submitted_by, author or "", record)
+    return rest if start is None else {**rest, START_REPORT_KEY: start}
 
 
 def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead:

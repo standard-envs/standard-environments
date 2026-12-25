@@ -178,6 +178,48 @@ async def test_a_start_that_fails_before_any_container_keeps_its_last_lines(
     assert (row["up"], row["grader"], row["log"]) == (False, False, kept)
 
 
+@pytest.mark.parametrize("works", [False, True], ids=["failed", "working"])
+async def test_a_log_that_cannot_be_read_keeps_every_service(
+    tmp_path, monkeypatch, works
+):
+    """A `logs` call past its time limit raises, also with `check=False`."""
+    env = environment(tmp_path)
+    down = "\n".join(
+        json.dumps({"Service": name, "State": "exited", "ExitCode": 3})
+        for name in ("observer", "world")
+    )
+
+    async def start(_self, force_build):
+        """Start, or fail as `compose up --wait` does."""
+        if not works:
+            raise RuntimeError("container observer exited (3)")
+
+    async def run(command, check=True, timeout_sec=None, **_kwargs):
+        """Two services down; the first one's `logs` runs out of time."""
+        if command[0] == "ps":
+            return ExecResult(stdout=down, return_code=0)
+        if command[-1] == "observer":
+            raise RuntimeError(f"Command timed out after {timeout_sec} seconds")
+        return ExecResult(stdout="no licence file\n", return_code=0)
+
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    monkeypatch.setattr(env, "_run_docker_compose_command", run)
+
+    if works:
+        await env.start(False)
+    else:
+        with pytest.raises(RuntimeError, match="exited"):
+            await env.start(False)
+
+    read = read_start_report(tmp_path / "trial", tmp_path / "trial")
+
+    assert read is not None
+    assert [(row["service"], row["log"]) for row in read["containers"]] == [
+        ("observer", []),
+        ("world", ["no licence file"]),
+    ]
+
+
 async def test_a_record_that_fails_leaves_the_start_as_it_was(tmp_path, monkeypatch):
     """Recording is diagnostics: a broken `ps` never fails a start that worked."""
     env = environment(tmp_path)
