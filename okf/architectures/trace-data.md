@@ -1681,6 +1681,8 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
 - **Lane and run:** `<workflow's name> <first 8 of its id>`, with ` evals` behind it for an eval,
   and the run `<first 8 of the round>-<first 8 of the job>`. A `/`, a `\` or a character that
   doesn't print becomes `-`, and the name is cut so that the lane fits 255 bytes.
+- **Size:** 64 MiB, as for any batch. The web relay passes the body on as it comes, so the API
+  checks the caller before anything holds it, and then counts.
 - **End:** `finish_job` ends the run, which saves its files. No run-ended event is written. The
   transaction that makes a run or a session holds the job's row (`FOR SHARE`) until it commits,
   so a job never ends beside a run it can't see yet, which would stay open. It locks the job's

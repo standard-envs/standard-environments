@@ -1,5 +1,5 @@
 import { authConfiguration } from "@/lib/auth-config";
-import { MAX_BODY_BYTES, MAX_LIVE_BATCH_BYTES, readBoundedBody } from "@/lib/request-limits";
+import { readBoundedBody } from "@/lib/request-limits";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +13,10 @@ const ROUTES = /^(?:jobs|notices|jobs\/[0-9a-f-]{36}\/(?:github-token|finish|not
 export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
   const path = (await context.params).path.join("/");
   if (!ROUTES.test(path)) return new Response(null, { status: 404 });
-  // A session's steps are a live batch, and one step can pass the shared cap.
-  const body = await readBoundedBody(request, path.endsWith("/session") ? MAX_LIVE_BATCH_BYTES : MAX_BODY_BYTES);
-  if (body === null) return new Response(null, { status: 413 });
+  // One step of a session can pass the shared cap, so its batch goes on unread: the API checks the caller first, then counts.
+  const streamed = path.endsWith("/session");
+  const body = streamed ? request.body : await readBoundedBody(request);
+  if (body === null && !streamed) return new Response(null, { status: 413 });
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   for (const name of FORWARDED_HEADERS) {
     const value = request.headers.get(name);
@@ -24,8 +25,8 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   try {
     // No deadline: one call may ask GitHub nine times, each with its own, and giving up early would strand a token nobody received.
     const response = await fetch(`${authConfiguration().upstream}/internal/refinement/${path}`, {
-      method: "POST", headers, body: body as BodyInit, cache: "no-store", signal: request.signal, redirect: "error",
-    });
+      method: "POST", headers, body: body as BodyInit, duplex: "half", cache: "no-store", signal: request.signal, redirect: "error",
+    } as RequestInit);
     const type = response.headers.get("content-type");
     const retry = response.headers.get("retry-after");
     // An answer can hold a token, so nothing on the way may keep it.

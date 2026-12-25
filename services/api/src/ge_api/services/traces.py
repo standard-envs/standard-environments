@@ -290,7 +290,7 @@ async def create_trace_folder(
     """Create a private folder owned by the authenticated account."""
     folder = TraceFolder(owner_id=principal.user_id, name=name)
     session.add(folder)
-    await _flush_folder_name(session)
+    await _flush_folder(session)
     await notify_trace_folder(session, folder.folder_id)
     return folder
 
@@ -301,7 +301,7 @@ async def rename_trace_folder(
     """Rename a folder after locking and verifying its exact owner."""
     folder = await _owned_folder(session, principal, folder_id)
     folder.name = name
-    await _flush_folder_name(session)
+    await _flush_folder(session)
     await notify_trace_folder(session, folder_id)
     return folder
 
@@ -325,18 +325,28 @@ async def keep_refinement_sessions(
     # Before the change too, so the admins who read it no longer get the notice.
     await notify_trace_folder(session, folder_id)
     folder.keeps_refinement = keeps
-    await session.flush()
+    await _flush_folder(session)
     await notify_trace_folder(session, folder_id)
     return folder
 
 
-async def _flush_folder_name(session: AsyncSession) -> None:
-    """Translate only the database's owner/name collision into a named conflict."""
+#: What to say when another workflow has a folder's place in one of these indexes.
+_TAKEN = {
+    "uq_trace_folders_owner_id_name": "you already have a workflow with that name",
+    "uq_trace_folders_keeps_refinement": (
+        "another workflow keeps refinement's sessions already"
+    ),
+}
+
+
+async def _flush_folder(session: AsyncSession) -> None:
+    """Translate only the database's own collisions of `_TAKEN` into a conflict."""
     try:
         await session.flush()
     except IntegrityError as exc:
-        if "uq_trace_folders_owner_id_name" in str(exc):
-            raise TraceConflict("you already have a workflow with that name") from exc
+        for index, why in _TAKEN.items():
+            if index in str(exc):
+                raise TraceConflict(why) from exc
         raise
 
 

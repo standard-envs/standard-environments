@@ -1,5 +1,4 @@
 import { pageLabel } from "@/lib/page-label";
-import { MAX_LIVE_BATCH_BYTES } from "@/lib/request-limits";
 import { SITE_SHORT_NAME } from "@/lib/site";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 
@@ -436,6 +435,9 @@ const MAX_SESSION_LIST_BYTES = 1024 * 1024;
 
 /** Mirrors MAX_IMAGE_REQUEST_BYTES in services/api/src/ge_api/routers/docs.py. */
 const MAX_DOC_IMAGE_REQUEST_BYTES = 8 * 1024 * 1024 + 64 * 1024;
+
+/** Mirrors MAX_LIVE_STREAM_BYTES in packages/ge-core/src/ge_core/live_trajectory.py: one live batch's cap. */
+const MAX_LIVE_BATCH_BYTES = 64 * 1024 * 1024;
 
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {

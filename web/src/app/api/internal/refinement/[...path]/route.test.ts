@@ -10,7 +10,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 function call(path: string[], fetch: typeof globalThis.fetch, headers: Record<string, string> = {}, sent: BodyInit = body): Promise<Response> {
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   vi.stubGlobal("fetch", fetch);
-  const request = new Request("https://app.example/api/internal/refinement/x", { method: "POST", headers, body: sent });
+  const request = new Request("https://app.example/api/internal/refinement/x", { method: "POST", headers, body: sent, duplex: "half" } as RequestInit);
   return POST(request, { params: Promise.resolve({ path }) });
 }
 
@@ -61,12 +61,18 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("takes a session's batch at the size of a live one, and no other call", async () => {
-  const fetch = vi.fn(async () => Response.json({}));
-  const batch = new Uint8Array(4 * 1024 * 1024);
-  expect((await call(["jobs", job, "session"], fetch as never, {}, batch)).status).toBe(200);
-  expect((await call(["jobs", job, "notices"], fetch as never, {}, batch)).status).toBe(413);
-  expect(fetch).toHaveBeenCalledTimes(1);
+it("hands a session's batch on unread, so the API refuses a stranger before anyone holds it", async () => {
+  const pull = vi.fn((controller: ReadableStreamDefaultController) => { controller.enqueue(new Uint8Array(1)); controller.close(); });
+  const batch = new ReadableStream({ pull }, { highWaterMark: 0 });
+  const response = await call(["jobs", job, "session"], (async () => new Response(null, { status: 401 })) as never, {}, batch);
+  expect(response.status).toBe(401);
+  expect(pull).not.toHaveBeenCalled();
+});
+
+it("refuses any other call past the shared cap", async () => {
+  const fetch = vi.fn();
+  expect((await call(["jobs", job, "notices"], fetch, {}, new Uint8Array(4 * 1024 * 1024))).status).toBe(413);
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("answers a POST only", async () => {

@@ -131,3 +131,45 @@
   status: pass
   method: "Read the ADR's decisions 1 to 5 and trace-data.md's section on refinement's sessions against a walk on a scratch Postgres 18: the migration up, down and up over 2,000 workflows, then the mark, the job route, the end, the save and both deletions through the real functions. Google's identity check was replaced and the store was a local folder. No refinement job has sent a session."
   details: "The kept sessions' life was walked through on a real database (ADR-0099)."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T04:09:12.101594Z"
+  kind: reread
+  status: pass
+  method: "After the rebase on the agent route, re-read ADR-0099 whole, ADR-0092's route table, decision 8 and the consequence on proxy.ts, the runbook's paragraph on the refinement routes, trace-data's section on refinement's sessions, the threat model's row on the refinement service's calls and the trace_folder row, against internal_refinement.py's twelve routes, trace_ingest._hold_job, traces.remove_trace_folder and _flush_folder, and the relay's route.ts. A scratch Postgres 18 and a local web server showed the lock, the notice, the 409 and the unread body. The rest was not re-read."
+  details: "Twelve routes; a session's batch passes the relay unread; a kept run ends with its job; its admins hear when it goes."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T04:09:12.101594Z"
+  kind: reread
+  status: pass
+  method: "After the rebase on the agent route, re-read ADR-0099 whole, ADR-0092's route table, decision 8 and the consequence on proxy.ts, the runbook's paragraph on the refinement routes, trace-data's section on refinement's sessions, the threat model's row on the refinement service's calls and the trace_folder row, against internal_refinement.py's twelve routes, trace_ingest._hold_job, traces.remove_trace_folder and _flush_folder, and the relay's route.ts. A scratch Postgres 18 and a local web server showed the lock, the notice, the 409 and the unread body. The rest was not re-read."
+  details: "Twelve routes; a session's batch passes the relay unread; a kept run ends with its job; its admins hear when it goes."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T04:09:12.101594Z"
+  kind: reread
+  status: pass
+  method: "After the rebase on the agent route, re-read ADR-0099 whole, ADR-0092's route table, decision 8 and the consequence on proxy.ts, the runbook's paragraph on the refinement routes, trace-data's section on refinement's sessions, the threat model's row on the refinement service's calls and the trace_folder row, against internal_refinement.py's twelve routes, trace_ingest._hold_job, traces.remove_trace_folder and _flush_folder, and the relay's route.ts. A scratch Postgres 18 and a local web server showed the lock, the notice, the 409 and the unread body. The rest was not re-read."
+  details: "Twelve routes; a session's batch passes the relay unread; a kept run ends with its job; its admins hear when it goes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T04:09:12.101594Z"
+  kind: reread
+  status: pass
+  method: "After the rebase on the agent route, re-read ADR-0099 whole, ADR-0092's route table, decision 8 and the consequence on proxy.ts, the runbook's paragraph on the refinement routes, trace-data's section on refinement's sessions, the threat model's row on the refinement service's calls and the trace_folder row, against internal_refinement.py's twelve routes, trace_ingest._hold_job, traces.remove_trace_folder and _flush_folder, and the relay's route.ts. A scratch Postgres 18 and a local web server showed the lock, the notice, the 409 and the unread body. The rest was not re-read."
+  details: "Twelve routes; a session's batch passes the relay unread; a kept run ends with its job; its admins hear when it goes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T04:09:12.101594Z"
+  kind: reread
+  status: pass
+  method: "After the rebase on the agent route, re-read ADR-0099 whole, ADR-0092's route table, decision 8 and the consequence on proxy.ts, the runbook's paragraph on the refinement routes, trace-data's section on refinement's sessions, the threat model's row on the refinement service's calls and the trace_folder row, against internal_refinement.py's twelve routes, trace_ingest._hold_job, traces.remove_trace_folder and _flush_folder, and the relay's route.ts. A scratch Postgres 18 and a local web server showed the lock, the notice, the 409 and the unread body. The rest was not re-read."
+  details: "Twelve routes; a session's batch passes the relay unread; a kept run ends with its job; its admins hear when it goes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T04:09:12.101594Z"
+  kind: reread
+  status: pass
+  method: "After the rebase on the agent route, re-read ADR-0099 whole, ADR-0092's route table, decision 8 and the consequence on proxy.ts, the runbook's paragraph on the refinement routes, trace-data's section on refinement's sessions, the threat model's row on the refinement service's calls and the trace_folder row, against internal_refinement.py's twelve routes, trace_ingest._hold_job, traces.remove_trace_folder and _flush_folder, and the relay's route.ts. A scratch Postgres 18 and a local web server showed the lock, the notice, the 409 and the unread body. The rest was not re-read."
+  details: "Twelve routes; a session's batch passes the relay unread; a kept run ends with its job; its admins hear when it goes."

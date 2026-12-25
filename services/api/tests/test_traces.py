@@ -246,6 +246,28 @@ async def test_a_workflow_that_keeps_refinements_sessions_is_shared_with_nobody(
     assert (folder.keeps_refinement, second.keeps_refinement) == (True, False)
 
 
+async def test_the_second_of_two_admins_who_mark_at_once_is_told_why(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Neither sees the other's mark, so the database's one-workflow index decides."""
+    monkeypatch.setattr(trace_service, "notify_trace_folder", AsyncMock())
+    folder = _folder()
+    folder.owner_id = ADMIN.user_id
+    store = Store(folder)
+    index = RuntimeError('constraint "uq_trace_folders_keeps_refinement"')
+    taken = AsyncMock(side_effect=IntegrityError("update folder", {}, index))
+    monkeypatch.setattr(store, "flush", taken)
+    with pytest.raises(HTTPException) as refused:
+        await traces.keep_refinement_sessions(
+            ADMIN,
+            cast(AsyncSession, store),
+            FOLDER_ID,
+            traces.RefinementSessionsWrite(keeps=True),
+        )
+    assert refused.value.status_code == 409
+    assert "keeps refinement's sessions already" in refused.value.detail
+
+
 async def test_folder_list_is_scoped_to_owner_or_share() -> None:
     """The list query includes both ways the principal can read a folder."""
     session = AsyncMock(spec=AsyncSession)
