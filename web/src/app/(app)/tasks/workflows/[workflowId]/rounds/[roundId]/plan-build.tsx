@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 
+import { useSwitchedOn } from "@/components/workflow-refinement";
 import { RoundSteps } from "@/components/workflow-round";
 import { fetchEvalForm, fetchPullRequestState, fetchRoundPatch, refinementKeys, type RoundPlan } from "@/data/refinement-client";
 import { saveBlob } from "@/lib/download";
@@ -50,12 +51,14 @@ export function PlanBuild({ place, data, owned }: { place: CommentPlace; data: R
 /** The way to the eval form, while the service offers an eval of this round: asked when shown and on its notices. */
 function MakeEval({ place }: { place: CommentPlace }) {
   const { userId, workflowId, roundId } = place;
+  const starts = useSwitchedOn("eval-creator") === true;
   const form = useQuery({
     // Under the round's key, so what reads the round again asks this again too.
     queryKey: [...refinementKeys.round(userId, workflowId, roundId), "eval-offer"],
     queryFn: ({ signal }) => fetchEvalForm(workflowId, roundId, signal),
+    enabled: starts,
   });
-  const offered = !form.isError && form.data?.actions.some((action) => action.id === "start");
+  const offered = starts && !form.isError && form.data?.actions.some((action) => action.id === "start");
   return offered ? <MakeEvalLink workflowId={workflowId} roundId={roundId} /> : null;
 }
 

@@ -374,6 +374,11 @@ another: every job's machine runs as the same Google account.
     admitted goes on to its end. A job with no role runs no agent and is not checked. A
     person's jobs run on their own pick at every level, never on an admin's.
 
+    The workflow's pages ask the same switch (`GET /analyses/launch-options`) and draw nothing
+    that starts a job for an owner it leaves out, except the way to turn off a lane that is on.
+    The routes behind those buttons have no check of their own. A page opened earlier, or one
+    whose read of the switch failed, still draws them, and admission refuses what they start.
+
     The eval form picks one eval's choices. Its start takes each role's `credential_id` out of
     the request, refuses one that the owner can't spend on that CLI, keeps the rest under the
     eval's id before the service is asked, and sends the service no credential. They stay
@@ -392,8 +397,11 @@ another: every job's machine runs as the same Google account.
     owner reads which chosen one was removed. Saving takes only a credential of theirs that
     could run the CLI now, and answers the same for another person's as for one that does not
     exist. A new choice counts from the next job; a running job keeps what it was admitted with.
+    The same answer has the owner's picks under Settings, Plugins (`picks`): for each role of a
+    refinement and of an eval, its picks in the order an admission takes them.
 
     The settings page shows the choice under the agent, for the CLI that level's agent runs.
+    Where neither level has saved an agent, it shows the one picked under Settings, Plugins.
     The service's records name a CLI as it does itself (`claude`, `codex`, `agy`), so the page
     maps each to the app's name, and draws nothing for one it can't name.
 

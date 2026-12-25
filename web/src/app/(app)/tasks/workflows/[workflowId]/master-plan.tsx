@@ -63,7 +63,9 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
         <div className="space-y-1 border-t border-border-soft pt-3">
           <Master workflowId={workflowId} userId={userId} round={latest} named={named} linked={linked} />
           {latest.status === "plan_failed" ? (
-            <p className="text-[11px] text-muted">A master is not tried again on its own. Use Plan the master again.</p>
+            <p className="text-[11px] text-muted">
+              A master is not tried again on its own.{workflow.replan ? " Use Plan the master again." : ""}
+            </p>
           ) : null}
         </div>
       ) : null}

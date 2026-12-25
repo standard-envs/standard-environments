@@ -19972,6 +19972,30 @@
         "title": "PersonNameRead",
         "type": "object"
       },
+      "PickedAgent": {
+        "description": "What a person picked under Settings, Plugins.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "effort": {
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cli",
+          "model",
+          "effort"
+        ],
+        "title": "PickedAgent",
+        "type": "object"
+      },
       "PlainValue": {
         "additionalProperties": false,
         "description": "A name filled with text stored with the run: an `.env` line holds no break, and\nthe job row no NUL.",
@@ -20449,6 +20473,56 @@
           }
         },
         "title": "PluginOwnPickWrite",
+        "type": "object"
+      },
+      "PluginPickRead": {
+        "description": "What the caller picked under Settings, Plugins for one role of a job.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/PickedAgent"
+          },
+          "credential": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plugin": {
+            "title": "Plugin",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "enum": [
+                  "choice_removed",
+                  "choice_unusable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin",
+          "role",
+          "agent",
+          "credential",
+          "problem"
+        ],
+        "title": "PluginPickRead",
         "type": "object"
       },
       "PluginPickWrite": {
@@ -38065,11 +38139,19 @@
             },
             "title": "Clis",
             "type": "array"
+          },
+          "picks": {
+            "items": {
+              "$ref": "#/components/schemas/PluginPickRead"
+            },
+            "title": "Picks",
+            "type": "array"
           }
         },
         "required": [
           "clis",
-          "choices"
+          "choices",
+          "picks"
         ],
         "title": "WorkflowCredentialsRead",
         "type": "object"

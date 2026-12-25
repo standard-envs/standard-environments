@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as analysesApi from "@/data/analyses-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
@@ -544,4 +545,40 @@ it.each([`rounds/${ROUND}`, "settings", "credentials"])("shows no form while the
   made.down = "";
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await startButton()).toBeVisible();
+});
+
+it("starts each role on its pick under Settings, Plugins, and the builder on the workflow's agent first", async () => {
+  /** A pick for one role of an eval. */
+  const pick = (name: string, cli: string) => ({
+    plugin: "eval-creator", role: name, agent: { cli, model: `picked-${name}`, effort: "low" },
+    credential: { credential_id: `${cli}-other`, label: "Other", kind: "api_key" }, problem: null,
+  });
+  const made = app(formDoc(), [AGENT]);
+  made.keys = { ...KEYS, picks: [pick("builder", "codex"), pick("judge", "codex"), pick("review", "claude-code")] };
+  renderForm();
+  await startButton();
+  expect(part("Judge").getByLabelText("Sign-in or key")).toHaveDisplayValue("From Settings, Plugins: Other");
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0].roles).toMatchObject({
+    builder: { cli: "claude-code", model: "made-up-opus" },
+    judge: { cli: "codex", model: "picked-judge", effort: "low" },
+    review: { cli: "claude-code", model: "picked-review", effort: "low" },
+  });
+
+  cleanup();
+  window.sessionStorage.clear();
+  made.settings = [{ ...AGENT, inherited_from: "default" }];
+  renderForm();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(2));
+  expect(made.sent[1].roles).toMatchObject({ builder: { cli: "codex", model: "picked-builder", effort: "low" } });
+});
+
+it("tells an owner whom Settings, Plugins leaves out why there is no form", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: "off" });
+  app();
+  renderForm();
+  expect(await screen.findByText("This is not switched on for your account. An admin can switch it on under Settings, Plugins.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Start eval" })).toBeNull();
 });

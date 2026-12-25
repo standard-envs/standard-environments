@@ -801,8 +801,9 @@ folder; a run with no record says its end hasn't reached the service, unless the
 nothing about the workflow at all. It reads the folder, its runs and
 `GET /refinement/workflows/{id}`, each under the rules above, re-reads the last on
 `refinement:<id>` and the other two on `trace_folder:<id>`. Only its owner gets buttons, drawn
-from the records' actions (STA-1440); a finished run with no record has Refine too. After a
-press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
+from the records' actions (STA-1440); a finished run with no record has Refine too. An owner
+whom Settings, Plugins leaves out gets none that starts a job, here and on the plan's page, and
+the form pages say why (ADR-0092). After a press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
 a 404 that the run or the round was not found, and for a 502, 503 or dropped connection that the
 press may be under way (unless the app says it sent nothing), and presses nothing again.
 
@@ -828,7 +829,9 @@ record and not the service's (ADR-0092). The page reads
 `GET /refinement/workflows/{id}/credentials` with the lane, saves one role's pick through
 `PUT /refinement/workflows/{id}/credentials/{role}`, re-reads on `credentials:<owner>` and on
 `refinement:<id>`, which a saved or cleared choice queues, and draws
-no row where that read answers 404.
+no row where that read answers 404. That read also has the owner's picks under Settings,
+Plugins: a workflow or lane with no agent of its own shows the picked one, and the first entry
+of each list names the picked sign-in or key. The eval form starts its roles on them too.
 
 A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
 the workflow's page links to from each round whose planner has started, and an event log

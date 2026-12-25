@@ -5,7 +5,7 @@ import { useId } from "react";
 import { AgentSettingField } from "@/components/workflow-agent-field";
 import { choiceName } from "@/components/workflow-credential-field";
 import type { CredentialKind } from "@/contracts";
-import { appCli, type CredentialChoice, type RefinementCredentials, type RefinementSetting } from "@/data/refinement-client";
+import { appCli, type CredentialChoice, picksFor, type RefinementCredentials, type RefinementSetting } from "@/data/refinement-client";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 
 /** One role's CLI and model as the form holds them; `model` is null until one is picked. */
@@ -37,13 +37,16 @@ export function signInOf(
   const mine = read.choices.filter((choice) => choice.role === role && choice.cli === name);
   const saved = mine.find((choice) => choice.lane === lane) ?? mine.find((choice) => choice.lane === "");
   const fallback = offered.credentials.find((each) => each.credential_id === offered.default_id);
+  const plugins = picksFor(read, "eval-creator", role).find((pick) => pick.agent.cli === name);
   let unpicked = fallback ? `Your default: ${fallback.label}` : "Your default";
   if (saved) unpicked = `Saved for ${saved.lane || workflowName}: ${choiceName(saved)}`;
+  else if (plugins) unpicked = `From Settings, Plugins: ${choiceName(plugins)}`;
   let problem: string | null = null;
-  if (saved) {
-    if (saved.problem) {
-      const why = saved.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
-      problem = `The saved one ${why}. Choose another.`;
+  const kept = saved ?? plugins;
+  if (kept) {
+    if (kept.problem) {
+      const why = kept.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
+      problem = `The ${saved ? "saved one" : "one picked under Settings, Plugins"} ${why}. Choose another.`;
     }
   } else if (!offered.credentials.length) problem = `No sign-in or key for ${cliName}. Add one in Settings.`;
   else if (offered.default_problem === "credential_ambiguous") problem = `You have more than one for ${cliName}. Choose one.`;

@@ -1,17 +1,22 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import { fetchAnalysisLaunchOptions, pluginLaunchOptionsKey } from "@/data/analyses-client";
 import {
   fetchRefinementList,
   fetchWorkflowRefinement,
   recordsOf,
   refinementKeys,
+  withoutStarts,
+  type JobPlugin,
   type RefinementWorkflow,
   type WorkflowRecords,
 } from "@/data/refinement-client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 export const UNAVAILABLE = "Refinement is unavailable. Try again later.";
@@ -35,6 +40,29 @@ export function Failure({ text, onRetry }: { text: string; onRetry?: () => void 
       ) : null}
     </p>
   );
+}
+
+/** Whether Settings, Plugins lets the reader start *plugin*'s jobs; null until that is known. Until then no
+ * press is drawn, so none shows and then goes. */
+export function useSwitchedOn(plugin: JobPlugin, asked = true): boolean | null {
+  const { identity } = useIdentity();
+  const options = useQuery({
+    queryKey: pluginLaunchOptionsKey(identity.userId, identity.role, plugin),
+    queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal, plugin),
+    enabled: asked,
+  });
+  if (options.isPending) return null;
+  // With no answer the presses are drawn: a job the switch refuses is refused at its admission too.
+  return !options.data?.refusal;
+}
+
+/** A form that starts one of *plugin*'s jobs, or why there is none for its reader. */
+export function SwitchedOn({ plugin, children }: { plugin: JobPlugin; children: ReactNode }) {
+  const on = useSwitchedOn(plugin);
+  if (on === null) return <p role="status" className="font-mono text-[11px] text-faint">Loading form…</p>;
+  if (on) return children;
+  // Review note: it fits every refusal. With nothing picked these two run on the person's defaults, so only the switch refuses.
+  return <Failure text="This is not switched on for your account. An admin can switch it on under Settings, Plugins." />;
 }
 
 /** One workflow's records and whether the last re-read of them failed. */
@@ -63,9 +91,11 @@ export function useWorkflowRefinement(workflowId: string, userId: string, setUp:
   const list = useRefinementList(userId, setUp);
   const seed = list.data && recordsOf(list.data, workflowId);
   const key = refinementKeys.workflow(userId, workflowId);
+  const starts = useSwitchedOn("workflow-refinement", setUp);
   const one = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => readWorkflow(workflowId, signal),
+    select: starts ? undefined : withoutStarts,
     enabled: setUp && seed !== undefined,
     initialData: seed,
     initialDataUpdatedAt: list.dataUpdatedAt,
@@ -80,9 +110,11 @@ export function useWorkflowRefinement(workflowId: string, userId: string, setUp:
 /** The records of one workflow for its own page, which reads no list, re-read on the workflow's notices. */
 export function useWorkflowRecords(workflowId: string, userId: string) {
   const key = refinementKeys.workflow(userId, workflowId);
+  const starts = useSwitchedOn("workflow-refinement");
   const one = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => readWorkflow(workflowId, signal),
+    select: starts ? undefined : withoutStarts,
     // The list card may have cached the workflow with no runs or rounds, which this page shows.
     // Review note: Infinity leaves no return visit stale. The page subscribes anew, and a newly ready stream
     // re-reads what it newly hears (LiveEvents.onReady; the test "on coming back").

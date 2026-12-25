@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:47:59.678709Z"
+  kind: reread
+  status: pass
+  method: "Read decision 16 whole against refinement_credentials.read_choices, _read_picks, _picks_for and choose_credentials, plugin_runs.launch_options, and the web's useSwitchedOn, withoutStarts, withoutPresses and WorkflowAgentRows. The other decisions were not re-read."
+  details: "The pages draw nothing that starts a job for an owner the switch leaves out, and the credentials answer lists the picks under Settings, Plugins."
+- note: "okf/architectures/trace-data.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:01.315581Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on the workflow's page, Sign-in or key, the plan's page and the eval form against workflow-page.tsx, workflow-run-actions.tsx, custom-refinements.tsx, plan-page.tsx, plan-build.tsx, refine-form.tsx, eval-form.tsx and workflow-credential-field.tsx. The rest was not re-read."
+  details: "An owner whom Settings, Plugins leaves out gets no press that starts a job; the settings page and the eval form show what is picked there."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:03.021422Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the workflow page's actions, the plan page's eval paragraph and Loop settings against tasks.json. The rest was not re-read."
+  details: "The Evaluations guide says what is left for an owner who is left out and what each role of an eval starts on."
+- note: "okf/architectures/task-qa.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:04.742328Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for launch-options and settings/plugins and read the lines found. They speak of the chat plugins' reads of the switch, which are unchanged."
+  details: "A saved card in Settings, Plugins also makes the workflow pages read their sign-ins again."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:06.490330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for the credentials route and read its one line, which names the two operations and stays true. The note was not read otherwise."
+  details: "openapi.json: the credentials answer of a workflow gains picks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:06.490330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for WorkflowCredentialsRead and refinement/workflows/{id}/credentials and found nothing. The notes were not read otherwise."
+  details: "openapi.json: the credentials answer of a workflow gains picks."
+- note: "okf/architectures/run-submission.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:06.490330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for WorkflowCredentialsRead and refinement/workflows/{id}/credentials and found nothing. The notes were not read otherwise."
+  details: "openapi.json: the credentials answer of a workflow gains picks."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:06.490330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for WorkflowCredentialsRead and refinement/workflows/{id}/credentials and found nothing. The notes were not read otherwise."
+  details: "openapi.json: the credentials answer of a workflow gains picks."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:06.490330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for WorkflowCredentialsRead and refinement/workflows/{id}/credentials and found nothing. The notes were not read otherwise."
+  details: "openapi.json: the credentials answer of a workflow gains picks."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent2/refine-plugin-pages"
+  at: "2026-12-25T04:48:06.490330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for WorkflowCredentialsRead and refinement/workflows/{id}/credentials and found nothing. The notes were not read otherwise."
+  details: "openapi.json: the credentials answer of a workflow gains picks."

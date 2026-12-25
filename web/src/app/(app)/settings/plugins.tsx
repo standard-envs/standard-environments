@@ -47,6 +47,7 @@ import {
 import { API_BASE_URL } from "@/lib/api-base";
 import { usePluginConversationsPage } from "@/data/plugin-conversations-hooks";
 import { usePluginRunsPage } from "@/data/plugin-runs-hooks";
+import { refinementKeys } from "@/data/refinement-client";
 import type { PluginHistoryAfter } from "@/lib/zero-reads";
 import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
@@ -548,6 +549,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
       }
       void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY });
       void queryClient.invalidateQueries({ queryKey: launchOptionsKey(identity.userId, identity.role) });
+      void queryClient.invalidateQueries({ queryKey: refinementKeys.allCredentials(identity.userId) });
     },
   });
   const setUp = isSetUp(plugin);

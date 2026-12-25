@@ -1,19 +1,21 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useId } from "react";
 
 import { refusalOf } from "@/components/workflow-refinement";
-import type { SettingPlace } from "@/components/workflow-setting-field";
+import { SettingRow, type SettingPlace } from "@/components/workflow-setting-field";
 import { FieldHelp } from "@/components/ui/field-help";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   fetchRefinementCredentials,
+  picksFor,
   refinementKeys,
   saveRefinementCredential,
   type AgentPick,
   type CredentialChoice,
+  type PluginPick,
   type RefinementCredentials,
   type RefinementSetting,
 } from "@/data/refinement-client";
@@ -28,19 +30,20 @@ const GONE = "gone";
 
 type CliCredentials = RefinementCredentials["clis"][number];
 
-/** A saved choice by its name, with why it runs nothing. */
-export function choiceName(choice: CredentialChoice): string {
+/** A saved choice or pick by its name, with why it runs nothing. */
+export function choiceName(choice: Pick<CredentialChoice, "credential" | "problem">): string {
   if (!choice.credential) return "A removed sign-in or key";
   if (choice.problem === "choice_removed") return `${choice.credential.label} (removed)`;
   return choice.problem ? `${choice.credential.label} (can't be used)` : choice.credential.label;
 }
 
 /** Why the next refinement would not start with what is shown, or null when it would. */
-function noticeOf(choice: CredentialChoice | undefined, offered: CliCredentials, cliName: string): string | null {
-  if (choice) {
-    if (!choice.problem) return null;
-    const why = choice.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
-    return `This one ${why}. The next refinement won't start until you choose another.`;
+function noticeOf(choice: CredentialChoice | undefined, pick: PluginPick | undefined, offered: CliCredentials, cliName: string): string | null {
+  const shown = choice ?? pick;
+  if (shown) {
+    if (!shown.problem) return null;
+    const why = shown.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
+    return `${choice ? "This one" : "The one picked under Settings, Plugins"} ${why}. The next refinement won't start until you choose another.`;
   }
   // With none listed there is nothing to choose, whatever the route says of the default.
   if (!offered.credentials.length) return `No sign-in or key for ${cliName}. Add one in Settings.`;
@@ -54,13 +57,23 @@ function noticeOf(choice: CredentialChoice | undefined, offered: CliCredentials,
   }
 }
 
-/** Which of the owner's sign-ins, keys and CLI API proxies the planner and the builder run on, under the agent they run. */
-export function WorkflowCredentialField({ agent, place }: { agent: RefinementSetting; place: SettingPlace }) {
+/** *setting*, on what Settings, Plugins picked where neither the lane nor the workflow saved an agent. The planner
+ * and the builder share that one pick, so the builder's stands for both. */
+function pickedAgent(setting: RefinementSetting, read: RefinementCredentials | undefined): RefinementSetting {
+  const [pick] = setting.inheritedFrom === "default" ? picksFor(read, "workflow-refinement", "builder") : [];
+  const cli = pick && setting.choices.find((choice) => appCli(choice.value) === pick.agent.cli);
+  return cli ? { ...setting, value: { ...pick.agent, cli: cli.value }, inheritedFrom: "plugins" } : setting;
+}
+
+/** The agent a workflow or lane runs on, with what its owner's planner and builder sign in with under it. */
+export function WorkflowAgentRows({ setting, inherited, place }: {
+  setting: RefinementSetting;
+  inherited?: RefinementSetting;
+  place: SettingPlace;
+}) {
   const { workflowId, userId, lane, owned } = place;
-  // The service's format makes an agent's value an object, never null.
-  const service = (agent.value as AgentPick).cli;
-  const cli = appCli(service);
-  const asked = owned && cli !== undefined;
+  const unsaved = setting.inheritedFrom === "default";
+  const asked = owned && (unsaved || appCli((setting.value as AgentPick).cli) !== undefined);
   const key = refinementKeys.credentials(userId, workflowId);
   const credentials = useQuery({
     queryKey: [...key, lane ?? ""],
@@ -69,15 +82,39 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
   });
   // A choice saved in another tab is announced for the workflow, not as a credential.
   useLiveSubjects([asked && liveSubject.credentials(userId), asked && liveSubject.refinement(workflowId)], key);
+  // The pick may put another agent in the row, so it isn't drawn before that is known.
+  if (asked && unsaved && !credentials.isFetched) {
+    return <p role="status" className="py-2.5 font-mono text-[11px] text-faint">Loading agent…</p>;
+  }
+  const agent = pickedAgent(setting, credentials.data);
+  return (
+    <>
+      <SettingRow setting={agent} inherited={inherited} place={place} />
+      {asked ? <WorkflowCredentialField agent={agent} credentials={credentials} place={place} /> : null}
+    </>
+  );
+}
+
+/** Which of the owner's sign-ins, keys and CLI API proxies the planner and the builder run on, under the agent they run. */
+function WorkflowCredentialField({ agent, credentials, place }: {
+  agent: RefinementSetting;
+  credentials: UseQueryResult<RefinementCredentials>;
+  place: SettingPlace;
+}) {
+  // The service's format makes an agent's value an object, never null.
+  const service = (agent.value as AgentPick).cli;
+  const cli = appCli(service);
   // Where refinement is not set up the route is not there, and there is nothing to say.
   const absent = credentials.error instanceof DatasetRequestError && credentials.error.status === 404;
-  if (!asked || absent) return null;
+  if (cli === undefined || absent) return null;
   const offered = credentials.data?.clis.find((each) => each.cli === cli);
   if (!offered && !credentials.isError) return null;
   const choices = credentials.data?.choices.filter((choice) => choice.cli === cli) ?? [];
   const cliName = agent.choices.find((choice) => choice.value === service)?.label ?? service;
-  // With nothing listed and nothing saved there is no select to draw.
-  const nothing = offered?.credentials.length === 0 && choices.length === 0;
+  /** What Settings, Plugins picked for *role* on this CLI. */
+  const pickOf = (role: string) => picksFor(credentials.data, "workflow-refinement", role).find((pick) => pick.agent.cli === cli);
+  // With nothing listed, saved or picked there is no select to draw.
+  const nothing = offered?.credentials.length === 0 && choices.length === 0 && !ROLES.some(([role]) => pickOf(role));
 
   return (
     <div role="group" aria-label={LABEL} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
@@ -94,7 +131,7 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
             </button>
           </p>
         ) : null}
-        {offered && nothing ? <p className="text-[11.5px] text-warn">{noticeOf(undefined, offered, cliName)}</p> : null}
+        {offered && nothing ? <p className="text-[11.5px] text-warn">{noticeOf(undefined, undefined, offered, cliName)}</p> : null}
         {offered && !nothing
           ? ROLES.map(([role, label]) => (
               <RoleSelect
@@ -105,6 +142,7 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
                 offered={offered}
                 cliName={cliName}
                 choices={choices.filter((choice) => choice.role === role)}
+                pick={pickOf(role)}
                 place={place}
               />
             ))
@@ -115,13 +153,15 @@ export function WorkflowCredentialField({ agent, place }: { agent: RefinementSet
 }
 
 /** One role's select: what it falls back to, each usable credential, and a saved one that can't be used. */
-function RoleSelect({ role, label, offered, cliName, choices, place }: {
+function RoleSelect({ role, label, offered, cliName, choices, pick, place }: {
   role: string;
   label: string;
   offered: CliCredentials;
   cliName: string;
   /** This role's saved choices for this CLI: the workflow's, and the lane's on a lane. */
   choices: readonly CredentialChoice[];
+  /** This role's pick under Settings, Plugins. */
+  pick: PluginPick | undefined;
   place: SettingPlace;
 }) {
   const { workflowId, userId, workflowName, lane = "" } = place;
@@ -140,10 +180,11 @@ function RoleSelect({ role, label, offered, cliName, choices, place }: {
   const fallback = offered.credentials.find((each) => each.credential_id === offered.default_id);
   let first = "Your default";
   if (inherited) first = `Same as ${workflowName}: ${choiceName(inherited)}`;
+  else if (pick) first = `From Settings, Plugins: ${choiceName(pick)}`;
   else if (fallback) first = `Your default: ${fallback.label}`;
   else if (offered.default_problem === "credential_ambiguous") first = "Your default (none set)";
   const chosen = own ? (own.credential?.credential_id ?? GONE) : "";
-  const notice = noticeOf(own ?? inherited, offered, cliName);
+  const notice = noticeOf(own ?? inherited, pick, offered, cliName);
 
   return (
     <div className="space-y-1">

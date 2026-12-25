@@ -2,11 +2,10 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { Fragment } from "react";
 
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { Chip } from "@/components/ui/chip";
-import { WorkflowCredentialField } from "@/components/workflow-credential-field";
+import { WorkflowAgentRows } from "@/components/workflow-credential-field";
 import { WorkflowDatabase } from "@/components/workflow-database";
 import { WorkflowRepository } from "@/components/workflow-repository";
 import { SettingRow, type SettingPlace } from "@/components/workflow-setting-field";
@@ -88,17 +87,18 @@ function LoopSettings({ folder, userId, lane, failed }: {
             <div className="divide-y divide-border-soft">
               {rows
                 .filter((setting) => !drawnElsewhere(setting.name, lane))
-                .map((setting) => (
-                  // A box half typed for one lane is not carried to another.
-                  <Fragment key={`${lane ?? ""} ${setting.name}`}>
-                    <SettingRow
+                .map((setting) => {
+                  const Row = setting.type === "agent" ? WorkflowAgentRows : SettingRow;
+                  return (
+                    <Row
+                      // A box half typed for one lane is not carried to another.
+                      key={`${lane ?? ""} ${setting.name}`}
                       setting={setting}
                       inherited={lane ? settings.data?.workflow.find((each) => each.name === setting.name) : undefined}
                       place={place}
                     />
-                    {setting.type === "agent" ? <WorkflowCredentialField agent={setting} place={place} /> : null}
-                  </Fragment>
-                ))}
+                  );
+                })}
             </div>
           </div>
         </section>
