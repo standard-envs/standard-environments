@@ -805,6 +805,8 @@ async def save_settings(
             code="launch_not_offered",
         )
     given = await _checked_picks(session, principal, found, pick, roles)
+    if found.manifest.own_picks:
+        refuse_keyless_own_picks(given.values())
     row = await session.get(PluginSettings, name, with_for_update=True)
     # An Everyone card shows the saver's own pick: Off saves that pick as theirs, and
     # only an actual pick replaces the shared one the card was not showing.

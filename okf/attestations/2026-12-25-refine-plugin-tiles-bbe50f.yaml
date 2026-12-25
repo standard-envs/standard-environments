@@ -152,3 +152,17 @@
   status: unknown
   method: "Dependency-only: Searched both notes for plugin card, plugins.cards, plugins.picks and own_picks, and found nothing. The notes were not read otherwise."
   details: "zero-display-sync.md says what a card with own_picks shows."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:56:03.964676Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on keyless picks under the launch switch, and External plugins up to The order, against plugin_runs.save_settings, refuse_keyless_own_picks and settings/plugins.tsx after the review's fixes. The other sections were not re-read."
+  details: "An admin's own pick on a plugin with own_picks is refused without a credential, as a person's own save is."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent2/refine-plugin"
+  at: "2026-12-25T03:56:05.571289Z"
+  kind: reread
+  status: pass
+  method: "Read decision 16 from its table to the eval form against refinement_credentials.choose_credentials, plugin_of and _plugin_picks after the review's fixes. The other decisions were not re-read."
+  details: "The switch and the pick go by one rule for which plugin a job is for; no decision changed."

@@ -449,7 +449,7 @@ function PickSelector({
           rowErrors={pick.picker.rowErrors}
           unreadable={pick.picker.unreadable}
           targets={chosen ?? []}
-          onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : [])}
+          onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : ownPicks ? null : [])}
           isLoading={pick.agents.isPending}
           devUserId={identity.userId}
           credentials={vault.resources.credentials}
@@ -470,7 +470,7 @@ function PickSelector({
           <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
         ) : null}
         {ownPicks && chosen === null ? (
-          <span className="text-[12px] text-muted">Nothing picked, so your default is used.</span>
+          <span className="text-[12px] text-muted">Uses your default</span>
         ) : null}
         {ownPicks && chosen !== null ? (
           <Button type="button" size="sm" className="justify-self-start" onClick={() => setChosen(null)}>
@@ -564,11 +564,9 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
                   ))}
                 </select>
               </label>
-              {plugin.external ? (
+              {plugin.external && !plugin.ownPicks ? (
                 <p className="mt-2 max-w-[520px] text-[12px] text-muted">
-                  {plugin.ownPicks
-                    ? "Each person's jobs run on their own pick, never on an admin's. Switching it off stops new jobs; one that is running goes on to its end."
-                    : "This plugin runs outside the app. Its runner asks for the pick below with the SE key of the admin who saved it, and Off stops it."}
+                  This plugin runs outside the app. Its runner asks for the pick below with the SE key of the admin who saved it, and Off stops it.
                 </p>
               ) : null}
             </Panel>

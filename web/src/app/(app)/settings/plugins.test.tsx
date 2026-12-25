@@ -880,7 +880,7 @@ it("saves a separate pick for each role a plugin declares", async () => {
   expect(screen.queryByText("Launches wait until a CLI, model and credential are picked.")).not.toBeInTheDocument();
 });
 
-it("lets a person put a role of an own-picks plugin back on their default", async () => {
+it.each(["Use my default", "remove"])("puts a role of an own-picks plugin back on the person's default: %s", async (press) => {
   const user = userEvent.setup();
   const card: pluginsApi.PluginSettings = {
     ...UNSET,
@@ -906,7 +906,7 @@ it("lets a person put a role of an own-picks plugin back on their default", asyn
 
   const role = await screen.findByRole("group", { name: "How your agent role runs" });
   expect(screen.getByText("Set up")).toBeInTheDocument();
-  await user.click(within(role).getByRole("button", { name: "Use my default" }));
+  await user.click(within(role).getByText(press));
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   expect(save.mock.calls[0]?.[1].rolePicks?.agent).toMatchObject({ agent: null, model: null, credentialId: null });

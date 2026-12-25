@@ -343,14 +343,10 @@ async def test_off_on_an_everyone_card_saves_the_pick_as_the_admins_own(
 
 
 async def test_a_plugin_of_own_picks_never_shares_an_admins(monkeypatch) -> None:
-    """At Admins only too the pick an admin saves is theirs alone, and no runner may
-    ask for it."""
-
-    async def picks(*_args, **_kwargs):
-        """A complete pick."""
-        return {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
-
-    own, shared = AsyncMock(), AsyncMock()
+    """At Admins only too the pick an admin saves is theirs alone and has a key, and
+    no runner may ask for it."""
+    given = {plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
+    picks, own, shared = AsyncMock(return_value=given), AsyncMock(), AsyncMock()
     found = _found(external=True, own_picks=True)
     monkeypatch.setattr(plugin_runs, "load", lambda name: found)
     monkeypatch.setattr(plugin_runs, "_checked_picks", picks)
@@ -372,6 +368,13 @@ async def test_a_plugin_of_own_picks_never_shares_an_admins(monkeypatch) -> None
     with pytest.raises(PluginRunRefused) as refused:
         await external_order(session, None, ADMIN, "review", gateway_base_url=None)
     assert refused.value.code == "not_external"
+    keyless = PluginPick("claude", "m", None)
+    picks.return_value = {plugin_runs.DEFAULT_ROLE: keyless}
+    with pytest.raises(PluginRunRefused) as unkeyed:
+        await save_settings(
+            session, ADMIN, "review", launch=PluginLaunch.ADMINS, pick=keyless
+        )
+    assert unkeyed.value.code == "own_credential_required"
 
 
 async def test_an_external_order_refuses_a_card_that_cannot_place_one(

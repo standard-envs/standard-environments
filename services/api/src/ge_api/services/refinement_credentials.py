@@ -163,35 +163,35 @@ async def choose_credentials(
         if credential is None or problem is not None:
             raise role_refused(problem or "choice_removed", role)
         chosen[role] = credential.credential_id
-    picks = await _plugin_picks(session, owner, unchosen, may_write)
+    plugin = plugin_of(roles, may_write)
+    picks = await _plugin_picks(session, owner, unchosen, plugin)
     for role, cli in unchosen.items():
         if role not in picks:
             chosen[role] = await _credential_for(session, owner, role, cli)
             continue
-        plugin, credential = picks[role]
+        picked_in, credential = picks[role]
         problem = _problem(credential, cli)
         if credential is None or problem is not None:
             why = role_refused(problem or "choice_removed", role)
             raise RefinementRefused(
-                why.code, f"{why}: {_TITLES[plugin]}, under Settings, Plugins"
+                why.code, f"{why}: {_TITLES[picked_in]}, under Settings, Plugins"
             )
         chosen[role] = credential.credential_id
     return chosen
 
 
 async def _plugin_picks(
-    session: AsyncSession, owner: str, roles: Mapping[str, str], may_write: bool
+    session: AsyncSession, owner: str, roles: Mapping[str, str], plugin: str
 ) -> dict[str, tuple[str, UserCredential | None]]:
-    """The plugin whose pick is for the CLI of each of *roles*, and the credential
-    picked there; None for one that is gone."""
+    """For each of *roles* in a job for *plugin*: whose pick is for its CLI, and the
+    credential picked there. None means it was deleted: no save takes a keyless pick."""
     if not roles:
         return {}
     saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN, EVAL_PLUGIN))
     refines = saved[REFINEMENT_PLUGIN].get(REFINEMENT_ROLE)
     picks: dict[str, UserPluginPick] = {}
     for role, cli in roles.items():
-        # An eval's builder never pushes, and that of a refinement always may.
-        evals = None if may_write else saved[EVAL_PLUGIN].get(role)
+        evals = saved[EVAL_PLUGIN].get(role) if plugin == EVAL_PLUGIN else None
         both = (evals, refines if role in get_args(SettingsRole) else None)
         for pick in both:
             if pick is not None and pick.agent == cli:
