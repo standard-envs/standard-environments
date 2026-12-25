@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactN
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
 import { PersonName } from "@/components/person-name";
-import { useTargetPick } from "@/components/run-setup";
+import { NO_MODEL_REFUSAL, useTargetPick } from "@/components/run-setup";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { paletteForEntity } from "@/components/ui/entity-chip";
@@ -379,6 +379,9 @@ const SINGLE = "";
 /** What a pick with no credential of the viewer's own needs before it can be saved. */
 const NO_OWN_KEY = "Choose one of your own sign-ins or API keys.";
 
+/** The run picker's missing-model words speak of a run; a card only saves. */
+const NO_MODEL_TO_SAVE = "Pick a model to save this pick.";
+
 /** One pick's run-form picker: the roster the plugin's CLIs (or a role's) draw on, the
  *  saved pick it reopens on, and the pick it reports as the viewer changes it. */
 function PickSelector({
@@ -425,7 +428,7 @@ function PickSelector({
   const routed = request && first && !routeRefused ? pickFromRequest(request, first) : null;
   // A CLI with no credential is the platform key's route, which runs no plugin.
   const keyless = Boolean(routed?.agent && !routed.credentialId);
-  const refusal = routeRefused ?? (keyless ? NO_OWN_KEY : null);
+  const refusal = routeRefused === NO_MODEL_REFUSAL ? NO_MODEL_TO_SAVE : routeRefused ?? (keyless ? NO_OWN_KEY : null);
   const picked = keyless ? null : routed;
   const agents = pick.picker.agents.filter((agent) => clis.includes(agent.name));
   // Until a picked harness is read, `chosen` still holds the one before it, which Save would store.

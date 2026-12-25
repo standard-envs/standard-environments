@@ -71,6 +71,8 @@ import { gatewayCredentialRefusal, ownKeyRoute, routeLacksModelRefusal, selected
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
+/** Named so a page that only saves can say this in its own words. */
+export const NO_MODEL_REFUSAL = "Pick a model to start the run.";
 const NO_LONGER_OFFERED_REFUSAL = "no longer offered";
 const NO_CONFIRMED_DELISTED: ReadonlySet<string> = new Set();
 const NO_CHOSEN_TARGETS: readonly RunTargetSelection[] = [];
@@ -445,7 +447,7 @@ export function runTargetRefusal(
       target.credentialId,
     );
     if (target.gateway === "litellm" && !target.providerModelId) {
-      return "Pick a model to start the run.";
+      return NO_MODEL_REFUSAL;
     }
     if (target.gateway === "litellm" && !gatewayRouted) {
       return routeLacksModelRefusal(agent, target);
@@ -495,7 +497,7 @@ export function runTargetRefusal(
           "No models are currently available for this harness."
         );
       }
-      if (!target.providerModelId) return "Pick a model to start the run.";
+      if (!target.providerModelId) return NO_MODEL_REFUSAL;
       const model = agent.modelCatalog.models.find(
         (candidate) => candidate.providerModelId === target.providerModelId,
       );
@@ -521,7 +523,7 @@ export function runTargetRefusal(
       }
     } else if (!target.providerModelId) {
       if (agent.modelCatalog.choices.length > 0) {
-        return "Pick a model to start the run.";
+        return NO_MODEL_REFUSAL;
       }
     } else if (!nativeCatalogOffers(agent, target.providerModelId)) {
       return "The selected model is no longer in the server roster.";
