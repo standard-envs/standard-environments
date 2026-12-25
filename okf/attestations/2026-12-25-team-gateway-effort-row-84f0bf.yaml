@@ -1,0 +1,82 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:46.075104Z"
+  kind: reread
+  status: pass
+  method: "Read lines 158-206 (the effort section) and the freeze and retry bullets of 'Admission, replay and retry' against used_reasoning, admitted_model, runs_own_command, launched_reasoning, _launched_effort, _frozen_binding, _frozen_runtime, _frozen_seat, _team_catalog_model, require_seat_bindings, the worker's _plain_team and the runner's warning. In Harbor's goose, openhands_sdk and vibe classes only the lines naming effort were searched. team-harness's own code was not read. The rest of the note was not read against code."
+  details: "On the task's own command the grant and the seat row hold the effort that command passes, else none (2026-12-25)."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:48.005089Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note; checked only the first bullet of 'Limits' against launched_reasoning, _launched_effort and the served model names in the worker's _plain_team."
+  details: "A gateway agent whose command has no {reasoning} runs at its CLI's default effort, unless the key's list holds the name whole and the command takes {model} (2026-12-25)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:49.671380Z"
+  kind: reread
+  status: pass
+  method: "Read the _freeze_seats paragraph of 'Seat and judge credentials' against _freeze_seats, _frozen_binding, _frozen_runtime, _frozen_seat, launched_reasoning and admitted_model. The rest of the note was not read against code."
+  details: "The grant holds the effort the seat's command passes, else none, and what a gateway key's command needs (2026-12-25)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:51.597028Z"
+  kind: reread
+  status: pass
+  method: "Read lines 112-130 (the custom-benchmarks team paragraphs) against docs_seed/custom-benchmarks.json. The rest of the note was not read."
+  details: "The team-axes paragraph also says when a level that is only in a model's name reaches the program; what the note says of it still holds (2026-12-25)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/team-gateway-effort-row-2"
+  at: "2026-12-25T22:27:53.704006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the _freeze_seats paragraph in run-submission.md, or a log line and a comment in local_runner.py, changed. Searched for _write_team_seats, _freeze_seats, _frozen_, launched_reasoning, used_reasoning, pass effort, default effort, and seat, team or agent on a line with effort or reasoning: no hit states the effort of a team seat on its task's own command. The note was not re-read."

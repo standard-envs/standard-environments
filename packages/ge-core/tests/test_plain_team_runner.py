@@ -259,6 +259,7 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
     seats["filled"] = _entry("pi", OPENAI, PROXY, "sol")
     seats["unread"] = seats["refused"]
     seats["only named"] = seats["refused"]
+    seats["no place"] = seats["filled"]
     seats["named"] = {
         **login,
         "run": support.team_seat_run(
@@ -275,18 +276,20 @@ def test_a_level_harbor_cannot_pass_is_logged_once_for_its_agent(
         {"name": "filled", "cli": "pi", **level},
         {"name": "unread", "cli": "codex", **level},
         {"name": "only named", "cli": "codex", "model": "sol-ultra"},
+        {"name": "no place", "cli": "pi", "model": "sol-high", "command": "pi"},
         {"name": "named", "cli": "cursor-agent", "model": "grok-4.7-high"},
     ]
     _written(_runner(tmp_path), _spec(_roles(seats, members=members)))
     assert [r.getMessage() for r in caplog.records if "effort" in r.getMessage()] == [
-        "refused: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
-        "own default",
-        "filled: Harbor cannot pass effort 'ultra' to pi, so it runs at the CLI's "
-        "own default unless the task's own command passes it",
-        "unread: Harbor cannot pass effort 'ultra' to codex, so it runs at the CLI's "
-        "own default",
-        "only named: Harbor cannot pass effort 'ultra' to codex, so it runs at the "
-        "CLI's own default",
+        f"{name}: Harbor does not pass effort {level!r} to {cli}, so it runs at the "
+        f"CLI's own default{unless}"
+        for name, level, cli, unless in (
+            ("refused", "ultra", "codex", ""),
+            ("filled", "ultra", "pi", " unless the task's own command passes it"),
+            ("unread", "ultra", "codex", ""),
+            ("only named", "ultra", "codex", ""),
+            ("no place", "high", "pi", ""),
+        )
     ]
 
 
