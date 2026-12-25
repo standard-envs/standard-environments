@@ -33,26 +33,80 @@ def _members(data: bytes) -> dict[str, bytes]:
         return {m.name: archive.extractfile(m).read() for m in archive}
 
 
-def test_the_sheet_bundle_holds_contents_only_for_what_the_sheet_reads(
-    tmp_path: Path,
-) -> None:
-    """Every name a push sends is sent, but only recipes and task.toml carry bytes."""
-    task = make_task(tmp_path / "task")
+def _sent(request: httpx.Request) -> dict[str, bytes]:
+    """The files of the bundle one request carries, by name."""
+    body = request.read()
+    start = body.index(b"\x1f\x8b")
+    return _members(body[start : body.rindex(b"\r\n--")])
+
+
+def _recipe_task(root: Path) -> Path:
+    """A task whose Compose build names a recipe not called a Dockerfile."""
+    task = make_task(root)
     (task / "environment/docker-compose.yaml").write_text(
-        "services:\n  world:\n    build: {context: ., dockerfile: world.recipe}\n"
+        'services:\n  world:\n    build: {"context": ., "dockerfile": world.recipe}\n'
     )
     (task / "environment/world.recipe").write_text("FROM scratch\n")
     (task / "environment/app.py").write_text("print()\n")
+    return task
 
-    sent = _members(_push.sheet_bundle(task))
 
-    assert set(sent) == set(_members(_push.pack(task)))
-    assert {name for name, data in sent.items() if data} == {
+def test_only_the_files_the_sheet_reads_are_sent_with_contents(
+    tmp_path: Path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """Every name goes, and a recipe the server finds in Compose goes once it asks."""
+    task = _recipe_task(tmp_path / "task")
+    # `private.key` is not in the task, and an empty file has nothing more to send.
+    (task / "environment/empty.recipe").write_text("")
+    wanted = [
+        "environment/empty.recipe",
+        "environment/world.recipe",
+        "private.key",
+    ]
+    answers = iter([("first", wanted), ("second", ["environment/empty.recipe"])])
+    sent: list[dict[str, bytes]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Keep what came and answer with the next sheet."""
+        sent.append(_sent(request))
+        text, unread = next(answers)
+        lines = [{"heading": "Containers", "text": text, "fix": None}]
+        return httpx.Response(200, json={"lines": lines, "unread": unread})
+
+    mock_platform(monkeypatch, answer)
+
+    with _push.client() as http:
+        lines = _push.unsent_start_sheet(_push.load_login(), http, task)
+
+    assert [line["text"] for line in lines] == ["second"]
+    first = {
         "environment/Dockerfile",
         "environment/docker-compose.yaml",
-        "environment/world.recipe",
         "task.toml",
     }
+    assert [{name for name, data in files.items() if data} for files in sent] == [
+        first,
+        first | {"environment/world.recipe"},
+    ]
+    assert all(set(files) == set(_members(_push.pack(task))) for files in sent)
+
+
+def test_a_sheet_that_asks_for_nothing_is_one_request(
+    tmp_path: Path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """Names the task does not hold are never a reason to send again."""
+    task = make_task(tmp_path / "task")
+    answer = {"lines": _LINES, "unread": ["../outside", "private.key"]}
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(200, json=answer))
+
+    with _push.client() as http:
+        lines = _push.unsent_start_sheet(_push.load_login(), http, task)
+
+    assert lines == _LINES and len(seen) == 1
 
 
 def test_the_launcher_line_is_added_for_a_script_the_server_never_saw(
@@ -64,7 +118,7 @@ def test_the_launcher_line_is_added_for_a_script_the_server_never_saw(
 
     (tmp_path / "outer" / "start.sh").write_text("#!/bin/sh\n")
     (added,) = _push.with_launcher(_LINES, task)[len(_LINES) :]
-    assert added["text"] == "`start.sh` is not run here."
+    assert added["text"].startswith("An ordinary launch does not run `start.sh`.")
     assert "environment/docker-compose.yaml" in added["fix"]
     assert _push.with_launcher([*_LINES, added], task) == [*_LINES, added]
 
@@ -99,7 +153,8 @@ def test_validate_prints_the_sheet_when_asked(
     (tmp_path / "outer" / "start.sh").write_text("#!/bin/sh\n")
     command = ["task", "validate", str(task), "--skip-run", "--skip-quality"]
     seen = mock_platform(
-        monkeypatch, lambda request: httpx.Response(200, json={"lines": _LINES})
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"lines": _LINES, "unread": []}),
     )
     plain = runner.invoke(app, command)
 
@@ -109,7 +164,7 @@ def test_validate_prints_the_sheet_when_asked(
     assert result.exit_code == plain.exit_code
     assert "Containers: main: image x [2J." in result.output
     assert "Keys: Missing: TOKEN.\n      fix: Add one." in result.output
-    assert "Launcher: `start.sh` is not run here." in result.output
+    assert "Launcher: An ordinary launch does not run `start.sh`." in result.output
 
 
 def test_validate_json_stays_one_document_with_the_sheet_on_stderr(
@@ -120,7 +175,8 @@ def test_validate_json_stays_one_document_with_the_sheet_on_stderr(
     """CI parses stdout; the sheet it asked for goes beside it."""
     task = make_task(tmp_path / "task")
     mock_platform(
-        monkeypatch, lambda request: httpx.Response(200, json={"lines": _LINES})
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"lines": _LINES, "unread": []}),
     )
 
     result = runner.invoke(

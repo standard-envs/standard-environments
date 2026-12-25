@@ -55,6 +55,7 @@ from ge_cli_core.secret_scan import (
 )
 from ge_cli_core.secret_scan import key_prefix as key_prefix
 from ge_cli_core.task_layout import (
+    COMPOSE_FILENAMES,
     MAX_BUNDLE_BYTES,
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
@@ -569,45 +570,37 @@ def _archive(
     return sink.getvalue()
 
 
-#: What the start sheet reads of a task's files: task.toml, Dockerfiles, Compose files.
-_SHEET_FILE = re.compile(
-    r"^task\.toml$|(dockerfile|containerfile)[^/]*$|compose[^/]*\.ya?ml$", re.IGNORECASE
-)
-#: A recipe a Compose build names, which need not be called a Dockerfile.
-_COMPOSE_RECIPE = re.compile(r"\bdockerfile:\s*[\"']?([^\s\"'#,}]+)")
-
-
-def sheet_bundle(task_dir: Path) -> bytes:
-    """What `se push` would send, with contents only for the files the start sheet
-    reads; every other file goes empty, under its own name."""
-    root = task_dir.resolve()
-    files = publishable_files(root)
-    recipes = {
-        Path(name).name
-        for path in files
-        if "compose" in path.name.lower() and path.is_file()
-        for name in _COMPOSE_RECIPE.findall(path.read_text(errors="replace"))
-    }
-    return _archive(
-        root,
-        files,
-        lambda name: bool(_SHEET_FILE.search(name)) or Path(name).name in recipes,
-    )
+def _sheet_file(name: str) -> bool:
+    """Whether the start sheet always reads *name*: task.toml, a Dockerfile, a Compose
+    file. The server asks for any other recipe a Compose file names."""
+    return name == "task.toml" or Path(name).name in ("Dockerfile", *COMPOSE_FILENAMES)
 
 
 def unsent_start_sheet(
     login: Login, client: httpx.Client, task_dir: Path
 ) -> list[dict[str, Any]]:
-    """The server's start sheet of *task_dir*, which uploads and stores nothing."""
-    bundle = sheet_bundle(task_dir)
-    response = client.post(
-        f"{login.url}/bundles/start-sheet",
-        headers=login.headers,
-        files={"bundle": (f"{task_dir.name}.tar.gz", bundle, "application/gzip")},
-    )
-    if response.status_code != 200:
-        raise PushRefused(_detail(response))
-    return list(response.json()["lines"])
+    """The server's start sheet of *task_dir*, which uploads and stores nothing. A file
+    goes with its contents only when the sheet reads it, else empty."""
+    root = task_dir.resolve()
+    files = publishable_files(root)
+
+    def ask(whole: Callable[[str], bool]) -> dict[str, Any]:
+        """The answer to the task's files, with contents for those *whole* picks."""
+        bundle = _archive(root, files, whole)
+        response = client.post(
+            f"{login.url}/bundles/start-sheet",
+            headers=login.headers,
+            files={"bundle": (f"{task_dir.name}.tar.gz", bundle, "application/gzip")},
+        )
+        if response.status_code != 200:
+            raise PushRefused(_detail(response))
+        return dict(response.json())
+
+    sheet = ask(_sheet_file)
+    held = {p.relative_to(root).as_posix() for p in files if p.stat().st_size}
+    if more := {name for name in sheet["unread"] if name in held}:
+        sheet = ask(lambda name: _sheet_file(name) or name in more)
+    return list(sheet["lines"])
 
 
 def with_launcher(lines: list[dict[str, Any]], task_dir: Path) -> list[dict[str, Any]]:

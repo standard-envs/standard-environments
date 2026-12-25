@@ -349,8 +349,8 @@ def task_validate(
         "--start-sheet",
         help=(
             "Also say what will start on the site and what is missing: sends "
-            "task.toml, Dockerfiles, Compose files and the other files' names to the "
-            "server, which keeps none. Needs `se auth`."
+            "task.toml, Dockerfiles, Compose files, the recipes those build from and "
+            "the other files' names to the server, which keeps none. Needs `se auth`."
         ),
     ),
 ) -> None:

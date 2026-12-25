@@ -112,6 +112,7 @@ from ge_api.services.task_tree import (
     read_visible_task_digest,
     requested_manifest_path,
 )
+from ge_api.services.task_workspace import _projection_semaphore
 from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
@@ -621,7 +622,9 @@ async def get_task_start_sheet(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
-    lines = await stored_start_sheet(session, principal.user_id, storage, digest)
+    # A task page's own slots: a very large task takes seconds of processor time.
+    async with _projection_semaphore():
+        lines = await stored_start_sheet(session, principal.user_id, storage, digest)
     return StartSheetRead(lines=lines)
 
 

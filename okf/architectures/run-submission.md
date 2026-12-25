@@ -2505,15 +2505,17 @@ See `okf/architectures/trace-data.md` for trace layout validation and
 the notice that wakes the dispatcher.
 
 Since STA-1574 (2026-12-24) `BundleIngestResponse` also carries `start_sheet`, the lines
-of [ADR-0096](../adrs/adr-0096-a-start-sheet-says-what-will-start.md) read from the
+of [ADR-0100](../adrs/adr-0100-a-start-sheet-says-what-will-start.md) read from the
 archive just sent, on `POST /bundles` and on the upload finalize (`ingest_response`). The
 upload is committed before the sheet is read, and a sheet that cannot be read is one line.
 `POST /bundles/start-sheet` answers the same lines for a `.tar.gz` that is not uploaded:
 contributor role, an upload slot, the size and path checks of `store_streamed_bundle`, and
 no write to disk or the bucket: the files are held in memory for the answer, and past
-`MAX_EXPANDED_VIEW_BYTES` of contents the answer is the one "could not be read" line. `GET /tasks/{task_id}/start-sheet`
-answers them for a stored version the caller can see (404 otherwise, 409 when no bundle
-is recorded). The key lines are the caller's own.
+`MAX_EXPANDED_VIEW_BYTES` of contents the answer is the one "could not be read" line. Its
+`unread` names the files a stored copy's sheet reads that came empty, and `se` sends those
+once more. `GET /tasks/{task_id}/start-sheet` answers the lines for a stored version the
+caller can see (404 otherwise, 409 when no bundle is recorded), and waits for a slot of
+`task_workspace._projection_semaphore`. The key lines are the caller's own.
 
 The API runs `se push`'s credential check (`ge_cli_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`

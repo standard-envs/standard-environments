@@ -189,8 +189,8 @@ async def unsent_start_sheet(
     of it: nothing is written to disk or to the bucket."""
     with ingest_refusals():
         body = _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
-        lines = await unsent_sheet(session, principal.user_id, body)
-    return StartSheetRead(lines=lines)
+        lines, unread = await unsent_sheet(session, principal.user_id, body)
+    return StartSheetRead(lines=lines, unread=unread)
 
 
 @contextmanager

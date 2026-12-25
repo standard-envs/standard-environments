@@ -2733,6 +2733,8 @@ class StartSheetRead(BaseModel):
     """What will start on the site for a task and what is missing."""
 
     lines: list[StartLine]
+    #: Files of an unsent task the sheet reads that came empty, for `se` to send.
+    unread: list[str] = Field(default_factory=list)
 
 
 class BundleIngestResponse(BaseModel):

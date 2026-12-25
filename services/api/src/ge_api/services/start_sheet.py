@@ -1,4 +1,4 @@
-"""A task's start sheet: what will start on the site and what is missing (ADR-0096).
+"""A task's start sheet: what will start on the site and what is missing (ADR-0100).
 
 Read from its files on each request; it is stored nowhere and refuses nothing.
 """
@@ -9,9 +9,8 @@ import asyncio
 import hashlib
 import io
 import logging
-import re
 import tomllib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -36,25 +35,35 @@ from ge_api.services.sandbox import (
     _approved_sources,
     local_only_image_reason,
 )
-from ge_api.services.task_runtime import inspect_image_references
+from ge_api.services.task_runtime import _has_team, inspect_image_references
 from ge_api.services.team_submission import unusable_team_fields
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_cli_core.repo_manifest import LAUNCHER, LAUNCHER_LINE
 from ge_cli_core.task_layout import feeds_verifier, step_verifier_separate
-from ge_core.bundle import LegacyTarballBundle, admission_view
-from ge_core.gcp_batch.shape import ENVIRONMENT_COMPOSE
+from ge_core.bundle import LegacyTarballBundle, admission_view, named_files
+from ge_core.gcp_batch.runner import _resolve_compose_image_interpolation
+from ge_core.gcp_batch.shape import ENVIRONMENT_COMPOSE, declared_task
 from ge_core.harbor.image_sources import (
     ImageSourceError,
     ImageSources,
+    declared_compose_builds,
     parse_compose,
 )
-from ge_core.harbor.source_approval import pinned_image
+from ge_core.harbor.source_approval import approval_difference, pinned_image
 from ge_core.harbor.source_network import read_build_network_policy
-from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES, required_host_vars
+from ge_core.harbor.task_env import (
+    JUDGE_SELECTOR,
+    SERVICE_CHANNEL_NAMES,
+    RequiredVar,
+    environment_fills,
+    required_host_vars,
+    verifier_fills,
+)
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.review import ReviewState
 from ge_core.models.task_secrets import TaskSecretProvider, provider_for_env
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.task_resources import compose_demand
+from ge_core.task_resources import compose_demand, service_limits
 from ge_core.task_tree import (
     MAX_EXPANDED_VIEW_BYTES,
     ManifestPath,
@@ -71,20 +80,21 @@ IMAGES = "Images"
 GRADER = "Files for the grader"
 KEYS = "Keys"
 
-#: Where a launcher script sits: beside the task's files, or in its stored package.
-_LAUNCHERS = ("start.sh", f"{LAUNCHER}/start.sh")
-#: A Compose interpolation (`$$` is a literal dollar; `-` or `+` lets it stay unset).
-#: Nothing after the name can fail, so no uploaded text makes it backtrack.
-_COMPOSE_VAR = re.compile(r"\$\$|\$(?:\{([A-Za-z_]\w*)(:?[-+])?[^}]*|([A-Za-z_]\w*))")
+#: The task.toml tables that name host variables, as a line says them.
+_ENVIRONMENT = "[environment.env]"
+_VERIFIER = "[verifier.env]"
+_GRADER = "[verifier.environment.env]"
 
 
 @dataclass(frozen=True)
-class _Named:
-    """One naming of a host variable, and whether a Compose service is where."""
+class _Tables:
+    """Every place a task names host variables, and the names launch must fill."""
 
-    var: str
-    default: str | None
-    service: bool
+    environment: dict[str, str]
+    verifier: dict[str, str]
+    grader: dict[str, str]
+    services: dict[str, dict[str, Any]]
+    required: tuple[RequiredVar, ...]
 
 
 @dataclass(frozen=True)
@@ -95,9 +105,7 @@ class _Files:
     local_images: list[str]
     grader: list[StartLine]
     #: None when task.toml could not be read, so nothing is said about keys.
-    named: list[_Named] | None
-    #: The names a saved token can fill, from launch's own `required_host_vars`.
-    fillable: set[str]
+    tables: _Tables | None
 
 
 async def stored_start_sheet(
@@ -148,13 +156,13 @@ class _Held:
 
 async def unsent_sheet(
     session: AsyncSession, user_id: str, body: AsyncIterator[bytes]
-) -> list[StartLine]:
+) -> tuple[list[StartLine], list[str]]:
     """The sheet of a `.tar.gz` that is not uploaded, under an upload's own limits and
-    path checks; its files are held for this one answer."""
+    path checks, and the files a stored copy's sheet reads that came empty."""
     held = _Held()
     sent = await store_streamed_bundle(cast(ObjectStorage, held), body)
     if held.size > MAX_EXPANDED_VIEW_BYTES:
-        return _unread("TooLarge")
+        return _unread("TooLarge"), []
     files = {
         entry.path: held.blobs[entry.digest]
         for entry in sent.entries
@@ -162,9 +170,11 @@ async def unsent_sheet(
     }
     try:
         root = ManifestPath(ManifestTree(sent.entries, files), "")
-        return await start_sheet(session, user_id, root)
+        named = await asyncio.to_thread(named_files, files)
+        empty = sorted(name for name in named if files.get(name) == b"")
+        return await start_sheet(session, user_id, root), empty
     except Exception as exc:
-        return _unread(type(exc).__name__)
+        return _unread(type(exc).__name__), []
 
 
 def _unread(error: str) -> list[StartLine]:
@@ -181,6 +191,9 @@ async def start_sheet(
     files = await asyncio.to_thread(_read, root)
     published: list[StartLine] = []
     if files.local_images:
+        # Review finding shown invalid (pass the task's id): both site launch paths
+        # map images with no task id (`sandbox.py`, `registry_image_map`), so a
+        # task-scoped lookup would name an image missing that launch finds.
         _, unmapped = await registry_image_map(session, files.local_images)
         published = [
             _line(
@@ -191,9 +204,10 @@ async def start_sheet(
             for ref in unmapped
         ]
     keys: list[StartLine] = []
-    if files.named is not None:
-        saved, problems = await _saved(session, user_id, files.fillable)
-        keys = _keys(files.named, saved, problems)
+    if files.tables is not None:
+        fillable = {item.var for item in files.tables.required}
+        saved, problems = await _saved(session, user_id, fillable)
+        keys = await asyncio.to_thread(_keys, files.tables, saved, problems)
     return [*files.lines, *published, *files.grader, *keys]
 
 
@@ -204,28 +218,34 @@ def _line(heading: str, text: str, fix: str | None = None) -> StartLine:
 
 def _read(root: TaskPath) -> _Files:
     """Everything the task's files say; CPU-bound, so callers run it in a thread."""
-    launcher = any((root / path).is_file() for path in _LAUNCHERS)
+    launcher = (root / LAUNCHER / "start.sh").is_file()
     try:
         text = (root / "task.toml").read_text(encoding="utf-8")
         raw = tomllib.loads(text)
         config = TaskConfig.model_validate(raw)
     except ValueError as exc:
         lines = [_line(CONTAINERS, "Harbor cannot read task.toml.", _where(exc))]
-        return _Files(lines + _launcher(launcher), [], [], None, set())
+        return _Files(lines + _launcher(launcher), [], [], None)
     services = _services(root)
-    images, local_images = _images(root, config)
+    images, local_images, sources = _images(root, config)
+    grader = config.verifier.environment
     return _Files(
         [
-            *_containers(root, config, services),
+            *_containers(root, config, services, sources),
             *_before_agents(config, launcher),
             *_launcher(launcher),
-            *_agents(config),
+            *_agents(raw),
             *images,
         ],
         local_images,
         _grader(raw, config),
-        _named(config, services),
-        {item.var for item in required_host_vars(text)},
+        _Tables(
+            config.environment.env,
+            config.verifier.env,
+            grader.env if grader else {},
+            services,
+            required_host_vars(text),
+        ),
     )
 
 
@@ -249,15 +269,46 @@ def _services(root: TaskPath) -> dict[str, dict[str, Any]]:
     return {str(k): v for k, v in services.items() if isinstance(v, dict)}
 
 
-def _built(service: dict[str, Any]) -> str | None:
-    """What a Compose service runs: its build, else its image."""
-    if (build := service.get("build")) is not None:
-        spec = build if isinstance(build, dict) else {"context": build}
-        context = str(spec.get("context") or ".").replace(
-            "${CONTEXT_DIR}", "environment"
-        )
-        return f"built from {spec.get('dockerfile') or 'Dockerfile'} in {context}"
-    return f"image {service['image']}" if service.get("image") else None
+def _source(
+    root: TaskPath, service: dict[str, Any], recipe: str | None
+) -> tuple[str, str | None]:
+    """What a Compose service runs, its build at *recipe* or its image, and the fix for
+    a recipe the task does not hold."""
+    if service.get("build") is None:
+        image = service.get("image")
+        return (f"image {image}" if image else "no image and no build"), None
+    if recipe is None:
+        text = "built from outside environment/"
+        return text, "Move what it builds from into environment/."
+    if (root / recipe).is_file():
+        return f"built from {recipe}", None
+    return f"built from {recipe}", f"{recipe} is not among the task's files; add it."
+
+
+def _main_source(
+    root: TaskPath,
+    config: TaskConfig,
+    main: dict[str, Any],
+    recipe: str | None,
+    sources: ImageSources | None,
+) -> tuple[str, str | None]:
+    """What `main` runs: on demand what launch read, else a Compose image, then
+    `docker_image`, then a build. Harbor builds nothing beside a `docker_image`."""
+    image = config.environment.docker_image
+    if sources is not None:
+        image = sources.image_services.get("environment/main")
+    elif image:
+        image = main.get("image") or image
+    if image:
+        return f"image {image}", None
+    if main.get("build") is not None:
+        return _source(root, main, recipe)
+    if (root / "environment/Dockerfile").is_file():
+        return "built from environment/Dockerfile", None
+    return (
+        "no docker_image and no environment/Dockerfile",
+        "Set docker_image in [environment], or add environment/Dockerfile.",
+    )
 
 
 def _size(cpus: object, memory: object) -> str:
@@ -274,43 +325,45 @@ def _health(present: object) -> str:
 def _checked(service: dict[str, Any]) -> bool:
     """Whether a Compose service declares a health check that is not switched off."""
     check = service.get("healthcheck")
-    return isinstance(check, dict) and not check.get("disable")
+    if not isinstance(check, dict) or check.get("disable"):
+        return False
+    return check.get("test") != ["NONE"]
 
 
 def _containers(
-    root: TaskPath, config: TaskConfig, services: dict[str, dict[str, Any]]
+    root: TaskPath,
+    config: TaskConfig,
+    services: dict[str, dict[str, Any]],
+    sources: ImageSources | None,
 ) -> list[StartLine]:
-    """One line per container; only a service beside `main` is asked for anything."""
+    """One line per container; only a service beside `main` is asked for a size or a
+    health check."""
     env = config.environment
     main = services.get("main", {})
-    source = f"image {env.docker_image}" if env.docker_image else _built(main)
-    if source is None:
-        source = (
-            "built from environment/Dockerfile"
-            if (root / "environment/Dockerfile").is_file()
-            else "no image and no Dockerfile"
-        )
+    builds = declared_compose_builds({"environment": {"services": services}})
+    recipes = {build.service: build.path for build in builds}
+    source, fix = _main_source(root, config, main, recipes.get("main"), sources)
     memory = f"{env.memory_mb} MB" if env.memory_mb else None
     checked = env.healthcheck or _checked(main)
     lines = [
         _line(
             CONTAINERS,
             f"main: {source}; {_size(env.cpus, memory)}; {_health(checked)}.",
+            fix,
         )
     ]
     unbounded = _unbounded(services)
     for name, service in services.items():
         if name == "main":
             continue
-        limits = ((service.get("deploy") or {}).get("resources") or {}).get(
-            "limits"
-        ) or {}
-        size = _size(
-            service.get("cpus", limits.get("cpus")),
-            service.get("mem_limit", limits.get("memory")),
-        )
+        source, fix = _source(root, service, recipes.get(name))
+        fixes = [fix] if fix else []
+        limits: dict[str, object] = {}
+        try:
+            limits = service_limits(service)
+        except ValueError as exc:
+            fixes.append(f"Correct {name}'s size: {exc}.")
         checked = _checked(service)
-        fixes = []
         if name in unbounded:
             fixes.append(
                 f"Set `cpus` and `mem_limit` on {name}, so the machine is sized for it."
@@ -319,11 +372,11 @@ def _containers(
             fixes.append(
                 f"Add a `healthcheck` to {name}, so the agents wait until it is ready."
             )
+        size = _size(limits.get("cpus"), limits.get("memory"))
         lines.append(
             _line(
                 CONTAINERS,
-                f"{name}: {_built(service) or 'no image and no build'}; {size}; "
-                f"{_health(checked)}.",
+                f"{name}: {source}; {size}; {_health(checked)}.",
                 " ".join(fixes) or None,
             )
         )
@@ -358,65 +411,51 @@ def _before_agents(config: TaskConfig, launcher: bool) -> list[StartLine]:
     ]
     if lines:
         return lines
-    # A task with a launcher does its preparation there, which the site never runs.
-    fix = "Put the preparation in [environment.healthcheck] in task.toml."
-    return [
-        _line(
-            BEFORE_AGENTS,
-            "No start-up step is set ([environment.healthcheck]). Work a launcher "
-            "script such as `start.sh` would do does not happen here.",
-            fix if launcher else None,
-        )
-    ]
+    text = "No start-up step is set ([environment.healthcheck])."
+    fix = (
+        "Put the preparation `start.sh` does in [environment.healthcheck] in task.toml."
+    )
+    return [_line(BEFORE_AGENTS, text, fix if launcher else None)]
 
 
 def _launcher(present: bool) -> list[StartLine]:
-    """Say a launcher script is not run, and where its work goes."""
+    """Say who can run a launcher script, and where its work goes otherwise."""
     return [_line(**LAUNCHER_LINE)] if present else []
 
 
-def _agents(config: TaskConfig) -> list[StartLine]:
+def _agents(raw: dict[str, Any]) -> list[StartLine]:
     """Who starts and when; a member's prompt and command are never printed."""
-    limit = config.agent.timeout_sec
-    stop = (
-        f" They are stopped after {limit:g} s ([agent].timeout_sec)." if limit else ""
-    )
-    team = config.metadata.get("team")
-    if not isinstance(team, dict) or not team:
+    limit = declared_task(raw).agent_sec
+    stop = ""
+    if limit and raw.get("steps"):
+        stop = f" The steps' agent time limits add up to {limit:g} s."
+    elif limit:
+        stop = f" They are stopped after {limit:g} s ([agent].timeout_sec)."
+    if not _has_team(raw):
         return [_line(AGENTS, "One agent, picked at launch." + stop)]
-    members = team.get("members")
-    members = [m for m in members if isinstance(m, dict)] if members else []
-    now = [str(m.get("name")) for m in members if m.get("start") != "on_message"]
-    later = [str(m.get("name")) for m in members if m.get("start") == "on_message"]
-    text = f"{len(members)} agent{'' if len(members) == 1 else 's'}."
-    if team.get("terminal"):
-        # STA-1565: a task's own terminal opens every CLI at once, prompted or not.
-        text += " Every CLI starts at once, through the task's `terminal` program."
-        if later:
-            text += f" Opened without a prompt (on_message): {', '.join(later)}."
-    else:
-        if now:
-            text += f" Start now: {', '.join(now)}."
-        if later:
-            text += f" Start on their first message: {', '.join(later)}."
-    if isinstance(ends := team.get("ends_when"), list) and ends:
-        text += f" ends_when: {', '.join(map(str, ends))}."
-    lines = [_line(AGENTS, text + stop)]
     try:
-        authored_workflow(team)
+        team = authored_workflow(raw["metadata"]["team"])
     except ValidationError as exc:
-        lines.append(
-            _line(
-                AGENTS,
-                unusable_team_fields(exc),
-                "Remove or correct those fields in [metadata.team].",
-            )
-        )
-    return lines
+        fix = "Remove or correct those fields in [metadata.team]."
+        return [_line(AGENTS, unusable_team_fields(exc), fix)]
+    members = team["members"]
+    later = [m["name"] for m in members if m.get("start") == "on_message"]
+    now = [m["name"] for m in members if m.get("start") != "on_message"]
+    text = f"{len(members)} agent{'' if len(members) == 1 else 's'}."
+    if now:
+        text += f" Start now: {', '.join(now)}."
+    if later:
+        text += f" Start on their first message: {', '.join(later)}."
+    if ends := team.get("ends_when"):
+        text += f" ends_when: {', '.join(ends)}."
+    return [_line(AGENTS, text + stop)]
 
 
-def _images(root: TaskPath, config: TaskConfig) -> tuple[list[StartLine], list[str]]:
-    """What launch's image checks say, and the images that still need a copy."""
+def _images(
+    root: TaskPath, config: TaskConfig
+) -> tuple[list[StartLine], list[str], ImageSources | None]:
+    """What launch's image checks say, the images that still need a copy, and the
+    sources of a task built on demand."""
     try:
         # An author's own version builds unreviewed, so it is checked as trusted.
         sources, local_images = _admission_images(root, GCPBATCH, True)
@@ -427,13 +466,23 @@ def _images(root: TaskPath, config: TaskConfig) -> tuple[list[StartLine], list[s
         )
     except (JobSubmissionRefused, ImageSourceError) as exc:
         fix = "Correct the image or Compose declaration it names."
-        return [_line(IMAGES, str(exc), fix)], []
+        return [_line(IMAGES, str(exc), fix)], [], None
     lines = [_line(IMAGES, f"Uses {', '.join(images)}.")] if images else []
-    if unpinned := [ref for ref in images if "@sha256:" not in ref]:
+    approved: dict[str, str] = {}
+    refused: list[StartLine] = []
+    if sources is not None:
+        try:
+            approved = _approved_sources(
+                root, sources, ReviewState.DRAFT, GCPBATCH, trusted_runtime=True
+            )
+        except JobSubmissionRefused as exc:
+            refused = [_line(IMAGES, str(exc), _approval_fix(config, sources))]
+    # Launch pins an approved name to its approved digest.
+    if unpinned := [r for r in images if "@sha256:" not in r and r not in approved]:
         text = "No digest, so a later start can get a different image: "
         lines.append(_line(IMAGES, f"{text}{', '.join(unpinned)}."))
     if sources is None:
-        return lines, local_images
+        return lines, local_images, None
     policy = read_build_network_policy(root)
     lines.append(
         _line(
@@ -443,27 +492,21 @@ def _images(root: TaskPath, config: TaskConfig) -> tuple[list[StartLine], list[s
             else f"Image builds name these hosts: {', '.join(policy.allowed_hosts)}.",
         )
     )
-    try:
-        _approved_sources(
-            root, sources, ReviewState.DRAFT, GCPBATCH, trusted_runtime=True
-        )
-    except JobSubmissionRefused as exc:
-        lines.append(_line(IMAGES, str(exc), _approval_fix(config, sources)))
-    return lines, local_images
+    return lines + refused, local_images, sources
 
 
 def _approval_fix(config: TaskConfig, sources: ImageSources) -> str:
     """The approval rows to add, ready to paste, and the rows to remove."""
     declared = (config.metadata.get("ge") or {}).get("source_images")
-    declared = declared if isinstance(declared, dict) else {}
-    required = {*sources.base_images, *sources.external_images}
-    missing = sorted(required - declared.keys())
+    missing, foreign = approval_difference(
+        declared if isinstance(declared, dict) else {}, sources
+    )
     parts = []
     if rows := [f'"{r}" = "{pinned_image(r)}"' for r in missing if "@sha256:" in r]:
         parts.append("Add under [metadata.ge.source_images]:\n" + "\n".join(rows))
     if unpinned := [r for r in missing if "@sha256:" not in r]:
         parts.append(f"Name by digest, then approve: {', '.join(unpinned)}.")
-    if foreign := sorted(declared.keys() - required):
+    if foreign:
         parts.append(f"Remove the rows the task does not use: {', '.join(foreign)}.")
     return "\n".join(parts) or "Correct the recipe or the approval it names."
 
@@ -514,24 +557,6 @@ def _strings(value: object) -> list[str]:
     return [text for item in value for text in _strings(item)]
 
 
-def _named(config: TaskConfig, services: dict[str, dict[str, Any]]) -> list[_Named]:
-    """The host variables task.toml's env tables and the Compose services name."""
-    grader = config.verifier.environment
-    tables = [config.environment.env, config.verifier.env, grader.env if grader else {}]
-    named = [
-        _Named(var, default, False)
-        for table in tables
-        for var, default in get_required_host_vars(table)
-    ]
-    for text in _strings(services):
-        for match in _COMPOSE_VAR.finditer(text):
-            var = match[1] or match[3]
-            # Only a secret: Compose also interpolates paths and Harbor's own names.
-            if var and sensitive(var):
-                named.append(_Named(var, match[2], True))
-    return named
-
-
 async def _saved(
     session: AsyncSession, user_id: str, fillable: set[str]
 ) -> tuple[set[str], dict[str, str]]:
@@ -553,43 +578,150 @@ async def _saved(
     return saved, problems
 
 
+class _Uses:
+    """Each named variable by the state of each place that names it: one name can be
+    saved for the grader and missing in Compose."""
+
+    def __init__(self) -> None:
+        """Nothing named yet."""
+        self.run: dict[str, list[str]] = {}
+        self.saved: dict[str, list[str]] = {}
+        self.optional: dict[str, list[str]] = {}
+        self.missing: dict[str, list[str]] = {}
+
+    def add(self, state: dict[str, list[str]], var: str, place: str) -> None:
+        """Put *var*, as *place* names it, under one of the four states."""
+        places = state.setdefault(var, [])
+        if place not in places:
+            places.append(place)
+
+    def unset(self, var: str, place: str, optional: bool) -> None:
+        """A name nothing fills: missing, or optional, said only of a secret."""
+        if not optional:
+            self.add(self.missing, var, place)
+        elif sensitive(var):
+            self.add(self.optional, var, place)
+
+    def names(self, state: dict[str, list[str]]) -> str:
+        """The names under *state*, with their places for one that has two states."""
+        states = (self.run, self.saved, self.optional, self.missing)
+        return ", ".join(
+            f"{var} (in {' and '.join(places)})"
+            if sum(var in other for other in states) > 1
+            else var
+            for var, places in sorted(state.items())
+        )
+
+
+def _table_uses(uses: _Uses, tables: _Tables, process: Mapping[str, str]) -> None:
+    """The names of task.toml's three env tables; *process* is what Harbor's own
+    process gets from the reader's saved tokens."""
+    for place, table in (
+        (_ENVIRONMENT, tables.environment),
+        (_GRADER, tables.grader),
+    ):
+        for var, default in get_required_host_vars(table):
+            if var in process:
+                uses.add(uses.saved, var, place)
+            # Any other selector is set only by a run that picks it.
+            elif var == JUDGE_SELECTOR or (
+                default is not None and var in JOB_ENV_SELECTOR_NAMES
+            ):
+                uses.add(uses.run, var, place)
+            else:
+                uses.unset(var, place, default is not None)
+
+
+def _verifier_uses(
+    uses: _Uses,
+    tables: _Tables,
+    process: Mapping[str, str],
+    secrets: Mapping[str, str],
+) -> None:
+    """The names of `[verifier.env]`, which `verifier_fills` fills by key."""
+    fills, blank = verifier_fills(tables.required, {}, secrets)
+    for key, value in tables.verifier.items():
+        for var, default in get_required_host_vars({key: value}):
+            if default is None:
+                if key in fills:
+                    uses.add(uses.saved, var, _VERIFIER)
+                elif key in blank or var == JUDGE_SELECTOR:
+                    uses.add(uses.run, var, _VERIFIER)
+                else:
+                    uses.unset(var, _VERIFIER, False)
+            elif key in SERVICE_CHANNEL_NAMES or var in JOB_ENV_SELECTOR_NAMES:
+                uses.add(uses.run, var, _VERIFIER)
+            elif var in process:
+                uses.add(uses.saved, var, _VERIFIER)
+            else:
+                uses.unset(var, _VERIFIER, True)
+
+
+def _compose_uses(uses: _Uses, tables: _Tables, process: Mapping[str, str]) -> None:
+    """The secrets environment/docker-compose.yaml names, looked up as launch does: the
+    process, then `[environment.env]`'s keys, then the judge's names."""
+    known = dict(process)
+    for key, value in tables.environment.items():
+        known[key] = _resolve_compose_image_interpolation(value, process)
+
+    def report(var: str, operator: str | None) -> None:
+        """Place one name Compose looks up."""
+        # Only a secret: Compose also interpolates paths and Harbor's own names.
+        if not sensitive(var):
+            return
+        if var in SERVICE_CHANNEL_NAMES:
+            uses.add(uses.run, var, ENVIRONMENT_COMPOSE)
+        elif var in process:
+            uses.add(uses.saved, var, ENVIRONMENT_COMPOSE)
+        elif known.get(var) or (var in known and operator != ":?"):
+            return  # the task sets it itself
+        else:
+            required = operator in (None, "?", ":?")
+            uses.unset(var, ENVIRONMENT_COMPOSE, not required)
+
+    for text in _strings(tables.services):
+        _resolve_compose_image_interpolation(text, known, report)
+
+
+def _missing_fix(var: str, place: str, problems: dict[str, str]) -> str:
+    """What fills *var* where *place* names it."""
+    if place == ENVIRONMENT_COMPOSE:
+        return (
+            "A Compose service gets only the judge's login and what [environment.env] "
+            "sets; set it there or give it a default."
+        )
+    if place != _GRADER and var in problems:
+        return problems[var]
+    return "The site cannot fill this name here; give it a default in task.toml."
+
+
 def _keys(
-    named: list[_Named], saved: set[str], problems: dict[str, str]
+    tables: _Tables, saved: set[str], problems: dict[str, str]
 ) -> list[StartLine]:
     """The names the files use, grouped by where each value comes from."""
-    by_var: dict[str, list[_Named]] = {}
-    for item in named:
-        by_var.setdefault(item.var, []).append(item)
-    launch, filled, optional, missing = [], [], [], []
-    for var, uses in sorted(by_var.items()):
-        if var in SERVICE_CHANNEL_NAMES:
-            launch.append(var)
-        elif var in saved:
-            filled.append(var)
-        elif any(use.default is None for use in uses):
-            missing.append((var, all(use.service for use in uses)))
-        elif sensitive(var):
-            optional.append(var)
+    secrets = dict.fromkeys(saved, "saved")
+    process = environment_fills(tables.required, secrets)
+    uses = _Uses()
+    _table_uses(uses, tables, process)
+    _verifier_uses(uses, tables, process, secrets)
+    _compose_uses(uses, tables, process)
     lines = []
-    if launch:
-        text = "Set by the run from your logins and judge, blank when it has none: "
-        lines.append(_line(KEYS, f"{text}{', '.join(launch)}."))
-    if filled:
+    if uses.run:
+        text = "Set by the run from its judge, blank or at the default if it has none: "
+        lines.append(_line(KEYS, f"{text}{uses.names(uses.run)}."))
+    if uses.saved:
         text = "Saved, filled from your Credentials: "
-        lines.append(_line(KEYS, f"{text}{', '.join(filled)}."))
-    if optional:
+        lines.append(_line(KEYS, f"{text}{uses.names(uses.saved)}."))
+    if uses.optional:
         text = "Optional, left at their default when not set: "
-        if any(provider_for_env(var) for var in optional):
+        if any(provider_for_env(var) for var in uses.optional):
             text = "Optional (a saved token fills only a name with no default): "
-        lines.append(_line(KEYS, f"{text}{', '.join(optional)}."))
-    for var, service in missing:
-        if problem := problems.get(var):
-            fix = problem
-        elif service:
-            fix = (
-                "A Compose service is given only the judge's login; give it a default."
-            )
-        else:
-            fix = "The site cannot fill this name; give it a default in task.toml."
-        lines.append(_line(KEYS, f"Missing: {var}.", fix))
+        lines.append(_line(KEYS, f"{text}{uses.names(uses.optional)}."))
+    for var, places in sorted(uses.missing.items()):
+        fixes: dict[str, list[str]] = {}
+        for place in places:
+            fixes.setdefault(_missing_fix(var, place, problems), []).append(place)
+        for fix, named in fixes.items():
+            text = f"Missing: {var}, named in {' and '.join(named)}."
+            lines.append(_line(KEYS, text, fix))
     return lines or [_line(KEYS, "No key is named.")]

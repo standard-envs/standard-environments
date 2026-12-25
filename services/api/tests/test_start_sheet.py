@@ -5,10 +5,10 @@ The five tasks are made-up.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import tarfile
-import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -98,7 +98,7 @@ def _team(root, *, grader: str, approvals: tuple[str, ...], extra: str = ""):
         root,
         {
             "task.toml": toml + extra,
-            "start.sh": "#!/bin/sh\n",
+            "team/launcher/start.sh": "#!/bin/sh\n",
             "environment/Dockerfile": f"FROM {PINNED}\n",
             "tests/Dockerfile": f"FROM {grader}\n",
         },
@@ -243,12 +243,12 @@ async def test_a_launcher_team_task_names_what_the_site_will_not_do(tmp_path) ->
     lines = await _sheet(_local_grader(tmp_path))
 
     (launcher,) = _under(lines, "Launcher")
-    assert launcher.text == "`start.sh` is not run here."
+    assert launcher.text.startswith("An ordinary launch does not run `start.sh`.")
     assert "environment/docker-compose.yaml" in launcher.fix
     assert "[environment.healthcheck]" in launcher.fix
     (before,) = _under(lines, "Before the agents")
-    assert before.text.startswith("No start-up step is set")
-    assert "[environment.healthcheck]" in before.fix
+    assert before.text == "No start-up step is set ([environment.healthcheck])."
+    assert "`start.sh`" in before.fix and "[environment.healthcheck]" in before.fix
     (refusal,) = [line for line in _under(lines, "Images") if line.fix]
     assert refusal.text.startswith(LEGACY) and "grader-env:0.4.8" in refusal.text
     assert "by digest" in refusal.fix and "grader-env:0.4.8" in refusal.fix
@@ -280,32 +280,15 @@ async def test_a_team_task_lists_who_starts_and_never_a_prompt(tmp_path) -> None
     assert keys.text.startswith("Set by the run") and "REWARDKIT_JUDGE" in keys.text
 
 
-async def test_a_team_in_its_own_terminals_starts_all_at_once(tmp_path) -> None:
-    """With `terminal`, `on_message` holds back the prompt, not the start."""
-    toml = _pinned_grader(tmp_path) / "task.toml"
-    toml.write_text(
-        toml.read_text().replace(
-            'ends_when = ["lead"]', 'ends_when = ["lead"]\nterminal = ["/opt/open"]'
-        )
-    )
-
-    (agents,) = _under(await _sheet(tmp_path), "Agents")
-
-    assert agents.text.startswith(
-        "3 agents. Every CLI starts at once, through the task's `terminal` program. "
-        "Opened without a prompt (on_message): seat1, seat2."
-    )
-    assert agents.fix is None
-
-
 async def test_a_team_field_launch_refuses_is_said_in_its_words(tmp_path) -> None:
     """A field the hosted check does not know is named as launch names it."""
     toml = _pinned_grader(tmp_path) / "task.toml"
     toml.write_text(toml.read_text().replace('start = "now"', 'mystery = "tmux"'))
 
-    refused = [line for line in _under(await _sheet(tmp_path), "Agents") if line.fix]
+    (refused,) = _under(await _sheet(tmp_path), "Agents")
 
-    assert refused[0].text == "a hosted team cannot use members.0.mystery"
+    assert refused.text == "a hosted team cannot use members.0.mystery"
+    assert refused.fix
 
 
 async def test_services_without_a_size_or_a_health_check_are_named(tmp_path) -> None:
@@ -420,14 +403,14 @@ async def test_a_compose_service_cannot_be_given_a_key(tmp_path) -> None:
 
     (missing,) = [line for line in _under(await _sheet(tmp_path), "Keys") if line.fix]
 
-    assert missing.text == "Missing: REVIEW_API_KEY."
-    assert "judge" in missing.fix
+    assert missing.text == (
+        "Missing: REVIEW_API_KEY, named in environment/docker-compose.yaml."
+    )
+    assert "judge" in missing.fix and "[environment.env]" in missing.fix
 
 
-async def test_compose_defaults_and_unclosed_variables_are_read_at_once(
-    tmp_path,
-) -> None:
-    """Each default form is read as before, and unclosed `${` text stays fast."""
+async def test_compose_names_are_the_ones_launch_looks_up(tmp_path) -> None:
+    """Each default form, a name inside another's default, and unclosed text."""
     path = _services(tmp_path) / "environment/docker-compose.yaml"
     path.write_text(
         path.read_text()
@@ -438,23 +421,28 @@ async def test_compose_defaults_and_unclosed_variables_are_read_at_once(
         + f'      G: "{"${H_API_KEY-" * 600}"\n'
     )
 
-    started = time.perf_counter()
     lines = _under(await _sheet(tmp_path), "Keys")
 
-    # Backtracking took seconds on this much text, and holds every other request.
-    assert time.perf_counter() - started < 1
-    assert [line.text for line in lines if line.fix] == [
-        "Missing: C_API_KEY.",
-        "Missing: D_API_KEY.",
+    assert [line.text.partition(",")[0] for line in lines if line.fix] == [
+        "Missing: C_API_KEY",
+        "Missing: D_API_KEY",
+        "Missing: F_API_KEY",
     ]
+    # Launch leaves an unclosed `${` as text, so H_API_KEY is no name here either.
     assert lines[0].text.endswith(
-        ": A_API_KEY, B_API_KEY, E_API_KEY, H_API_KEY, I_API_KEY, J_API_KEY."
+        ": A_API_KEY, B_API_KEY, E_API_KEY, I_API_KEY, J_API_KEY."
     )
 
 
 async def test_a_task_toml_harbor_cannot_read_is_a_line_not_an_error(tmp_path) -> None:
     """The sheet refuses nothing, so an unreadable task is said, never raised."""
-    _write(tmp_path, {"task.toml": "[environment]\ncpus = 'many'\n", "start.sh": ""})
+    _write(
+        tmp_path,
+        {
+            "task.toml": "[environment]\ncpus = 'many'\n",
+            "team/launcher/start.sh": "",
+        },
+    )
 
     lines = await _sheet(tmp_path)
 
@@ -506,7 +494,7 @@ async def test_saved_and_missing_are_the_readers_own(
 
     assert mine.text == "Saved, filled from your Credentials: HF_TOKEN."
     assert mine.fix is None
-    assert theirs.text == "Missing: HF_TOKEN."
+    assert theirs.text == "Missing: HF_TOKEN, named in [environment.env]."
     assert theirs.fix == (
         "HF_TOKEN needs a Hugging Face token; save one in Settings > Credentials"
     )
@@ -528,8 +516,280 @@ async def test_a_token_is_saved_only_for_a_table_launch_reads(
 
     (key,) = _under(await _sheet(tmp_path), "Keys")
 
-    assert key.text == "Missing: HF_TOKEN."
-    assert key.fix == "The site cannot fill this name; give it a default in task.toml."
+    assert key.text == "Missing: HF_TOKEN, named in [verifier.environment.env]."
+    assert key.fix == (
+        "The site cannot fill this name here; give it a default in task.toml."
+    )
+
+
+def _composed(
+    root, compose: str, *, toml: str = "", files: dict[str, str] | None = None
+):
+    """The plain task with a Compose file, more task.toml and more files."""
+    _plain(root)
+    text = (root / "task.toml").read_text()
+    return _write(
+        root,
+        {
+            "task.toml": text + toml,
+            "environment/docker-compose.yaml": compose,
+            **(files or {}),
+        },
+    )
+
+
+def _key_lines(lines) -> dict[str, str]:
+    """Each Keys line's names, by the first words that say their state."""
+    found = [line.text.rstrip(".").partition(": ") for line in _under(lines, "Keys")]
+    return {state.partition(",")[0].split(" ")[0]: names for state, _, names in found}
+
+
+KEYED_SERVICE = "services:\n  api:\n    image: a:1\n    command: ${HF_TOKEN}\n"
+
+
+async def test_a_token_saved_for_the_grader_is_still_missing_in_compose(
+    tmp_path, catalog
+) -> None:
+    """Launch gives a grader's saved token to the grader alone."""
+    toml = '[verifier.env]\nHF_TOKEN = "${HF_TOKEN}"\n'
+    catalog.saved["author"] = [_token()]
+
+    lines = await _sheet(_composed(tmp_path, KEYED_SERVICE, toml=toml))
+
+    assert _key_lines(lines) == {
+        "Saved": "HF_TOKEN (in [verifier.env])",
+        "Missing": "HF_TOKEN, named in environment/docker-compose.yaml",
+    }
+
+
+async def test_a_token_the_environment_names_reaches_compose_and_the_grader(
+    tmp_path, catalog
+) -> None:
+    """A no-default `[environment.env]` name puts the token in Harbor's own process."""
+    toml = (
+        '[environment.env]\nHF_TOKEN = "${HF_TOKEN}"\n'
+        '[verifier.environment.env]\nHF_TOKEN = "${HF_TOKEN}"\n'
+    )
+    catalog.saved["author"] = [_token()]
+
+    lines = await _sheet(_composed(tmp_path, KEYED_SERVICE, toml=toml))
+
+    assert _key_lines(lines) == {"Saved": "HF_TOKEN"}
+
+
+async def test_a_value_the_task_sets_itself_is_not_missing_in_compose(tmp_path) -> None:
+    """Compose reads an `[environment.env]` key, unless it is blank and must not be."""
+    compose = (
+        "services:\n  api:\n    image: a:1\n    environment:\n"
+        "      A: ${SET_PASSWORD}\n      B: ${BLANK_PASSWORD:?say}\n"
+    )
+    toml = '[environment.env]\nSET_PASSWORD = "p"\nBLANK_PASSWORD = ""\n'
+
+    lines = await _sheet(_composed(tmp_path, compose, toml=toml))
+
+    assert _key_lines(lines) == {
+        "Missing": "BLANK_PASSWORD, named in environment/docker-compose.yaml"
+    }
+
+
+async def test_a_judge_key_is_the_runs_only_for_the_grader_and_compose(
+    tmp_path,
+) -> None:
+    """Launch keeps provider keys out of the process `[environment.env]` reads."""
+    toml = (
+        '[environment.env]\nOPENAI_API_KEY = "${OPENAI_API_KEY}"\n'
+        '[verifier.env]\nOPENAI_API_KEY = "${OPENAI_API_KEY}"\n'
+        'REWARDKIT_JUDGE = "${REWARDKIT_JUDGE}"\n'
+    )
+    compose = "services:\n  api:\n    image: a:1\n    command: ${ANTHROPIC_API_KEY}\n"
+
+    lines = await _sheet(_composed(tmp_path, compose, toml=toml))
+
+    assert _key_lines(lines) == {
+        "Set": "ANTHROPIC_API_KEY, OPENAI_API_KEY (in [verifier.env]), REWARDKIT_JUDGE",
+        "Missing": "OPENAI_API_KEY, named in [environment.env]",
+    }
+
+
+async def test_a_health_check_turned_off_by_none_is_off(tmp_path) -> None:
+    """Docker reads `test: ["NONE"]` as no health check."""
+    compose = 'services:\n  api:\n    image: a:1\n    healthcheck: {test: ["NONE"]}\n'
+
+    lines = _under(await _sheet(_composed(tmp_path, compose)), "Containers")
+
+    assert lines[1].text.endswith("no health check.")
+    assert "Add a `healthcheck` to api" in lines[1].fix
+
+
+@pytest.mark.parametrize(
+    ("docker_image", "main", "runs"),
+    [
+        ("p:1", "image: c:1", "image c:1"),
+        ("p:1", "build: {context: ., dockerfile: w.recipe}", "image p:1"),
+        (
+            "",
+            "build: {context: '${CONTEXT_DIR}/sub', dockerfile: w.recipe}",
+            "built from environment/sub/w.recipe",
+        ),
+        ("", "image: c:1", "built from environment/Dockerfile"),
+        ("", "init: true", "built from environment/Dockerfile"),
+    ],
+)
+async def test_main_runs_what_harbor_starts(tmp_path, docker_image, main, runs) -> None:
+    """A Compose image beats `docker_image`, which beats every build."""
+    recipe = f"FROM {PINNED}\n"
+    _composed(
+        tmp_path,
+        f"services:\n  main:\n    {main}\n",
+        files={
+            "environment/Dockerfile": recipe,
+            "environment/w.recipe": recipe,
+            "environment/sub/w.recipe": recipe,
+        },
+    )
+    toml = tmp_path / "task.toml"
+    named = f'docker_image = "{docker_image}"' if docker_image else ""
+    toml.write_text(toml.read_text().replace('docker_image = "plain-env:0.1.0"', named))
+
+    container = _under(await _sheet(tmp_path), "Containers")[0]
+
+    assert container.text.startswith(f"main: {runs};")
+
+
+async def test_a_main_with_nothing_to_start_from_is_missing_it(tmp_path) -> None:
+    """Harbor builds `main` without `docker_image`, a Compose image or not."""
+    _composed(tmp_path, "services:\n  main:\n    image: c:1\n")
+    toml = tmp_path / "task.toml"
+    toml.write_text(toml.read_text().replace('docker_image = "plain-env:0.1.0"', ""))
+
+    container = _under(await _sheet(tmp_path), "Containers")[0]
+
+    assert "no docker_image and no environment/Dockerfile" in container.text
+    assert "docker_image" in container.fix
+
+
+async def test_an_on_demand_main_is_built_whatever_its_name(tmp_path) -> None:
+    """On demand, `docker_image` only names what the recipe builds."""
+    toml = _pinned_grader(tmp_path) / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            "[environment]\n", '[environment]\ndocker_image = "team-env:1"\n'
+        )
+    )
+
+    lines = await _sheet(tmp_path)
+
+    assert _under(lines, "Containers")[0].text.startswith(
+        "main: built from environment/Dockerfile;"
+    )
+    assert not [line for line in _under(lines, "Images") if line.fix]
+
+
+async def test_a_recipe_that_is_not_among_the_files_is_named(tmp_path) -> None:
+    """A Compose build whose recipe was never sent cannot be built."""
+    compose = "services:\n  api:\n    build: {context: api, dockerfile: w.recipe}\n"
+
+    lines = _under(await _sheet(_composed(tmp_path, compose)), "Containers")
+
+    assert lines[1].text.startswith("api: built from environment/api/w.recipe;")
+    assert "environment/api/w.recipe is not among the task's files" in lines[1].fix
+
+
+async def test_a_size_launch_cannot_read_is_said_on_its_service(tmp_path) -> None:
+    """One bad `deploy` leaves every other line of the sheet standing."""
+    compose = (
+        "services:\n  api:\n    image: a:1\n    deploy: 3\n"
+        "  db:\n    image: d:1\n    deploy:\n      resources:\n"
+        "        limits: {cpus: '2', memory: 1g}\n"
+    )
+
+    lines = _under(await _sheet(_composed(tmp_path, compose)), "Containers")
+
+    assert "compose deploy must be a map" in lines[1].fix
+    assert lines[2].text.startswith("db: image d:1; 2 CPUs, 1g;")
+
+
+async def test_an_approved_tag_is_not_called_changeable(tmp_path) -> None:
+    """Launch pins a tag to its approved digest, so a later start gets the same one."""
+    toml = _pinned_grader(tmp_path) / "task.toml"
+    (tmp_path / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
+    row = '"alpine:3.22" = "docker.io/library/alpine@sha256:' + "c" * 64 + '"'
+    toml.write_text(toml.read_text().replace(_approval(PINNED), row))
+
+    images = _under(await _sheet(tmp_path), "Images")
+
+    assert "alpine:3.22" in images[0].text
+    assert not any("No digest" in line.text or line.fix for line in images)
+
+
+async def test_approvals_the_task_no_longer_uses_are_the_only_fault(tmp_path) -> None:
+    """A stale `source_images` row alone stops a launch, so it is named to remove."""
+    _team(tmp_path, grader=PINNED, approvals=(PINNED, NODE))
+
+    (stale,) = [line for line in _under(await _sheet(tmp_path), "Images") if line.fix]
+
+    assert stale.text.startswith(LEGACY)
+    assert stale.fix == f"Remove the rows the task does not use: {NODE}."
+
+
+async def test_a_team_table_without_members_is_one_agent(tmp_path) -> None:
+    """Launch plans a team only from its members."""
+    toml = _plain(tmp_path) / "task.toml"
+    toml.write_text(toml.read_text() + '[metadata.team]\nname = "crew"\n')
+
+    (agents,) = _under(await _sheet(tmp_path), "Agents")
+
+    assert agents.text == "One agent, picked at launch."
+
+
+async def test_the_time_limit_adds_up_the_steps_own(tmp_path) -> None:
+    """A step's own limit replaces `[agent]`'s, and the steps run in turn."""
+    toml = _plain(tmp_path) / "task.toml"
+    toml.write_text(
+        toml.read_text()
+        + '[agent]\ntimeout_sec = 100.0\n[[steps]]\nname = "one"\n'
+        + '[[steps]]\nname = "two"\n[steps.agent]\ntimeout_sec = 250.0\n'
+    )
+
+    (agents,) = _under(await _sheet(tmp_path), "Agents")
+
+    assert "350 s" in agents.text and "100 s" not in agents.text
+
+
+async def test_a_stored_sheet_waits_for_a_task_page_slot(monkeypatch) -> None:
+    """The sheet shares the task page's slots, so repeated reads cannot pile up."""
+    from ge_api.routers import tasks
+    from ge_api.services import task_workspace
+
+    read: list[str] = []
+
+    async def digest(*_):
+        """The caller may read the task."""
+        return "sha256:0"
+
+    async def sheet(*_):
+        """Note the read."""
+        read.append("sheet")
+        return []
+
+    monkeypatch.setattr(tasks, "read_visible_task_digest", digest)
+    monkeypatch.setattr(tasks, "stored_start_sheet", sheet)
+    slots = task_workspace._projection_semaphore()
+    for _ in range(task_workspace.MAX_CONCURRENT_PROJECTIONS):
+        await slots.acquire()
+    waiting = asyncio.create_task(
+        tasks.get_task_start_sheet(
+            SimpleNamespace(user_id="u"), SimpleNamespace(close=_nothing), object(), "t"
+        )
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert read == []
+
+    slots.release()
+    await waiting
+
+    assert read == ["sheet"]
 
 
 MARKER = "made-up-marker-7f3a"
@@ -604,6 +864,25 @@ async def test_unsent_files_get_the_sheet_and_leave_nothing(
     assert lines == [line.model_dump() for line in stored]
     assert lines[0]["text"].startswith("main: image plain-env:0.1.0")
     assert MARKER not in caplog.text and "plain-env" not in caplog.text
+
+
+async def test_unsent_recipes_that_came_empty_are_named(api, tmp_path) -> None:
+    """Compose's own parser finds the recipe, a quoted key and an odd name included."""
+    compose = 'services:\n  api:\n    build: {"context": ., "dockerfile": "w.recipe"}\n'
+    task = _composed(
+        tmp_path,
+        compose,
+        files={"environment/w.recipe": "", "environment/data.txt": ""},
+    )
+    files = {
+        p.relative_to(task).as_posix(): p.read_text()
+        for p in task.rglob("*")
+        if p.is_file()
+    }
+
+    response = await _post(api, _tar(files))
+
+    assert response.json()["unread"] == ["environment/w.recipe"]
 
 
 async def test_unsent_files_past_what_a_sheet_reads_are_one_line(
