@@ -421,6 +421,17 @@ def team_cli_route(
     return route
 
 
+def provider_address(provider: CredentialProvider) -> str | None:
+    """*provider*'s own API address without its version path, or None for one that
+    publishes none."""
+    from ge_core.adapters.provider_http_catalogs import GoogleModelsCatalog
+
+    if provider is CredentialProvider.GOOGLE:
+        return GoogleModelsCatalog.ENDPOINT.removesuffix("/v1beta/models")
+    upstream = provider_upstream(provider)
+    return upstream.api_base.removesuffix("/v1") if upstream else None
+
+
 def team_owner_route(cli: str, model: str) -> TeamCliRoute:
     """How *cli* runs *model* on the platform's gateway, with no saved credential: the
     model's name gives the provider, a self-hosted one's included."""

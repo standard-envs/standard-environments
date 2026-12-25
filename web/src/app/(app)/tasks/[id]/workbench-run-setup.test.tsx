@@ -15,6 +15,7 @@ import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-suppor
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as startEnvApi from "@/data/start-env-client";
+import * as teamPlansApi from "@/data/team-plans-client";
 import * as trialApi from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
@@ -88,11 +89,12 @@ describe("workbench run actions", () => {
     expect(readiness).toHaveBeenCalledTimes(2);
   });
 
-  it("starts the package's start.sh from the setup and holds the header's Run meanwhile", async () => {
+  /** Open the page of a version that comes with a start.sh, *tags* saying whether it holds a team. */
+  function openPackage(tags: readonly string[], agent = openRouterAgent("aider", "vendor/model")) {
     installFakeEventSource();
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const task: Task = {
-      id: taskId, org: "acme", name: "package-task", version: "1",
+      id: taskId, org: "acme", name: "package-task", version: "1", tags,
       digest: `sha256:${"a".repeat(64)}`, title: "Package task",
       instruction: "Complete the task.", domain: "finance", state: "draft",
       harborVersion: "1.4", contributorId: "dev-contributor",
@@ -106,15 +108,21 @@ describe("workbench run actions", () => {
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
     vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
-    const agent = openRouterAgent("aider", "vendor/model");
-    vi.spyOn(api, "fetchCredentials").mockResolvedValue([{ id: agent.satisfyingCredentialId!, provider: "openrouter", kind: "api_key", label: "Test key", fingerprint: "test", hint: "test", credentialSource: "byo_api_key", health: "valid", usable: true, isDefault: true, createdAt: "2026-10-01T00:00:00Z" }]);
+    const credentialId = agent.satisfyingCredentialId!;
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([{ id: credentialId, provider: "openrouter", kind: "api_key", label: "Test key", fingerprint: "test", hint: "test", credentialSource: "byo_api_key", health: "valid", usable: true, isDefault: true, createdAt: "2026-10-01T00:00:00Z" }]);
     stubAgentRoster({ items: [agent], total: 1, limit: 100, offset: 0 });
     vi.spyOn(startEnvApi, "fetchStartEnv").mockResolvedValue({
       names: [{ name: "JUDGE", optional: false }], logins: [],
+      agent_logins: [{ credential_id: credentialId, clis: ["aider"] }], judge_logins: [],
     });
     const posted = vi.spyOn(api, "startRun").mockRejectedValue(new Error("Batch is full"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<LiveQueryProvider client={client}><Workbench taskId={taskId} /></LiveQueryProvider>);
+    return { taskId, posted, credentialId };
+  }
+
+  it("starts the package's start.sh from the setup and holds the header's Run meanwhile", async () => {
+    const { taskId, posted } = openPackage([]);
 
     // An agent is picked and ready to start before the option goes on.
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
@@ -133,6 +141,29 @@ describe("workbench run actions", () => {
     // A refused start says why and keeps what was filled in.
     expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
     expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
+  });
+
+  it("starts a team package's start.sh with the login picked for one agent in the team panel", async () => {
+    vi.spyOn(teamPlansApi, "preview").mockImplementation(async ({ tasks }) => ({
+      trials: "1",
+      tasks: Object.fromEntries(Object.keys(tasks).map((id) => [id, {
+        members: [{ name: "lead", role: "lead", start: null, cli: "aider", model: "vendor/model", reasoning: null,
+          model_in_command: true, reasoning_in_command: true }],
+        trials: "1", lineups: "1", experiment: "", compute: null, pricing: null,
+      }])),
+    }));
+    const { posted, credentialId } = openPackage(["team-harness"]);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
+    await userEvent.click(await screen.findByLabelText("Configure lead"));
+    await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
+    const run = screen.getByRole("button", { name: "▸ Run start.sh" });
+    await waitFor(() => expect(run).toBeEnabled());
+    await userEvent.click(run);
+
+    expect(posted.mock.calls[0]?.[0]).toMatchObject({ startEnv: {}, teamSeats: { lead: { credentialId } } });
+    expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Test key");
   });
 
   it.each([true, false])("renders pretrial diagnostics with a job URL supplied: %s", async (fromUrl) => {

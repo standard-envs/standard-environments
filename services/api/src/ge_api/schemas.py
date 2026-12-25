@@ -97,10 +97,10 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
-from ge_cli_core.team import TEAM_HARNESS, LineupChoices
+from ge_cli_core.team import TEAM_HARNESS, LineupChoices, SeatTarget
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
-from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
+from ge_core.harbor.launch_options import EFFORT_OPTION, GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
 from ge_core.harbor.team_environment import (
     DEFAULT_TEAM_AGENTS,
@@ -968,7 +968,8 @@ class JobSubmitRequest(BaseModel):
     team_lineup: LineupChoices | None = None
     #: Seat or profile name -> the caller's saved key for every seat it runs.
     profile_credentials: dict[str, UUID] = Field(default_factory=dict)
-    #: Set only by the version's own contributor; the launcher picks its own models.
+    #: Set only by the version's own contributor; its `team_lineup` changes the agents
+    #: it names in the run's copy of the roster, and the launcher keeps the others.
     start_sh: StartShLaunchRequest | None = None
 
     @model_validator(mode="after")
@@ -989,14 +990,34 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError(
                     f"start_sh runs a stored task with agents=['{TEAM_HARNESS}']"
                 )
-            beside = {"task_id", "agents", "sandbox", "estimated_usd", "start_sh"}
-            if ignored := sorted(
+            beside = {
+                "task_id",
+                "agents",
+                "sandbox",
+                "estimated_usd",
+                "start_sh",
+                "team_lineup",
+            }
+            ignored = [
                 name
                 for name, field in type(self).model_fields.items()
                 if name not in beside
                 and getattr(self, name) != field.get_default(call_default_factory=True)
+            ]
+            for agent, seat in (
+                self.team_lineup.seats.items() if self.team_lineup else ()
             ):
-                raise ValueError(f"start.sh never sees {', '.join(ignored)}")
+                if isinstance(seat, SeatTarget):
+                    named = seat.options.keys() - {EFFORT_OPTION}
+                    named |= {
+                        name
+                        for name in ("gateway", "compaction")
+                        if getattr(seat, name) is not None
+                    }
+                    ignored += [f"{name} of agent {agent!r}" for name in named]
+            if ignored:
+                raise ValueError(f"start.sh never sees {', '.join(sorted(ignored))}")
+            return self
         if names_a_team(self):
             if self.n_attempts != 1:
                 raise ValueError(
@@ -2905,11 +2926,27 @@ class StartEnvLoginRead(BaseModel):
     part: LoginPart
 
 
+class StartEnvAgentLoginRead(BaseModel):
+    """The harnesses, and the programs they install, that a saved login can go to."""
+
+    credential_id: UUID
+    clis: list[str]
+
+
+class StartEnvJudgeLoginRead(BaseModel):
+    """The names that give the package's judge a saved login its grader can reach."""
+
+    credential_id: UUID
+    env: StartEnv
+
+
 class TaskStartEnvRead(BaseModel):
     """What the task page offers for the `.env` of a version's own `start.sh`."""
 
     names: list[StartEnvNameRead]
     logins: list[StartEnvLoginRead]
+    agent_logins: list[StartEnvAgentLoginRead]
+    judge_logins: list[StartEnvJudgeLoginRead]
 
 
 class TaskTreeRead(BaseModel):

@@ -72,6 +72,7 @@ import { tokenCount } from "@/lib/atif";
 import { modelOrFallback, readRunEnding, TEAM_HARNESS } from "@/lib/team-run";
 import { sandboxStageSchema, type SandboxStage } from "./runs-client";
 import type { StartEnv } from "./start-env-client";
+import { type Choices, wireLineup } from "./team-plans-client";
 
 export type PlatformJobStatus =
   | "pending"
@@ -142,6 +143,8 @@ export type StartRunInput = RunSubject & {
   readonly sandboxDiskGb?: number;
   /** The `.env` of a run of the version's own start.sh; absent for an ordinary run. */
   readonly startEnv?: StartEnv;
+  /** The agents of that start.sh run's roster changed for it, by name. */
+  readonly teamSeats?: Choices["seats"];
 };
 
 /** A lane provider from the server registry (`fetchRunGroupLaneReadiness`). */
@@ -924,6 +927,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         ? { compaction: input.compaction }
         : {}),
       ...(input.startEnv ? { start_sh: { env: input.startEnv } } : {}),
+      ...(input.teamSeats ? { team_lineup: wireLineup(input.teamSeats) } : {}),
     }),
   });
 }

@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:19.449543Z"
+  kind: reread
+  status: pass
+  method: "Read the changed bullet and the section 'A launch from the package's own start.sh' against _launcher_member, start_sh_picks and plan_lineups in services/team_submission.py, create_job in routers/jobs.py and the JobSubmitRequest validator in schemas.py; test_start_sh_picks.py covers the entries, the 422 and the 409. The 409 for two lineups was seen in a probe, not in a kept test. The rest of the note was not re-read."
+  details: "Adds how a team_lineup beside start_sh becomes start_sh.members and start_sh.env."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:21.007280Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet 'Where' against _write_members and _create in gcp_batch/start_sh.py and its call in gcp_batch/runner.run_phase; test_gcp_batch_start_sh.py checks the changed lines and the untouched bytes. The rest of the note was not re-read."
+  details: "Adds the step that sets the picked agents in the run's own task.toml."
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:22.482165Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on GET /tasks/{task_id}/start-env against read_start_env, agent_clis, judge_login_env, verifier_reaches and _judge_logins in services/start_env.py; test_start_env_route.py covers which logins are returned. The rest of the note was not re-read."
+  details: "Adds the CLIs each login can go to and the judge's logins to the start-env answer."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:23.982440Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against agent_login_env and judge_login_env in services/start_env.py, start_sh_picks in services/team_submission.py, the planner's judge entries in team-planner.tsx and JobService._task_secrets; test_start_sh_picked_logins.py follows both logins to the masked live steps. The rest of the note was not re-read."
+  details: "Says that a login picked in the team panel is stored as an id like the form's."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:25.757012Z"
+  kind: reread
+  status: pass
+  method: "Read the two bullets on a package's start.sh against start-sh-setup.tsx, team-planner.tsx, team-seat-picker.tsx, run-setup.tsx's JudgeControls, lib/start-sh-picks.ts and workbench.tsx; start-sh-picks.test.tsx, start-sh-setup.test.tsx and workbench-run-setup.test.tsx cover them, and the panel was walked in a browser with made-up answers. The rest of the note was not re-read."
+  details: "The team panel stays for a start.sh run; says what it hides and why."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:27.266107Z"
+  kind: reread
+  status: pass
+  method: "Read lines 172-215, 355-380 and the paragraph on model route labels against agent-selector.tsx (unpickedLogin, modelLabel) and provider_support.provider_address, which moves an address the worker already read and changes no route. The rest of the note was not re-read."
+  details: "Says what a start.sh agent's card shows while no login is picked."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:28.760501Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, and checked its planner sentences against the parts of team-planner.tsx, team-seat-picker.tsx, team-launch.tsx and team-plans-client.ts this change touches; wireLineup only moves the existing wire shape. Statements about ingest, the trial page and the CLI were not checked against their code."
+  details: "The workbench can also run a package's own start.sh with the planner's picks."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:30.291147Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section against start_sh_picks, agent_login_env, gcp_batch/start_sh._write_members and team-planner.tsx. Who may launch and Consequences were not re-read."
+  details: "Adds the agents and judge picked in the team panel."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-start-sh-picks"
+  at: "2026-12-25T03:47:31.816763Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on 'Run a package's own start.sh' against import-from-github.json at this change. The rest of the note was not re-read."
+  details: "Names the new section 'Pick its agents and judge' and the code that changes it."

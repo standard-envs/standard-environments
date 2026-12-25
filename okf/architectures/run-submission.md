@@ -823,7 +823,8 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   reads it exactly. One that parses the file and strips a pair of quotes does too, except
   that in a value holding an apostrophe it also gets the backslash written before each
   `\`, `"`, `$` and backtick. The file is in no Docker argument and in no shipped file. A
-  name filled this way is not also asked of `TASK_SECRETS`. A login that cannot be used
+  name filled this way is not also asked of `TASK_SECRETS`. A login picked for an agent or
+  the judge is an entry there like any other. A login that cannot be used
   fails the job as `task_secret_missing`, naming the line. Plain values alone read no
   vault, so this step refuses a job with no submitter only when it needs a saved value.
 - With no usable saved token, or two live rows and no default, that job fails before
@@ -6074,8 +6075,10 @@ A seat whose binding says a saved key paid never does: without that key the retr
 
 `POST /jobs` with `start_sh: {"args": [...], "env": {...}}` runs the version's own launcher
 ([ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md)). The request must name
-a stored task and `agents: ["team-harness"]`, and may add only `sandbox` and
-`estimated_usd`, since the launcher sees no other choice (422 otherwise). Submit answers 409 when the caller is not the version's
+a stored task and `agents: ["team-harness"]`, and may add only `sandbox`,
+`estimated_usd` and `team_lineup`, since the launcher sees no other choice (422 otherwise). An
+agent in that lineup may name no `gateway`, `compaction` or launch option but effort; the
+same 422 names the agent. Submit answers 409 when the caller is not the version's
 `contributor_id`, admins included (`owner_trust.start_sh_refusal`), when the sandbox is
 not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
 `resolve_sandbox` then skips the Compose policy and the image checks and marks the job
@@ -6089,6 +6092,17 @@ job has no lineup row, so `runs_team` does not count it as a team run; its trial
 `team-harness` and read as a team's. The task page offers this launch to the person who
 added the version and names no machine, so it takes the defaults above; no other page
 does. The Import from GitHub guide describes the page and the request.
+
+`start_sh_picks` turns the `team_lineup` of such a request into the `start_sh` the job keeps.
+Each agent picked with a harness and a model gets an entry in `start_sh.members`
+with the roster fields that differ from the package's, a dropped one as null
+(`_launcher_member`). On its own CLI it keeps its command, and its effort when none was
+picked. On another it is named by the program that starts, without the old command, image and
+Dockerfile. Each agent picked with a saved login is admitted as in any team launch, so a
+login that does not serve its model is a 409 before a machine starts, and gets the entries of
+`agent_login_env` in `start_sh.env`. An agent with no login picked runs on the launcher's own,
+so none is chosen for it. A lineup that makes more than one team is a 409 too. The job still
+has no lineup row.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 

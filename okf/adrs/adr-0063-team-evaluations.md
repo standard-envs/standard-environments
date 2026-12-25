@@ -101,7 +101,9 @@ an unlisted model. The planner re-reads those rows when the viewer's model lists
 change.
 Benchmark contexts submit one run group per task with its reviewed seat choices.
 The chosen lane must advertise team support and be ready or able to prepare its
-runner image; the standalone workbench remains preview-only.
+runner image; the standalone workbench remains preview-only, except that it can run a package's
+own `start.sh`. The planner's picks then go to that script and it asks for no preview, so a seat
+with no credential picked shows Task default ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)).
 On a lane whose registry row takes a provisioning model, GCP Batch today, the planner and
 `se task team-run --provisioning-model` may name STANDARD or SPOT VMs. A launch that names
 neither takes the deployment's default.

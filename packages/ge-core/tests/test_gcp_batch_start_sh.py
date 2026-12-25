@@ -80,11 +80,13 @@ async def _phase(
     named: LocalNamedObjectStore | None = None,
     env: dict[str, dict[str, str]] | None = None,
     secret: SecretPayload | None = None,
+    task_toml: str = 'schema_version = "1.4"\n',
+    members: dict[str, dict[str, str | None]] | None = None,
 ) -> tuple[PhaseManifest, PhaseDone, list[str]]:
     """Run one stored package's phase; its manifest, result and shipped paths."""
     view = tmp_path / "view"
     files = {
-        "task.toml": 'schema_version = "1.4"\n',
+        "task.toml": task_toml,
         # An unapproved build, which an ordinary phase refuses to stage.
         "environment/Dockerfile": "FROM registry.example/unapproved:1\n",
     }
@@ -108,7 +110,9 @@ async def _phase(
             "tasks": [{"path": f"{TASK_PATH_SCHEME}{digest}"}],
             "agents": [{"name": "team-harness"}],
             "n_attempts": 1,
-            "start_sh": {"args": args} | ({"env": env} if env else {}),
+            "start_sh": {"args": args}
+            | ({"env": env} if env else {})
+            | ({"members": members} if members else {}),
         },
         task_archive_digests=[digest],
         task_cas=location,
@@ -212,6 +216,66 @@ def test_an_env_the_version_already_holds_is_replaced_and_made_private(
     _write_env(tmp_path, "PROXY_KEY=made-up-login\n")
     assert held.read_text() == "PROXY_KEY=made-up-login\n"
     assert held.stat().st_mode & 0o777 == 0o600
+
+
+#: A roster as an author writes it: comments, odd spacing and one agent's own command.
+ROSTER = """schema_version = "1.4"  # kept
+
+[metadata.team]
+name = "crew"
+
+[[metadata.team.members]]
+name = "lead"
+cli = "claude"
+model   = "claude-haiku-5-5"
+command = "claude --model {model}"
+
+[[metadata.team.members]]
+name = "build"   # the second one
+cli = "codex"
+model = "gpt-6-terra"
+reasoning = "high"
+command = "codex --model {model}"
+"""
+
+
+@pytest.mark.parametrize(
+    ("members", "edits"),
+    [
+        (None, {}),
+        (
+            {"build": {"model": "gpt-6-luna", "reasoning": "low"}},
+            {'"gpt-6-terra"': '"gpt-6-luna"', '"high"': '"low"'},
+        ),
+        (
+            {"build": {"cli": "claude", "reasoning": None, "command": None}},
+            {
+                'cli = "codex"': 'cli = "claude"',
+                'reasoning = "high"\n': "",
+                'command = "codex --model {model}"\n': "",
+            },
+        ),
+    ],
+)
+async def test_a_picked_agent_changes_only_its_own_lines_of_the_runs_task_toml(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    members: dict[str, dict[str, str | None]] | None,
+    edits: dict[str, str],
+) -> None:
+    """The launcher finds the picks in its roster, and with none the stored bytes."""
+    seen = tmp_path / "seen.toml"
+    _docker(tmp_path, monkeypatch, folder="any", then=f"cp task/task.toml {seen}")
+    _manifest, done, _paths = await _phase(
+        tmp_path, args=[], task_toml=ROSTER, members=members
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    expected = ROSTER
+    for old, new in edits.items():
+        assert expected.count(old) == 1
+        expected = expected.replace(old, new)
+    assert seen.read_bytes() == expected.encode()
+    assert (tmp_path / "view/task.toml").read_text() == ROSTER
 
 
 async def test_a_launch_without_arguments_starts_a_live_run_under_the_jobs_id(

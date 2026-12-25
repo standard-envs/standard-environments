@@ -244,6 +244,11 @@ function targetFor(
   };
 }
 
+/** The card with no login named. */
+function withoutLogin(target: RunTargetSelection): RunTargetSelection {
+  return { ...target, credentialId: undefined, credentialSource: undefined };
+}
+
 const NO_ROW_ERRORS: ReadonlyMap<string, Error> = new Map();
 const NO_UNREADABLE: readonly UnreadableAgent[] = [];
 const NO_LISTINGS: ReadonlyMap<string, CredentialModelListing> = new Map();
@@ -417,20 +422,22 @@ function ModelCapabilities({ model }: { model: AgentCatalogModel }) {
   ) : null;
 }
 
+/** A model's name, tier and price; with no login picked, nothing is known about who bills it. */
 function modelLabel(
   model: AgentCatalogModel,
   agent: AgentRosterEntry,
   target: RunTargetSelection,
+  unpicked = false,
 ): string {
   const tier = model.isFree ? "Free" : "Paid";
   const price = model.price
     ? modelTokenPriceLabel(model.price)
-    : unpricedLabel(agent, target);
+    : unpicked ? "" : unpricedLabel(agent, target);
   const unavailableReason = modelUnavailableReason(model, agent);
   const reason = model.available
     ? ""
     : ` — ${unavailableReason ?? "unavailable"}`;
-  return `${model.displayName} (${model.providerModelId}) — ${tier} · ${price}${reason}`;
+  return `${model.displayName} (${model.providerModelId}) — ${tier}${price && ` · ${price}`}${reason}`;
 }
 
 function modelUnavailableReason(
@@ -679,6 +686,7 @@ export function AgentSelector({
   onDemandReads = false,
   storedListings = NO_LISTINGS,
   targetLocked = false,
+  unpickedLogin,
   onLoadAgentModels: loadAgentModels,
   heldAgentModels,
   rows,
@@ -765,6 +773,9 @@ export function AgentSelector({
   storedListings?: ReadonlyMap<string, CredentialModelListing>;
   /** A join: the card stays as its host seeded it, and only the route can change. */
   targetLocked?: boolean;
+  /** Names the route of a card with no login picked, which then takes none by itself: a start.sh
+   *  agent runs on its package's own login until the person picks one. */
+  unpickedLogin?: string;
   /** Reads a picked agent in full at `version`, with the list of the sign-in it names; a
    *  target is added or moved from the row this resolves with. */
   onLoadAgentModels: (
@@ -790,7 +801,10 @@ export function AgentSelector({
     next: readonly RunTargetSelection[],
     keysChosen?: readonly number[],
   ) => {
-    const carried = carryHarnessVersions(base, next);
+    const carried = carryHarnessVersions(base, next).map((target, index) =>
+      unpickedLogin === undefined || keysChosen || target.credentialId === base[index]?.credentialId
+        ? target
+        : withoutLogin(target));
     // Only a switch passes `keysChosen`, so every other change emits the cards alone.
     if (keysChosen) emitTargets(carried, keysChosen);
     else emitTargets(carried);
@@ -1410,6 +1424,7 @@ export function AgentSelector({
           const routeChoices = routeCredentials(rosterAgent, credentials);
           const byokRoutes = (agent.modelRoutes ?? []).filter(isByokRoute);
           const choiceMissing =
+            unpickedLogin === undefined &&
             (Boolean(agent.credentialChoiceRequired) || needsKeyPick(agent, target)) &&
             !target.gateway &&
             !target.credentialId;
@@ -1568,7 +1583,9 @@ export function AgentSelector({
                       ?? ownerKeysProviders[0] ?? OWNER_KEYS_PROVIDER)}`
                   : routeChoices.some((c) => c.id === target.credentialId)
                     ? (target.credentialId ?? "credential")
-                    : "credential";
+                    : unpickedLogin !== undefined && !target.credentialId
+                      ? "unpicked"
+                      : "credential";
           const pickerSource = routeValue.startsWith("byok:")
             ? routeValue
             : routeValue.startsWith("self-hosted:")
@@ -1713,10 +1730,11 @@ export function AgentSelector({
               name: credential.label,
               refusal: routeRefusals.get(credential.id),
             }));
-          } else if (offersNativeRoute) {
+          } else if (offersNativeRoute && unpickedLogin === undefined) {
             credentialOptions = [{ value: "credential", label: nativeRouteLabel(agent), name: nativeRouteLabel(agent) }];
           }
           const routeOptions: RouteOption[] = [
+            ...(unpickedLogin === undefined ? [] : [{ value: "unpicked", label: unpickedLogin, name: unpickedLogin }]),
             ...credentialOptions,
             ...byokRoutes.map((route) => {
               const refusal = byokRouteRefusal(
@@ -1754,8 +1772,15 @@ export function AgentSelector({
           // A plugin pick takes only the caller's own key or sign-in, and this route is neither.
           const needsOwnRoute = ownRoutesOnly && !routeValue.startsWith("byok:") &&
             routeValue !== target.credentialId && routeValue !== "credential";
+          /** Puts `next` in this card's place. */
+          const changeTarget = (next: RunTargetSelection) =>
+            onTargetsChange(targets.map((item, itemIndex) => (itemIndex === index ? next : item)));
           /** Moves the card, or every gateway card, onto the route `value` names. */
           const pickRoute = (value: string) => {
+            if (value === "unpicked") {
+              changeTarget(withoutLogin(target));
+              return;
+            }
             if (value.startsWith("byok:")) {
               const byok = byokRoutes.find(
                 (r) => `byok:${r.credentialId}` === value,
@@ -1827,9 +1852,6 @@ export function AgentSelector({
               }),
             );
           };
-          /** Puts `next` in this card's place. */
-          const changeTarget = (next: RunTargetSelection) =>
-            onTargetsChange(targets.map((item, itemIndex) => (itemIndex === index ? next : item)));
           const searchable = searchesOpenRouter &&
             Boolean(models || gatewayModels || agent.modelCatalog.choices.length > 0 ||
               gatewayChoices?.length || gatewayModel || hasOwnKeyRoute || agent.selfHostedModels);
@@ -1962,7 +1984,7 @@ export function AgentSelector({
                     Credential / route
                   </span>
                 )}
-                {sourceCount > 1 || holdsNoRoute ||
+                {unpickedLogin !== undefined || sourceCount > 1 || holdsNoRoute ||
                 ((offersNativeRoute || byokRoutes.length > 0) &&
                   (gatewayModel ||
                     selfHostedTarget ||
@@ -2150,7 +2172,7 @@ export function AgentSelector({
                               disabled={!model.available}
                               title={modelUnavailableReason(model, agent)}
                             >
-                              {modelLabel(model, agent, target)}
+                              {modelLabel(model, agent, target, routeValue === "unpicked")}
                             </option>
                           ))
                         : null}

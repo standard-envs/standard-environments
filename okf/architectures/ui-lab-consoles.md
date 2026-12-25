@@ -96,12 +96,28 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - Recheck readiness in Set up a run refreshes the lane picker on both task and draft workbenches.
 - **Run the package's start.sh (`/tasks/{id}`, STA-1585)**: `StartShSetup` (`components/start-sh-setup.tsx`) sits over
   Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and shows
-  its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it replaces the
-  agent, judge and lane pickers with one row per `.env` name (a saved login or a typed value, the commented names folded,
-  and an added name), and the header's Run is disabled so it cannot start an agent beside it. Its own Run sends
-  `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names. A refused start keeps the form and what was
-  filled in. The side not shown is hidden with React's `Activity`, so a switch loses nothing picked or typed on either. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the API runs a
-  stored version's launcher only.
+  its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it shows a form with
+  one row per `.env` name (a saved login or a typed value, the commented names folded, and an added name), and the
+  header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
+  (`TeamSetup`) over the form, which takes the place of Rounds, Max concurrent trials and Preview trials; the Preview only
+  chip, the trial count and Download TOML go too. A task with no team shows the form in place of the agent, judge and
+  lane pickers. The form's Run sends `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names, and the
+  agents changed as `team_lineup`. The judge picker fills its own names (`judgeNames`), so the form does not ask for
+  them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled in.
+  Switching the option alone loses nothing picked or typed; an edit made in the panel while it is on keeps the lineup as
+  it is then shown. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the
+  API runs a stored version's launcher only.
+- **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
+  an agent nobody changed shows the package's CLI, model and effort, and Task default as its login. A changed one keeps
+  Task default until a login is picked, and names an effort only once one is picked. A harness the viewer has no login for
+  is unavailable, as in an ordinary launch. The panel hides what the launcher could not use:
+  - every launch option but effort, and every route our own gateway serves (`startShRow`). An agent put on such a route
+    before the option went on shows Task default;
+  - for an agent, each login `GET /tasks/{id}/start-env` does not list for its CLI (`agent_logins`);
+  - each judge only our gateway serves (`graderCanCall`): one that needs no saved login, or whose route prefix holds
+    a `/`, as the gateway's own do;
+  - for the judge, each login the same answer does not list (`judge_logins`), because the stored task's verifier network
+    does not allow its address or it cannot be written as plain variables. No judge login is picked by itself.
 - The retained-run toolbar wraps its grading actions within the run pane, including Recheck readiness.
   The workbench places the shared grading control's judge picker in a scrollable panel
   that stays reachable when task.toml shares the pane.

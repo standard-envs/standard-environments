@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { ProvisioningModel } from "@/data/client";
 import { sourceHref, submitRunGroup, type BenchmarkSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
-import { wirePick, type TeamRequest } from "@/data/team-plans-client";
+import { wireLineup, type TeamRequest } from "@/data/team-plans-client";
 
 type Task = { id: string; title: string };
 type Result = { groupId?: string; error?: string };
@@ -43,7 +43,7 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
         const input: SubmitRunGroupInput = {
           source, selection: { mode: "subset", taskIds: [task.id] }, idempotencyKey: crypto.randomUUID(),
           run: {
-            teamLineup: { seats: Object.fromEntries(Object.entries(seats).map(([name, pick]) => [name, wirePick(pick)])) },
+            teamLineup: wireLineup(seats),
             nAttempts: request.rounds, maxConcurrency: request.concurrency, sandbox: selected.provider,
             automaticRetryMaxRetries: retry ? 1 : 0,
             ...(selected.takesProvisioningModel && provisioning && { sandboxProvisioningModel: provisioning }),

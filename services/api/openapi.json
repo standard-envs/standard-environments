@@ -29974,12 +29974,36 @@
         "title": "SandboxStage",
         "type": "string"
       },
-      "SavedLogin": {
+      "SavedLogin-Input": {
         "additionalProperties": false,
         "description": "A name filled from one of the submitter's saved credentials.",
         "properties": {
           "credential": {
             "format": "uuid",
+            "title": "Credential",
+            "type": "string"
+          },
+          "part": {
+            "default": "key",
+            "enum": [
+              "key",
+              "address"
+            ],
+            "title": "Part",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "title": "SavedLogin",
+        "type": "object"
+      },
+      "SavedLogin-Output": {
+        "additionalProperties": false,
+        "description": "A name filled from one of the submitter's saved credentials.",
+        "properties": {
+          "credential": {
             "title": "Credential",
             "type": "string"
           },
@@ -30499,6 +30523,61 @@
         "title": "SourceUnavailableView",
         "type": "object"
       },
+      "StartEnvAgentLoginRead": {
+        "description": "The harnesses, and the programs they install, that a saved login can go to.",
+        "properties": {
+          "clis": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clis",
+            "type": "array"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id",
+          "clis"
+        ],
+        "title": "StartEnvAgentLoginRead",
+        "type": "object"
+      },
+      "StartEnvJudgeLoginRead": {
+        "description": "The names that give the package's judge a saved login its grader can reach.",
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "env": {
+            "patternProperties": {
+              "\\A[A-Za-z_][A-Za-z0-9_]*\\z": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SavedLogin-Output"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PlainValue"
+                  }
+                ]
+              }
+            },
+            "title": "Env",
+            "type": "object"
+          }
+        },
+        "required": [
+          "credential_id",
+          "env"
+        ],
+        "title": "StartEnvJudgeLoginRead",
+        "type": "object"
+      },
       "StartEnvLoginRead": {
         "description": "What one of the caller's saved logins can fill a name with, never its secret.",
         "properties": {
@@ -30563,7 +30642,7 @@
               "\\A[A-Za-z_][A-Za-z0-9_]*\\z": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/SavedLogin"
+                    "$ref": "#/components/schemas/SavedLogin-Input"
                   },
                   {
                     "$ref": "#/components/schemas/PlainValue"
@@ -32408,6 +32487,20 @@
       "TaskStartEnvRead": {
         "description": "What the task page offers for the `.env` of a version's own `start.sh`.",
         "properties": {
+          "agent_logins": {
+            "items": {
+              "$ref": "#/components/schemas/StartEnvAgentLoginRead"
+            },
+            "title": "Agent Logins",
+            "type": "array"
+          },
+          "judge_logins": {
+            "items": {
+              "$ref": "#/components/schemas/StartEnvJudgeLoginRead"
+            },
+            "title": "Judge Logins",
+            "type": "array"
+          },
           "logins": {
             "items": {
               "$ref": "#/components/schemas/StartEnvLoginRead"
@@ -32425,7 +32518,9 @@
         },
         "required": [
           "names",
-          "logins"
+          "logins",
+          "agent_logins",
+          "judge_logins"
         ],
         "title": "TaskStartEnvRead",
         "type": "object"

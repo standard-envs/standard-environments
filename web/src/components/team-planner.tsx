@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { Activity, type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -12,10 +12,12 @@ import { seatEffortLabel } from "@/lib/effort-label";
 import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
+import { judgeNames, startShChoices, startShJudge } from "@/lib/start-sh-picks";
 import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, useJudgeSetup, useTargetPick } from "./run-setup";
+import type { StartSh } from "./start-sh-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
 import { TeamSeatPicker } from "./team-seat-picker";
 import { TeamLaunch } from "./team-launch";
@@ -31,22 +33,34 @@ const caption = "font-mono text-[11px] text-muted";
 const NO_KEY_LISTS = new Map<string, never>();
 
 /** Avoid any extra requests for ordinary tasks. The tag is a discovery hint only. */
-export function TeamSetup({ tasks, devUserId, children, source, onLaunchingChange }: {
+export function TeamSetup({ tasks, devUserId, children, source, onLaunchingChange, startSh }: {
   tasks: readonly Version[]; devUserId: string; children: ReactNode; source?: BenchmarkSource;
   onLaunchingChange?: (launching: boolean) => void;
+  /** The one task's own start.sh is what runs: its form takes the place of rounds, concurrency and the preview. */
+  startSh?: StartSh;
 }) {
   const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
-  if (!teams.length) return children;
+  if (!teams.length) return <Ordinary startSh={startSh}>{children}</Ordinary>;
   return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
-    versions={teams} user={devUserId} selection={tasks.length} source={source} onLaunchingChange={onLaunchingChange}>{children}</Planner>;
+    versions={teams} user={devUserId} selection={tasks.length} source={source} onLaunchingChange={onLaunchingChange}
+    startSh={startSh}>{children}</Planner>;
+}
+
+/** The ordinary launcher, or a start.sh run's names over it while it keeps its state. */
+function Ordinary({ startSh, children }: { startSh?: StartSh; children: ReactNode }) {
+  return <>
+    {startSh?.form()}
+    <Activity mode={startSh ? "hidden" : "visible"}>{children}</Activity>
+  </>;
 }
 
 /** Keep edits separate from the last server-confirmed choices. */
-function Planner({ versions, user, children, selection, source, onLaunchingChange }: {
+function Planner({ versions, user, children, selection, source, onLaunchingChange, startSh }: {
   versions: Version[]; user: string; children: ReactNode; selection: number; source?: BenchmarkSource;
-  onLaunchingChange?: (launching: boolean) => void;
+  onLaunchingChange?: (launching: boolean) => void; startSh?: StartSh;
 }) {
-  const judge = useJudgeSetup(user);
+  const offer = startSh?.offer;
+  const judge = startShJudge(useJudgeSetup(user), offer);
   const { credentials, endpoints } = useVault(user).resources;
   const [review, setReview] = useState(0);
   const [original] = useState<TeamRequest>(() => ({
@@ -62,8 +76,6 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   useLiveSubjects([liveSubject.listings(user)], ["agents", user, "models"]);
   // The preview names each seat's key, which a saved key, its default or a model list can change.
   useLiveSubjects([liveSubject.credentials(user), liveSubject.listings(user)], ["team-plans", user]);
-  // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
-  const picks = useMemo(() => harnessPicks(draft), [draft]);
   const [refusals, setRefusals] = useState<Refusals>({});
   const query = (body: TeamRequest) => ({
     queryKey: ["team-plans", user, body],
@@ -72,6 +84,13 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   });
   const initial = useQuery(query(original));
   const result = useQuery(query(submitted));
+  // A start.sh run shows and sends the draft as it can take it, so switching the option back loses nothing.
+  const shown = useMemo(() => offer ? { ...draft, tasks: Object.fromEntries(Object.entries(draft.tasks).map(([id, seats]) =>
+    [id, startShChoices(seats, initial.data?.tasks[id]?.members ?? [], offer.agent_logins, credentials)])) } : draft,
+  [credentials, draft, initial.data, offer]);
+  // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
+  // A start.sh agent with no login picked runs on its package's own, which this page cannot judge.
+  const picks = useMemo(() => harnessPicks(shown).filter((pick) => !offer || pick.credentialId), [offer, shown]);
   // Review #4173: a failed read leaves the workflow unknown. Retry keeps the
   // same selection. A verified non-team response restores ordinary submission.
   if (!initial.data) return (
@@ -81,25 +100,25 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   );
   const plans = initial.data.tasks;
   const teams = versions.filter(({ id }) => plans[id]);
-  if (!teams.length) return children;
+  if (!teams.length) return <Ordinary startSh={startSh}>{children}</Ordinary>;
   const id = plans[active] ? active : teams[0].id;
   const members = plans[id]!.members;
-  const choices = draft.tasks[id];
+  const choices = shown.tasks[id];
   const compatible = teams.filter((task) => JSON.stringify(plans[task.id]?.members) === JSON.stringify(members));
-  const selectionArgs = [
-    judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort, judge.judgeCredentialId,
-  ] as const;
+  const judgeArgs = [judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort] as const;
   const refusal = judge.judgeBackend
-    ? judge.judgeCatalogRefusal ?? judgeConfigurationRefusal(...selectionArgs)
+    // A start.sh judge with no login picked runs on the package's own, so none is asked for.
+    ? judge.judgeCatalogRefusal ?? judgeConfigurationRefusal(...judgeArgs, judge.judgeCredentialId || (offer ? "own" : ""))
     : null;
-  const env = judgeSelectionEnvironment(...selectionArgs);
+  // Only our gateway takes the prefix a picked key adds, so a start.sh judge names its provider's own route.
+  const env = judgeSelectionEnvironment(...judgeArgs, offer ? "" : judge.judgeCredentialId);
   const valid = [rounds, parallel].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
   const body: TeamRequest = {
     ...draft, rounds: Number(rounds), concurrency: Number(parallel),
     ...(env && { judge: { env, credential_id: judge.judgeCredentialId || undefined } }),
   };
   const current = valid && !refusal && JSON.stringify(submitted) === JSON.stringify(body);
-  const confirmed = current && !result.isError ? result.data : undefined;
+  const confirmed = !startSh && current && !result.isError ? result.data : undefined;
 
   /** Copy only across identical workflow seats, retaining task-specific rules. */
   function update(next: Choices, ids = [id]) {
@@ -115,10 +134,10 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
       <fieldset disabled={launchLocked} className="contents">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold text-text">Team lineup</h3>
-        {!source && <Chip tone="accent">Preview only</Chip>}
-        <span className="ml-auto font-mono text-ok" aria-live="polite">
+        {!source && !startSh && <Chip tone="accent">Preview only</Chip>}
+        {!startSh && <span className="ml-auto font-mono text-ok" aria-live="polite">
           {confirmed ? `${confirmed.trials} trial${confirmed.trials === "1" ? "" : "s"}` : "Unconfirmed"}
-        </span>
+        </span>}
       </div>
       {selection !== teams.length && <p className="mt-2 text-warn">Only the {teams.length} team tasks are included. Select ordinary tasks separately to run them.</p>}
       <div className="my-3 grid gap-1">
@@ -142,6 +161,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         <div className="grid min-w-0 items-end gap-3 @xl:grid-cols-2 @4xl:grid-cols-4 [&_select]:min-w-0 [&_select]:max-w-full">
           <JudgeControls
             {...judge}
+            taskDefault={Boolean(startSh)}
             onPickJudgeBackend={judge.pickJudgeBackend}
             onPickJudgeCredential={judge.setJudgeCredentialId}
             onPickJudgeModel={judge.pickJudgeModel}
@@ -154,10 +174,16 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
       </div>
       {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} onRead={setRefusals} />}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
-        keys={confirmed?.tasks[id]?.seat_keys} />
+        keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
-      <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
+      {startSh ? <div className="mt-3 border-t border-border">{startSh.form({
+        seats: choices.seats, refusal, names: judgeNames(judge.judgeSources, startSh.offer),
+        env: {
+          ...Object.fromEntries(Object.entries(env ?? {}).map(([name, value]) => [name, { value }])),
+          ...startSh.offer.judge_logins.find((login) => login.credential_id === judge.judgeCredentialId)?.env,
+        },
+      })}</div> : <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
         <label className="grid gap-1">Rounds<input className={input + " w-24"} type="number" min={1} value={rounds} onChange={(event) => setRounds(event.target.value)} /></label>
         <label className="grid gap-1">Max concurrent trials<input className={input + " w-32"} type="number" min={1} value={parallel} onChange={(event) => setParallel(event.target.value)} /></label>
         <Button type="button" variant="primary" disabled={!valid || !!refusal || (current && result.isFetching)}
@@ -167,7 +193,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
             else setSubmitted(body);
           }}>{current && result.isFetching ? "Preparing preview…" : "Preview trials"}</Button>
         {!source && <span className="text-muted">Team launches are unavailable here. Preview and download the plan without using credits.</span>}
-      </div>
+      </div>}
       {review > 0 && confirmed && (
         <section key={review} aria-label="Trial preview" tabIndex={-1}
           ref={focusReview} className="mt-3 grid gap-3 rounded border border-accent bg-elev p-3">
@@ -226,8 +252,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
           })}
         </section>
       )}
-      {!valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
-      {current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
+      {!startSh && !valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
+      {!startSh && current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
       </fieldset>
       {source && <TeamLaunch source={source} user={user} tasks={teams} request={submitted}
         confirmed={Boolean(confirmed)} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange} />}
@@ -241,13 +267,15 @@ function focusReview(node: HTMLElement | null) {
   node?.scrollIntoView?.({ block: "nearest" });
 }
 
-/** Display the actual selection, or the member's task-defined arguments with the effort the launch found on *key*. */
-function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: readonly ModelEndpoint[] = [], asksLevel?: boolean) {
+/** Display the actual selection, or the member's task-defined arguments with the effort the launch found on *key*.
+ *  *unnamed*: a pick with no level names none, since the default is not what it runs at. */
+function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: readonly ModelEndpoint[] = [], unnamed?: boolean) {
   if (member.cli === "script") return "Fixed script";
   if (pick && "harness" in pick) {
     const served = findSelfHostedModel(endpoints, pick.providerModelId);
     const servedLabel = served && configurationModelLabel("self-hosted", served.model.modelId);
-    const level = asksLevel ? null : seatEffortLabel(member.cli, pick.options?.reasoning_effort?.toString());
+    const effort = pick.options?.reasoning_effort?.toString();
+    const level = unnamed && !effort ? null : seatEffortLabel(member.cli, effort);
     return [pick.harness, servedLabel ?? pick.providerModelId, level].filter(Boolean).join(" · ");
   }
   const effort = key?.id ? key.effort : member.reasoning;
@@ -312,9 +340,11 @@ function SeatRefusal({ text }: { text?: string | null }) {
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, refusals, keys }: {
+function Editor({ user, members, value, change, refusals, keys, logins }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
   refusals: Refusals; keys?: Record<string, SeatKey>;
+  /** Set for a start.sh run, whose agents keep their package's login and effort until one is picked. */
+  logins?: StartSh["offer"]["agent_logins"];
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
@@ -348,7 +378,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
           const unavailable = pick?.credentialId && !credential?.usable;
           const chosen = keys?.[member.name];
           const line = seatLine(refusals, pick, chosen?.refusal);
-          const unnamed = pick ? "Harness default" : "Task default";
+          const unnamed = pick && !logins ? "Harness default" : "Task default";
           const runsOn = serverName(pick, vault.resources.endpoints) ?? unnamed;
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
@@ -359,7 +389,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, vault.resources.endpoints, line.asksLevel)}</span>
+              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, vault.resources.endpoints, line.asksLevel || Boolean(logins))}</span>
               <span id={refusalId}><SeatRefusal text={line.text} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
@@ -383,6 +413,7 @@ function Editor({ user, members, value, change, refusals, keys }: {
         <TeamSeatPicker key={active.name} user={user} credentials={credentials}
           endpoints={vault.resources.endpoints} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
+          startSh={logins && { cli: active.cli, logins }}
           change={(pick) => edit(active.name, pick)} />
       </div>}
     </div>

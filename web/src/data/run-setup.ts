@@ -19,6 +19,7 @@ import {
 } from "@/lib/harness-routing";
 import { offersCompaction } from "@/lib/launch-options";
 import type { StartEnv } from "./start-env-client";
+import type { Choices } from "./team-plans-client";
 
 export function selectPreferredCredential(
   candidates: readonly Credential[],
@@ -244,6 +245,8 @@ export interface RunLaunchRequest {
   compaction?: Readonly<Record<string, true>>;
   /** Runs the version's own start.sh with these `.env` names in place of an agent. */
   startEnv?: StartEnv;
+  /** The agents of that run's roster changed for it; the package's own word stands for the others. */
+  teamSeats?: Choices["seats"];
 }
 
 type RunStarter = (request: RunLaunchRequest) => Promise<PlatformJob>;

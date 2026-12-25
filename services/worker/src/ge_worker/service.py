@@ -316,7 +316,6 @@ from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
 )
-from ge_core.adapters.provider_http_catalogs import GoogleModelsCatalog
 from ge_core.bundle import (
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_TREE_ENTRIES,
@@ -360,6 +359,7 @@ from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.harbor.provider_support import (
+    provider_address,
     proxy_launch,
     team_cli_route,
     team_owner_route,
@@ -1849,12 +1849,8 @@ class JobService:
             base = material.proxy_url if route.mode == "proxy" else None
             if route.mode == "proxy" and not base:
                 raise CredentialUnusable("missing seat relay")
-            if descriptor is not None:
-                upstream = route.catalog_provider.upstream
-                if route.mode == "gemini":
-                    base = GoogleModelsCatalog.ENDPOINT.removesuffix("/v1beta/models")
-                elif route.mode == "native" and upstream is not None:
-                    base = upstream.api_base.removesuffix("/v1")
+            if descriptor is not None and route.mode in ("gemini", "native"):
+                base = provider_address(route.catalog_provider.credential_provider)
             # A provider with no upstream row (Cursor, Meta) has no address to relay to,
             # and a `direct` CLI takes none: each gets the key, as in an ordinary run.
             if descriptor is not None and base is not None:

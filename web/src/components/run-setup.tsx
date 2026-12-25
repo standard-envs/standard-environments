@@ -963,6 +963,7 @@ export function JudgeControls({
   onRetryJudgeCredentials,
   disabled = false,
   judgeLocked = false,
+  taskDefault = false,
 }: {
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
@@ -983,6 +984,8 @@ export function JudgeControls({
   disabled?: boolean;
   /** A campaign's judge, model and level are fixed; the credential stays the pledger's. */
   judgeLocked?: boolean;
+  /** The task has a judge and a login of its own, which run until another is picked. */
+  taskDefault?: boolean;
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
@@ -994,7 +997,7 @@ export function JudgeControls({
     soleJudgeCredential?.usable &&
     soleJudgeCredential.id === judgeCredentialId;
   const showJudgeCredentialSelector =
-    judgeCredentialChoices.length > 0 && !soleUsableCredentialIsSelected;
+    judgeCredentialChoices.length > 0 && (taskDefault || !soleUsableCredentialIsSelected);
 
   return (
     <fieldset className="contents [&_select]:w-full [&_select]:min-w-0 [&_select]:truncate" aria-label="Judge configuration" disabled={disabled}>
@@ -1008,7 +1011,7 @@ export function JudgeControls({
           value={judgeBackend}
           onChange={(event) => onPickJudgeBackend(event.target.value)}
         >
-          <option value="">none — judge-graded runs finish unscored</option>
+          <option value="">{taskDefault ? "Task default" : "none — judge-graded runs finish unscored"}</option>
           {judgeSources.map((source) => (
             <option
               key={source.id}
@@ -1124,7 +1127,7 @@ export function JudgeControls({
             value={judgeCredentialId}
             onChange={(event) => onPickJudgeCredential(event.target.value)}
           >
-            <option value="">choose a judge credential…</option>
+            <option value="">{taskDefault ? "Task default" : "choose a judge credential…"}</option>
             {judgeCredentialChoices.map((credential) => (
               <option
                 key={credential.id}
@@ -1141,7 +1144,7 @@ export function JudgeControls({
           </select>
         </label>
       ) : null}
-      {judgeBackend && soleUsableCredentialIsSelected ? (
+      {judgeBackend && soleUsableCredentialIsSelected && !taskDefault ? (
         <span className="font-mono text-[10px] text-faint">
           judge credential: {soleJudgeCredential.label} ({soleJudgeCredential.provider}{soleJudgeCredential.kind === "api_proxy" ? " · CLI proxy" : ""})
         </span>
@@ -1169,6 +1172,7 @@ export function JudgeControls({
         </div>
       ) : null}
       {judgeBackend &&
+      !taskDefault &&
       judgeSource?.credentialRequired !== false &&
       !judgeCredentialsLoading &&
       !judgeCredentialsError &&

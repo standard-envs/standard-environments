@@ -8,6 +8,10 @@ export type StartEnv = Record<string, StartEnvEntry>;
 export type StartEnvOptions = {
   names: { name: string; optional: boolean }[];
   logins: { credential_id: string; label: string; part: LoginPart }[];
+  /** The harnesses and programs whose agent each login can go to. */
+  agent_logins: { credential_id: string; clis: string[] }[];
+  /** The names that give the package's judge each login its grader can reach. */
+  judge_logins: { credential_id: string; env: StartEnv }[];
 };
 
 /** Null when the API would refuse this person's start.sh run: no launcher, or not theirs. */

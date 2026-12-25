@@ -107,6 +107,106 @@ async def test_the_page_gets_the_names_and_the_logins_that_fit(
 
 
 @pytest.mark.anyio
+async def test_each_login_names_the_agents_it_can_go_to(bundle_storage: Any) -> None:
+    """A proxy goes to a CLI that takes an address, a key to its own provider's CLIs,
+    and a login with no address to send it to goes to none."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
+    key = stored_key(secret_ref="vault-key")
+    proxy = stored_key(OPENAI, CredentialKind.API_PROXY, secret_ref="vault-proxy")
+    router = stored_key(CredentialProvider.OPENROUTER, secret_ref="vault-router")
+    cursor = stored_key(CredentialProvider.CURSOR, secret_ref="vault-cursor")
+    files = stored_key(
+        OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="vault-file"
+    )
+
+    answer = await _ask(
+        PageSession(task, key, proxy, router, cursor, files), bundle_storage
+    )
+
+    clis = {
+        UUID(row["credential_id"]): set(row["clis"]) for row in answer["agent_logins"]
+    }
+    assert clis.keys() == {key.credential_id, proxy.credential_id, router.credential_id}
+    assert "codex" in clis[key.credential_id]
+    assert {"codex", "claude", "claude-code", "pi"} <= clis[proxy.credential_id]
+    # Only our own gateway serves another provider's key to these.
+    assert not {"claude", "claude-code"} & clis[key.credential_id]
+    assert not {"claude", "claude-code", "codex"} & clis[router.credential_id]
+
+
+ALLOWLIST = """
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["*.anthropic.com", "box.example.com"]
+[environment]
+network_mode = "public"
+"""
+OFFLINE = """
+[verifier.environment]
+network_mode = "no-network"
+[environment]
+network_mode = "public"
+"""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("network", "offered"),
+    [
+        ("", {"claude", "listed", "unlisted", "openai"}),
+        (ALLOWLIST, {"claude", "listed"}),
+        (OFFLINE, set()),
+    ],
+    ids=["open", "allowlist", "offline"],
+)
+async def test_the_judge_is_offered_the_logins_its_verifier_can_reach(
+    bundle_storage: Any, network: str, offered: set[str]
+) -> None:
+    """The verifier's own network decides, not the agents'; a proxy whose CLI needs a
+    longer address than the saved one cannot be written as names."""
+    anthropic, kind = CredentialProvider.ANTHROPIC, CredentialKind.API_PROXY
+    keys = {
+        "claude": stored_key(
+            anthropic, CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="vault-claude"
+        ),
+        "listed": stored_key(
+            anthropic, kind, secret_ref="v-1", proxy_url="https://box.example.com"
+        ),
+        "unlisted": stored_key(
+            anthropic, kind, secret_ref="v-2", proxy_url="https://other.example.com"
+        ),
+        "openai": stored_key(secret_ref="v-3"),
+        "codex proxy": stored_key(
+            OPENAI, kind, secret_ref="v-4", proxy_url="https://box.example.com"
+        ),
+    }
+    task = await _version(
+        bundle_storage, {START: b"#!/bin/sh\n", "task.toml": network.encode()}
+    )
+
+    answer = await _ask(PageSession(task, *keys.values()), bundle_storage)
+
+    names = {str(key.credential_id): name for name, key in keys.items()}
+    env = {
+        names[row["credential_id"]]: {
+            name: entry["part"] for name, entry in row["env"].items()
+        }
+        for row in answer["judge_logins"]
+    }
+    proxy = {
+        "JUDGE_ENV_ANTHROPIC_API_KEY": "key",
+        "JUDGE_ENV_ANTHROPIC_BASE_URL": "address",
+    }
+    expected = {
+        "claude": {"JUDGE_ENV_CLAUDE_CODE_OAUTH_TOKEN": "key"},
+        "listed": proxy,
+        "unlisted": proxy,
+        "openai": {"JUDGE_ENV_OPENAI_API_KEY": "key"},
+    }
+    assert env == {name: expected[name] for name in offered}
+
+
+@pytest.mark.anyio
 async def test_a_package_with_no_example_still_offers_the_logins(
     bundle_storage: Any,
 ) -> None:

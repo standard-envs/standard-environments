@@ -120,6 +120,7 @@ from ge_api.services.task_access import QueryViewer, runnable_to, visible_to
 from ge_api.services.team_submission import (
     ChildSandbox,
     TeamLaunch,
+    start_sh_picks,
     submit_team_job,
 )
 from ge_api.services.visibility import job_detail_granted_to
@@ -447,18 +448,22 @@ async def create_job(
             )
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
-        if body.team_lineup is not None:
+        team = TeamLaunch(
+            session,
+            principal,
+            services,
+            settings,
+            catalogs,
+            harness_registry,
+            admission,
+            frozen_versions,
+        )
+        start_sh = body.start_sh.model_dump() if body.start_sh else None
+        if body.team_lineup is not None and start_sh is not None:
+            start_sh = await start_sh_picks(team, body, cast(Task, subject))
+        elif body.team_lineup is not None:
             job = await submit_team_job(
-                TeamLaunch(
-                    session,
-                    principal,
-                    services,
-                    settings,
-                    catalogs,
-                    harness_registry,
-                    admission,
-                    frozen_versions,
-                ),
+                team,
                 body,
                 cast(Task, subject),
                 ChildSandbox(
@@ -525,7 +530,7 @@ async def create_job(
             skill_overlay=skill_overlay,
             model_admission=admission,
             team=body.team,
-            start_sh=body.start_sh.model_dump() if body.start_sh else None,
+            start_sh=start_sh,
         )
     except SkillOverlayNotFound as exc:
         raise HTTPException(
