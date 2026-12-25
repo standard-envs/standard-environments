@@ -35,3 +35,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-submission.md and ge_worker/service.py changed. Searched each body for slot_task_id, start.sh, start_sh, _finish_terminal, resolve_task_by_digest, _lock_task_digest, task_digest, 'by digest' and a trial or run naming its task. The one hit, worker-loop.md 1267, is about the lane's CAS. No other passage was read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T01:40:39.247497Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against tasks-new-task-review-run-p in docs_seed/tasks.json and authored_task_run_status in services/authored_runs.py. The rest of the note was not re-read."
+  details: "The Tasks guide says when a start.sh run counts as the authored run."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T01:40:41.067972Z"
+  kind: reread
+  status: pass
+  method: "Read the authored-run paragraph against authored_task_run_status, _seated and _run_status in services/authored_runs.py, and ran that query on a local database in eight rolled-back cases. The rest of the note was not re-read."
+  details: "A start.sh run counts by the task its job names once a seat is on record; one that succeeded with no seat is left out."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-start-sh-trial"
+  at: "2026-12-25T01:40:42.735793Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh trial section's new paragraph against the source fallback in ge_worker/service.py (5748), evaluate_configuration (evaluation_config.py 1566), the per-setup totals in run_totals.py (95-108), _graded_counts_select in run_visibility.py and completed_graded_run and counted_trial in trial_policy.py. The rest of the note was not re-read."
+  details: "Says which totals leave a start.sh run out and where its reward can be read."

@@ -3519,6 +3519,11 @@ leaderboards count a trial only when that digest is a task version's or its grou
 recorded draft (`_member_trials` in `dataset_leaderboard.py`, `ran_in_slot` in
 `leaderboard_groups.py`), so a start.sh run, which runs on `gcpbatch` alone, is on neither.
 
+Its score is in no per-setup total either: the job names no key, so the worker ingests its
+trial with the credential source `unknown`, and `evaluate_configuration` records no setup
+for it. Its trial and reward are readable by whoever reads an ordinary run of that version,
+on the trial and in the runs lists, and the task's graded run and trial counts can include it.
+
 ## Where run files live (2026-10-05, #710)
 
 The [private workflow bucket](gcp-control-plane.md#live-workflow-traces)

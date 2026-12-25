@@ -607,7 +607,9 @@ in `services/review.py`, on every execution lane): a run by the contributor of t
 version or draft revision whose job succeeded, holding a finished trial of its digest
 that raised no error and names a model or is a team's (`team-harness`, whose models are
 on its seats), at any grade. For a saved version a grading retry or regrade job
-(`retry_of_trial_id`) does not count. Otherwise the
+(`retry_of_trial_id`) does not count. A `start.sh` run, on `gcpbatch` alone, keeps its
+launcher's digest, so it counts by the task its job names once a seat is on record; one
+that succeeded with no seat, such as a `--preflight`, is left out. Otherwise the
 header reads running while a run is going, else how the run that ended last did
 (cancelled or failed; runs tied for last read cancelled only if all of them were), else not run.
 

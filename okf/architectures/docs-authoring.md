@@ -600,7 +600,8 @@ the scan and trust options and the layout restored by pull. Its section
 what may stand beside it and what a regrade does. A change to `StartShLaunchRequest`,
 the checks beside it or `_start_sh_machine` updates it, and `test_docs_seed_content.py`
 validates its example. The Upload requirements guide says an ordinary run does not
-start such a script.
+start such a script. The Tasks guide's New task section says when such a run counts as the
+authored run a submission needs, so a change to `services/authored_runs.py` updates it.
 
 Every other guide that shows a `$ se` command (Validate and push, API keys, Harnesses, Grading, Import from GitHub)
 links the CLI guide's Set up before its first one, because `se` is not published and a reader would not otherwise know

@@ -178,6 +178,38 @@ async def test_a_team_trial_counts_in_both_queries() -> None:
         assert TEAM_HARNESS in query.params.values()
 
 
+async def test_a_start_sh_run_counts_by_its_job_once_an_agent_ran() -> None:
+    """Its trial keeps the launcher's digest, and a preflight, with no seat on
+    record, neither passes the task nor reads as a failed run of it."""
+    revision = SimpleNamespace(revision_id=uuid4(), harbor_digest="sha256:d")
+    session = _session(revision, [], [])
+
+    await authored_runs.authored_task_run_status(session, _task(revision))
+
+    drafted, ran = [
+        " ".join(
+            str(
+                call.args[0].compile(
+                    dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+                )
+            ).split()
+        )
+        for call in session.execute.await_args_list
+    ]
+    launched = "(job_submissions.harbor_job_config ? 'start_sh')"
+    seated = (
+        "(EXISTS (SELECT * FROM trial_team_members "
+        "WHERE trial_team_members.trial_id = trials.trial_id))"
+    )
+    assert f"(trials.task_digest = 'sha256:d' OR {launched} AND {seated})" in ran
+    assert (
+        f"NOT ({launched} AND job_submissions.status = 'succeeded' AND NOT "
+        "(EXISTS (SELECT * FROM trials WHERE trials.job_id = job_submissions.job_id "
+        f"AND {seated})))" in ran
+    )
+    assert "start_sh" not in drafted
+
+
 @pytest.mark.parametrize(
     ("draft_minute", "task_minute", "expected"),
     [(10, 20, AuthoredRunStatus.CANCELLED), (20, 10, AuthoredRunStatus.FAILED)],
