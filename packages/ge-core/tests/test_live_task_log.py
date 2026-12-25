@@ -42,12 +42,14 @@ def _text(trial: Path) -> str:
 
 
 @pytest.mark.parametrize("log", ["agent/team.log", "live/combined.log"])
-@pytest.mark.parametrize("agent", ["claude-code", "codex", "team-harness"])
+@pytest.mark.parametrize(
+    "agent", ["claude-code", "codex", "team-harness", "some_launcher:SomeAgent"]
+)
 def test_the_named_log_is_shown_and_the_agents_own_output_is_not(
     tmp_path: Path, agent: str, log: str
 ) -> None:
-    """One harness of each kind: its own text file, session files, and neither. The log
-    is one the agent's container writes, or one a launcher writes beside it."""
+    """One harness of each kind: its own text file, session files, neither, and a class
+    a launcher names. The log is the agent container's, or a launcher's beside it."""
     trial, task = _trial(tmp_path, f'live_log = "{log}"')
     (trial / "live").mkdir()
     (trial / log).write_text(LINES)

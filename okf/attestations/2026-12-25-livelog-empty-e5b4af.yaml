@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/livelog-empty"
+  at: "2026-12-25T12:24:44.856675Z"
+  kind: reread
+  status: pass
+  method: "Read the whole decision against task_log.py, native_tail.py (_open_agent_transcript), publisher.py (_publish_locked, _tail, _tail_agent), watcher.py (_read_candidate) and vm.py. The Docker lane's part of the row on how fresh the log is was not checked again."
+  details: "LIVELOG-EMPTY: a row says the agent's name is not checked when the task names a log."

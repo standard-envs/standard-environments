@@ -858,9 +858,9 @@ def _open_agent_transcript(
     """The agent's own output in `agent/`, or the `folder/file` its task names."""
     _require_descriptor_traversal()
     folder, _, name = (live_log or f"agent/{agent_log_name(agent_name)}").partition("/")
-    if not _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name) or not LOG_FILE_NAME.fullmatch(
-        name
-    ):
+    # The agent's name is not in the path of a log the task names.
+    safe_agent = live_log or _AGENT_TRANSCRIPT_NAME.fullmatch(agent_name)
+    if not safe_agent or not LOG_FILE_NAME.fullmatch(name):
         raise TailLimitError("agent transcript name is unsafe")
     cloexec = getattr(os, "O_CLOEXEC", 0)
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | cloexec

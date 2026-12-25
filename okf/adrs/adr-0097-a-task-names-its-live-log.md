@@ -50,6 +50,7 @@ that raw agent output takes today. There is no new route, event, table or stored
 | Who may use it | Any task. No task, team or program is known by name. |
 | What the value may be | One folder of the trial's own folder and one file in it, both plain names. Not `verifier/`, whose files have rules of their own on who may read them. Any other value names nothing, and the run shows its agent's output. No launch is refused for it. |
 | What cannot happen | The file cannot be outside the trial's folder. Neither the folder nor the file is followed when it is a link. |
+| Which agent may run | Any. The agent's name is not checked when the task names a log, so a launcher may give its agent as `module:Class`. |
 | A task with one agent | The log takes the place of the agent's steps while the run is live. The recorded trial has the steps. |
 | Who may read it | Whoever may read the run. |
 | What is masked | The run's own secrets, and text shaped like a credential, before the text leaves the machine. The page masks credential shapes once more, as a transcript does. |
