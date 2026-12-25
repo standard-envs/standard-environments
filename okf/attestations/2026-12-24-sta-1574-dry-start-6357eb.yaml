@@ -34,3 +34,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched this note for authoring, validity_gate, gate and start against STA-1574's change to routers/authoring.py, which adds a gate run's start to the draft and workspace answers; the matches are ordinary uses of the word start. The live log route is untouched. The rest was not re-read."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "claude/sta-1574-dry-start"
+  at: "2026-12-25T23:22:48.526133Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read this ADR's body and STA-1574's whole change to the draft workbench.tsx and data/authoring-client.ts, which show and carry the gate run's start. Neither brings back the app selector or its client calls. The ADR's API, table and catalog statements were not checked against the code."
