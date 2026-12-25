@@ -242,6 +242,37 @@ async def test_launch_meters_under_the_organization_the_upload_was_admitted_to(
     )
 
 
+async def test_a_deleted_workflows_upload_is_retired_and_not_converted() -> None:
+    """Nobody is billed for a machine, and the upload, not masked yet, is given to the
+    sweep and no more named."""
+    group = _group(status=TraceGroupStatus.CONVERTING)
+    folder = TraceFolder(folder_id=FOLDER_ID, former_owner_id="owner-1", name="Demo")
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(side_effect=lambda: _session_factory(session)())
+    session.get.side_effect = [group, folder]
+    jobs = AsyncMock()
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+
+    with patch(
+        "ge_worker.trace_conversions.remember_deleted_cas_roots", new=AsyncMock()
+    ) as retire:
+        assert await activities.launch(str(GROUP_ID)) == ""
+
+    jobs.run.assert_not_awaited()
+    assert group.status == TraceGroupStatus.FAILED
+    assert group.upload_manifest_digest is None
+    retire.assert_awaited_once_with(session, {MANIFEST_DIGEST})
+
+
 async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> None:
     """Launch sends `GE_TRACE_CONVERT_ORDER`, saves execution, cancels on vanish."""
     group = _group(status=TraceGroupStatus.CONVERTING.value)

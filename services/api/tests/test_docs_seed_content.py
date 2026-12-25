@@ -17,6 +17,7 @@ from ge_api.schemas import (
     TrialTeamMemberRead,
 )
 from ge_api.services.api_keys import MAX_KEYS_PER_HOUR
+from ge_api.services.data_removals import KEPT_DAYS
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -1009,6 +1010,17 @@ def test_tasks_guide_says_the_hourly_key_limit():
     )
 
 
+def test_tasks_guide_says_how_long_deleted_data_is_kept():
+    """For a workflow and for an account, as many days as the code keeps them."""
+    page = _inline(_block("tasks", "tasks-agent-traces-p")["content"])
+    assert f"its runs and saved traces are deleted {KEPT_DAYS} days later" in page
+    text = _inline(_block("tasks", "tasks-agent-traces-folders-p")["content"])
+    assert f"{KEPT_DAYS} days later its groups, runs and traces are deleted" in text
+    assert "You can still read its evals until then" in text
+    for whose in ("it", "you"):
+        assert f"deletes what it holds for {whose} {KEPT_DAYS} days later" in text
+
+
 def test_tasks_guide_describes_workflow_owner_actions_and_share_api():
     """The guide names the owner actions, delete wording and share API answers."""
     text = _inline(_block("tasks", "tasks-agent-traces-p")["content"])
@@ -1023,8 +1035,8 @@ def test_tasks_guide_describes_workflow_owner_actions_and_share_api():
         "The person can read its groups, lanes and runs, and its repository, "
         "settings and refinement results if it has them. They cannot change anything.",
         "your own email and an admin's or dev's email are refused",
-        "Stored files are removed later by cleanup.",
-        "keys stay active until you revoke them",
+        "Stored files of uploaded traces are removed later by cleanup.",
+        "keys stop working at once",
         "Shared workflows show no Actions menu",
     ):
         assert words in text, words
@@ -1038,7 +1050,7 @@ def test_tasks_guide_describes_workflow_owner_actions_and_share_api():
         "settings and refinement results if it has them, never the right to change "
         "anything",
         "The workflow owner already has access.",
-        "Stored files are removed later in a background cleanup",
+        "Stored files of uploaded traces are removed at a later cleanup",
     ):
         assert words in api, words
 

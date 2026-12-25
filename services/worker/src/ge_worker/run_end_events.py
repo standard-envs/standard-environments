@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple
@@ -59,6 +59,7 @@ class Answer(NamedTuple):
 
     error: str | None = None
     final: bool = False
+    status: int | None = None
 
 
 class RefinementSender:
@@ -100,7 +101,9 @@ class RefinementSender:
         if reply.status_code == httpx.codes.OK:
             return Answer()
         return Answer(
-            _ERRORS.get(reply.status_code, "error"), reply.status_code in _FINAL
+            _ERRORS.get(reply.status_code, "error"),
+            reply.status_code in _FINAL,
+            reply.status_code,
         )
 
 
@@ -133,23 +136,12 @@ def worker_identity(core_settings: Any, audience: str) -> Callable[[], Awaitable
     return token
 
 
-def _others(owner_id: str, which: sa.ColumnElement[bool]) -> sa.Update:
-    """An update of the owner's events still to send that *which* picks."""
-    return (
-        sa.update(WorkflowRunEvent)
-        .where(
-            WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
-            TraceFolder.owner_id == owner_id,
-            _TO_SEND,
-            which,
-        )
-        .execution_options(synchronize_session=False)
-    )
+class Outbox[Key]:
+    """Sends what waits for each key one call at a time, and the keys side by side, so a
+    slow or failing answer to one holds up nobody else."""
 
-
-class RunEndEvents:
-    """Sends each owner's events oldest first, one at a time, and the owners side by
-    side, so a slow or failing answer to one owner holds up nobody else."""
+    #: The wake that says there may be something new to send.
+    subject: str
 
     def __init__(
         self,
@@ -157,27 +149,32 @@ class RunEndEvents:
         send: Callable[[str, dict[str, Any]], Awaitable[Answer]],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        """Read events from *sessions* and give them to *send*."""
+        """Read what waits from *sessions* and give it to *send*."""
         self._sessions = sessions
         self._send = send
         self._clock = clock
-        #: Failures in a row by owner, from 0 in a new worker (ADR-0093 decision 7), and
-        #: the end of the wait they led to. The row's `attempts` count early tries too.
-        self._failures: dict[str, tuple[int, datetime]] = {}
-        self._sending: dict[str, asyncio.Task[None]] = {}
+        self._sending: dict[Key, asyncio.Task[None]] = {}
+
+    async def _waiting(self) -> Sequence[tuple[Key, datetime | None]]:
+        """Each key something waits for, once, and when: None for now."""
+        raise NotImplementedError
+
+    async def _send_next(self, key: Key) -> None:
+        """Send what is next for *key* and keep the answer."""
+        raise NotImplementedError
 
     async def run(self, stop: asyncio.Event) -> None:
-        """Send what is due at the start, on a wake and at the next event's time; the
-        calls still open at *stop* are left, and sent again with the same id."""
+        """Send what is due at the start, on a wake and at the next one's time; the
+        calls still open at *stop* are left, and sent again by the next worker."""
         backoff = FIRST_BACKOFF_SECONDS
-        with worker_wakes.subscription((RUN_END_EVENTS_SUBJECT,)) as changed:
+        with worker_wakes.subscription((self.subject,)) as changed:
             try:
                 while not stop.is_set():
                     changed.clear()
                     try:
                         delay = await self._start_due(changed, stop)
-                    except Exception:  # noqa: BLE001 -- the events stay for a retry
-                        logger.exception("run-end events could not be read")
+                    except Exception:  # noqa: BLE001 -- the rows stay for a retry
+                        logger.exception("%s could not be read", self.subject)
                         await rest(stop, backoff)
                         backoff = min(LAST_BACKOFF_SECONDS, backoff * 2)
                         continue
@@ -192,52 +189,87 @@ class RunEndEvents:
     async def _start_due(
         self, changed: asyncio.Event, stop: asyncio.Event
     ) -> float | None:
-        """Start on every owner with an event due and none being sent; the seconds to
+        """Start on every key with something due and nothing being sent; the seconds to
         the next one's time, None when nothing waits for a time."""
-        async with self._sessions() as session:
-            # One row for each owner, however many wait: a new event, else the first.
-            waiting = (
-                await session.execute(
-                    sa.select(TraceFolder.owner_id, WorkflowRunEvent.next_attempt_at)
-                    .distinct(TraceFolder.owner_id)
-                    .join(
-                        WorkflowRunEvent,
-                        WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
-                    )
-                    .where(_TO_SEND)
-                    .order_by(
-                        TraceFolder.owner_id,
-                        WorkflowRunEvent.next_attempt_at.nulls_first(),
-                    )
-                )
-            ).all()
+        waiting = await self._waiting()
         now = self._clock()
         later = []
-        for owner_id, due in waiting:
-            if owner_id in self._sending:
+        for key, due in waiting:
+            if key in self._sending:
                 continue
             if due is not None and due > now:
                 later.append((due - now).total_seconds())
                 continue
-            task = asyncio.create_task(self._send_one(owner_id, stop))
-            self._sending[owner_id] = task
-            task.add_done_callback(partial(self._done, owner_id, changed))
+            task = asyncio.create_task(self._send_one(key, stop))
+            self._sending[key] = task
+            task.add_done_callback(partial(self._done, key, changed))
         return min(later, default=None)
 
-    def _done(self, owner_id: str, changed: asyncio.Event, _task: object) -> None:
-        """Have the next pass send this owner's next event, or read when it is due."""
-        del self._sending[owner_id]
+    def _done(self, key: Key, changed: asyncio.Event, _task: object) -> None:
+        """Have the next pass send what is next for *key*, or read when it is due."""
+        del self._sending[key]
         changed.set()
 
-    async def _send_one(self, owner_id: str, stop: asyncio.Event) -> None:
-        """Send the owner's oldest event; rest after a database error."""
+    async def _send_one(self, key: Key, stop: asyncio.Event) -> None:
+        """Send what is next for *key*; rest after a database error."""
         try:
-            await self._send_oldest(owner_id)
-        except Exception:  # noqa: BLE001 -- the event stays for a retry
-            logger.exception("run-end event not sent owner=%s", owner_id)
+            await self._send_next(key)
+        except Exception:  # noqa: BLE001 -- the row stays for a retry
+            logger.exception("%s not sent for %s", self.subject, key)
             await rest(stop, LAST_BACKOFF_SECONDS)
 
-    async def _send_oldest(self, owner_id: str) -> None:
+
+def _others(owner_id: str, which: sa.ColumnElement[bool]) -> sa.Update:
+    """An update of the owner's events still to send that *which* picks."""
+    return (
+        sa.update(WorkflowRunEvent)
+        .where(
+            WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
+            TraceFolder.owner_id == owner_id,
+            _TO_SEND,
+            which,
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+
+class RunEndEvents(Outbox[str]):
+    """Sends each owner's events, oldest first."""
+
+    subject = RUN_END_EVENTS_SUBJECT
+
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        send: Callable[[str, dict[str, Any]], Awaitable[Answer]],
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        """Start with no failure of any owner."""
+        super().__init__(sessions, send, clock)
+        #: Failures in a row by owner, from 0 in a new worker (ADR-0093 decision 7), and
+        #: the end of the wait they led to. The row's `attempts` count early tries too.
+        self._failures: dict[str, tuple[int, datetime]] = {}
+
+    async def _waiting(self) -> Sequence[tuple[str, datetime | None]]:
+        """One row for each owner, however many wait: a new event, else the first. A
+        deleted workflow has no owner, and its events stay unsent."""
+        async with self._sessions() as session:
+            found = await session.execute(
+                sa.select(TraceFolder.owner_id, WorkflowRunEvent.next_attempt_at)
+                .distinct(TraceFolder.owner_id)
+                .join(
+                    WorkflowRunEvent,
+                    WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
+                )
+                .where(_TO_SEND, TraceFolder.owner_id.is_not(None))
+                .order_by(
+                    TraceFolder.owner_id,
+                    WorkflowRunEvent.next_attempt_at.nulls_first(),
+                )
+            )
+            return [(owner_id, due) for owner_id, due in found.all()]
+
+    async def _send_next(self, owner_id: str) -> None:
         """Send the owner's oldest event with no connection held and keep the answer."""
         async with self._sessions() as session, session.begin():
             found = (
@@ -354,8 +386,10 @@ async def wake_due_run_end_events(sessions: async_sessionmaker[AsyncSession]) ->
     async with sessions() as session, session.begin():
         due = await session.scalar(
             sa.select(WorkflowRunEvent.event_id)
+            .join(TraceFolder, TraceFolder.folder_id == WorkflowRunEvent.workflow_id)
             .where(
                 _TO_SEND,
+                TraceFolder.owner_id.is_not(None),
                 sa.or_(
                     WorkflowRunEvent.next_attempt_at.is_(None),
                     WorkflowRunEvent.next_attempt_at <= sa.func.now(),
@@ -374,6 +408,7 @@ async def wake_due_run_end_events(sessions: async_sessionmaker[AsyncSession]) ->
 __all__ = [
     "ANSWER_SECONDS",
     "Answer",
+    "Outbox",
     "RefinementSender",
     "RunEndEvents",
     "build_run_end_events",

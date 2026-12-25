@@ -206,6 +206,12 @@ def _delete(store: Store, inactive: set[str]) -> None:
     _delete_workflow(store)
 
 
+def _close(store: Store, inactive: set[str]) -> None:
+    """The same between the two reads of one look, so the job still names its run."""
+    folder = next(row for row in store.of(TraceFolder) if row.folder_id == WORKFLOW)
+    folder.owner_id, folder.former_owner_id = None, OWNER
+
+
 def _deactivate(store: Store, inactive: set[str]) -> None:
     """The owner's account was closed."""
     inactive.add(OWNER)
@@ -217,6 +223,7 @@ CHANGES = pytest.mark.parametrize(
     [
         (_finish, (409, "job_ended")),
         (_delete, (409, "workflow_deleted")),
+        (_close, (409, "workflow_deleted")),
         (_deactivate, (403, "user_inactive")),
     ],
 )

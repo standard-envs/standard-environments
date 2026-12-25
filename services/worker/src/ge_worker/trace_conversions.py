@@ -224,7 +224,10 @@ class TraceConversionActivities:
                 await notify_trace_folder(db, row.folder_id)
                 return ""
             folder = await db.get(TraceFolder, row.folder_id)
-            if folder is None:
+            # Review, on purpose: "a deleted workflow's upload is given up here, not on
+            # its date". It is the unmasked original and may hold secrets, so it isn't
+            # kept for 30 days (ruled on 2026-12-24).
+            if folder is None or folder.owner_id is None:
                 old_manifest = row.upload_manifest_digest
                 row.status = TraceGroupStatus.FAILED
                 row.failure = "trace folder no longer exists"

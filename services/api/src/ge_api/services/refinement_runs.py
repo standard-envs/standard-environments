@@ -99,7 +99,7 @@ async def stored_run(session: AsyncSession, run_id: UUID) -> StoredRun | None:
         await session.execute(
             sa.select(TraceFolder.owner_id, TraceRun)
             .join(TraceRun, TraceRun.workflow_id == TraceFolder.folder_id)
-            .where(TraceRun.run_id == run_id)
+            .where(TraceRun.run_id == run_id, TraceFolder.owner_id.is_not(None))
         )
     ).one_or_none()
     if row is None:

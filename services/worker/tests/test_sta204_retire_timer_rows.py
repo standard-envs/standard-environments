@@ -370,6 +370,9 @@ async def test_reconcile_steps_isolate_individual_recovery_failures(
     service.close_refinement_jobs.return_value = None
     service.maintain_activity_counts.return_value = 0
     service.wake_run_end_events.return_value = 0
+    service.date_closed_accounts.return_value = 0
+    service.wake_data_removals.return_value = 0
+    service.remove_kept_workflows.return_value = 0
     service.relaunch_review_runners.return_value = 0
     client = AsyncMock()
     client.list_workflows = lambda _query: _empty_iter()
@@ -533,6 +536,9 @@ async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps(
     service.close_refinement_jobs.return_value = None
     service.maintain_activity_counts.return_value = 0
     service.wake_run_end_events.return_value = 0
+    service.date_closed_accounts.return_value = 0
+    service.wake_data_removals.return_value = 0
+    service.remove_kept_workflows.return_value = 0
     service.relaunch_review_runners.return_value = 0
 
     client = AsyncMock()

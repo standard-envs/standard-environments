@@ -505,9 +505,10 @@ A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.
 
 A session also tells you in the chat when
-the server refuses a send. A 401 means the key was not accepted, and a 403 that
-it does not open this workflow (the workflow was deleted, or the key is for
-another one). The notice asks you to run `se workflow status --check`. Claude
+the server refuses a send. A 401 means the key was not accepted (it expired, or
+it was revoked, which deleting its workflow does too), and a 403 that it does
+not open this workflow (it is for another one, or for none).
+The notice asks you to run `se workflow status --check`. Claude
 Code, Codex and Grok show it at your next prompt or turn end; Claude Code needs
 `live-traces` 0.1.3 or later. Pi shows it at a turn's end, but not in print
 (`-p`) or JSON mode; run `se workflow connect` with `--cli pi` again to get

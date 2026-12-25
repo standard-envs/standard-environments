@@ -9809,6 +9809,27 @@ class JobService:
 
         return await wake_due_run_end_events(self._sessionmaker)
 
+    async def wake_data_removals(self) -> int:
+        """Wake the sender when a removal is due and its wake was lost; a worker that
+        sends none wakes nobody."""
+        if not sends_to_refinement(self._services.settings, get_api_settings()):
+            return 0
+        from ge_worker.data_removals import wake_due_data_removals
+
+        return await wake_due_data_removals(self._sessionmaker)
+
+    async def date_closed_accounts(self) -> int:
+        """Date the removal of each account closed since the last reconcile."""
+        from ge_worker.data_removals import date_closed_accounts
+
+        return await date_closed_accounts(self._sessionmaker)
+
+    async def remove_kept_workflows(self) -> int:
+        """Remove the traces of each deleted workflow whose date has come."""
+        from ge_worker.data_removals import remove_kept_workflows
+
+        return await remove_kept_workflows(self._sessionmaker)
+
     async def reconcile_gateway_call_records(self) -> int:
         """Recover tombstoned owners and expire records when policy and bucket exist."""
         from ge_worker.call_record_config import bucket_name_for_subscription

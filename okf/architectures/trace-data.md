@@ -698,8 +698,8 @@ not found. `workflow_repositories` keeps one row per workflow and cascades from 
 `workflow_databases` keeps a workflow's team database (STA-1431,
 [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): one row for the workflow, whose
 `lane` is empty, and one for each lane that has its own. The password is in the vault and
-the row holds its place there. `delete_trace_folder` deletes these rows itself and hands
-their passwords to the cleanup, since the cascade alone would leave them in the vault.
+the row holds its place there. `close_trace_folder` deletes these rows when the workflow is
+deleted, 30 days before its other rows, and hands their passwords to the cleanup.
 
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:
@@ -1106,9 +1106,9 @@ lane with Harbor's Claude Code converter, which keeps `isMeta` lines as user ste
 ## Retention
 
 The schema marks the pending upload manifest and both lane digests as live CAS
-roots. Folder and group deletion record those addresses as reclaimable in the
-same transaction that deletes the rows. The route locks the folder, groups and
-lanes before collecting their addresses. The existing stopped-writers
+roots. A group's deletion, and a deleted folder's removal on its date, record those
+addresses as reclaimable in the same transaction that deletes the rows. Both lock the
+folder, groups and lanes before collecting their addresses. The existing stopped-writers
 content-store sweep reclaims eligible objects from the shared CAS while
 preserving objects that another live record or its manifest still references.
 
@@ -1158,10 +1158,10 @@ folder, since the workflow's own page takes its name from that read. Share… op
 Share workflow dialog, which says what the person will be able to read, reads
 `GET /trace-folders/{id}/shares`, shares by exact email and removes a recipient.
 Download saves the workflow's zip ([below](#downloading-a-workflow-sta-1417)).
-Delete… asks in the row, naming the workflow and saying its runs and saved traces
-will be deleted, stored files are removed later by cleanup and its keys stay active;
-the server removes the rows and queues the file sweep, so the wording does not
-promise copies are gone at once. Starting a delete puts away every panel of that
+Delete… asks in the row, naming the workflow and saying that it leaves the list now, that
+its runs and saved traces are deleted 30 days later, that stored files of uploaded traces are
+removed later by cleanup and that its keys stop at once. A test reads the number from
+`KEPT_DAYS`. Starting a delete puts away every panel of that
 workflow, its rename form and the setup panel shown after a create included; the
 new key's notice stays. While it runs the row stops its detail, refinement and live
 reads and hides its body; on success it leaves the list at once without a 404, and
@@ -1431,8 +1431,9 @@ in [Browser Live Events](live-events.md).
 If the API stops between 4 and 5, the retry finds the object there. The row then takes its
 steps, tokens, cost and model from that object and not from the retry, because the object is
 what readers get. Its `byte_count` grows by the retry's own request size. If
-the workflow was deleted meanwhile, step 5 finds no rows and answers 403 after deleting the late
-object or queuing another prefix cleanup if deletion fails.
+the workflow was removed meanwhile, step 5 finds no rows and answers 403 after deleting the late
+object or queuing another prefix cleanup if deletion fails. A batch under way when its workflow is
+only deleted is stored, and goes with the workflow on its date.
 One gap stays: when the prefix was swept before a late write and step 5 then never finishes, because the
 API stops or cannot reach the database, that batch's object remains.
 
@@ -1586,7 +1587,7 @@ empty `sessions` list), `started_at`, `ended_at`, `saved_at`, `session_batches` 
 existing `run.json`'s `session_batches` exit without writing; passes that see a DB change or
 `run.json` version conflict re-queue a fresh `workflow` ask and raise `RunChanged`; passes that
 find the run or workflow deleted (locking `trace_folders` -> `trace_runs` -> `trace_sessions` in
-`delete_trace_folder` order) sweep the run folder or workflow prefix so nothing is left behind.
+`remove_trace_folder` order) sweep the run folder or workflow prefix so nothing is left behind.
 
 One control worker serves a deployment at a time (`control_lease.py`) and ends this drain before
 it gives the lease up, so an ordinary deploy has no two savers. Two can still save one run when
@@ -1617,16 +1618,26 @@ files it names. It checks each SHA-256 and publishes `run.json` last under
 restarts once, reporting a save in progress if the next download also fails that check.
 New directories and files are private to the caller; existing directories keep their modes.
 
-**Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
-its owner's `users` row cascades the runs and sessions. A user delete blocked by
-a reference such as `organizations.created_by` leaves the workflows intact.
-The `trace_folder_deletion_ask`
-trigger records the owner and folder IDs in `gateway_call_work` before commit, including
-for empty folders. The control worker deletes everything under `workflow_prefix` in
+**Deletion (STA-1207, STA-1417).** A deleted workflow is shut at once and its traces are kept
+for 30 days ([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)).
+`close_trace_folder` moves `owner_id` to `former_owner_id`, so every read that asks for the
+owner refuses it. It deletes the shares and database connections and empties the links that
+deleting the row would empty; a test reads those from the tables, so a new one can't be
+forgotten. A read that finds a workflow by its ID alone has to ask for an owner itself, as
+`_place` does for a batch. On the date the reconcile's `remove_kept_workflows` deletes the row.
+No conversion starts for a deleted workflow: `trace_conversion_launch` fails an upload that
+still waits for one and hands its unmasked original to the sweep at once, not on the date.
+
+Deleting the row, or a hard delete of the owner's `users` row, cascades the runs and
+sessions. A user delete blocked by a reference such as `organizations.created_by` leaves
+the workflows intact. The `trace_folder_deletion_ask` trigger records the owner, or the
+former one, and the folder ID in `gateway_call_work` before commit, including for empty
+folders. The control worker deletes everything under `workflow_prefix` in
 the private store. It acknowledges the work after success, so a failed listing,
 partial delete or worker restart leaves a retry that lists the prefix again.
 A WorkOS deletion writes a tombstone and requests removal of recorded gateway calls
-through `gateway_call_deletion_identity`. It leaves trace folders and their files in place.
+through `gateway_call_deletion_identity`. The next reconcile shuts the account's workflows, and
+their traces go 30 days later.
 
 **Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. Each end
 of a session, alone or with its run, records the bytes since its last end as one zero-charge
