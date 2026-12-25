@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent3/rm-text-sandbox-rm"
+  at: "2026-12-25T01:41:50.449314Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf for 'sandbox rm', 'sandbox delete' and the saved-first and not-saved wording; no note describes se sandbox rm's prompt, refusal or save. Read lines 166-174 (rm's shared-name refusal). The secret, template and MCP rm paragraphs name delete on other commands and were not re-read; the rest was not read."
+  details: "No text change: the note does not describe rm's prompt, refusal or help, which this PR changes; it is named because it lists cli/src/ge_cli/_sandbox.py and its test as sources."
