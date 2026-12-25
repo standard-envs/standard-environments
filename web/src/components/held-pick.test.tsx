@@ -223,26 +223,28 @@ describe("picking a harness the page already read", () => {
     expect(page.cards()).toBe("codex gpt-new");
   });
 
-  it.each([[500, "can run"], [403, "codex: not now"]])("treats a %s behind a card on the owner's route as any re-read of it: %s", async (status, run) => {
+  const pickIt = "Pick a model to start the run.";
+  it.each([[500, pickIt], [403, "codex: not now"]])("treats a %s behind a card on no route as any re-read of it: %s", async (status, run) => {
     const gateway = { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] };
     cards.codex = async () => ({
       ...stored("codex", []), credentialProvider: undefined, satisfyingCredentialId: undefined,
-      satisfyingCredentialSource: undefined, modelCatalog: { state: "gateway_proven", choices: [] }, gatewayModels: gateway,
+      satisfyingCredentialSource: undefined, modelCatalog: { state: "gateway_proven", choices: ["vendor/gw"] },
+      gatewayModels: gateway,
     }) as unknown as AgentRosterEntry;
     const page = await open();
     await page.pick("codex");
-    await waitFor(() => expect(page.cards()).toBe("codex vendor/gw"));
+    await waitFor(() => expect(page.cards()).toBe("codex undefined"));
     await page.remove();
     const read = hold("codex");
     const reads = vi.mocked(api.fetchAgentModels).mock.calls.length;
     await page.pick("codex");
-    expect(page.cards()).toBe("codex vendor/gw");
-    expect(page.run()).toBe("can run");
+    expect(page.cards()).toBe("codex undefined");
+    expect(page.run()).toBe(pickIt);
     await read.fail(new api.ApiRequestError("not now", status));
     await waitFor(() => expect(api.fetchAgentModels).toHaveBeenCalledTimes(reads + (status === 403 ? 1 : 2)));
     await act(async () => undefined);
     expect(page.run()).toBe(run);
-    expect(page.cards()).toBe("codex vendor/gw");
+    expect(page.cards()).toBe("codex undefined");
   });
 
   it("waits for a harness that could not run when last read", async () => {

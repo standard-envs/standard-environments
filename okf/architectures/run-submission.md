@@ -672,6 +672,16 @@ rejects it at execution time.
 In-app plugin settings skip this lookup; plugin run admission validates the saved model against
 its credential and refuses an unavailable gateway model.
 
+What a card starts on by itself (2026-12-24, `defaultRoute` in `agent-selector.tsx`): the row's
+own sign-in or key, else the own-key route or self-hosted server that is the only one there, else
+the one own-key route whose key is marked default. A row with `credential_choice_required` starts
+on nothing, and no card starts on the owner's key: it is picked in the route list. No model is
+taken from a CLI API proxy's list or the owner's, which are sorted by letter
+(`defaultNativeModel`), so such a card has no model until one is picked. A card with no
+credential and no model reads "choose a credential", and `runTargetRefusal` answers "Choose a
+credential for <harness>."; a gateway card with no model answers "Pick a model to start the run."
+Before this a card fell through to the first route that had a model, the owner's included.
+
 The same absence rule covers the platform gateway's list (2026-10-07). A row's
 `gateway_models` is also one page (`truncated`), and `agentOffersGatewayModel`
 (`web/src/lib/harness-routing.ts`) reads a pick the picker marked `gateway` as a

@@ -426,7 +426,9 @@ export function runTargetRefusal(
       rosterAgent,
       target.gateway ? undefined : target.credentialId,
     );
-    const pickOwed = agent.credentialChoiceRequired || needsKeyPick(agent, target);
+    // A CLI with a maker runs on a credential, so a card with neither it nor a model owes the pick.
+    const pickOwed = agent.credentialChoiceRequired || needsKeyPick(agent, target) ||
+      (!target.providerModelId && Boolean(agent.credentialProvider));
     if (pickOwed && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
     }
@@ -440,6 +442,9 @@ export function runTargetRefusal(
       target.gateway,
       target.credentialId,
     );
+    if (target.gateway === "litellm" && !target.providerModelId) {
+      return "Pick a model to start the run.";
+    }
     if (target.gateway === "litellm" && !gatewayRouted) {
       return routeLacksModelRefusal(agent, target);
     }
@@ -452,7 +457,10 @@ export function runTargetRefusal(
     if (credentialRefusal) {
       return credentialRefusal;
     }
-    const optionRefusal = launchOptionRefusal(
+    // A level is its model's: a card with no model is asked for the model first, below.
+    const modelOwed = !target.providerModelId &&
+      (Boolean(agent.modelCatalog.models?.length) || agent.modelCatalog.choices.length > 0);
+    const optionRefusal = modelOwed ? null : launchOptionRefusal(
       agent,
       target,
       pickedCatalogModel(agent, target, gatewayRouted),

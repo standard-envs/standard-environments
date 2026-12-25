@@ -1368,6 +1368,12 @@ function renderSavedOpenCode() {
   return { save, land };
 }
 
+/** Picks the proxy's model: its list is sorted by letter, so none is picked for the person. */
+async function pickProxyModel(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /^Credential and model: / }));
+  await user.click(screen.getByRole("option", { name: ON_PROXY.model }));
+}
+
 /** STA-1497. Breaks caught: a card with no harness box, a box that drops back to the old harness while
  *  the new one loads, and a Save pressed meanwhile storing the old one. */
 it("switches a saved card's harness in its own box, and holds Save until the new one has loaded", async () => {
@@ -1382,6 +1388,7 @@ it("switches a saved card's harness in its own box, and holds Save until the new
   expect(screen.getByRole("status")).toHaveTextContent("loading pi models…");
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   await act(async () => land());
+  await pickProxyModel(user);
   await user.selectOptions(await screen.findByRole("combobox", { name: "pi reasoning effort" }), "low");
   expect(harness).toHaveValue("pi");
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -1401,6 +1408,7 @@ it("lets go of a harness still loading once another is picked", async () => {
   await user.selectOptions(harness, "pi");
 
   await user.selectOptions(harness, "claude-code");
+  await pickProxyModel(user);
   await user.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "low");
   expect(screen.queryByText("loading pi models…")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /^Credential and model: / })).toBeEnabled();

@@ -1058,14 +1058,13 @@ and a launch keeps at least five hours of token, the agent-phase ceiling.
 The model list comes from the chat proxy's `GET /v1/models` (`GrokModelsCatalog`,
 listing kind `models_api`, shared with claude-code): grok-4.7, grok-4.7-build-fast,
 grok-4.6 and grok-4.5 on 2026-10-19, each with its own reasoning efforts, which the
-launcher passes as `reasoning_effort`. Since 2026-12-23 (STA-1482), when the caller has
-marked an `xai` sign-in default, a trial read picks it and keeps each usable OpenRouter key
-as a choice. A sign-in's token goes into the trial's machine, so an unmarked one leads no
-key: it is picked only where no OpenRouter key is usable. Otherwise a caller who holds an
-OpenRouter key sees grok-build's primary route as OpenRouter (it runs `openrouter/` models
-too), and the xAI sign-in is a choice whose `provider` is `xai` in the Credential / route
-dropdown (fixed 2026-10-19 after the first upload showed no xAI entry). Where the row picked
-the sign-in, the launcher fills a target that already names an OpenRouter model from the default or only
+launcher passes as `reasoning_effort`. Since 2026-12-24 a trial read puts any usable `xai`
+sign-in or CLI API proxy ahead of saved OpenRouter keys, marked default or not, asks between
+several with none marked, and keeps each usable key as a choice. A sign-in's token goes into
+the trial's machine, so an unmarked only one is sent there when it is picked this way. With no
+usable `xai` credential, a caller who holds an OpenRouter key sees grok-build's primary route
+as OpenRouter (it runs `openrouter/` models too). Where the row picked a sign-in, the launcher
+fills a target that already names an OpenRouter model from the default or only
 key (`withSatisfyingCredential`), asks when several keys have no default (`needsKeyPick`),
 and keeps the card when its own list has no model (`keysBesideSignIn`). Such a card stays on
 its pick and not on the gateway's proof (`agentUsesGatewayRoute`), and an ordered run judges a

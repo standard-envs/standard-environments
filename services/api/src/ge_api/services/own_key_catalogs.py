@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from uuid import UUID
 
 from sqlalchemy import select
@@ -25,7 +25,7 @@ from ge_core.ports.model_gateway import (
 )
 from ge_core.thread_work import gather_to_end
 
-__all__ = ["lists_models", "own_key_catalogs"]
+__all__ = ["lists_models", "own_key_catalogs", "routable_keys"]
 
 
 def lists_models(catalog: ModelCatalog | None) -> bool:
@@ -56,6 +56,20 @@ async def _listings(
     }
 
 
+def routable_keys(
+    providers: Mapping[str, ModelProvider], credentials: Sequence[UserCredential]
+) -> list[tuple[UserCredential, ModelProvider]]:
+    """The caller's runnable API keys the gateway can call, with their provider rows."""
+    return [
+        (credential, row)
+        for credential in credentials
+        if (row := litellm_byok_provider(credential.provider)) is not None
+        and row.id in providers
+        and credential.kind is CredentialKind.API_KEY
+        and credential_health(credential) in RUNNABLE_HEALTH
+    ]
+
+
 async def own_key_catalogs(
     session: AsyncSession,
     catalogs: ModelCatalogService,
@@ -65,14 +79,7 @@ async def own_key_catalogs(
     """Each runnable own key and its listing (None: offered, not listed), from the
     stored list if it owns it, else live. Named and default keys; others if none do."""
     catalogs = catalogs.reading(StoredAccountCatalogs(session))
-    keys = [
-        (credential, row)
-        for credential in credentials
-        if (row := litellm_byok_provider(credential.provider)) is not None
-        and row.id in catalogs.providers
-        and credential.kind is CredentialKind.API_KEY
-        and credential_health(credential) in RUNNABLE_HEALTH
-    ]
+    keys = routable_keys(catalogs.providers, credentials)
     by_provider: dict[CredentialProvider, list[UserCredential]] = {}
     for credential, _row in keys:
         by_provider.setdefault(credential.provider, []).append(credential)
