@@ -103,6 +103,13 @@ when the files hold any of them (2026-12-25,
 fills in a version the first import could not name, and files the run and its trial under it. It changes
 no total, grade or status. A deleted run is left alone, and a regrade reads none of these seat files.
 
+A record says in `exact` whether the run's files were proven. An older import has a version but no
+`exact`, since a stored digest alone named it. Importing the same files again proves them by the rules
+above, or not, and stores the answer once. A regrade imported before that is not compared, and stays so;
+one imported beside its original takes the original's answer. **An older run keeps its comparison until
+its files are imported again, even if a team's plugin was edited.** On 2026-12-25 the site owner's newest
+6,000 runs held 7 uploads, none with a version. Other users' uploads were not visible that way.
+
 List an import beside the owner's hosted runs (2026-12-22,
 [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). Two rules decide what is graded.
 `completed_graded_run()` refuses every import and still decides rankings, what a visitor

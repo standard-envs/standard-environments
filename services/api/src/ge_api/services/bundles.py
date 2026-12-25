@@ -876,6 +876,9 @@ def _without_hidden(tree: ManifestTree) -> ManifestTree:
     """*tree* less the files its `.harborignore` rules hide, and the rules files."""
     if not any(path.endswith(".harborignore") for path in tree.files):
         return tree
+    # Review finding shown invalid: the rules have no limit. 10,000 on 10,000 files take
+    # 13 s, but 100 on 9,287 take the 1.1 s that 20 do (measured 2026-12-25): it takes a
+    # task made to be slow, and this runs off the event loop.
     ignores = HarborIgnore(tree.root)
     kept = (e for e in tree.entries if not ignores.excludes(tree.root / e.path))
     return replace(tree, entries=tuple(kept))

@@ -60,6 +60,15 @@ def _hashes(task: Path) -> tuple[str, str]:
     return f"sha256:{Packager.compute_content_hash(task)[0]}", checksum
 
 
+def _add_team(task: Path) -> None:
+    """Give *task* a team of one, with a plugin that Harbor's digest leaves out."""
+    (task / "team/p").mkdir(parents=True)
+    (task / "team/p/skill.md").write_text("one")
+    with (task / "task.toml").open("a") as declaration:
+        declaration.write('\n[metadata.team]\nplugins = [{source = "team/p"}]\n')
+        declaration.write('[[metadata.team.members]]\nname = "a"\ncli = "codex"\n')
+
+
 async def _pushed(
     storage: LocalFileStorage, task: Path, version: int, *, launcher: str | None
 ) -> Task:
@@ -92,6 +101,7 @@ async def _upload(
     *,
     regrades: str | None = None,
     graded: bool = True,
+    folder: str = "t",
 ) -> list[LayerEntry]:
     """One run's files, with the hashes Harbor wrote into them; or those of a regrade of
     the run *regrades*."""
@@ -112,7 +122,7 @@ async def _upload(
         raw = json.dumps(document).encode()
         stored = await storage.put_bytes(raw)
         entries.append(
-            LayerEntry(f"jobs/j/t/{name}", stored.digest, len(raw), mode=0o644)
+            LayerEntry(f"jobs/j/{folder}/{name}", stored.digest, len(raw), mode=0o644)
         )
     return entries
 
@@ -304,11 +314,7 @@ async def test_a_stored_digest_compares_a_teams_run_only_with_its_checksum(
     storage = LocalFileStorage(tmp_path / "cas")
     task = _folder(tmp_path / "a")
     if team:
-        (task / "team/p").mkdir(parents=True)
-        (task / "team/p/skill.md").write_text("one")
-        with (task / "task.toml").open("a") as declaration:
-            declaration.write('\n[metadata.team]\nplugins = [{source = "team/p"}]\n')
-            declaration.write('[[metadata.team.members]]\nname = "a"\ncli = "codex"\n')
+        _add_team(task)
     version = await _pushed(storage, task, 1, launcher=launcher)
     assert version.archive_digest is not None
     ran = tmp_path / "ran"
@@ -328,6 +334,63 @@ async def test_a_stored_digest_compares_a_teams_run_only_with_its_checksum(
         for job in rows.jobs.values()
         if job.imported_history
     ] == [(1, compared), (1, compared)]
+
+
+@pytest.mark.parametrize(
+    ("team", "edited", "compared"),
+    [(True, False, True), (True, True, False), (False, False, True)],
+    ids=["team", "team-edited-plugin", "ordinary"],
+)
+async def test_an_older_import_is_proven_by_the_same_files_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    team: bool,
+    edited: bool,
+    compared: bool,
+) -> None:
+    """An older import stored no `exact`, so a regrade cannot lean on it. The same files
+    again prove it, or not, once, and a regrade beside them takes the answer."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    task = _folder(tmp_path / "a")
+    if team:
+        _add_team(task)
+    version = await _pushed(storage, task, 1, launcher=None)
+    assert version.archive_digest is not None
+    ran = tmp_path / "ran"
+    await storage.materialise_dir(version.archive_digest, ran)
+    if edited:
+        (ran / "team/p/skill.md").write_text("two")
+    rows = _Rows(monkeypatch, [version])
+    run = await _upload(storage, *_hashes(ran))
+    await rows.push(storage, version, run)
+    original = rows.job
+    older = {**(original.imported_history or {}), "comparable": True}
+    del older["exact"]
+    original.imported_history = older
+
+    alone = await _upload(storage, version.digest, None, regrades=SOURCE)
+    assert (await rows.push(storage, version, alone))["imported"] == 1
+    regrade = [*rows.jobs.values()][-1].imported_history
+    assert regrade is not None
+    assert (regrade["version"], regrade["comparable"]) == (1, False)
+    assert original.imported_history == older
+
+    beside = run + await _upload(
+        storage, version.digest, None, regrades=SOURCE, folder="r"
+    )
+    counts = await rows.push(storage, version, beside)
+    assert (counts["reused"], counts["imported"]) == (1, 1)
+    proof = {"exact": compared, "comparable": compared}
+    assert original.imported_history == older | proof
+    regrade = [*rows.jobs.values()][-1].imported_history
+    assert regrade is not None
+    assert (regrade["version"], regrade["comparable"]) == (1, compared)
+    assert rows.asked == [original.job_id]
+
+    stored = [job.imported_history for job in rows.jobs.values()]
+    assert (await rows.push(storage, version, beside))["reused"] == 2
+    assert [job.imported_history for job in rows.jobs.values()] == stored
+    assert rows.asked == [original.job_id]
 
 
 async def test_a_versions_files_are_hashed_off_the_event_loop(
@@ -452,7 +515,7 @@ async def test_a_regrade_names_the_version_of_the_run_it_regrades(
 
 @pytest.mark.parametrize(
     ("edited", "older", "compared"),
-    [(False, False, True), (True, False, False), (False, True, True)],
+    [(False, False, True), (True, False, False), (False, True, False)],
     ids=["exact", "edited", "older-record"],
 )
 async def test_a_first_grade_compares_only_a_run_of_the_versions_own_files(
@@ -463,7 +526,7 @@ async def test_a_first_grade_compares_only_a_run_of_the_versions_own_files(
     compared: bool,
 ) -> None:
     """Nobody graded the run, so its own totals never compare: its record says whether
-    its files matched. A record older than that was named by a stored digest."""
+    its files matched. A record older than that proves nothing."""
     storage = LocalFileStorage(tmp_path / "cas")
     task = _folder(tmp_path / "a")
     version = await _pushed(storage, task, 1, launcher="one")

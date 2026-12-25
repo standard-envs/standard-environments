@@ -428,9 +428,9 @@ class _Versions:
         """The version that ran and whether its files are proven the same: that of the
         run *source* it regrades, else a stored digest's, else one that hashes alike."""
         if source and (ran := source.imported_history or {}).get("version") is not None:
-            # A record with no `exact` is an older one, named by a stored digest.
             version = await self._session.get(Task, source.task_id)
-            return version, ran.get("exact", True)
+            # A record with no `exact` is an older one, which proved no files.
+            return version, ran.get("exact", False)
         digest = attempt.provenance["executed"]
         # A regrade's own checksum is of the task that graded it, not the one that ran.
         regrade = attempt.provenance["parent"]
@@ -547,10 +547,10 @@ async def _project(
             return "conflicting"
         if revision and not saved.get("revision"):
             old.imported_history = {**saved, "revision": revision}
-        # Importing the same files again is how an older import gains its version and
-        # its seats.
+        # Importing the same files again is how an older import gains its version, the
+        # proof of its files and its seats.
         if old.purged_at is None:
-            if saved.get("version") is None:
+            if saved.get("version") is None or "exact" not in saved:
                 version, exact = await versions.executed(attempt, source)
                 if version:
                     await _fill_version(session, old, trial_id, version, exact)

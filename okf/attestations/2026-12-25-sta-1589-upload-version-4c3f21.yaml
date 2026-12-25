@@ -131,3 +131,10 @@
   status: pass
   method: "Read the Version bullet of the private job history section against task_history.py (_Versions.executed, _proven, _ran) and the guide's paragraph in docs_seed/custom-benchmarks.json. The rest of the note was not read again."
   details: "A run whose files are not proven shows its version on its own row, and a team task's run needs the checksum for that (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T23:32:37.769550Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on a record's exact against _Versions.executed, _Versions._proven, _ran, _fill_version, the reuse branch of _project and the order of import_history in services/task_history.py, and import_comparison in services/imported_runs.py. The counts are from GET /runs on the live site, read as the owner. The rest of the note was not read again."
+  details: "An import stored without exact is not proven: the same files again settle it once, and a regrade does not lean on it (STA-1589)."
