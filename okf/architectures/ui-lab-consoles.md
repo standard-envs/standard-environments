@@ -111,7 +111,15 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
   an agent nobody changed shows the package's CLI, model and effort, and Task default as its login. A changed one keeps
   Task default until a login is picked, also when several fit and an ordinary card would ask for one, and names an effort
-  only once one is picked. A harness or judge picked before the
+  only once one is picked. Its effort list says what leaving it alone means (`startShRow`): Task default, with the
+  package's effort, on the agent's own CLI, Harness default on another CLI until a login is picked, and otherwise it
+  asks for one. With a login picked the list holds the levels that both the CLI and the model have, as the launch takes
+  no other, and is not shown for a proxy's model that lists none. On a key or a sign-in such a model leaves the CLI its
+  own levels, where it does not take them from the model.
+  `startShRefusal` asks what the launch asks, the pick as it stands and then as its agent runs it. The form's Run waits
+  while an agent with a login has no model, or its line is about its effort; the words stand beside Run after the
+  agent's name. Its other lines, such as a model list that could not be read, hold nothing, because the launch reads
+  that list itself. An agent on the package's own login is not judged. A harness or judge picked before the
   option went on keeps the login shown beside it, also one the ordinary panel filled in by itself. A harness the viewer
   has no login for is unavailable, as in an ordinary launch. The panel hides what the launcher could not use:
   - every launch option but effort, and every route our own gateway serves (`startShRow`), so a harness whose only model

@@ -370,6 +370,10 @@ class ModelListUnread(JobSubmissionRefused):
         self.reason = reason
 
 
+class EffortUnnamed(JobSubmissionRefused):
+    """The pick runs only at a reasoning effort, and the launch names none."""
+
+
 class OwnKeyCatalogUnreadable(ModelListUnread):
     """The key's model list could not be read, whatever the credential's state."""
 
@@ -4422,9 +4426,7 @@ def _refuse_a_tiered_model_without_effort(
             # submit_task_job's options check takes a level only for one agent with at
             # most one model (one exact target is one of each), whatever the CLI's list.
             advice = _how_to_name_a_level(len(agents) == 1 and len(models) <= 1)
-            raise JobSubmissionRefused(
-                f"{agent} needs a reasoning effort{named}; {advice}"
-            )
+            raise EffortUnnamed(f"{agent} needs a reasoning effort{named}; {advice}")
 
 
 def _direct_target_without_effort(

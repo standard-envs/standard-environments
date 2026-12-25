@@ -10,15 +10,16 @@ import type { Credential, ModelEndpoint } from "@/contracts";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { usePickerRoster } from "@/data/hooks";
 import type { StartEnvOptions } from "@/data/start-env-client";
-import type { SeatPick } from "@/data/team-plans-client";
+import type { Seat, SeatPick } from "@/data/team-plans-client";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { selectorVerdictsWithCatalog } from "@/lib/harness-routing";
+import { cardRowKey } from "@/lib/harness-versions";
 import { loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
 /** Offer one ordinary harness card or a credential for the authored command. */
 export function TeamSeatPicker({ user, credentials: saved, endpoints, vaultError, pick, change, startSh }: {
-  /** A start.sh run: the program its package starts for this agent, and the agents each login can go to. */
-  startSh?: { cli: string; logins: StartEnvOptions["agent_logins"] };
+  /** A start.sh run: this agent as its package starts it, and the agents each login can go to. */
+  startSh?: { seat: Seat; logins: StartEnvOptions["agent_logins"] };
   credentials?: readonly Credential[]; endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
 }) {
@@ -29,11 +30,14 @@ export function TeamSeatPicker({ user, credentials: saved, endpoints, vaultError
   const catalog = useAgentCatalog(user);
   const options = selectorVerdictsWithCatalog(agents, catalog.data?.items);
   const credentials = startSh
-    ? saved?.filter(({ id }) => loginGoesTo(startSh.logins, id, authored ? startSh.cli : targets[0]?.harness))
+    ? saved?.filter(({ id }) => loginGoesTo(startSh.logins, id, authored ? startSh.seat.cli : targets[0]?.harness))
     : saved;
   const strips = Boolean(startSh);
-  const rows = useMemo(
-    () => strips ? new Map([...agents.rows].map(([key, row]) => [key, startShRow(row)])) : agents.rows, [agents.rows, strips]);
+  const seat = startSh?.seat;
+  const rows = useMemo(() => seat ? new Map([...agents.rows].map(([key, row]) => {
+    const own = targets.find((target) => cardRowKey(target) === key);
+    return [key, startShRow(row, own, seat)];
+  })) : agents.rows, [agents.rows, seat, targets]);
   /** A harness read in full, as start.sh can use it. */
   const load: typeof agents.loadAgentModels = async (...args) => startShRow(await agents.loadAgentModels(...args));
   /** The same for one already read. */

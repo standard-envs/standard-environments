@@ -116,11 +116,11 @@ function LaunchOptionControl({
       : fallback === undefined
         ? undefined
         : String(fallback);
-  const defaultText = target.gateway
+  const defaultText = option.unset ?? (target.gateway
     ? "Harness default"
     : `${option.catalogField ? "model default" : "default"}${
         fallbackLabel === undefined ? "" : ` (${fallbackLabel})`
-      }`;
+      }`);
   /** Apply or clear this option on the target selection. */
   const set = (next: LaunchOptionValue | undefined) =>
     onChange(withLaunchOption(target, option.name, next));

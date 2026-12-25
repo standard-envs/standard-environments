@@ -157,6 +157,22 @@ async def test_preview_lists_every_agent_of_a_team_of_any_size(
     assert {m.reasoning for m in result.tasks[task].members} == {None}
 
 
+@pytest.mark.parametrize(
+    ("member", "harnesses", "own_command"),
+    [
+        ({"cli": "claude", "command": "claude {model}"}, ["claude-code"], True),
+        ({"cli": "codex"}, ["codex"], False),
+        ({"cli": "script", "command": "private"}, [], True),
+    ],
+)
+def test_a_member_says_which_harness_picks_keep_its_command(
+    member, harnesses, own_command
+):
+    """The page has only the program's name, and never sees the command."""
+    seat = team_plans.TeamSeat.from_member({"name": "lead", **member})
+    assert (seat.harnesses, seat.own_command) == (harnesses, own_command)
+
+
 async def test_invisible_task_stops_before_storage(monkeypatch):
     """Never open storage before the caller's complete selection is authorized."""
     read = AsyncMock(side_effect=TaskTreeNotFound("absent"))

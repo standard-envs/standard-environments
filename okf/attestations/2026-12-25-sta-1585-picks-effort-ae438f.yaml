@@ -1,0 +1,110 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:13.885273Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on start_sh_picks against _login_binding, _launcher_member and start_sh_picks in services/team_submission.py, _refuse_a_tiered_model_without_effort in services/jobs.py and _team_catalog_model in provider_support.py; test_start_sh_picks.py runs each case through the real option checks. The rest of the note was not re-read."
+  details: "A pick with a login, a model and no effort is admitted with the effort the agent keeps."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:15.343253Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on what the team panel leaves out against lib/start-sh-picks.ts, team-planner.tsx, team-seat-picker.tsx and launch-option-controls.tsx; start-sh-picks.test.tsx covers each case. The rest of the note was not re-read."
+  details: "What the effort list says and holds, and what holds the start.sh form's Run."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:16.812680Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on 'Run a package's own start.sh' against import-from-github.json at this change. The rest of the note was not re-read."
+  details: "The guide says when an agent needs an effort and when Run start.sh waits."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:18.331301Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section, Who may launch and Consequences against start_sh_picks and _login_binding in services/team_submission.py. The rest of the note was not re-read."
+  details: "No decision changes: a pick still becomes changed fields and .env entries."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:19.791821Z"
+  kind: reread
+  status: pass
+  method: "Read lines 140-190 on a catalog seat's tiers and the effort of a seat left on its task's default against _login_binding in services/team_submission.py, which asks admit and _seat_binding as they were. The rest of the note was not re-read."
+  details: "TeamSeat also lists the harnesses that run its CLI and whether it has a command."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:21.281628Z"
+  kind: reread
+  status: pass
+  method: "Read lines 98-142 on the planner against seatLine, SeatRefusalRead and the Seat type in team-planner.tsx and team-plans-client.ts. The rest of the note was not re-read."
+  details: "seatLine keeps its rule; a start.sh run's refusals are kept by seat."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:22.755001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says how a start.sh pick with a login and no effort is admitted. Searched each note for start_sh, start.sh and reasoning effort; campaigns.md has three lines on a campaign's own effort and the others no match. Not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:22.755001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says how a start.sh pick with a login and no effort is admitted. Searched each note for start_sh, start.sh and reasoning effort; campaigns.md has three lines on a campaign's own effort and the others no match. Not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:22.755001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says how a start.sh pick with a login and no effort is admitted. Searched each note for start_sh, start.sh and reasoning effort; campaigns.md has three lines on a campaign's own effort and the others no match. Not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:22.755001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says how a start.sh pick with a login and no effort is admitted. Searched each note for start_sh, start.sh and reasoning effort; campaigns.md has three lines on a campaign's own effort and the others no match. Not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:22.755001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: run-submission.md now says how a start.sh pick with a login and no effort is admitted. Searched each note for start_sh, start.sh and reasoning effort; campaigns.md has three lines on a campaign's own effort and the others no match. Not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:24.230072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/team_submission.py changes only start_sh_picks and what it calls. Searched each note for start_sh, start.sh and _launcher_member; ADR-0095 links ADR-0098 once and the others have no match. Not re-read."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:24.230072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/team_submission.py changes only start_sh_picks and what it calls. Searched each note for start_sh, start.sh and _launcher_member; ADR-0095 links ADR-0098 once and the others have no match. Not re-read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:24.230072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/team_submission.py changes only start_sh_picks and what it calls. Searched each note for start_sh, start.sh and _launcher_member; ADR-0095 links ADR-0098 once and the others have no match. Not re-read."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T08:48:24.230072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/team_submission.py changes only start_sh_picks and what it calls. Searched each note for start_sh, start.sh and _launcher_member; ADR-0095 links ADR-0098 once and the others have no match. Not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T09:08:47.515964Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on start_sh_picks again against _login_binding after it began to look at the model's own levels: an effort is left out only when the picked model lists none, and test_start_sh_picks.py holds a model whose levels its CLI lacks as a 409. The rest of the note was not re-read."
+  details: "An effort the CLI does not have is named beside one the model does not list."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1585-picks-effort"
+  at: "2026-12-25T09:08:48.985630Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet on what the team panel leaves out again against startShRow and startShRefusal after both began to judge a pick by the model's own levels; start-sh-picks.test.tsx covers a model with none of the CLI's levels. The rest of the note was not re-read."
+  details: "No words change."

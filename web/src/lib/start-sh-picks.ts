@@ -1,8 +1,9 @@
-import type { AgentRosterEntry, Credential } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import type { Choices, Seat, SeatPick } from "@/data/team-plans-client";
-import { EFFORT_OPTION } from "@/lib/launch-options";
+import { agentForCredential } from "@/lib/harness-routing";
+import { EFFORT_OPTION, launchOptionRefusal, pickedCatalogModel } from "@/lib/launch-options";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 
 type AgentLogins = StartEnvOptions["agent_logins"];
@@ -18,16 +19,71 @@ export function loginGoesTo(logins: AgentLogins, credentialId: string, cli?: str
   return logins.some((login) => login.credential_id === credentialId && cli !== undefined && login.clis.includes(cli));
 }
 
-/** A harness without what start.sh never sees: the routes our own gateway serves, and every option but effort. */
-export function startShRow(row: AgentRosterEntry): AgentRosterEntry {
+/** The effort an agent on its own CLI keeps when none is picked: the package's, unless it goes with the model's name. */
+function keptEffort(pick: RunTargetSelection, seat: Seat): string | undefined {
+  const inName = !seat.reasoning_in_command && seat.model?.endsWith(`-${seat.reasoning}`);
+  return inName && pick.providerModelId ? undefined : seat.reasoning ?? undefined;
+}
+
+/** A pick as its agent runs it: an effort left alone on the agent's own CLI is the one it keeps. None is asked of a
+ *  *model* that lists no levels, or for a command that never took one. */
+function startShRun(pick: RunTargetSelection, seat: Seat, model?: AgentCatalogModel): RunTargetSelection {
+  if (pick.options?.[EFFORT_OPTION] !== undefined || !seat.harnesses?.includes(pick.harness)) return pick;
+  const takesNone = !seat.reasoning && seat.own_command && !seat.reasoning_in_command;
+  if (takesNone || model?.efforts.length === 0) return { ...pick, keepsDefaultEffort: true };
+  const kept = keptEffort(pick, seat);
+  return kept ? { ...pick, options: { [EFFORT_OPTION]: kept } } : pick;
+}
+
+/** The model a pick names, in the list of its login. */
+function pickedModel(row: AgentRosterEntry, pick: RunTargetSelection): AgentCatalogModel | undefined {
+  return pickedCatalogModel(agentForCredential(row, pick.credentialId), pick, false);
+}
+
+/** A harness without what start.sh never sees: the routes our own gateway serves, and every option but effort. The
+ *  effort list of a *pick* on it holds what the site takes, and says what the *seat* runs at while none is picked. */
+export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, seat?: Seat): AgentRosterEntry {
   const { modelCatalog, routing, launchOptions } = row;
-  return {
+  const effort = launchOptions?.filter((option) => option.name === EFFORT_OPTION);
+  const shown = {
     ...row, gatewayModels: undefined, selfHostedModels: undefined, modelRoutes: undefined,
-    routing: { ...routing, gatewaySmokeProven: false },
-    launchOptions: launchOptions?.filter((option) => option.name === EFFORT_OPTION),
+    routing: { ...routing, gatewaySmokeProven: false }, launchOptions: effort,
     // Our gateway's own list says nothing of what the package's login serves.
-    modelCatalog: modelCatalog.state === "gateway_proven" ? { state: "unknown", choices: [] } : modelCatalog,
+    modelCatalog: modelCatalog.state === "gateway_proven" ? { state: "unknown" as const, choices: [] } : modelCatalog,
   };
+  if (!pick) return shown;
+  const model = pickedModel(shown, pick);
+  const login = row.credentialChoices?.find((choice) => choice.credentialId === pick.credentialId);
+  // A level must be both the CLI's and, where the model lists any or its login is a proxy, the model's.
+  if (login && (login.kind === "api_proxy" || model?.efforts.length)) {
+    const own = effort?.find((option) => option.choices.length)?.choices;
+    const models = login.modelCatalog.models?.map((item) =>
+      own ? { ...item, efforts: item.efforts.filter((level) => own.includes(level)) } : item);
+    shown.launchOptions = effort?.map((option) => ({ ...option, catalogField: "efforts" }));
+    shown.credentialChoices = row.credentialChoices?.map((choice) =>
+      choice === login ? { ...choice, modelCatalog: { ...choice.modelCatalog, models } } : choice);
+  }
+  if (!seat) return shown;
+  const unpicked = { ...pick, options: undefined };
+  const kept = keptEffort(unpicked, seat);
+  const unset = startShRun(unpicked, seat, model) !== unpicked
+    ? kept ? `Task default (${kept})` : "Task default"
+    : pick.credentialId ? undefined : "Harness default";
+  return unset ? { ...shown, launchOptions: shown.launchOptions?.map((option) => ({ ...option, required: false, unset })) } : shown;
+}
+
+/** Why the site would refuse an agent's pick, asked as it asks: the pick as it stands, and where that is refused, as its
+ *  agent runs it. *refusalFor* is Run setup's own answer, which knows only the levels of the CLI. */
+export function startShRefusal(
+  row: AgentRosterEntry | undefined, pick: RunTargetSelection, seat: Seat, refusalFor: (targets: RunTargetSelection[]) => string | null,
+): string | null {
+  const agent = row && agentForCredential(startShRow(row, pick), pick.credentialId);
+  const model = agent && pickedCatalogModel(agent, pick, false);
+  /** What the site answers to one target. */
+  const ask = (target: RunTargetSelection) => refusalFor([target]) ?? (agent ? launchOptionRefusal(agent, target, model) : null);
+  const refusal = ask(pick);
+  const run = startShRun(pick, seat, row && pickedModel(row, pick));
+  return refusal && run !== pick ? ask(run) : refusal;
 }
 
 /** A pick as start.sh can take it. One on our own gateway is none, and a login that cannot go to the

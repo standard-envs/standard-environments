@@ -33124,6 +33124,13 @@
             "title": "Cli",
             "type": "string"
           },
+          "harnesses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          },
           "model": {
             "anyOf": [
               {
@@ -33142,6 +33149,10 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "own_command": {
+            "title": "Own Command",
+            "type": "boolean"
           },
           "reasoning": {
             "anyOf": [
@@ -33184,6 +33195,8 @@
         "required": [
           "name",
           "cli",
+          "harnesses",
+          "own_command",
           "model_in_command",
           "reasoning_in_command"
         ],
