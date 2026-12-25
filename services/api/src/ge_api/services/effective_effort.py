@@ -6,11 +6,20 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CampaignFollowAsk, ConfigurationObservedEfforts
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_api.db.tables import (
+    CampaignFollowAsk,
+    ConfigurationObservedEfforts,
+    Trial,
+    TrialTeamMember,
+)
+from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
+    explicit_reasoning_effort,
+)
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.launch_options import provider_row_for_harness
 
 #: What every surface shows when a run left the level to the CLI and its log named none.
@@ -20,6 +29,46 @@ _UNION: sa.ColumnElement[list[str]] = sa.literal_column(
     "ARRAY(SELECT DISTINCT e FROM unnest("
     "configuration_observed_efforts.efforts || excluded.efforts) AS e ORDER BY e)"
 )
+
+#: A trial's agents by name, as `team_levels` takes them; null for a trial with none.
+TEAM_SEATS: sa.ScalarSelect[Any] = (
+    sa.select(
+        sa.func.jsonb_agg(
+            aggregate_order_by(
+                sa.func.jsonb_build_array(
+                    TrialTeamMember.planned_cli,
+                    TrialTeamMember.planned_reasoning,
+                    TrialTeamMember.observed_reasoning,
+                ),
+                TrialTeamMember.seat_name,
+            )
+        )
+    )
+    .where(TrialTeamMember.trial_id == Trial.trial_id)
+    .correlate(Trial)
+    .scalar_subquery()
+)
+
+
+def team_levels(seats: Iterable[Sequence[str | None]] | None) -> list[str]:
+    """The levels of a team's agents, each a planned harness, planned effort and effort
+    it ran at: as it ran, else as planned; a default only where the plan names none."""
+    levels = []
+    for cli, planned, ran in seats or ():
+        level = ran or planned
+        if level is not None:
+            level = explicit_reasoning_effort(harness=TEAM_HARNESS, value=level)
+        elif cli and cli != "script":
+            level = PROVIDER_DEFAULT
+        if level is not None and level not in levels:
+            levels.append(level)
+    return levels
+
+
+def team_effort_label(levels: Iterable[str]) -> str | None:
+    """What a page shows for a team's *levels*; None when nothing is known of any."""
+    names = {effective_effort(level) for level in levels}
+    return (mixed_label(names) if len(names) > 1 else names.pop()) if names else None
 
 
 def mixed_label(values: Iterable[str]) -> str:

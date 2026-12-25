@@ -36830,6 +36830,17 @@
             ],
             "title": "Observed Model"
           },
+          "observed_reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Reasoning"
+          },
           "observed_version": {
             "anyOf": [
               {

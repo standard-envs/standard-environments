@@ -63,6 +63,7 @@ from ge_core.harbor.launch_options import (
 )
 from ge_core.harbor.provider_support import (
     gateway_channel_for,
+    harness_is_credentialless,
     recorded_gateway_channels,
 )
 from ge_core.harbor.source_approval import image_digest
@@ -1878,10 +1879,20 @@ def explicit_reasoning_effort(*, harness: object, value: object) -> str | None:
     return value
 
 
+def has_own_effort(harness: object) -> bool:
+    """Whether a harness runs at one effort of its own: a team's agents each have
+    theirs, and a control run calls no model."""
+    return harness != TEAM_HARNESS and not (
+        isinstance(harness, str) and harness_is_credentialless(harness)
+    )
+
+
 def retained_reasoning_effort(trial_payload: Mapping[str, Any]) -> str | None:
     """Extract one public-safe effort from a retained Harbor trial payload."""
     agent_info = trial_payload.get("agent_info")
-    if not isinstance(agent_info, Mapping):
+    if not isinstance(agent_info, Mapping) or not has_own_effort(
+        agent_info.get("name")
+    ):
         return None
     config = trial_payload.get("config")
     agent = config.get("agent") if isinstance(config, Mapping) else None

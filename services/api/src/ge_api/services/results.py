@@ -82,7 +82,7 @@ from ge_api.db.tables import (
     TrialTeamMember,
 )
 from ge_api.services.bundles import harbor_content_digest_from_entries
-from ge_api.services.effective_effort import record_default_efforts
+from ge_api.services.effective_effort import record_default_efforts, team_levels
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     PROVIDER_DEFAULT,
@@ -3200,6 +3200,24 @@ async def ingest_trial_result(
     )
     if efforts_ran:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)
+    merged_members: tuple[TeamMemberEvidence, ...] = ()
+    if harness == TEAM_HARNESS and team_sidecars_allowed:
+        merged_members = merge_team_member_evidence(
+            evidence.team_members if evidence.team_evidence_authoritative else (),
+            planned_seats=planned_team_seats,
+            result_payload=evidence.agent_record
+            if evidence.agent_record is not None
+            else trial_result,
+        )
+    # A lineup's rows on the leaderboards and boards are labelled by its agents' levels.
+    label_efforts = [
+        level
+        for level in team_levels(
+            (m.planned_cli, m.planned_reasoning, m.observed_reasoning)
+            for m in merged_members
+        )
+        if level != PROVIDER_DEFAULT
+    ] or efforts_ran
 
     retained = (
         dict(evidence.retained_metrics)
@@ -3517,7 +3535,9 @@ async def ingest_trial_result(
         logger.warning(
             "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
         )
-    elif await record_default_efforts(session, evaluated[0], evaluated[1], efforts_ran):
+    elif await record_default_efforts(
+        session, evaluated[0], evaluated[1], label_efforts
+    ):
         context.labelled.add(evaluated[1])
     if _context is None:
         await notify_leaderboard_pages(session, configs=context.labelled)
@@ -3575,17 +3595,6 @@ async def ingest_trial_result(
         )
 
     if harness == TEAM_HARNESS and team_sidecars_allowed:
-        raw_usage_record = (
-            evidence.agent_record if evidence.agent_record is not None else trial_result
-        )
-        observed_members = (
-            evidence.team_members if evidence.team_evidence_authoritative else ()
-        )
-        merged_members = merge_team_member_evidence(
-            observed_members,
-            planned_seats=planned_team_seats,
-            result_payload=raw_usage_record,
-        )
         await _ingest_team_members(
             session,
             trial_id,

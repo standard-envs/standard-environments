@@ -1306,7 +1306,11 @@ the trial as `_ge_reasoning_efforts` and, for a default request, under its diges
 in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. One function,
 `effective_effort` (`services/effective_effort.py`), decides what shows: an explicit request as
 sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
-differ, else `default effort`. `reasoning_effort` keeps meaning the request, and every match
+differ, else `default effort`. A `team-harness` trial takes its levels from its stored agents instead
+(`team_levels`, STA-1591), and `ge-ingest backfill-reasoning-efforts` does not read those.
+A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default. So the runs list
+shows `—`, and the trial read names no effort, for a team with nothing known, for a team run whose results are not
+stored yet and for a control run. `reasoning_effort` keeps meaning the request, and every match
 (rounds, campaigns, model-group matching, round completion) still reads it; the digest, stored
 configuration and `completed_rounds` do not move. When no log states a level (a default Codex
 run, OpenCode, Pi, purged files), ingest takes the level the agent's route froze at submission:
@@ -3060,7 +3064,11 @@ published, and the web app needs none: a comparable import that succeeded with a
 `MAX_INGEST_JSON_BYTES`, skipping unfetched manifest files), and `result.json`
 `agent_result.metadata.team.seats`. With hub/trace evidence observed, silent seats classify as
 `"unassigned"` (`assigned = false`, `assignment_count = 0`; else `"unknown"`), distinct from
-`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. `NEVER_WORKED` holds the two states
+`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. A seat's `observed_reasoning` is the level its
+trace names in `agent.extra`, else its `lifecycle.json` record's, else its `result.json` record's, under `reasoning`, `effort`
+or `reasoning_effort` (STA-1591). Its planned role, harness, model and effort come from the job's frozen `job_team_seats`,
+else from the roster of the one stored version the job ran (`planned_roster`), as
+[ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md) says for a `start.sh` run. `NEVER_WORKED` holds the two states
 of a seat that made no model call, `"unassigned"` and `"startup_failed"`. The authored-run state
 (`_agent_ran` in `services/authored_runs.py`) asks `_worked`'s rule of a `start.sh` run's stored seats:
 neither of those states, a CLI other than `script`, and `assigned` not false. No column holds an exit, so a seat whose record

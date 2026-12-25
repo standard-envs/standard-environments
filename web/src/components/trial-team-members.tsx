@@ -16,12 +16,15 @@ const STATE_TONES: Readonly<Record<string, ChipProps["tone"]>> = {
   timed_out: "warn",
 };
 
-/** What the seat ran, or what its lineup planned when nothing was observed; a line breaks only between parts. */
+/** What the seat ran, or what its lineup planned when nothing was observed; a line breaks only between parts.
+ *  An effort it did not run at as planned names both. */
 function SeatRuntime({ member }: { member: TeamMember }) {
+  const { planned_reasoning: planned, observed_reasoning: ran } = member;
+  const effort = seatEffortLabel(member.planned_cli, ran ?? planned);
   const parts = [
     member.observed_cli ?? member.planned_cli,
     displayModelName(member.observed_model ?? member.planned_model),
-    seatEffortLabel(member.planned_cli, member.planned_reasoning),
+    ran && planned && ran !== planned ? `${effort} (planned ${planned})` : effort,
   ].filter(Boolean);
   if (parts.length === 0) return "—";
   return parts.map((part, index) => (
