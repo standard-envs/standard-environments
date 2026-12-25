@@ -22,6 +22,7 @@ import {
 } from "./trajectory-turns";
 import { CREDENTIAL_SOURCE_LABEL } from "@/lib/credential-catalog";
 import { cn, formatDuration } from "@/lib/utils";
+import { followsAfterScroll, stayAtEnd, toEnd } from "@/lib/follow-end";
 
 import type { ModuleProps } from "../types";
 import type { TranscriptViewerConfig } from "./manifest";
@@ -211,6 +212,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const running = transcript.status === "running";
   const root = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const lastTop = useRef(Infinity);
   // A live step can come back under the same id with a longer result; the
   // row count alone would miss it, so the follow logic also watches this.
   const revision = useMemo(() => fingerprint(steps), [steps]);
@@ -218,15 +220,16 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const revised = useRef(revision);
   const mounted = useRef(false);
   const wasRunning = useRef(running);
+  const ran = useRef(running);
   const [unseen, setUnseen] = useState(0);
 
   useEffect(() => {
     const scroller = scrollParent(root.current);
     if (!scroller) return;
+    /** Keep or drop following; a following reader has no unseen steps. */
     const onScroll = () => {
-      const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-      follow.current = near;
-      if (near) setUnseen(0);
+      follow.current = followsAfterScroll(scroller, follow.current, lastTop);
+      if (follow.current) setUnseen(0);
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => scroller.removeEventListener("scroll", onScroll);
@@ -237,11 +240,12 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     const changed = revision !== revised.current;
     seen.current = steps.length;
     revised.current = revision;
+    ran.current ||= running;
     if (!mounted.current) {
       // Opened mid-run: start at the tail, not at the oldest rows.
       mounted.current = true;
       const scroller = running ? scrollParent(root.current) : null;
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      if (scroller) toEnd(scroller, lastTop);
       return;
     }
     // The terminal trajectory lands in the render that ends `running`; the
@@ -250,13 +254,18 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     wasRunning.current = running;
     if (!live || (added <= 0 && !changed)) return;
     const scroller = scrollParent(root.current);
-    if (follow.current && scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (follow.current && scroller) toEnd(scroller, lastTop);
     else setUnseen((count) => count + Math.max(added, 1));
   }, [steps.length, revision, running]);
 
+  useEffect(/** Keep a view that has run on the end when its panel changes size; one opened ended stays put. */ () => {
+    const scroller = scrollParent(root.current);
+    return stayAtEnd(scroller, /** Whether it ran and its reader still follows. */ () => ran.current && follow.current, lastTop);
+  }, []);
+
   const jump = useCallback(() => {
     const scroller = scrollParent(root.current);
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (scroller) toEnd(scroller, lastTop);
     follow.current = true;
     setUnseen(0);
   }, []);

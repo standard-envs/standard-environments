@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useLiveTranscript } from "@/data/hooks";
 import { isLiveTrialReference } from "@/data/trial-stream";
 import { redactSecrets } from "@/lib/atif";
+import { followsAfterScroll, stayAtEnd, toEnd } from "@/lib/follow-end";
 import { cn } from "@/lib/utils";
 
 /** One line that opens with a time, with every line below it that does not. */
@@ -104,9 +105,13 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
   const box = useRef<HTMLDivElement>(null);
   const openedLive = useRef(running);
   const follow = useRef(running);
+  const lastTop = useRef(Infinity);
   useLayoutEffect(() => {
-    if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+    if (follow.current && box.current) toEnd(box.current, lastTop);
   }, [blocks]);
+  useEffect(/** Stay on the end when the box gets shorter, as when the row above it grows at run end. */ () => {
+    return stayAtEnd(box.current, /** Whether the reader still follows. */ () => follow.current, lastTop);
+  }, []);
 
   return (
     <section aria-label="Live log" className="flex h-full min-h-0 flex-col">
@@ -139,8 +144,8 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
         ref={box}
         data-testid="live-log-text"
         className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11.5px] leading-relaxed"
-        onScroll={({ currentTarget: { scrollHeight, scrollTop, clientHeight } }) => {
-          follow.current = openedLive.current && scrollHeight - scrollTop - clientHeight < 40;
+        onScroll={/** Keep or drop following. */ ({ currentTarget }) => {
+          follow.current = openedLive.current && followsAfterScroll(currentTarget, follow.current, lastTop);
         }}
       >
         {blocks.map((text, index) => <LogBlock key={index} text={text} />)}

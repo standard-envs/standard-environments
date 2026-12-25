@@ -136,3 +136,20 @@ it("keeps a running log at its newest line until the reader scrolls up", async (
   expect(await screen.findByText("line 3")).toBe(box);
   expect(box.scrollTop).toBe(900);
 });
+
+it("keeps following when new text lands before the scroll of its last write is read", async () => {
+  let height = 900;
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => height);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+  const read = vi.spyOn(api, "fetchJobLogs").mockResolvedValue(running("line 1"));
+  await mountRunning();
+  const box = screen.getByText("line 1");
+  box.scrollTop = 600;
+  fireEvent.scroll(box);
+  height = 1100;
+  fireEvent.scroll(box);
+  read.mockResolvedValue(running("line 2"));
+  await act(async () => { emitChange(["job_log:job"]); });
+  expect(await screen.findByText("line 2")).toBe(box);
+  expect(box.scrollTop).toBe(1100);
+});
