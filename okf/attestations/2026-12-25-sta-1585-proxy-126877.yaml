@@ -54,3 +54,17 @@
   status: pass
   method: "Read the joined paragraph against the start.sh section of import-from-github.json and the CLI proxy section of settings-credentials.json after the rebase. The rest of the note was not re-read."
   details: "Joins the names of the start.sh section with what a private proxy's key opens."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T03:57:01.194374Z"
+  kind: reread
+  status: pass
+  method: "Read the private-key sentences and the start.sh key section after joining them with main's refinement grant, against _authorize_grant in routers/cli_proxy.py and role_access in services/refinement_access.py. The rest of the note was not re-read."
+  details: "Says the native Gemini path also takes a refinement job's grant, for the role's one model."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1585-proxy"
+  at: "2026-12-25T03:57:02.796929Z"
+  kind: reread
+  status: pass
+  method: "Read the joined start.sh paragraph against the CLI proxy section of settings-credentials.json after the rebase on main. The rest of the note was not re-read."
+  details: "Keeps main's sentence on the Tasks guide beside the one on the Credentials guide."
