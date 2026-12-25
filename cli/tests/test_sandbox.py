@@ -741,6 +741,23 @@ def test_cp_refuses_a_missing_side_and_two_remote_sides(
     assert ran == []
 
 
+def test_cp_says_when_scp_is_missing(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A machine with no `scp` exits 2 and names it, before any copy."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+
+    def missing(argv: list[str]) -> Any:
+        """The failure `subprocess.run` raises when `scp` is not installed."""
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(_sandbox_ssh.subprocess, "run", missing)
+    res = CliRunner().invoke(app, ["sandbox", "cp", "./file", "box:/tmp/file"])
+    assert res.exit_code == 2
+    assert "scp was not found on PATH" in res.output
+
+
 def test_cp_help_says_how_a_path_is_read(
     sandbox_env: Path,
 ) -> None:
