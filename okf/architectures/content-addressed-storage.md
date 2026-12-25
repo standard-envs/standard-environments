@@ -240,7 +240,9 @@ archive (dataset-loading-pipeline.md).
 `read_bundle_files` for bytes, and `open_bundle` for an `OpenedBundle` whose
 `ManifestTree` holds the matching files in memory, each capped before transfer and
 checked against its digest (`CorruptBundleObject` otherwise), with every directory;
-since SN-U2/U3 no temporary tree is written. A skeleton view adds empty placeholders for the
+since SN-U2/U3 no temporary tree is written. Decoding the manifest and choosing the
+matching files run in worker threads, one decode at a time in a process
+(`load_manifest_tree`, 2026-12-25, STA-1589). A skeleton view adds empty placeholders for the
 rest so existence checks and the Harbor digest walk still see the whole shape;
 `harbor_content_digest_from_entries` takes each file's digest from the manifest.
 The file sets are registry tuples: `ADMISSION_FILES`, `TAXONOMY_FILES`,

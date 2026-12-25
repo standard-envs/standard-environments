@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, RunListAsk, Task, Trial, TrialTeamMember
-from ge_api.services.bundles import authored_hashes
+from ge_api.services.bundles import authored_hashes, stored_checksum
 from ge_api.services.cli_run_import import (
     _one_trial_job_payload,
     _set_one_trial_stats,
@@ -36,7 +36,7 @@ from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES
 from ge_cli_core.job_history import job_trials
 from ge_cli_core.scrubber import scrub
-from ge_cli_core.team import is_seat_trace
+from ge_cli_core.team import TEAM_HARNESS, is_seat_trace
 from ge_core.bundle import task_reference
 from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.team_evidence import (
@@ -418,6 +418,7 @@ class _Versions:
             Task.name == task.name,
             Task.contributor_id == task.contributor_id,
         )
+        self._stored: dict[UUID, str | None] = {}
         self._hashed: list[tuple[Task, str, str]] = []
         self._unread: Iterator[Task] | None = None
 
@@ -431,15 +432,15 @@ class _Versions:
             version = await self._session.get(Task, source.task_id)
             return version, ran.get("exact", True)
         digest = attempt.provenance["executed"]
+        # A regrade's own checksum is of the task that graded it, not the one that ran.
+        regrade = attempt.provenance["parent"]
+        checksum = None if regrade else attempt.payload.get("task_checksum")
         if digest and (
             stored := await self._session.scalar(
                 self._family.where(Task.digest == digest)
             )
         ):
-            return stored, True
-        # A regrade's own checksum is of the task that graded it, not the one that ran.
-        regrade = attempt.provenance["parent"]
-        checksum = None if regrade else attempt.payload.get("task_checksum")
+            return stored, await self._proven(stored, checksum)
         if not (digest or checksum):
             return None, False
         alike: list[tuple[Task, str]] = []
@@ -453,6 +454,21 @@ class _Versions:
             return alike[0][0], False
         return None, False
 
+    async def _proven(self, version: Task, checksum: str | None) -> bool:
+        """Whether a run of *version*'s stored digest ran its files: a team also reads
+        files that the digest leaves out, so its run needs the folder's *checksum*."""
+        if TEAM_HARNESS not in version.tags:
+            return True
+        if checksum is None or version.archive_digest is None:
+            return False
+        if version.task_id not in self._stored:
+            try:
+                held = await stored_checksum(self._storage, version.archive_digest)
+            except (ValueError, FileNotFoundError):
+                held = None
+            self._stored[version.task_id] = held
+        return self._stored[version.task_id] == checksum
+
     async def _hashes(self) -> AsyncIterator[tuple[Task, str, str]]:
         """Each version, first to last, with its owner's digest and checksum, its files
         read when it is first reached; one whose files cannot be read is left out."""
@@ -464,9 +480,6 @@ class _Versions:
         for version in self._unread:
             if version.archive_digest is None:
                 continue
-            # Review finding shown invalid: each `open_bundle` reader decodes a manifest
-            # on the event loop, the push of a package included. An import decodes one
-            # at a time, none twice and none past its match.
             try:
                 hashes = await authored_hashes(self._storage, version.archive_digest)
             except (ValueError, FileNotFoundError):

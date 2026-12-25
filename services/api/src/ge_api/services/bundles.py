@@ -838,7 +838,23 @@ async def authored_hashes(
     held = (f"{overrides}{name}" for name in DIGEST_FILES)
     patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
     async with open_bundle(storage, archive_digest, patterns) as opened:
-        entries, files = opened.entries, opened.files
+        return await asyncio.to_thread(_authored, opened.entries, opened.files)
+
+
+async def stored_checksum(storage: ObjectStorage, archive_digest: str) -> str:
+    """Harbor's `Task.checksum` of a version's folder as it is stored, which a hosted
+    run and a pulled task without a launcher run from."""
+    async with open_bundle(storage, archive_digest, ("**/.harborignore",)) as opened:
+        return await asyncio.to_thread(
+            lambda: _folder_checksum(_without_hidden(opened.tree))
+        )
+
+
+def _authored(
+    entries: tuple[LayerEntry, ...], files: Mapping[str, bytes]
+) -> tuple[str, str]:
+    """`authored_hashes` of a stored version's *entries* and the *files* read of it."""
+    overrides = f"{LAUNCHER}/task/"
     if any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries):
         files = {path.removeprefix(overrides): raw for path, raw in files.items()}
         entries = tuple(
@@ -848,14 +864,19 @@ async def authored_hashes(
             or not entry.path.startswith(f"{LAUNCHER}/")
         )
     task = _unstamped(authored_package_task(files["task.toml"]))
-    tree = ManifestTree(entries, files, {"task.toml": task})
-    if any(path.endswith(".harborignore") for path in files):
-        ignores = HarborIgnore(tree.root)
-        kept = (e for e in entries if not ignores.excludes(tree.root / e.path))
-        tree = replace(tree, entries=tuple(kept))
+    tree = _without_hidden(ManifestTree(entries, files, {"task.toml": task}))
     # A stored digest leaves out a root `trajectory.json`, which Harbor's own counts.
     digest = _outer_digest(tree.root, _manifest_file_digest(tree), ROOT_FILES)
     return digest, _folder_checksum(tree)
+
+
+def _without_hidden(tree: ManifestTree) -> ManifestTree:
+    """*tree* less the files its `.harborignore` rules hide, and the rules files."""
+    if not any(path.endswith(".harborignore") for path in tree.files):
+        return tree
+    ignores = HarborIgnore(tree.root)
+    kept = (e for e in tree.entries if not ignores.excludes(tree.root / e.path))
+    return replace(tree, entries=tuple(kept))
 
 
 def _folder_checksum(tree: ManifestTree) -> str:

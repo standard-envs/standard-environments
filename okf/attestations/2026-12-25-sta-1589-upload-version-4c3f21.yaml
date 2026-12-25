@@ -110,3 +110,24 @@
   status: pass
   method: "Read lines 44-85, on finding an import's version, against services/task_history.py (_Versions.executed, _hashes, _ran, _fill_version, _project) and services/bundles.py (authored_hashes, version_plugins), after tests over Harbor's own Packager and Task.checksum, and after hashing a task with a cache folder with and without its own .gitignore. The rest of the note was not read again."
   details: "A version is proven by a stored digest or by every recorded hash; one the digest alone gives is named only when all versions of that digest hold the same files, and is never compared (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T22:36:06.949200Z"
+  kind: reread
+  status: pass
+  method: "Read lines 44-106, on finding an import's version, against services/task_history.py (_Versions.executed, _proven, _hashes, _project) and services/bundles.py (authored_hashes, stored_checksum, _without_hidden), after imports of runs with Harbor's own hashes: pulled, edited, with jobs/ inside, unpacked as hosted, and ordinary. The rest of the note was not read again."
+  details: "A team task's run is compared only when Harbor's checksum also proves its files, jobs/ inside the task is named as a cause, and the hashing runs off the event loop (STA-1589)."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T22:36:09.531464Z"
+  kind: reread
+  status: pass
+  method: "Read the section on reading a bundle without materialising it against ge_core/task_tree.py (load_manifest_tree, _decoded, _fetch) and ge_core/bundle.py (open_bundle). The rest of the note was not read."
+  details: "Decoding a manifest and choosing its files run in worker threads, one decode at a time in a process (STA-1589)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T22:36:12.127462Z"
+  kind: reread
+  status: pass
+  method: "Read the Version bullet of the private job history section against task_history.py (_Versions.executed, _proven, _ran) and the guide's paragraph in docs_seed/custom-benchmarks.json. The rest of the note was not read again."
+  details: "A run whose files are not proven shows its version on its own row, and a team task's run needs the checksum for that (STA-1589)."

@@ -2721,8 +2721,8 @@ sequential or Code Review row renders as it did.
 - **Version:** the one whose files the run's own hashes match
   ([ADR-0076](../adrs/adr-0076-private-job-history.md)), or the first eight characters of the
   execution digest in the task expansion when no version matches, or Version unknown when the import
-  recorded no digest. A run that only the digest matches shows its version on a row of its own and
-  counts toward no `pass@k`.
+  recorded no digest. A run whose files are not proven to be that version's shows it on a row of its
+  own and counts toward no `pass@k`; a team task's run needs Harbor's checksum for that proof.
 - **Grade:** earned over available points, `—` without a complete grade, and `error` for a
   failed attempt, with a chip for a control, partial, regrade or ungraded attempt.
   A regrade's chip opens its original trial. In the Runs tab it takes the place of "grading retry".

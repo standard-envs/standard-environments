@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +17,7 @@ from harbor.publisher.packager import Packager
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import JobSubmission, Task
-from ge_api.services import runs
+from ge_api.services import bundles, runs
 from ge_api.services import task_history as history
 from ge_api.services.bundles import authored_hashes, prepare_bundle
 from ge_api.services.imported_runs import imported_run_read
@@ -25,6 +26,7 @@ from ge_cli_core.repo_manifest import LAUNCHER
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import Principal, Role
+from ge_core.task_tree import ManifestTree
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 #: Files of the task folder that a package lists under `launcher_files`.
@@ -79,6 +81,7 @@ async def _pushed(
         contributor_id="owner",
         digest=prepared.digest,
         archive_digest=prepared.archive_digest,
+        tags=prepared.metadata.tags,
     )
 
 
@@ -275,6 +278,78 @@ async def test_only_the_checksum_puts_a_run_in_a_versions_comparison(
             for job in rows.jobs.values()
             if job.imported_history
         ] == [named, named]
+
+
+@pytest.mark.parametrize(
+    ("team", "launcher", "change", "compared"),
+    [
+        (True, None, None, True),
+        (True, None, "team/p/skill.md", False),
+        (True, None, "jobs/j/t/config.json", False),
+        (True, "#!/bin/sh\n", None, True),
+        (False, None, "jobs/j/t/config.json", True),
+    ],
+    ids=["pulled", "edited-plugin", "own-jobs", "hosted-package", "ordinary-jobs"],
+)
+async def test_a_stored_digest_compares_a_teams_run_only_with_its_checksum(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    team: bool,
+    launcher: str | None,
+    change: str | None,
+    compared: bool,
+) -> None:
+    """A stored team task keeps our stamp, so its digest is the stored one whatever its
+    plugins hold now. A run of an ordinary task reads nothing outside the digest."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    task = _folder(tmp_path / "a")
+    if team:
+        (task / "team/p").mkdir(parents=True)
+        (task / "team/p/skill.md").write_text("one")
+        with (task / "task.toml").open("a") as declaration:
+            declaration.write('\n[metadata.team]\nplugins = [{source = "team/p"}]\n')
+            declaration.write('[[metadata.team.members]]\nname = "a"\ncli = "codex"\n')
+    version = await _pushed(storage, task, 1, launcher=launcher)
+    assert version.archive_digest is not None
+    ran = tmp_path / "ran"
+    await storage.materialise_dir(version.archive_digest, ran)
+    if change:
+        (ran / change).parent.mkdir(parents=True, exist_ok=True)
+        (ran / change).write_text("two")
+    digest, checksum = _hashes(ran)
+    assert digest == version.digest
+    rows = _Rows(monkeypatch, [version])
+    run = await _upload(storage, digest, checksum)
+    regrade = await _upload(storage, digest, "f" * 64, regrades=SOURCE)
+    for entries in (run, regrade):
+        assert (await rows.push(storage, version, entries))["imported"] == 1
+    assert [
+        (job.imported_history["version"], job.imported_history["comparable"])
+        for job in rows.jobs.values()
+        if job.imported_history
+    ] == [(1, compared), (1, compared)]
+
+
+async def test_a_versions_files_are_hashed_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large version takes seconds to hash, and the API answers everyone from one
+    loop."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    version = await _pushed(storage, _folder(tmp_path / "a"), 1, launcher="one")
+    assert version.archive_digest is not None
+    threads: list[int] = []
+    folder_checksum = bundles._folder_checksum
+
+    def hashed(tree: ManifestTree) -> str:
+        """The real checksum, noting the thread that computes it."""
+        threads.append(threading.get_ident())
+        return folder_checksum(tree)
+
+    monkeypatch.setattr(bundles, "_folder_checksum", hashed)
+    await authored_hashes(storage, version.archive_digest)
+    await bundles.stored_checksum(storage, version.archive_digest)
+    assert len(threads) == 2 and threading.get_ident() not in threads
 
 
 async def test_a_version_is_read_once_and_none_after_the_one_that_ran(

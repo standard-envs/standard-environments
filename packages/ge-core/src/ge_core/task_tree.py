@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -36,6 +37,9 @@ if TYPE_CHECKING:
 # with many step files slows only its own admission; its reads stay within its bundle's
 # MAX_BUNDLE_ENTRIES and these bytes, and #1275's file cap had no recorded measurement.
 MAX_EXPANDED_VIEW_BYTES = 64 * 1024 * 1024
+
+#: Held for one decode, so parallel views never hold several parsers' memory at once.
+_DECODE = threading.Lock()
 
 
 class NotFetched(LookupError):
@@ -554,6 +558,12 @@ def _matcher(patterns: Iterable[str]) -> Callable[[str], bool]:
     return lambda path: any(PurePosixPath(path).full_match(glob) for glob in globs)
 
 
+def _decoded(raw: bytes) -> tuple[LayerEntry, ...]:
+    """A manifest's entries, decoded in this thread after any decode under way."""
+    with _DECODE:
+        return decode_layer_manifest(raw)
+
+
 async def load_manifest_tree(
     storage: ObjectStorage,
     digest: str,
@@ -567,7 +577,7 @@ async def load_manifest_tree(
     """Fetch matched and named files under per-file and view limits; *held_bytes* read
     already count in the view, and *skip_over_cap* drops a file over its cap."""
     raw = await read_layer_manifest(storage, digest)
-    entries = decode_layer_manifest(raw)
+    entries = await asyncio.to_thread(_decoded, raw)
     read: dict[str | None, bytes] = {}
     files = await _fetch(
         storage,
@@ -628,11 +638,14 @@ async def _fetch(
     # Review finding shown invalid: four keyword-only options with defaults on a private
     # helper with two callers are not worth a state class; each is pinned by a test that
     # fails when a pass omits it (`test_task_tree.py`, held-bytes, transfer, cap cases).
-    selected = [
-        entry
-        for entry in entries
-        if not entry.directory and entry.digest is not None and wanted(entry.path)
-    ]
+    # In a thread: matching 9,000 paths took 0.2 s of the event loop (2026-12-25).
+    selected = await asyncio.to_thread(
+        lambda: [
+            entry
+            for entry in entries
+            if not entry.directory and entry.digest is not None and wanted(entry.path)
+        ]
+    )
     if skip_over_cap:
         selected = [
             entry
