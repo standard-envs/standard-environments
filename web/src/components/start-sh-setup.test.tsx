@@ -116,6 +116,17 @@ it("sends each filled name as a saved login or a plain value, and leaves out the
   });
 });
 
+it("sends a name that an object would take for its prototype", async () => {
+  show();
+  await switchOption();
+  await userEvent.type(screen.getByLabelText("Add a name"), "__proto__");
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
+  await userEvent.type(screen.getByLabelText("__proto__ value"), "kept");
+  await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
+
+  expect(JSON.stringify(start.mock.calls[0]?.[0].startEnv)).toBe('{"__proto__":{"value":"kept"}}');
+});
+
 it("runs with nothing filled in", async () => {
   answer.body = { names: [], logins: [] };
   show();

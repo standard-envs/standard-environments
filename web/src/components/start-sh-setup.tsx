@@ -60,7 +60,8 @@ function StartEnvForm({ offer, start, disabled, refusal }: { offer: StartEnvOpti
 
   /** Start the run with every name that holds something. */
   function run() {
-    const startEnv: StartEnv = {};
+    // No prototype, so the name `__proto__` is sent like any other.
+    const startEnv: StartEnv = Object.create(null);
     for (const name of [...live, ...optional]) {
       const login = loginOf(name);
       const value = picks[name]?.value;
