@@ -22,13 +22,14 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 
-import { TranscriptReadContext, usePreparedDisplay } from "@/data/prepared-display-hooks";
+import { TranscriptReadContext } from "@/data/prepared-display-hooks";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import { AnalyzeControl } from "@/components/analyze-control";
+import { TraceBody } from "@/components/trace-body";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { TrialGradings } from "@/components/trial-gradings";
@@ -45,17 +46,14 @@ import { fetchJob, isApiTrialId } from "@/data/client";
 import { referenceFailureMeaning } from "@/data/failure-reasons";
 import {
   queryKeys,
-  transcriptFromAtif,
   useTrialAssociation,
   useWorkspace,
 } from "@/data/hooks";
 import { trialReviewLayout } from "@/data/layouts";
 import {
   AGENT_MESSAGE_KINDS,
-  fetchTrialTrace,
   fetchTrialTraceDownload,
   fetchTrialTraces,
-  parseRecordedTrajectoryText,
   type TrialTrace,
 } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
@@ -574,35 +572,6 @@ export function Traces({
   capabilities: ModuleCapabilities;
 }) {
   const [open, setOpen] = useState<string | null>(null);
-  const trajectoryOpen = rows?.some((row) => row.name === open && row.kind === "agent-trajectory") ?? false;
-  const prepared = usePreparedDisplay(trialId, devUserId, trajectoryOpen, open ?? TRAJECTORY);
-  const legacyTrajectory = prepared.canUseLegacyFallback;
-  const content = useQuery({
-    queryKey: ["trial", trialId, "trace", open, devUserId],
-    queryFn: ({ signal }) => fetchTrialTrace(trialId, open as string, signal),
-    enabled: open !== null && (!trajectoryOpen || legacyTrajectory),
-    // A whole trace leaves memory once it is closed; reopening reads it again.
-    gcTime: 0,
-  });
-  const parsedTranscript = useMemo(() => {
-    const trajectory = trajectoryOpen && !legacyTrajectory
-      ? prepared.trajectory
-      : content.data ? parseRecordedTrajectoryText(content.data.text) : null;
-    if (!trajectory) return null;
-    const status =
-      transcript?.status === "queued"
-        ? "running"
-        : (transcript?.status ?? "complete");
-    const incompletePrepared = trajectoryOpen && !legacyTrajectory && prepared.hasMore;
-    const projected = transcriptFromAtif(
-      trialId,
-      trajectory,
-      incompletePrepared ? "running" : status,
-      undefined,
-      { sourceComplete: !incompletePrepared },
-    );
-    return { ...projected, status };
-  }, [content.data, transcript, trialId, trajectoryOpen, legacyTrajectory, prepared.trajectory, prepared.hasMore]);
 
   return (
     <section className="border-t border-border">
@@ -652,28 +621,20 @@ export function Traces({
                 label="download"
               />
             </div>
-            {open === row.name && parsedTranscript ? (
-              <div className="mx-3 mb-2.5 overflow-hidden rounded-[var(--radius)] border border-border bg-panel">
-                <TranscriptReadContext.Provider value={trajectoryOpen && !legacyTrajectory ? prepared.state : undefined}>
-                <ModuleHost
-                  layout={trialReviewLayout}
-                  slot="transcript"
-                  resources={{ transcript: parsedTranscript }}
-                  actions={{}}
-                  capabilities={capabilities}
-                />
-                </TranscriptReadContext.Provider>
-              </div>
-            ) : open === row.name && trajectoryOpen && !legacyTrajectory ? (
-              <TranscriptReadStatus state={prepared.state} />
-            ) : open === row.name ? (
-              <pre className="mx-3 mb-2.5 max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius)] border border-border bg-panel px-3 py-2.5 font-mono text-[11px] leading-[1.55] text-muted">
-                {content.isPending
-                  ? "loading…"
-                  : content.error
-                    ? `Failed to read ${row.name}: ${(content.error as Error).message}`
-                    : (content.data?.text ?? "This file is no longer on disk.")}
-              </pre>
+            {open === row.name ? (
+              <TraceBody trialId={trialId} devUserId={devUserId} row={row} runStatus={transcript?.status}>
+                {(parsedTranscript) => (
+                  <div className="mx-3 mb-2.5 overflow-hidden rounded-[var(--radius)] border border-border bg-panel">
+                    <ModuleHost
+                      layout={trialReviewLayout}
+                      slot="transcript"
+                      resources={{ transcript: parsedTranscript }}
+                      actions={{}}
+                      capabilities={capabilities}
+                    />
+                  </div>
+                )}
+              </TraceBody>
             ) : null}
           </div>
         ))}
