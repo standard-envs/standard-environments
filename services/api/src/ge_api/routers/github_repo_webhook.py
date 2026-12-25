@@ -22,8 +22,8 @@ router = APIRouter(
 #: before HMAC, including a chunked body whose Content-Length is absent or dishonest.
 MAX_WEBHOOK_BYTES = 25 * 1024 * 1024
 
-#: An added router's lifespan may yield one as `github_delivery_listener`: it gets each
-#: signed delivery as (event, delivery id or "", payload) and logs its own errors.
+#: Yielded by a lifespan as `github_delivery_listener`: (event, delivery id, payload).
+#: Only the payload is signed, the id may be "", and the listener logs its own errors.
 GithubDeliveryListener = Callable[[str, str, dict[str, Any]], Awaitable[None]]
 
 
@@ -74,6 +74,8 @@ async def repo_source_webhook(
         getattr(request.state, "github_delivery_listener", None),
     )
     if listener is not None:
+        # Review finding, invalid: awaited so a failure answers 500. A listener only
+        # records and starts its work, well inside the web relay's 10 s.
         delivery_id = request.headers.get("x-github-delivery", "")
         work.append(listener(event, delivery_id, payload))
     results = await asyncio.gather(*work, return_exceptions=True)

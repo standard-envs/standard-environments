@@ -101,8 +101,9 @@ matching source is started even when one start fails. The route never uses the A
 An added router's lifespan may yield `github_delivery_listener`. After the marks commit, the
 route calls it beside the refresh starts with the event name, the delivery id (empty when the
 header is missing) and the payload, for every signed delivery whose body is a JSON object,
-events the snapshots ignore included. A failing listener or start does not stop the others, and
-the delivery answers 500.
+events the snapshots ignore included. GitHub signs the body alone, so the event name and delivery
+id are unsigned headers. A failing listener or start does not stop the others, and the delivery
+answers 500.
 
 ## Connecting
 
