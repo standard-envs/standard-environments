@@ -423,31 +423,35 @@ class _Versions:
 
     async def executed(
         self, attempt: Attempt, source: JobSubmission | None
-    ) -> Task | None:
-        """The version of the run *source* that *attempt* regrades, else the one stored
-        under its digest, else one whose files hash as its did. None proves nothing."""
-        if source and (source.imported_history or {}).get("version") is not None:
-            return await self._session.get(Task, source.task_id)
+    ) -> tuple[Task | None, bool]:
+        """The version that ran and whether its files are proven the same: that of the
+        run *source* it regrades, else a stored digest's, else one that hashes alike."""
+        if source and (ran := source.imported_history or {}).get("version") is not None:
+            # A record with no `exact` is an older one, named by a stored digest.
+            version = await self._session.get(Task, source.task_id)
+            return version, ran.get("exact", True)
         digest = attempt.provenance["executed"]
         if digest and (
             stored := await self._session.scalar(
                 self._family.where(Task.digest == digest)
             )
         ):
-            return stored
+            return stored, True
         # A regrade's own checksum is of the task that graded it, not the one that ran.
         regrade = attempt.provenance["parent"]
         checksum = None if regrade else attempt.payload.get("task_checksum")
         if not (digest or checksum):
-            return None
-        first = None
+            return None, False
+        alike: list[tuple[Task, str]] = []
         async for version, authored, folder in self._hashes():
-            if (authored == digest) if digest else (folder == checksum):
-                # The checksum counts files the digest leaves out: it tells two apart.
-                if not checksum or folder == checksum:
-                    return version
-                first = first or version
-        return first
+            if folder == checksum and digest in (None, authored):
+                return version, True
+            if authored == digest:
+                alike.append((version, folder))
+        # The digest leaves a plugin out, so versions that differ there share one.
+        if len({folder for _, folder in alike}) == 1:
+            return alike[0][0], False
+        return None, False
 
     async def _hashes(self) -> AsyncIterator[tuple[Task, str, str]]:
         """Each version, first to last, with its owner's digest and checksum, its files
@@ -471,13 +475,16 @@ class _Versions:
             yield self._hashed[-1]
 
 
-def _ran(meta: dict[str, Any], version: Task | None) -> dict[str, Any]:
+def _ran(meta: dict[str, Any], version: Task | None, exact: bool) -> dict[str, Any]:
     """What an import stores of the version it ran. It is comparable only when it is a
-    complete graded run whose lock names the task it executed."""
+    complete graded run of *exact* files whose lock names the task it executed."""
     return {
         "version": version.version if version else None,
+        # Kept for a regrade: `comparable` is also false of a run nobody graded.
+        "exact": exact,
         "comparable": bool(
             version
+            and exact
             and meta["executed"]
             and not meta["control"]
             and not meta["partial"]
@@ -487,12 +494,12 @@ def _ran(meta: dict[str, Any], version: Task | None) -> dict[str, Any]:
 
 
 async def _fill_version(
-    session: AsyncSession, job: JobSubmission, trial_id: UUID, ran: Task
+    session: AsyncSession, job: JobSubmission, trial_id: UUID, ran: Task, exact: bool
 ) -> None:
     """File an older import under the version it *ran*, and ask for its list row, which
     no trigger does when only the record changes."""
     saved = job.imported_history or {}
-    job.imported_history = {**saved, **_ran(saved, ran)}
+    job.imported_history = {**saved, **_ran(saved, ran, exact)}
     trial = await session.get_one(Trial, trial_id)
     # Review finding shown invalid: the trigger that guards a trial's identity refuses a
     # new `task_id` alone only beside `calibration_points` rows, which no code writes.
@@ -528,10 +535,10 @@ async def _project(
         # Importing the same files again is how an older import gains its version and
         # its seats.
         if old.purged_at is None:
-            if saved.get("version") is None and (
-                version := await versions.executed(attempt, source)
-            ):
-                await _fill_version(session, old, trial_id, version)
+            if saved.get("version") is None:
+                version, exact = await versions.executed(attempt, source)
+                if version:
+                    await _fill_version(session, old, trial_id, version, exact)
             if attempt.evidence.team_members:
                 await _fill_team_seats(session, trial_id, attempt.evidence.team_members)
         return "reused"
@@ -545,7 +552,7 @@ async def _project(
             return "incomplete"
         if source.imported_history["executed"] != meta["executed"]:
             return "conflicting"
-    version = await versions.executed(attempt, source)
+    version, exact = await versions.executed(attempt, source)
     target = version or task
     payload = attempt.payload
     payload.update(id=str(trial_id), task_name=f"{target.org}/{target.name}")
@@ -564,7 +571,7 @@ async def _project(
     submission.imported_history = {
         **meta,
         "revision": revision,
-        **_ran(meta, version),
+        **_ran(meta, version, exact),
     }
     snapshot = await storage.put_bytes(attempt.manifest, content_type=CONTENT_TYPE)
     submission.output_dir = str(task_reference(snapshot.digest))

@@ -88,12 +88,15 @@ async def _upload(
     checksum: str | None,
     *,
     regrades: str | None = None,
+    graded: bool = True,
 ) -> list[LayerEntry]:
-    """One graded run's files, with the hashes Harbor wrote into them; or those of a
-    regrade of the run *regrades*."""
+    """One run's files, with the hashes Harbor wrote into them; or those of a regrade of
+    the run *regrades*."""
     documents: dict[str, dict[str, Any]] = {
         "result.json": FIXTURE["result"] | {"task_checksum": checksum}
     }
+    if not graded:
+        documents["result.json"]["verifier_result"] = None
     if digest:
         documents["lock.json"] = {"task": {"digest": digest}}
     if regrades:
@@ -228,25 +231,50 @@ async def test_an_uploaded_run_names_the_version_its_files_match(
     assert imported["comparable"] is (proof == "lock-digest")
 
 
-@pytest.mark.parametrize(("cached", "named"), [(False, 2), (True, 1)])
-async def test_the_checksum_tells_versions_of_one_digest_apart(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool, named: int
+@pytest.mark.parametrize(
+    ("pushed", "ran", "cached", "named"),
+    [
+        (["one", "two"], "two", False, (2, True)),
+        (["one", "two"], "two", True, (None, False)),
+        (["one", "one"], "one", True, (1, False)),
+        (["one"], "one", True, (1, False)),
+        (["one"], "edited", False, (1, False)),
+    ],
+    ids=["exact", "two-plugins", "two-launchers", "extra-files", "edited-plugin"],
+)
+async def test_only_the_checksum_puts_a_run_in_a_versions_comparison(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pushed: list[str],
+    ran: str,
+    cached: bool,
+    named: tuple[int | None, bool],
 ) -> None:
-    """The digest leaves files out that the checksum counts, a plugin's among them. A
-    checksum changed by a cache settles nothing, so the first version is named."""
+    """The digest leaves out a plugin, so alone it names a version only when all that
+    share it hold the same files. A regrade and the same files again say the same."""
     storage = LocalFileStorage(tmp_path / "cas")
     task = _folder(tmp_path / "a")
+    (task / "team").mkdir()
     versions = []
-    for number in (1, 2):
-        (task / "team").mkdir(exist_ok=True)
-        (task / "team/plugin.md").write_text(f"plugin {number}")
-        versions.append(await _pushed(storage, task, number, launcher="one"))
+    for number, plugin in enumerate(pushed, 1):
+        (task / "team/plugin.md").write_text(plugin)
+        versions.append(await _pushed(storage, task, number, launcher=str(number)))
+    (task / "team/plugin.md").write_text(ran)
     if cached:
         (task / "tests/__pycache__").mkdir()
         (task / "tests/__pycache__/check.pyc").write_bytes(b"cache")
+    digest, checksum = _hashes(task)
     rows = _Rows(monkeypatch, versions)
-    await rows.push(storage, versions[1], await _upload(storage, *_hashes(task)))
-    assert (rows.job.imported_history or {})["version"] == named
+    run = await _upload(storage, digest, checksum)
+    regrade = await _upload(storage, digest, "f" * 64, regrades=SOURCE)
+    for outcome in ("imported", "reused"):
+        for entries in (run, regrade):
+            assert (await rows.push(storage, versions[-1], entries))[outcome] == 1
+        assert [
+            (job.imported_history["version"], job.imported_history["comparable"])
+            for job in rows.jobs.values()
+            if job.imported_history
+        ] == [named, named]
 
 
 async def test_a_version_is_read_once_and_none_after_the_one_that_ran(
@@ -271,7 +299,7 @@ async def test_a_version_is_read_once_and_none_after_the_one_that_ran(
             {"executed": digest, "parent": None},
             b"",
         )
-        assert await scan.executed(attempt, None) is versions[ran]
+        assert await scan.executed(attempt, None) == (versions[ran], True)
         assert [call.args[1] for call in hashed.await_args_list] == [
             version.archive_digest for version in versions[:read]
         ]
@@ -318,7 +346,7 @@ async def test_a_regrades_own_checksum_names_no_version(
     found = await history._Versions(rows.session, storage, version).executed(
         attempt, None
     )
-    assert found is (None if parent else version)
+    assert found == ((None, False) if parent else (version, True))
 
 
 @pytest.mark.parametrize("locked", [True, False], ids=["lock", "no-lock"])
@@ -345,6 +373,42 @@ async def test_a_regrade_names_the_version_of_the_run_it_regrades(
     for job in (ran, graded):
         assert (job.imported_history or {})["version"] == 2
         assert job.task_id == versions[1].task_id
+
+
+@pytest.mark.parametrize(
+    ("edited", "older", "compared"),
+    [(False, False, True), (True, False, False), (False, True, True)],
+    ids=["exact", "edited", "older-record"],
+)
+async def test_a_first_grade_compares_only_a_run_of_the_versions_own_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    edited: bool,
+    older: bool,
+    compared: bool,
+) -> None:
+    """Nobody graded the run, so its own totals never compare: its record says whether
+    its files matched. A record older than that was named by a stored digest."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    task = _folder(tmp_path / "a")
+    version = await _pushed(storage, task, 1, launcher="one")
+    if edited:
+        (task / "notes.txt").write_text("not in the digest")
+    digest, checksum = _hashes(task)
+    rows = _Rows(monkeypatch, [version])
+    run = await _upload(storage, digest, checksum, graded=False)
+    await rows.push(storage, version, run)
+    stored = dict(rows.job.imported_history or {})
+    assert (stored["version"], stored["comparable"]) == (1, False)
+    if older:
+        del stored["exact"]
+        rows.job.imported_history = stored
+    regrade = await _upload(storage, digest, "f" * 64, regrades=SOURCE)
+    assert (await rows.push(storage, version, regrade))["imported"] == 1
+    _, graded = rows.jobs.values()
+    assert graded.imported_history is not None
+    assert graded.imported_history["version"] == 1
+    assert graded.imported_history["comparable"] is compared
 
 
 async def test_a_run_of_the_stored_files_reads_no_file_list(
@@ -390,7 +454,7 @@ async def test_a_repeated_import_fills_in_the_version_an_older_one_missed(
         rows.job.purged_at = rows.job.finished_at
     for _ in range(2):
         assert (await rows.push(storage, versions[1], entries))["reused"] == 1
-    after = {**before, "version": ran, "comparable": True}
+    after = {**before, "version": ran, "exact": True, "comparable": True}
     assert rows.job.imported_history == (before if purged else after)
     filed = versions[1 if purged else ran - 1].task_id
     assert rows.job.task_id == rows.trial.task_id == filed

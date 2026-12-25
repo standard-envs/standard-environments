@@ -53,14 +53,31 @@ whose lock names no digest is compared by Harbor's `task_checksum` instead. A re
 of the run it regrades when that is known. Its own checksum is of the task that graded it, so the
 importer does not use it.
 
-When several versions match the digest, the importer names the one that also gives the checksum, since
-the checksum counts files the digest leaves out. Otherwise it names the first match in version order,
-which is the earlier of two versions that differ only in their launcher. It reads the versions' files in
-that order, each version once an import, and reads no further than a version that gives every hash the
-importer compares. A match proves which task files ran. Finding no match does not prove that the files
-were never pushed, so the version stays unknown. A launcher that writes into the task folder before
-Harbor starts can change both hashes, and a `__pycache__` folder changes the checksum but not the
-digest. The importer skips a version whose stored files it cannot read.
+Harbor's digest leaves some files of the folder out, a team plugin among them, and its checksum counts
+those too. So two versions of one digest can hold different plugins, and the importer tells two cases
+apart:
+
+- **Proven files:** the digest is a stored one, or a version gives every hash the run recorded. The
+  importer names that version, the earliest when several differ only in their launcher. The run can be
+  compared if its lock names a digest and it has a complete grade.
+- **The digest alone:** versions have the digest, and none gives the checksum. The importer names the
+  earliest of them only if all hold the same files apart from the launcher, else the version stays
+  unknown. Such a run is never compared: it keeps its own row and counts toward no `pass@k`.
+
+The checksum matches no version when the folder held anything the push did not, such as a `__pycache__`
+or a plugin copy that a launcher makes before Harbor starts. The importer cannot tell those from a
+plugin that was edited after the push. A run of a plugin that was edited and never pushed therefore
+shows the version that was pushed, on a row of its own.
+
+The run's record says in `exact` whether its files were proven. A regrade takes `exact` with the version
+of the run it regrades: `comparable` cannot answer for it, since it is also false for an original that
+nobody graded. A regrade whose original has no version has only the digest to go by. Once a version is
+stored, a repeated import looks for no other, so it never makes such a run comparable.
+
+The importer reads the versions' files in version order, each version once an import, and reads no
+further than a version that proves the run's files. Finding no version does not prove that the files were
+never pushed. A launcher that changes a file the digest counts leaves the version unknown. The importer
+skips a version whose stored files it cannot read.
 
 A team run's import also reads the trial's `agent/hub` lifecycle, usage and message files and its
 seat trajectories, with hosted ingest's parser and read bound, for its seat rows and hub usage

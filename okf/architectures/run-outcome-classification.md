@@ -3033,7 +3033,9 @@ and its regrade are two listed runs with at most one graded trial between them.
 `services/imported_runs.py` states the label (control, partial, regrade, ungraded, in that
 order), the models and the comparison key for `RunRead.imported`, `RunTrialSummaryRead.imported`,
 `TrialDetail.imported` and `task_run_totals`. On a run row `comparison` is set whenever the import is
-comparable and has a configuration, including a superseded original for row display. A superseded
+comparable and has a configuration, including a superseded original for row display. An import whose
+files are not proven to be its version's is not comparable, so it keeps a row of its own
+([ADR-0076](../adrs/adr-0076-private-job-history.md)). A superseded
 original keeps its row but is excluded from `pass@k` and totals: `task_run_totals` counts only the
 viewer's unpurged imports that pass `scored_import` (`authoritative`, `outcome_class == "scored"`,
 `score_reward` not null, `status == SUCCEEDED`, and `solved` not null), and sends no statement for

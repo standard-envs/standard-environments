@@ -89,3 +89,24 @@
   status: pass
   method: "Read lines 236-259, on the shared file selector and the API's digest collector, against ge_cli_core/harbor/publishable_files.py and services/bundles.py (collect_hashed_files, authored_hashes). The rest of the note was not read."
   details: "The API takes Harbor's root files and .harborignore rules from publishable_files to hash a stored version as its owner's folder; stored digests are unchanged (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:44:37.483160Z"
+  kind: reread
+  status: pass
+  method: "Read lines 44-84, on finding an import's version, against services/task_history.py (_Versions.executed, _hashes, _ran, _fill_version, _project) and services/bundles.py (authored_hashes, version_plugins), after tests over Harbor's own Packager and Task.checksum. The rest of the note was not read again."
+  details: "A version is proven by a stored digest or by every recorded hash; one the digest alone gives is named only when all versions of that digest hold the same files, and is never compared (STA-1589)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:44:38.962084Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on services/imported_runs.py and the comparison key (from 'states the label' to 'no comparable import') against imported_runs.py (import_comparison) and task_history.py (_ran). The rest of the note was not read again."
+  details: "An import whose files are not proven to be its version's is not comparable and keeps its own row (STA-1589)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:44:40.490397Z"
+  kind: reread
+  status: pass
+  method: "Read the Version bullet of the private job history section against task_history.py (_Versions.executed, _ran) and imported_runs.py (run_version, import_comparison). The rest of the note was not read again."
+  details: "A run that only the digest matches shows its version on its own row and counts toward no pass@k (STA-1589)."

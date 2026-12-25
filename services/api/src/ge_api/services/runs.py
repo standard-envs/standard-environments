@@ -682,6 +682,9 @@ def run_public_read(row: RunRow) -> RunRead:
         task_id=job.task_id,
         task_org=row.task.org if row.task else None,
         task_name=row.task.name if row.task else None,
+        # Review finding shown invalid: a list row stored before this keeps its old
+        # version only until `CALCULATION_VERSION` 11, in the same release, asks for
+        # every stored row again (STA-1589, STA-1591).
         task_version=run_version(
             job.imported_history, row.task.version if row.task else None
         ),
