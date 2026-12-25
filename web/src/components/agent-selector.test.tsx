@@ -3617,7 +3617,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
   });
 
   /** Picks `row` in the Harness menu of an empty picker and returns the card it makes. */
-  async function cardFor(row: AgentRosterEntry, keys: readonly Credential[] = vault) {
+  async function cardFor(row: AgentRosterEntry, keys: readonly Credential[] = vault, endpoints?: ModelEndpoint[]) {
     const onTargetsChange = vi.fn();
     render(
       <AgentSelector
@@ -3625,6 +3625,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
         targets={[]}
         onTargetsChange={onTargetsChange}
         credentials={keys}
+        endpoints={endpoints}
       />,
     );
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), row.name);
@@ -3650,6 +3651,26 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     cleanup();
     const marked = [{ ...vault[1], id: KEY_ID, isDefault: true }];
     expect(await cardFor({ ...keyless, modelRoutes: twoKeys }, marked)).toEqual(onKey(KEY_ID));
+  });
+
+  it("takes the only server once the server list is read, and none before", async () => {
+    const ALIAS = "sh-0123abcd-qwen";
+    const serverOnly: AgentRosterEntry = {
+      ...keyless,
+      modelRoutes: [],
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [ALIAS],
+        models: [{ ...modelCatalogOf(ALIAS).models![0]!, providerModelId: ALIAS }],
+      },
+    };
+    const box = { id: "box", label: "box", models: [{ gatewayAlias: ALIAS }] } as unknown as ModelEndpoint;
+    expect(await cardFor(serverOnly)).toEqual([{ harness: "codex" }]);
+    cleanup();
+    expect(await cardFor(serverOnly, vault, [box])).toEqual([
+      expect.objectContaining({ providerModelId: ALIAS }),
+    ]);
   });
 
   it("puts a proxy's card on the proxy with no model picked from its sorted list", async () => {

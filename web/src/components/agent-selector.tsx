@@ -161,16 +161,17 @@ function defaultRoute(
   const keys = (agent.modelRoutes ?? []).filter(
     (route) => isByokRoute(route) && !byokRouteRefusal(route),
   );
-  const servers = firstSelfHostedModel(agent) ? uniqueSelfHostedSources(agent, endpoints).length : 0;
+  const served = firstSelfHostedModel(agent);
+  const servers = served ? uniqueSelfHostedSources(agent, endpoints).length : 0;
+  // Review finding declined (PR 4760): a CLI picked before the sign-ins are read asks, which is safe.
+  // Only a person's pick makes an empty card; no page adds one of its own, so none is filled later.
   const marked = keys.filter((route) =>
     credentials?.some((credential) => credential.id === route.credentialId && credential.isDefault),
   );
-  const only = keys.length + servers === 1;
+  // Until the server list is read its servers cannot be counted, so nothing is the only one.
+  const only = (!served || endpoints !== undefined) && keys.length + servers === 1;
   const route = marked.length === 1 ? marked[0] : only ? keys[0] : undefined;
-  if (!route) {
-    const served = only ? firstSelfHostedModel(agent) : undefined;
-    return served ? { providerModelId: served } : undefined;
-  }
+  if (!route) return only && served ? { providerModelId: served } : undefined;
   const id = route.catalog.models
     ? route.catalog.models.find((model) => model.available)?.harborModelName
     : route.catalog.choices[0];
