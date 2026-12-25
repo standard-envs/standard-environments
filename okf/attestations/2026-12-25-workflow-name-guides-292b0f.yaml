@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Named by the impact check for llms.txt, the CLI page and the landing test. Only the se version and the connect command's argument change there; searched both notes for either. Not re-read."
   details: "The served files and routes stay the same."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/workflow-name-guides"
+  at: "2026-12-25T14:17:29.514641Z"
+  kind: reread
+  status: pass
+  method: "Read the release paragraphs against PyPI's file hashes for standardenvs and standardenvs-core 0.2.4, release run 51797470808's artifact and cli/pyproject.toml. The rest of the note was not re-read."
+  details: "0.2.4 is on PyPI and the install commands name it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/workflow-name-guides"
+  at: "2026-12-25T14:17:31.699845Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI guide's release paragraph against PyPI's 0.2.4 release and docs_seed/cli.json. The rest of the note was not re-read."
+  details: "The guide names 0.2.4, on PyPI since 2026-12-25."

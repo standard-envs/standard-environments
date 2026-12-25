@@ -34,6 +34,8 @@ export function workflowApiBaseUrl(): string {
 
 /** Quote *text* as one shell word, or leave it as typed when it needs no quotes. */
 function shellWord(text: string): string {
+  // Review note: a name starting with "-" reads as an option even in quotes, so quoting would not help it.
+  // Such a workflow still connects by the id the panel shows.
   return /^[\w.-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
