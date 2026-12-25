@@ -706,8 +706,11 @@ those copied from its parent, even if the parent was never traced. If Grok's rec
 the parent or the parent's transcript is missing, the copied turns are sent too. The
 worker reads only the transcript Grok names under
 `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl` inside your
-Grok home, never through a link. Grok's transcript lines carry no timestamps, token
-counts, model name or CLI version: token counts are omitted (so Grok sessions show no
-estimated cost), and `se workflow off` relies on the installed hooks observing turns to
-exclude work done while off or crossing a switch. Sub-agents were not observed in Grok
-2.0.25 and are not tracked.
+Grok home, never through a link, and that session's
+`agent-host/sessions/<session>/usage.json`, where Grok writes the model and the tokens
+of each finished turn. A turn's tokens go out when it stops, once, and a turn whose text
+is not sent (copied into a fork, or done while off) is not counted. The counts are per
+turn, not per step, so Grok sessions show tokens but no estimated cost. Grok's
+transcript lines carry no timestamps, and `se workflow off` relies on the installed
+hooks observing turns to exclude work done while off or crossing a switch. Sub-agents
+were not observed in Grok 2.0.25 and are not tracked.

@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/grok-session-tokens"
+  at: "2026-12-25T04:48:31.386680Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data's Grok reader paragraph and docs-authoring's Grok guide sentence against _grok_count, _grok_tokens, _grok_recover, grok_turn_tokens, shown_grok_prompts and Session.send, and ran real Grok 2.0.25 sessions (two turns, two with tracing off, a fork) through the hooks to a local receiver. The rest of both notes was not re-read."
+  details: "A Grok session sends its model and each finished turn's tokens, read from usage.json."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/grok-session-tokens"
+  at: "2026-12-25T04:48:31.386680Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data's Grok reader paragraph and docs-authoring's Grok guide sentence against _grok_count, _grok_tokens, _grok_recover, grok_turn_tokens, shown_grok_prompts and Session.send, and ran real Grok 2.0.25 sessions (two turns, two with tracing off, a fork) through the hooks to a local receiver. The rest of both notes was not re-read."
+  details: "A Grok session sends its model and each finished turn's tokens, read from usage.json."

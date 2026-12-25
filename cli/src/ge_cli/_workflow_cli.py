@@ -14,7 +14,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -46,9 +46,11 @@ from ge_cli_core.grok_session import (
     extract_grok_call_ids,
     format_grok_tool_result,
     grok_prompts,
+    grok_turn_tokens,
     last_grok_user_run,
     project_grok_session,
     record_turn_event,
+    shown_grok_prompts,
 )
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
@@ -1647,10 +1649,12 @@ def _grok_recover(session: Session, target: Destination, data: bytes, cut: int) 
             offset = min(cut, ends[min(step - row["base_step"], len(ends)) - 1])
     run = last_grok_user_run(data[:offset], 0)
     prompts = grok_prompts(data[:offset], 0)
-    carried = dict(last_user_pos=prompts[-1][0], user_run=list(run)) if run else None
+    carried = dict(last_user_pos=prompts[-1][0], user_run=list(run)) if run else {}
+    if counted := (row.get("carried") or {}).get("counted"):
+        carried["counted"] = counted
     row.update(
         offset=offset,
-        carried=carried,
+        carried=carried or None,
         base_step=step,
         last_step_id=step,
         pending=None,
@@ -1728,14 +1732,59 @@ def _grok_bind_marks(
     row.update(turns=kept, grok_marks=bound)
 
 
+def _grok_parent(session: Session) -> str | None:
+    """The session this one was forked from, as Grok records it."""
+    mark = session.root / "agent-host/sessions" / session.row["session"] / "grok-fork"
+    with suppress(OSError, ValueError):
+        return str(UUID(read_confined_text(mark, root=session.root).strip()))
+    return None
+
+
+def _grok_tokens(session: Session, name: str) -> dict[str, tuple[int, str | None]]:
+    """The tokens and model of each turn Grok counted in session *name*."""
+    file = session.root / "agent-host/sessions" / name / "usage.json"
+    with suppress(OSError, ValueError):
+        return grok_turn_tokens(json.loads(read_confined_text(file, root=session.root)))
+    return {}
+
+
+def _grok_count(
+    session: Session, piece: SessionPiece, periods: TracingPeriods
+) -> SessionPiece:
+    """Add to *piece* the tokens and model of the turns not counted before it."""
+    row = session.row
+    tokens = _grok_tokens(session, row["session"])
+    # A fork's file opens with its parent's turns. With no parent's file those count
+    # too, as the copied text is sent when the parent's log is missing.
+    parent = _grok_parent(session) if tokens else None
+    copied = _grok_tokens(session, parent) if parent else {}
+    counted = (row.get("carried") or {}).get("counted", [])
+    shown = shown_grok_prompts(
+        [prompt for prompt in tokens if prompt not in {*counted, *copied}],
+        turns=_grok_turns(row.get("turns")),
+        periods=periods,
+        before=session.read_through,
+    )
+    if pending := row.get("pending"):
+        # Sent again, a batch gives the total it first gave.
+        first = (pending.get("carried") or {}).get("counted", [])
+        shown = [prompt for prompt in shown if prompt in first]
+    if not shown:
+        return piece
+    return replace(
+        piece,
+        total_tokens=sum(tokens[prompt][0] for prompt in shown),
+        model_name=tokens[shown[-1]][1],
+        carried={**(piece.carried or {}), "counted": [*counted, *shown]},
+    )
+
+
 def _grok_copy_end(session: Session, data: bytes) -> int | None:
     """Where the opening lines a fork shares with its parent's log end, or None before
     it adds any. Both can go on alike, so its first prompt's position is the limit."""
     row = session.row
-    mark = session.root / "agent-host/sessions" / row["session"] / "grok-fork"
-    try:
-        parent = str(UUID(read_confined_text(mark, root=session.root).strip()))
-    except (OSError, ValueError):
+    parent = _grok_parent(session)
+    if parent is None:
         return 0
     turns = row.get("turns")
     if not turns and not row.get("ending"):
@@ -1878,7 +1927,7 @@ def _grok_project_stateful(
     )
     if piece.consumed and "next_step_id" in options:
         _grok_checkpoint(session, row["offset"] + piece.consumed, step_ends)
-    return piece
+    return _grok_count(session, piece, options["periods"])
 
 
 def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:

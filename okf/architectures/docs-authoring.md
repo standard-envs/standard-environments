@@ -176,7 +176,7 @@ It says that in Claude Code, Codex, Antigravity, Pi and Grok, live and saved, a 
 Its push section (STA-1382) says how to send a run recorded elsewhere, that the run-ended event goes only with `--run-ended` and that files named by hand are sent whole.
 Its Antigravity paragraph covers hook setup, parent display, manual completion, terminal override handling, switch-second exclusion and the idle boundary after a tracing switch.
 Its Pi paragraph covers extension setup, detached hook execution, fork history exclusion, named-run variables, session file confinement and stated Pi limits.
-Its Grok paragraph covers hook installation, folder trust, masked tool results, resumed sessions, early cancellation and rewind, what a tracing switch can hide (including `!` shell commands) and why Grok shows no estimated cost.
+Its Grok paragraph covers hook installation, folder trust, masked tool results, resumed sessions, early cancellation and rewind, what a tracing switch can hide (including `!` shell commands) and where Grok's model and tokens come from and why it shows no estimated cost.
 The `cli-workflow-team` section gives one connection for Codex, Antigravity, Pi and Grok; shared run and distinct seat commands; Codex and Antigravity startup flags; Pi's custom session-directory and no-session rules; end and pull steps; and the results of missing variables or flags.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can

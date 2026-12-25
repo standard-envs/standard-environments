@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from bisect import bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -204,6 +204,45 @@ def _entry_private(entry: GrokTurnEntry, periods: TracingPeriods) -> bool:
     return idx < len(boundaries) and (
         entry.stop_ts is None or boundaries[idx] <= entry.stop_ts
     )
+
+
+def grok_turn_tokens(usage: Any) -> dict[str, tuple[int, str | None]]:
+    """Tokens and model of each finished turn in Grok's `usage.json`, by prompt id."""
+    turns = usage.get("turns") if isinstance(usage, dict) else None
+    found: dict[str, tuple[int, str | None]] = {}
+    for turn in turns if isinstance(turns, list) else ():
+        if not isinstance(turn, dict):
+            continue
+        prompt, tokens = turn.get("turnId"), turn.get("totalTokens")
+        model = turn.get("primaryModelId")
+        if isinstance(prompt, str) and type(tokens) is int and tokens >= 0:
+            found[prompt] = (tokens, model if isinstance(model, str) else None)
+    return found
+
+
+def shown_grok_prompts(
+    prompts: Collection[str],
+    *,
+    turns: Sequence[GrokTurnEntry],
+    periods: TracingPeriods,
+    before: int | None = None,
+) -> list[str]:
+    """Those of *prompts* whose text can be sent. One submitted at or after byte
+    *before* belongs to the next run. After a switch, only a stopped turn counts."""
+    entries = {entry.prompt: entry for entry in turns}
+    return [
+        prompt
+        for prompt in prompts
+        if (
+            not periods.boundaries
+            if (entry := entries.get(prompt)) is None
+            else (before is None or entry.pos < before)
+            and not (
+                periods.boundaries
+                and (entry.stop_ts is None or _entry_private(entry, periods))
+            )
+        )
+    ]
 
 
 def _user_cancelled(entry: GrokTurnEntry, cancels: Mapping[str, float]) -> bool:
