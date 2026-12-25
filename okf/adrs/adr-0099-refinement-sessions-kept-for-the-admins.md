@@ -85,8 +85,9 @@ later to refine them like any other run. They belong to the work of many people.
   (TM-41 in the [threat model](../architectures/security-threat-model.md)).
 - Taking the mark away stops the keeping and leaves the runs. The workflow is then an ordinary
   one of its owner's again, who can share it. Its runs still go with the workflows they are of.
-- An owner who is no admin any more can't open the workflow or take its mark away, and no other
-  admin can either. It takes giving the role back, or an operator.
+- An owner who is no admin any more can't open the workflow or take its mark away. The other
+  admins still read it and sessions still arrive, but none of them can take the mark away. That
+  takes giving the role back, or an operator.
 - An owner's [download](../architectures/trace-data.md#downloading-a-workflow-sta-1417) does not
   hold what was kept of their refinements.
 - The marked workflow's owner can press Refine on a kept run, as on any of theirs. The

@@ -1165,7 +1165,10 @@ async def test_each_owner_write_notifies_the_folder_and_every_reader(
         f"WHERE trace_folders.folder_id = '{FOLDER_ID}' "
         "AND trace_folders.owner_id IS NOT NULL UNION "
         "SELECT trace_folder_shares.user_id AS user_id FROM trace_folder_shares "
-        f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}'"
+        f"WHERE trace_folder_shares.folder_id = '{FOLDER_ID}' UNION "
+        "SELECT users.user_id AS user_id FROM users JOIN trace_folders "
+        f"ON trace_folders.folder_id = '{FOLDER_ID}' "
+        "WHERE trace_folders.keeps_refinement AND users.role = 'admin'"
     )
     viewers = r"'trace_folders:' \|\| (\w+)\.user_id AS subject FROM \({}\) AS \1\)"
     assert re.search(viewers.format(re.escape(readers)), notice)

@@ -322,6 +322,8 @@ async def keep_refinement_sessions(
         )
         if marked is not None:
             raise TraceConflict(f"{marked!r} keeps refinement's sessions already")
+    # Before the change too, so the admins who read it no longer get the notice.
+    await notify_trace_folder(session, folder_id)
     folder.keeps_refinement = keeps
     await session.flush()
     await notify_trace_folder(session, folder_id)

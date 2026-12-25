@@ -103,3 +103,31 @@
   status: unknown
   method: "Dependency-only: Searched the bodies for proxy.ts, dataset-client, internal/refinement, live-events, gateway_call_work and keeps_refinement. No passage describes the request helper's list of methods, the relay's route list or the cleanup rows. None was re-read."
   details: "Named because dataset-client.ts's request helper also takes PUT, proxy.test.ts has one more route, and live-events.md names one more cleanup row."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:53:35.088663Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ADR's sentence on an owner who lost the role and the trace_folder and trace_folders rows, against traces._read_access, traces.keep_refinement_sessions and live_changes.notify_trace_folder; test_traces.py passes. The rest was not re-read."
+  details: "Every admin's list hears of the workflow that keeps refinement's sessions, and what a role change leaves (ADR-0099)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T02:53:35.088663Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ADR's sentence on an owner who lost the role and the trace_folder and trace_folders rows, against traces._read_access, traces.keep_refinement_sessions and live_changes.notify_trace_folder; test_traces.py passes. The rest was not re-read."
+  details: "Every admin's list hears of the workflow that keeps refinement's sessions, and what a role change leaves (ADR-0099)."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T03:05:42.188311Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR's decisions 1 to 5 and trace-data.md's section on refinement's sessions against a walk on a scratch Postgres 18: the migration up, down and up over 2,000 workflows, then the mark, the job route, the end, the save and both deletions through the real functions. Google's identity check was replaced and the store was a local folder. No refinement job has sent a session."
+  details: "The kept sessions' life was walked through on a real database (ADR-0099)."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/refinement-sessions-kept"
+  at: "2026-12-25T03:05:42.188311Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR's decisions 1 to 5 and trace-data.md's section on refinement's sessions against a walk on a scratch Postgres 18: the migration up, down and up over 2,000 workflows, then the mark, the job route, the end, the save and both deletions through the real functions. Google's identity check was replaced and the store was a local folder. No refinement job has sent a session."
+  details: "The kept sessions' life was walked through on a real database (ADR-0099)."
