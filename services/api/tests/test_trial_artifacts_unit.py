@@ -506,7 +506,7 @@ def test_output_member_read_scrubbed_head_and_downloads(
 
 
 def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A file or member too large or compressed, and an unreadable archive, is named."""
+    """A file or member too large, a nested archive and an unreadable one are named."""
     monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
     names = ["out.tar", "large.txt", "broken.tar", "over.tar"]
     manifest = [

@@ -182,7 +182,7 @@ class TrialArtifactMemberRead(BaseModel):
     name: str
     media_type: str
     size_bytes: int
-    #: False for a member listed but never served: over the cap, or compressed.
+    #: False for a member listed but never served: over the cap, or named as an archive.
     downloadable: bool = True
 
 
@@ -1149,8 +1149,8 @@ def _output_declaration(record: object) -> tuple[str, str] | None:
 def _output_catalog(
     resolved: ResolvedTrialArtifacts, refused: list[tuple[_Entry, int]] | None = None
 ) -> list[_Entry]:
-    """The output files and archives the trial's manifest records and can be opened;
-    *refused* collects the recorded ones too large to open, each with its size."""
+    """The manifest's output files and archives that can be opened; *refused*
+    collects the ones too large to open, each with its size."""
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
