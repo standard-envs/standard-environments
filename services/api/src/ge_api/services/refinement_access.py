@@ -122,6 +122,8 @@ async def role_access(
         await claim_credential_use(session, row.credential_id)
         if credential.kind is CredentialKind.API_KEY:
             return await _gateway_key(session, services, catalogs, cli, row, owner, job)
+        # A job is given a public proxy's own key, as every plugin run is. TM-40 in the
+        # threat model says what that risks.
         if credential.kind is CredentialKind.API_PROXY:
             _, stored = await read_current_secret(session, services.secrets, credential)
             use = ProxyUse("refinement", str(job_id), (row.cli_model,))

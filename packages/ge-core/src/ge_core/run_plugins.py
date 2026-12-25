@@ -491,6 +491,9 @@ class PluginManifest(_Strict):
     #: The app holds this plugin's pick and hands it to a runner outside the app (a
     #: workflow asks for it); nothing here launches it.
     external: bool = False
+    #: An external plugin whose runner takes the pick of the person it runs for: each
+    #: saves their own, whoever the switch lets in, and it may have several roles.
+    own_picks: bool = False
     targets: tuple[TargetKind, ...] = ()
     #: Each role's time limit; an external plugin's runner sets its own, so it has none.
     agent_timeout_sec: int = Field(default=0, ge=0)
@@ -517,7 +520,9 @@ class PluginManifest(_Strict):
     @model_validator(mode="after")
     def external_contract(self) -> PluginManifest:
         """A plugin the app runs needs a skill and a time limit; an external one
-        declares its one pick and nothing a run inside the app would read."""
+        declares its picks and nothing a run inside the app would read."""
+        # Review note: `own_picks` without `external` is not refused. Only a manifest in
+        # this repository could say it, and a review alone adds no check (Code 14).
         if not self.external:
             if self.skill is None:
                 raise ValueError("a plugin the app runs needs [skill]")
@@ -534,7 +539,7 @@ class PluginManifest(_Strict):
             raise ValueError(
                 f"an external plugin runs outside the app, so it has no {declared[0]}"
             )
-        if len(self.roles) != 1:
+        if len(self.roles) != 1 and not (self.own_picks and self.roles):
             raise ValueError("an external plugin has one role: its runner's pick")
         return self
 

@@ -360,12 +360,19 @@ another: every job's machine runs as the same Google account.
 
     A pick under Settings, Plugins (line 4) counts only when it is for the job's CLI. An
     eval's builder goes by the pick for evals, and without one by the pick for refinements.
-    The app knows it as an eval's because only a refinement's builder may push. The two
-    entries that save these picks are not there yet, so today nobody has one.
+    Its solver has no pick of its own and goes by the builder's, as on the eval form. The app
+    knows an eval's job because it neither has a planner nor may push.
 
     That pick also names an agent. For a round whose lane and workflow name no CLI, model or
     effort, the service can ask `POST /workflows/{id}/agent` for all three. The answer names
     no credential and doesn't say whether the picked one still works; admission does.
+
+    The two entries, `workflow-refinement` and `eval-creator`, also say who may use them:
+    each set to Off, Admins only or Everyone by an admin and at Admins only until one does.
+    A job with roles is refused (`plugin_off`) when the workflow's owner is left out. Both
+    looks of an admission check it, so switching off stops new jobs, and a job already
+    admitted goes on to its end. A job with no role runs no agent and is not checked. A
+    person's jobs run on their own pick at every level, never on an admin's.
 
     The eval form picks one eval's choices. Its start takes each role's `credential_id` out of
     the request, refuses one that the owner can't spend on that CLI, keeps the rest under the
@@ -464,8 +471,8 @@ another: every job's machine runs as the same Google account.
 - A sign-in in a job's machine is the person's own, and the agent beside it can reach the
   internet. That risk is TM-40 in the
   [threat model](../architectures/security-threat-model.md). The principal accepted it on
-  2026-12-24 for a person's own sign-in, while only they and their team refine. It is not
-  accepted yet for a public CLI proxy's key, which a job holds in the same way.
+  2026-12-24 for a person's own sign-in, for those whom the switch in decision 16 lets in.
+  It is not accepted yet for a public CLI proxy's key, which a job holds in the same way.
 - If a machine dies after its CLI renewed a sign-in and before the job sent it back, the
   owner has to sign in again. The same goes for an app process that dies after OpenAI
   renewed one and before it is saved.

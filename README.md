@@ -169,7 +169,7 @@ task.
 | Criteria | `packages/ge-criteria/` | Rewardkit-compatible `@criterion` functions that score spreadsheets, documents, databases and structured output. |
 | OKF tooling | `packages/ge-okf/` | Validation, graph extraction and freshness checks for the knowledge base in `okf/`. |
 | Cloud Run identity | `packages/ge-cloud-run-identity/` | Audience-bound Cloud Run identity tokens. |
-| Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA, skill refinement and alert triage. `code-review/` and `open-code-review/` are the pull-request reviews this repository runs on itself. |
+| Plugins | `packages/plugins/` | In-app plugins, one folder each with its `plugin.toml`: benchmark builder, run analysis, Task QA, skill refinement and alert triage. `code-review/` and `open-code-review/` are the pull-request reviews this repository runs on itself. `workflow-refinement/` and `eval-creator/` are cards only: the refinement service runs them. |
 
 ### Execution lanes
 

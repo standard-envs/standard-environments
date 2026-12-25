@@ -50,10 +50,12 @@ from ge_api.db.tables import (
 from ge_api.routers import internal_refinement
 from ge_api.services import refinement_jobs
 from ge_api.services.compute_accounting import compute_accounting_scope
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.launch_admission import admission_scope
 from ge_api.services.refinement_jobs import JOB_ACCESS
 from ge_core.gcp_batch.objects import FolderToken
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
 WORKFLOW, SECOND_WORKFLOW, THEIRS, SOURCE, OTHER_SOURCE = (
@@ -145,11 +147,12 @@ def inactive(monkeypatch: pytest.MonkeyPatch) -> set[str]:
     """The accounts that may no longer sign in; a test adds to it."""
     gone: set[str] = set()
 
-    async def active(session: Store, *user_ids: str) -> bool:
-        """Whether none of these accounts is gone, as this request first read it."""
-        return session.loaded.setdefault(user_ids, gone.isdisjoint(user_ids))
+    async def account(session: Store, user_id: str) -> Principal | None:
+        """The account as this request first read it; None for one that is gone."""
+        now = None if user_id in gone else Principal(user_id=user_id, role=Role.ADMIN)
+        return session.loaded.setdefault((Principal, user_id), now)
 
-    monkeypatch.setattr(refinement_jobs, "parties_active", active)
+    monkeypatch.setattr(DatabasePrincipalRepository, "read_principal", account)
     return gone
 
 

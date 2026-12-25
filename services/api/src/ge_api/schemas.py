@@ -6059,7 +6059,10 @@ class PluginSettingsRead(PluginPickWrite):
     conversational: bool = False
     #: The plugin runs outside the app (a workflow asks for this card's pick).
     external: bool = False
-    #: The `launch` values this card offers; an external plugin is never Everyone.
+    #: The pick shown is the reader's own whatever `launch` is; no admin shares one.
+    own_picks: bool = False
+    #: The `launch` values this card offers; one that hands an admin's pick to a runner
+    #: is never Everyone.
     launch_levels: list[PluginLaunch] = Field(
         default_factory=lambda: list(PluginLaunch)
     )

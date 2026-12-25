@@ -880,6 +880,40 @@ it("saves a separate pick for each role a plugin declares", async () => {
   expect(screen.queryByText("Launches wait until a CLI, model and credential are picked.")).not.toBeInTheDocument();
 });
 
+it.each(["Use my default", "remove"])("puts a role of an own-picks plugin back on the person's default: %s", async (press) => {
+  const user = userEvent.setup();
+  const card: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "workflow-refinement",
+    title: "Workflow refinement",
+    launch: "admins",
+    external: true,
+    ownPicks: true,
+    clis: ["antigravity-cli"],
+    roles: [{
+      role: "agent", clis: ["antigravity-cli"], agent: "antigravity-cli", model: AGY_MODEL.harborModelName,
+      credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "medium" }, pickedModel: AGY_MODEL.providerModelId,
+    }],
+  };
+  const cleared = { ...card, roles: [{ ...card.roles![0]!, agent: null, model: null, credentialId: null, agentOptions: {}, pickedModel: null }] };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValueOnce([card]).mockResolvedValue([cleared]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(cleared);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  nav.go("/settings?section=plugins&plugin=workflow-refinement");
+  renderPage();
+
+  const role = await screen.findByRole("group", { name: "How your agent role runs" });
+  expect(screen.getByText("Set up")).toBeInTheDocument();
+  await user.click(within(role).getByText(press));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(save.mock.calls[0]?.[1].rolePicks?.agent).toMatchObject({ agent: null, model: null, credentialId: null });
+  expect(await screen.findByText("Uses your defaults")).toBeInTheDocument();
+  expect(within(role).queryByRole("button", { name: "Use my default" })).not.toBeInTheDocument();
+});
+
 const ANTHROPIC_KEY_ID = "9b0beaa9-9c32-454b-8e58-dcf2853cca63";
 
 const ANTHROPIC_KEY: Credential = {

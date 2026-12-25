@@ -20878,6 +20878,11 @@
             ],
             "title": "Model"
           },
+          "own_picks": {
+            "default": false,
+            "title": "Own Picks",
+            "type": "boolean"
+          },
           "picked_model": {
             "anyOf": [
               {

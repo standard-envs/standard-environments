@@ -340,14 +340,19 @@ function PluginBadge({ plugin, large = false }: { plugin: Pick<PluginSettings, "
 }
 
 /** A plugin's chips: for an admin, who may launch it; for everyone, whether a CLI, model
- *  and credential are saved for its runs (not whether that CLI can run now). */
+ *  and credential are saved for its runs (not whether that CLI can run now). A plugin of
+ *  own picks also runs with none saved. */
 function PluginChips({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
   const setUp = isSetUp(plugin);
   const launch = plugin.launch;
   return (
     <>
       {admin ? <Chip tone={launch === "off" ? "neutral" : "accent"}>{LAUNCH_LABEL[launch]}</Chip> : null}
-      <Chip tone={setUp ? "ok" : "warn"}>{setUp ? "Set up" : "Needs setup"}</Chip>
+      {plugin.ownPicks && !plugin.roles?.some(isSet) ? (
+        <Chip tone="neutral">Uses your defaults</Chip>
+      ) : (
+        <Chip tone={setUp || plugin.ownPicks ? "ok" : "warn"}>{setUp || plugin.ownPicks ? "Set up" : "Needs setup"}</Chip>
+      )}
     </>
   );
 }
@@ -384,6 +389,7 @@ function PickSelector({
   onReport,
   external = false,
   ownLevels = false,
+  ownPicks = false,
 }: {
   label: string;
   saved: PluginPick & Pick<PluginSettings, "gateway">;
@@ -391,6 +397,7 @@ function PickSelector({
   onReport: (report: RoleReport) => void;
   external?: boolean;
   ownLevels?: boolean;
+  ownPicks?: boolean;
 }) {
   const { identity } = useIdentity();
   const vault = useVault(identity.userId);
@@ -430,6 +437,11 @@ function PickSelector({
     // The report is the pick's content, so it repeats only when that changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reported]);
+  /** The harness box's one card. Emptying it goes back to the default where picks are one's own. */
+  const choose = (next: readonly RunTargetSelection[]) => {
+    if (next.length > 0) setChosen([next[0]]);
+    else setChosen(ownPicks ? null : []);
+  };
 
   return (
     <div className="min-w-0 rounded-md border border-border-soft bg-bg p-3">
@@ -442,7 +454,7 @@ function PickSelector({
           rowErrors={pick.picker.rowErrors}
           unreadable={pick.picker.unreadable}
           targets={chosen ?? []}
-          onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : [])}
+          onTargetsChange={choose}
           isLoading={pick.agents.isPending}
           devUserId={identity.userId}
           credentials={vault.resources.credentials}
@@ -462,6 +474,14 @@ function PickSelector({
         {refusal && chosen?.length ? (
           <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
         ) : null}
+        {ownPicks && chosen === null ? (
+          <span className="text-[12px] text-muted">Uses your default</span>
+        ) : null}
+        {ownPicks && chosen !== null ? (
+          <Button type="button" size="sm" className="justify-self-start" onClick={() => setChosen(null)}>
+            Use my default
+          </Button>
+        ) : null}
       </fieldset>
     </div>
   );
@@ -477,10 +497,16 @@ function isSet(pick: PluginPick): boolean {
   return Boolean(pick.agent && pick.model && pick.credentialId);
 }
 
-/** The heading over a picker: on Everyone the viewer's own runs, otherwise the plugin's. */
-function pickLegend(launch: PluginLaunch, role: string | null): string {
-  const own = launch === "everyone";
+/** The heading over a picker: the viewer's own runs on Everyone and for own picks, otherwise the plugin's. */
+function pickLegend(plugin: PluginSettings, launch: PluginLaunch, role: string | null): string {
+  const own = launch === "everyone" || plugin.ownPicks;
   return role ? `How ${own ? "your" : "the"} ${role} role runs` : `How ${own ? "your" : "its"} runs are made`;
+}
+
+/** What the Access setting decides for this plugin. */
+function accessLabel(plugin: PluginSettings): string {
+  if (plugin.ownPicks) return "Who can use it";
+  return plugin.external ? "Who its runner may ask as" : "Who can launch it";
 }
 
 /** One plugin's settings form: the run form's own picker for how its runs are made, one
@@ -540,7 +566,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
           {admin ? (
             <Panel title="Access">
               <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
-                {plugin.external ? "Who its runner may ask as" : "Who can launch it"}
+                {accessLabel(plugin)}
                 <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
                   {(plugin.launchLevels ?? (Object.keys(LAUNCH_LABEL) as PluginLaunch[])).map((value) => (
                     <option key={value} value={value}>
@@ -549,7 +575,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
                   ))}
                 </select>
               </label>
-              {plugin.external ? (
+              {plugin.external && !plugin.ownPicks ? (
                 <p className="mt-2 max-w-[520px] text-[12px] text-muted">
                   This plugin runs outside the app. Its runner asks for the pick below with the SE key of the admin who saved it, and Off stops it.
                 </p>
@@ -559,10 +585,10 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
           <Panel title="How it runs">
             {roles.length > 0 ? (
               roles.map((role) => (
-                <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} external={plugin.external} ownLevels />
+                <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(plugin, launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} external={plugin.external} ownLevels ownPicks={plugin.ownPicks} />
               ))
             ) : (
-              <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} external={plugin.external} ownLevels />
+              <PickSelector key={plugin.launch} label={pickLegend(plugin, launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} external={plugin.external} ownLevels />
             )}
           </Panel>
           <div className="flex flex-wrap items-center gap-3">
@@ -570,7 +596,7 @@ function PluginForm({ plugin, cards, admin }: { plugin: PluginSettings; cards: r
             <Button type="submit" variant="primary" disabled={save.isPending || (blocked && launch !== "off")}>
               {save.isPending ? "Saving…" : "Save"}
             </Button>
-            {!setUp ? (
+            {!setUp && !plugin.ownPicks ? (
               <span className="font-mono text-[11px] text-warn">
                 {plugin.external
                   ? "Its runner is refused until a CLI, model and credential are picked."

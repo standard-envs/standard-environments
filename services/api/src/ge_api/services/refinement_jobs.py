@@ -32,12 +32,17 @@ from ge_api.db.tables import (
     WorkflowRepository,
 )
 from ge_api.services.gateway_cleanup import end_refinement_routes
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_records import Launch, record_launch
 from ge_api.services.live_changes import notify_refinement
-from ge_api.services.plugin_runs import BALANCE_EXHAUSTED, parties_active
+from ge_api.services.plugin_runs import (
+    BALANCE_EXHAUSTED,
+    launch_options,
+    parties_active,
+)
 from ge_api.services.refinement_collected import end_collected
-from ge_api.services.refinement_credentials import choose_credentials
+from ge_api.services.refinement_credentials import choose_credentials, plugin_of
 from ge_api.services.refinement_roles import (
     RefinementRefused,
     RoleName,
@@ -361,9 +366,17 @@ async def admit_job(
 
 async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
     """What *asked* rests on as stored now, or raise why the job may not start."""
-    if not await parties_active(session, asked.user_id):
+    owner = await DatabasePrincipalRepository.read_principal(session, asked.user_id)
+    if owner is None:
         raise RefinementRefused("user_inactive", "this account is not active")
     await _check_owned(session, asked.workflow_id, asked.user_id)
+    # A job with no agent only carries out what its owner decided on finished work.
+    # Review note: a deployment without the manifest answers 500, so the service asks
+    # again. A refusal would blame the owner's switch for it.
+    plugin = plugin_of(asked.roles, asked.may_write) if asked.roles else None
+    if plugin and (await launch_options(session, owner, plugin)).refusal is not None:
+        why = f"the plugin {plugin} is not switched on for this account"
+        raise RefinementRefused("plugin_off", why)
     started = await session.get(RefinementRound, asked.round_id)
     if started is not None:
         _check_round(started, asked)

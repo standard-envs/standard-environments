@@ -202,9 +202,9 @@ def plugin_launch(found: Plugin, row: PluginSettings | None) -> PluginLaunch:
 
 
 def launch_levels(found: Plugin) -> tuple[PluginLaunch, ...]:
-    """The switch values *found*'s card offers: an external plugin hands its pick to
-    a runner as the admin who saved it, so it is never open to everyone."""
-    if found.manifest.external:
+    """The switch values *found*'s card offers: one that hands an admin's pick to a
+    runner as that admin is never open to everyone."""
+    if found.manifest.external and not found.manifest.own_picks:
         return (PluginLaunch.ADMINS, PluginLaunch.OFF)
     return tuple(PluginLaunch)
 
@@ -416,11 +416,16 @@ async def launch_options(
 ) -> LaunchOptions:
     """The plugin's targets, and why *principal* may not launch it, if they may not."""
     found = load(name)
-    if found.manifest.external:
-        return LaunchOptions(found.name, found.version, found.targets, "external")
-    row = await session.get(PluginSettings, name)
-    picks = await launch_picks(session, found, row, principal)
-    refusal = _refusal(plugin_launch(found, row), picks, principal)
+    refusal: str | None = "external"
+    if found.manifest.own_picks:
+        # With no pick saved it runs on the person's defaults: only the switch refuses.
+        # Review note: not `external`, since a refinement's admission asks this.
+        row = await session.get(PluginSettings, name)
+        refusal = switch_refusal(plugin_launch(found, row), principal)
+    elif not found.manifest.external:
+        row = await session.get(PluginSettings, name)
+        picks = await launch_picks(session, found, row, principal)
+        refusal = _refusal(plugin_launch(found, row), picks, principal)
     return LaunchOptions(found.name, found.version, found.targets, refusal)
 
 
@@ -801,13 +806,19 @@ async def save_settings(
             code="launch_not_offered",
         )
     given = await _checked_picks(session, principal, found, pick, roles)
+    if found.manifest.own_picks:
+        refuse_keyless_own_picks(given.values())
     row = await session.get(PluginSettings, name, with_for_update=True)
     # An Everyone card shows the saver's own pick: Off saves that pick as theirs, and
     # only an actual pick replaces the shared one the card was not showing.
     picked = any(item != PluginPick(None, None, None) for item in given.values())
-    own = launch == PluginLaunch.EVERYONE or (
-        plugin_launch(found, row) == PluginLaunch.EVERYONE
-        and (launch == PluginLaunch.OFF or not picked)
+    own = (
+        found.manifest.own_picks  # which has no shared one
+        or launch == PluginLaunch.EVERYONE
+        or (
+            plugin_launch(found, row) == PluginLaunch.EVERYONE
+            and (launch == PluginLaunch.OFF or not picked)
+        )
     )
     if row is None:
         row = PluginSettings(plugin=name)
@@ -868,10 +879,9 @@ async def external_order(
     """The card's pick for an external plugin's runner, called as the admin whose
     credential it is: a sign-in as its CLI reads it, or an API key's gateway address."""
     found = load(name)
-    if not found.manifest.external:
+    if not found.manifest.external or found.manifest.own_picks:
         raise PluginRunRefused(
-            f"{found.manifest.title} runs in the app; it has no order",
-            code="not_external",
+            f"{found.manifest.title} has no order", code="not_external"
         )
     row = await session.get(PluginSettings, name)
     if plugin_launch(found, row) == PluginLaunch.OFF:

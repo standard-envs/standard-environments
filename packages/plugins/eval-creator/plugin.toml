@@ -1,0 +1,21 @@
+# The card in Settings, Plugins for the evals made from a refinement. The refinement service
+# builds them, on the pick of the person whose workflow it is.
+name = "eval-creator"
+title = "Eval creator"
+version = "0.1.0"
+description = "Builds and grades an eval of a finished refinement."
+external = true
+own_picks = true
+
+[[roles]]
+name = "builder"
+harnesses = ["claude-code", "codex", "antigravity-cli"]
+
+# A task's grader cannot call Codex.
+[[roles]]
+name = "judge"
+harnesses = ["claude-code", "antigravity-cli"]
+
+[[roles]]
+name = "review"
+harnesses = ["claude-code", "codex", "antigravity-cli"]

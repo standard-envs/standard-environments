@@ -17,7 +17,11 @@ conversational plugins, `conversational = true` in their `plugin.toml`). The app
   app reads (no skill, targets, inputs, report, step or trigger). Its card offers Admins only and Off,
   and `POST /settings/plugins/<name>/order` hands the saved pick to its runner
   (`okf/architectures/run-analysis-plugin.md`, External plugins). `code-review/` and
-  `open-code-review/` are the two: the pull-request reviews GitHub Actions runs.
+  `open-code-review/` are such plugins: the pull-request reviews GitHub Actions runs.
+- `own_picks = true`, beside `external = true`: each person's jobs run on their own pick at every launch
+  level, and on their defaults with none saved. Such a plugin may have several roles, offers Everyone
+  too, and has no order. `workflow-refinement/` and `eval-creator/` are the two, run by the refinement
+  service (`okf/adrs/adr-0092-refinement-job-admission.md`, decision 16).
 - `[[roles]]` rows (optional, one-shot plugins only): each is a name and the `harnesses` it allows (none
   listed means any harness that runs plugins). Each role is picked separately in Settings → Plugins and
   gets its own gateway key in a run, and a run runs the roles in order, each in a HOME of its own. A
@@ -41,4 +45,4 @@ conversational plugins, `conversational = true` in their `plugin.toml`). The app
 
 Who may launch is an admin setting stored in the app, not here, for run and conversational plugins
 alike (2026-11-12): on Everyone each user saves their own agent, model and credential, and on Admins
-only the card's shared pick is used.
+only the card's shared pick is used, unless the plugin has `own_picks`.
