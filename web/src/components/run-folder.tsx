@@ -218,7 +218,7 @@ export function FilePreview({
   );
 }
 
-/** What a listed file the server never serves shows in place of its download. */
+/** The mark a file that is never served shows in place of its download. */
 export function NotServed() {
   return (
     <span
