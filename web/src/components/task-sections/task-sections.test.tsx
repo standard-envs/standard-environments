@@ -418,6 +418,19 @@ describe("TaskGateEvidence", () => {
 });
 
 describe("TaskRunsSection", () => {
+  it("names no model for a team run that recorded none, and still says so for a single agent", async () => {
+    const [first] = runs().items;
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(runs({ items: [
+      { ...first, trialId: "team", agent: "team-harness", model: null, stepCount: null, toolCallCount: 3 },
+      { ...first, trialId: "solo", model: null, stepCount: null, toolCallCount: null },
+    ] }));
+    show(<TaskRunsSection task={task()} devUserId={USER} />);
+
+    expect(await screen.findByText("team-harness")).toBeInTheDocument();
+    expect(screen.getByText("3 calls")).toBeInTheDocument();
+    expect(screen.getAllByText("no model")).toHaveLength(1);
+  });
+
   it("lists each run with its configuration and links to its trace", async () => {
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(runs());
     show(<TaskRunsSection task={task()} devUserId={USER} />);

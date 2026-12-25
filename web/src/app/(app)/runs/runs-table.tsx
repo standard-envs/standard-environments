@@ -38,6 +38,7 @@ import { PreferenceOrReward } from "@/components/preference-or-reward";
 import { PreferenceVotesRow } from "@/components/preference-votes";
 import { soleTrialId } from "@/lib/human-preference";
 import { RunDeleteMenu } from "@/components/run-delete";
+import { modelOrFallback } from "@/lib/team-run";
 
 /** Every run in one table, searchable, filterable and sortable (principal item 6, 2026-08-27), each control a server parameter since a filter
  *  or sort over one page would misstate the others; `scope` is the caller's fixed narrowing, merged last so no control widens past it. */
@@ -492,7 +493,7 @@ function RunRow({
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
           {run.agent ?? "—"}
           <span className="block text-[10.5px] text-faint">
-            {displayRunModels(run.model) ?? "runtime default"}
+            {modelOrFallback(run.agent, displayRunModels(run.model), "runtime default")}
           </span>
         </td>
         <td

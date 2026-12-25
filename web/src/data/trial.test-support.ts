@@ -1,3 +1,5 @@
+import { readRunEnding } from "@/lib/team-run";
+
 import { importedRead, trialWireSchema, type fetchApiTrial } from "./client";
 
 /** Build shared authorized detail; trials allow analysis unless overridden. */
@@ -19,6 +21,7 @@ export function trialDetail(
   return {
     ...parsed,
     hasEmbeddedTrajectory: false,
+    ending: readRunEnding(undefined),
     imported: importedRead(wireImported),
     ...overrides,
   };

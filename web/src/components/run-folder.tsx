@@ -42,7 +42,7 @@ function treeKey(phase?: RunFolderPhase): string {
 export function runFolderQueryKey(
   trialId: string,
   devUserId: string,
-  directory: string,
+  directory: string | null,
   phase?: RunFolderPhase,
 ) {
   return ["trial", trialId, "files", treeKey(phase), directory, devUserId] as const;
@@ -219,21 +219,24 @@ export function FilePreview({
 }
 
 /** One file row: previewable names open, unservable ones say why not. */
-function FileRow({
+export function FileRow({
   trialId,
   devUserId,
   file,
   indent,
   phase,
+  label,
 }: {
   trialId: string;
   devUserId: string;
   file: TrialFile;
   indent: number;
   phase?: RunFolderPhase;
+  /** Shown in place of the file's own name. */
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const name = leafName(file.path);
+  const name = label ?? leafName(file.path);
   return (
     <div>
       <div

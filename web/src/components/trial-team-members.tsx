@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import type { fetchApiTrial } from "@/data/client";
@@ -34,21 +34,29 @@ function count(value: number | null): string {
   return value === null ? "—" : value.toLocaleString("en-US");
 }
 
-/** One row per seat of a team trial: what it ran, how it ended, and what it received and used. */
-export function TrialTeamMembers({ members }: { members: readonly TeamMember[] }) {
+/** One row per seat of a team trial: what it ran, how it ended, and what it received and used.
+ *  A failed seat also shows its recorded error from *errors*, and its *logs* under its row. */
+export function TrialTeamMembers({ members, errors = {}, logs }: {
+  members: readonly TeamMember[];
+  errors?: Readonly<Record<string, string>>;
+  logs?: (seat: string) => ReactNode;
+}) {
   if (members.length === 0) return null;
   const seats = [...members].sort((a, b) => a.seat_name.localeCompare(b.seat_name, "en", { numeric: true }));
   return (
     <section aria-label="Team" className="border-t border-border">
       <h3 className="section-label px-3 py-2.5">team</h3>
-      <div className="overflow-x-auto px-3 pb-3">
+      <div className="overflow-x-auto px-3 pb-3 [container-type:inline-size]">
         <table className="w-full text-left text-xs [&_td]:pr-2 [&_th]:pr-2 [&_th]:py-1 [&_th]:align-bottom">
           <thead><tr className="text-muted">
             <th>Seat</th><th>Harness and model</th><th>State</th><th>Assigned</th><th>Messages received</th>
             <th>Steps</th><th>Input</th><th>Cached</th><th>Output</th><th>Cost</th>
           </tr></thead>
-          <tbody>{seats.map((member) => (
-            <tr key={member.seat_name} className="border-t border-border-soft align-baseline">
+          <tbody>{seats.map((member) => {
+            const kept = member.lifecycle_status === "errored" ? logs?.(member.seat_name) : null;
+            return (
+            <Fragment key={member.seat_name}>
+            <tr className="border-t border-border-soft align-baseline">
               <td className="py-1.5 font-mono">
                 {member.seat_name}
                 {member.role ? <span className="ml-1.5 text-muted">{member.role}</span> : null}
@@ -59,6 +67,9 @@ export function TrialTeamMembers({ members }: { members: readonly TeamMember[] }
                 {member.startup_error ? (
                   <p className="mt-1 max-w-80 whitespace-pre-wrap break-words text-err">{member.startup_error}</p>
                 ) : null}
+                {errors[member.seat_name] ? (
+                  <p className="mt-1 max-w-80 break-words font-mono text-err">{errors[member.seat_name]}</p>
+                ) : null}
               </td>
               <td>{member.assigned === null ? "—" : member.assigned ? "yes" : "no"}</td>
               <td className="font-mono">{count(member.assignment_count)}</td>
@@ -68,7 +79,10 @@ export function TrialTeamMembers({ members }: { members: readonly TeamMember[] }
               <td className="font-mono">{count(member.n_output_tokens)}</td>
               <td className="font-mono text-cost">{seatCostLabel(member.cost_usd, member.unpriced_requests)}</td>
             </tr>
-          ))}</tbody>
+            {kept ? <tr><td colSpan={10}><div className="sticky left-0 w-[100cqw]">{kept}</div></td></tr> : null}
+            </Fragment>
+            );
+          })}</tbody>
         </table>
       </div>
     </section>

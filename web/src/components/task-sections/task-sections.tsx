@@ -42,6 +42,7 @@ import { formatBytes, formatDuration } from "@/lib/utils";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
 import { PreferenceVotesRow } from "@/components/preference-votes";
 import { preferenceLabel } from "@/lib/human-preference";
+import { modelOrFallback } from "@/lib/team-run";
 
 import styles from "./task-sections.module.css";
 
@@ -454,7 +455,7 @@ function RunsTable({ runs, devUserId, scrollRoot }: {
                       </td>
                       <td>
                         <strong>{run.agent}{run.taskVersion ? <Chip size="sm" className={styles.runVersion}><Chip.Label>v{run.taskVersion}</Chip.Label></Chip> : null}</strong>
-                        <code>{displayModelName(run.model) ?? "no model"}{run.stepCount !== null ? ` · ${run.stepCount} steps` : ""}{run.toolCallCount !== null ? ` · ${run.toolCallCount} calls` : ""}</code>
+                        <code>{[modelOrFallback(run.agent, displayModelName(run.model), "no model"), run.stepCount !== null ? `${run.stepCount} steps` : null, run.toolCallCount !== null ? `${run.toolCallCount} calls` : null].filter(Boolean).join(" · ")}</code>
                       </td>
                       <td><RunError run={run} /></td>
                       <td><Clock3 size={13} /> {run.durationMs === null ? "—" : formatDuration(run.durationMs)}</td>

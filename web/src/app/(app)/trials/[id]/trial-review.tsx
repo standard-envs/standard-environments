@@ -33,7 +33,7 @@ import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { TrialGradings } from "@/components/trial-gradings";
 import { TrialHumanPreference } from "@/components/trial-human-preference";
-import { TrialTeamMembers } from "@/components/trial-team-members";
+import { TrialTeam } from "@/components/trial-team";
 import {
   RunFolder,
   shouldOfferAgentPhaseFolder,
@@ -233,7 +233,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
         {transcript ? (
           <>
             <EntityChip kind="agent" value={transcript.agent} />
-            <EntityChip kind="model" value={transcript.model} />
+            {transcript.model ? <EntityChip kind="model" value={transcript.model} /> : null}
           </>
         ) : null}
         {transcript ? <Chip tone="cost">{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics)}</Chip> : null}
@@ -345,7 +345,16 @@ export function TrialReview({ trialId }: { trialId: string }) {
           )}
           {apiTrial ? (
             <>
-              <TrialTeamMembers members={detail.data?.team_members ?? []} />
+              <TrialTeam
+                trialId={trialId}
+                devUserId={identity.userId}
+                members={detail.data?.team_members ?? []}
+                errors={detail.data?.ending?.seatErrors ?? {}}
+                canReadFolder={shouldOfferRunFolder(apiTrial, transcript)}
+                /* Review finding shown invalid: "agent" is the agent machine's folder of this trial's own job,
+                   where the seats and the hub wrote (`trial_artifacts.agent_phase_source`). */
+                phase={transcript?.agentPhaseFolder ? "agent" : undefined}
+              />
               <Traces
                 trialId={trialId}
                 devUserId={identity.userId}

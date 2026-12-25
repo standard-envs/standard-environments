@@ -43,6 +43,7 @@ import { useZeroListChange, useZeroReadRevokedAt } from "@/lib/zero-reads";
 import { useMarkContent } from "@/lib/page-reads";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
+import { modelOrFallback } from "@/lib/team-run";
 import { replaceUrl } from "@/lib/url-view";
 import { deferQaAnalyzeSelection, rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
@@ -110,7 +111,7 @@ async function runGroupCandidates(source: BenchmarkSource, signal: AbortSignal, 
     const page = await fetchRunGroups(source, { limit: 200, offset }, signal);
     rows.push(...page.items.filter(completedGroup).map((g) => {
       const tasks = g.children.map(taskLabel);
-      const configurationLabel = g.targets.map((t) => `${displayModelName(t.modelName) ?? "unresolved model"} · ${t.modelProvider ?? "unknown provider"} · ${t.harness}@${t.harnessVersion ?? "unresolved version"} · ${t.reasoningEffort ?? "default effort"}`).join("; ");
+      const configurationLabel = g.targets.map((t) => [modelOrFallback(t.harness, displayModelName(t.modelName), "unresolved model"), t.modelProvider ?? "unknown provider", `${t.harness}@${t.harnessVersion ?? "unresolved version"}`, t.reasoningEffort ?? "default effort"].filter(Boolean).join(" · ")).join("; ");
       const taskSummary = tasks.length > 2 ? `${tasks.slice(0, 2).join("; ")} +${tasks.length - 2} tasks` : tasks.join("; ");
       return {
         id: g.groupId, launchable: g.submittedBy === userId || isAdmin, target: { kind: "run_group" as const, groupId: g.groupId },

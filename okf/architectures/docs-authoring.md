@@ -445,6 +445,8 @@ tokens than the header. `test_docs_seed_content.py` holds the states to those of
 seat's one row, `read-a-trial-team-traces` names a step's trace path, and `read-a-trial-imported` says a
 seat's trace may be in any step. Since STA-1565 (2026-12-24) both also cover a task that starts its agents in its
 own terminals, and the Validate and push guide's `validate-and-push-team-terminal` says how a task asks for that.
+Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-team-why` paragraph says what a team trial shows about
+why it ended, a failed seat and its messages, and who sees each; `read-a-trial-no-trajectory` leaves team trials out.
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an
 error with Retry, and keeps a known grade when only a regrade or the grading details cannot be read.
 Its `read-a-trial-traces-unread-p` paragraph says Traces shows a file list it cannot read as an error with Retry, and keeps one already shown.

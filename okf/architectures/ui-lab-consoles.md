@@ -159,6 +159,23 @@ the direct messages addressed to the seat. `seatCostLabel` marks a cost with unp
 value also shows a dash. A trial with steps keeps one row per seat, merged as
 [run outcomes](run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
 says, and Traces lists `steps/<step>/agent/<seat>/trajectory.json` once per step and seat.
+Since STA-1568 (2026-12-24) `TrialTeam` wraps that table. Under a seat's State it shows the error
+`harbor_payload` records for it (`readRunEnding`), and under an `errored` seat's row the files directly in
+`agent/<seat>/` or `steps/<step>/agent/<seat>/`, except `trajectory.json`. Its Messages list reads each
+`agent/hub/messages.json` once, a numbered message once and one with no number each time a file
+holds it, after the numbered ones, and one saved with a null `to` reads all; when the content route truncates one, the
+files themselves are shown instead. Files and messages come from one listing of every run-folder file, of
+the agent-phase folder when `agentPhaseFolder` is set, read and shown only where `shouldOfferRunFolder` holds. A listing
+the server cut adds Not every file in the run folder is listed, and Messages then lists each `agent/hub`
+folder by itself, the trial's and each step's, and reads `messages.json` from those. When a
+phase folder's listing, whole or one directory, answers 404, Team says This trial's agent phase folder is
+unavailable in storage; with no phase it says nothing, as `RunFolder` does. The
+transcript's `run ended` line shows `team.ended`, the trial's `exception_type` and
+`exception_info.exception_message`, in the warning color unless no type or message is recorded
+and `team.ended` is absent or ends ` finished`; the two payload fields and the seat errors arrive only for a viewer who
+passes `viewer_owns`, the exception type for every reader. A `team-harness` run with no recorded model names
+none, on the trial page and in runs lists (`modelOrFallback`), and its transcript does not say
+No steps recorded.
 An original import's seats come from `result.json` and from the trial's
 `agent/hub/{lifecycle,usage,messages}.json` and seat trajectories, read by hosted ingest's parser
 (`task_history._team_evidence`). A file over `MAX_INGEST_JSON_BYTES` is skipped, and `result.json`

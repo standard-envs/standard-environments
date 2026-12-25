@@ -9,6 +9,7 @@ import { usePersonNames } from "@/data/person-names-hooks";
 import { decisionLabel } from "@/lib/human-preference";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
+import { modelOrFallback } from "@/lib/team-run";
 import { formatViewerTimestamp } from "@/lib/utils";
 
 /** One run's saved votes, read when its preference cell opens; the trial page's
@@ -30,13 +31,17 @@ export function reviewedHarness(run: VotedRun): string {
   return run.agent_version ? `${run.agent} ${run.agent_version}` : run.agent;
 }
 
-/** The runs a vote or the winner names, as harness and model, the model linked to its trial. */
+/** The runs a vote or the winner names, as harness and model, the model linked to its trial.
+ *  A team run with no model links its harness instead. */
 export function ReviewedRuns({ runs }: { runs: readonly VotedRun[] }) {
   if (runs.length === 0) return <>—</>;
-  return <>{runs.map((run, index) => <span key={run.trial_id}>
-    {index > 0 ? " + " : null}{reviewedHarness(run)} · <RowLink href={`/trials/${run.trial_id}`} className="underline"
-      onClick={(event) => event.stopPropagation()}>{displayModelName(run.model) ?? "no model"}</RowLink>
-  </span>)}</>;
+  return <>{runs.map((run, index) => {
+    const model = modelOrFallback(run.agent, displayModelName(run.model), "no model");
+    return <span key={run.trial_id}>
+      {index > 0 ? " + " : null}{model === null ? null : `${reviewedHarness(run)} · `}<RowLink href={`/trials/${run.trial_id}`} className="underline"
+        onClick={(event) => event.stopPropagation()}>{model ?? reviewedHarness(run)}</RowLink>
+    </span>;
+  })}</>;
 }
 
 /** The votes a preference cell opens, as a row spanning *colSpan* columns: one line per

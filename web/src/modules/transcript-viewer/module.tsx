@@ -26,6 +26,7 @@ import { cn, formatDuration } from "@/lib/utils";
 import type { ModuleProps } from "../types";
 import type { TranscriptViewerConfig } from "./manifest";
 import { effortLabel } from "@/lib/effort-label";
+import { TEAM_HARNESS } from "@/lib/team-run";
 
 type Props = ModuleProps<TranscriptViewerConfig, "transcript", never>;
 
@@ -269,6 +270,11 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       !transcript.hideMissingCost);
   const failure = transcript.attemptFailure ?? null;
   const terminalError = transcript.terminalError ?? null;
+  const ending = transcript.ending;
+  const ended = [ending?.teamEnded, [ending?.exceptionType, ending?.message].filter(Boolean).join(": ")]
+    .filter(Boolean).join(" · ");
+  // Calm only when no record says otherwise: an ending word that is not a finish warns, unknown ones too.
+  const calm = !ending?.exceptionType && !ending?.message && (!ending?.teamEnded || ending.teamEnded.endsWith(" finished"));
 
   return (
     <div ref={root} className="relative">
@@ -307,8 +313,12 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             </span>
           </>
         ) : null}
-        <Sep />
-        <span>{displayModelName(transcript.model)}</span>
+        {transcript.model ? (
+          <>
+            <Sep />
+            <span>{displayModelName(transcript.model)}</span>
+          </>
+        ) : null}
         {transcript.resolvedModel && transcript.resolvedModel !== transcript.model ? (
           <>
             <Sep />
@@ -414,6 +424,19 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
         </div>
       ) : null}
 
+      {ended ? (
+        <div
+          role="status"
+          aria-label="Run ended"
+          className="flex flex-wrap items-baseline gap-2.5 border-b border-border-soft bg-elev px-3 py-2 font-mono text-[11.5px]"
+        >
+          <span className={cn("text-[10.5px] uppercase tracking-wide", calm ? "text-accent" : "text-warn")}>
+            run ended
+          </span>
+          <span className="min-w-0 break-words">{ended}</span>
+        </div>
+      ) : null}
+
       {segments.map((segment, index) => (
         <LazySegment
           key={segment.id}
@@ -448,7 +471,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
 
       <TranscriptReadStatus state={readState} />
 
-      {steps.length === 0 && !readState?.isPending && !readState?.error ? (
+      {/* A team's steps are its seats' traces, listed apart from this transcript. */}
+      {steps.length === 0 && !readState?.isPending && !readState?.error && transcript.agent !== TEAM_HARNESS ? (
         <p className="px-3 py-6 text-center text-[12.5px] text-faint">
           No steps recorded for this trial.
         </p>

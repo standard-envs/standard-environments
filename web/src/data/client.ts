@@ -69,6 +69,7 @@ import * as fixtures from "./fixtures";
 const LATENCY_MS = 120;
 import { API_BASE_URL } from "@/lib/api-base";
 import { tokenCount } from "@/lib/atif";
+import { modelOrFallback, readRunEnding, TEAM_HARNESS } from "@/lib/team-run";
 import { sandboxStageSchema, type SandboxStage } from "./runs-client";
 
 export type PlatformJobStatus =
@@ -1693,6 +1694,7 @@ export async function fetchApiTrial(trialId: string, devUserId?: string) {
   return {
     ...detail,
     hasEmbeddedTrajectory: Boolean(harbor.trajectory || harbor.rollout_details || agent.rollout_details),
+    ending: readRunEnding(payload),
     imported: importedRead(imported),
   };
 }
@@ -1736,7 +1738,7 @@ export async function fetchTranscript(
     trialId: trial.trial_id,
     taskName: trial.task_name,
     agent: trial.agent_name,
-    model: trial.model_name ?? trial.resolved_model_name ?? "runtime default",
+    model: modelOrFallback(trial.agent_name, trial.model_name ?? trial.resolved_model_name, "runtime default"),
     resolvedModel: trial.resolved_model_name,
     agentVersion: trial.agent_version,
     reportedAgentVersion: trial.reported_agent_version,
@@ -1750,6 +1752,9 @@ export async function fetchTranscript(
           ? "complete"
           : "running",
     attemptFailure: trial.attempt_failure ?? null,
+    ending: trial.agent_name === TEAM_HARNESS
+      ? { teamEnded: trial.ending.teamEnded, exceptionType: trial.exception_type ?? null, message: trial.ending.message }
+      : null,
     canAnalyze: trial.can_analyze,
     agentPhaseFolder: trial.agent_phase_folder,
     startedAt,

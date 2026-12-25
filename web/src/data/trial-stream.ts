@@ -944,13 +944,13 @@ const UNAVAILABLE_LISTING: TrialFileListing = {
   unavailable: true,
 };
 
-/** One directory of the run folder: its own files and its child directories. */
-export async function fetchTrialFiles(
+/** The run-folder listing *params* asks for. */
+async function listTrialFiles(
   trialId: string,
-  directory: string,
+  params: Record<string, string>,
   phase?: RunFolderPhase,
 ): Promise<TrialFileListing> {
-  const query = runFolderQuery({ directory }, phase);
+  const query = runFolderQuery(params, phase);
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/files?${query}`,
   );
@@ -961,6 +961,20 @@ export async function fetchTrialFiles(
     truncated: wire.truncated,
     directories: wire.directories,
   };
+}
+
+/** One directory of the run folder: its own files and its child directories. */
+export function fetchTrialFiles(
+  trialId: string,
+  directory: string,
+  phase?: RunFolderPhase,
+): Promise<TrialFileListing> {
+  return listTrialFiles(trialId, { directory }, phase);
+}
+
+/** Every file of the run folder, in one listing. */
+export function fetchAllTrialFiles(trialId: string, phase?: RunFolderPhase): Promise<TrialFileListing> {
+  return listTrialFiles(trialId, {}, phase);
 }
 
 /** One text file, bounded to its tail and scrubbed. `null` when it is gone. */

@@ -1,0 +1,123 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T19:59:52.897409Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added here against trial-team.tsx, trial-team-members.tsx and shouldOfferRunFolder. The rest of this note was not re-read."
+  details: "STA-1568: the trial page shows a failed seat's error and files and the hub's messages."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T19:59:55.639078Z"
+  kind: reread
+  status: pass
+  method: "Read the passage added after the trace-path sentence against trial-team.tsx, trial-team-members.tsx, team-run.ts readRunEnding and modelOrFallback, data/client.ts fetchTranscript and transcript-viewer/module.tsx. The rest of this note was not re-read."
+  details: "STA-1568: what a team trial shows about why it ended, and to whom."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T19:59:58.303237Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence added here against the read-a-trial-team-why and read-a-trial-no-trajectory blocks of read-a-trial.json. The rest of this note was not re-read."
+  details: "STA-1568: the trial guide gains a paragraph on why a team run ended."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:01.736898Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for run-groups-table.tsx, which now prints no model for a team-harness target with none. Searched the note for run-groups-table and runtime default and read the runs-table label sentence (harness@version), which is unchanged. The rest was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:04.473955Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for runs-table.tsx and runs-activity.tsx, which now print no model for a team-harness run with none. Searched the note for runs-table, runs-activity and runtime default; no sentence states the model fallback. The rest was not re-read."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:07.956666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for benchmark-analyze.tsx, where the run group label now omits the model for a team-harness target with none. Searched each note for unresolved model and configurationLabel; no match. The notes were not re-read."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:07.956666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for benchmark-analyze.tsx, where the run group label now omits the model for a team-harness target with none. Searched each note for unresolved model and configurationLabel; no match. The notes were not re-read."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:07.956666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for benchmark-analyze.tsx, where the run group label now omits the model for a team-harness target with none. Searched each note for unresolved model and configurationLabel; no match. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:07.956666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for benchmark-analyze.tsx, where the run group label now omits the model for a team-harness target with none. Searched each note for unresolved model and configurationLabel; no match. The notes were not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:07.956666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for benchmark-analyze.tsx, where the run group label now omits the model for a team-harness target with none. Searched each note for unresolved model and configurationLabel; no match. The notes were not re-read."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:07.956666Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for benchmark-analyze.tsx, where the run group label now omits the model for a team-harness target with none. Searched each note for unresolved model and configurationLabel; no match. The notes were not re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:11.014674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for data/client.ts, which now reads a team run's ending into the trial and its transcript. Searched each note for fetchTranscript and runtime default; no match. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:00:11.014674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for data/client.ts, which now reads a team run's ending into the trial and its transcript. Searched each note for fetchTranscript and runtime default; no match. The notes were not re-read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-24T20:44:17.335280Z"
+  kind: reread
+  status: pass
+  method: "Read the clause added about a cut listing against trial-team.tsx's truncated line. The rest of this note was not re-read."
+  details: "STA-1568: the team section says when the file listing was cut."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T00:36:16.071774Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Messages sentence against web/src/lib/team-run.ts readTeamMessages. The rest of this note was not re-read."
+  details: "STA-1568 review: a message with no number is listed, as ingest counts it."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T01:08:24.660230Z"
+  kind: reread
+  status: pass
+  method: "read web/src/components/trial-team.tsx lines 21-118 against the changed Team file-listing sentence"
+  details: "cut listing: enabled on listing.data.truncated, lists root, <trial>/steps and each <folder>/agent/hub one directory at a time with the same phase, and Messages reads the messages.json found there; only the changed sentence was re-read"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T01:39:32.496768Z"
+  kind: reread
+  status: pass
+  method: "read web/src/components/trial-team.tsx lines 42-62 and 74-93 against the changed words 'read and shown'"
+  details: "canReadFolder gates the listing query and, since this change, the cached listing and hub paths the panel renders; only that sentence was re-read"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T02:09:36.011418Z"
+  kind: reread
+  status: pass
+  method: "read web/src/components/trial-team.tsx lines 23-37, 51-70 and 86-96 and run-folder.tsx lines 446-452 against the added 404 sentence"
+  details: "missing = phase and (the full listing or, when cut, a hub one-directory listing) unavailable; same condition as RunFolder; only the added sentence was checked"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1568-team-run-reasons"
+  at: "2026-12-25T02:38:36.685371Z"
+  kind: reread
+  status: pass
+  method: "read web/src/modules/transcript-viewer/module.tsx's ending lines and web/src/lib/team-run.ts's recipient line against the two changed sentences"
+  details: "calm = no exception type, no message and team.ended absent or ending ' finished'; a null to reads all, any other non-list reads empty; only those two sentences were checked"
