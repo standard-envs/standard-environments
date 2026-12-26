@@ -1578,6 +1578,21 @@ it.each([
   expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
 });
 
+it("holds the Retry read of a failed team run that opens on its log until the list naming the log has answered", async () => {
+  const listed = Promise.withResolvers<Response>();
+  const { reads, impl } = teamRetryFetch(() => listed.promise);
+  await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status: "failed" }, transcript: { agent: "team-harness", model: null }, fetchImpl: impl });
+
+  await waitFor(() => expect(reads).toContain("list"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(reads).not.toContain("full");
+
+  listed.resolve(Response.json([{ name: "live/combined.log", kind: "task-log", media_type: "text/plain", size_bytes: 40, modified_at: null }]));
+  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+  expect(reads.filter((read) => read === "list")).toHaveLength(1);
+});
+
 it("holds the Retry read for a team run known only by the trial read's harness, before its transcript answers", /** An imported regrade stores no seats (ADR-0076). */ async () => {
   const listed = Promise.withResolvers<Response>();
   const { reads, impl, fetchImpl } = teamRetryFetch(() => listed.promise);

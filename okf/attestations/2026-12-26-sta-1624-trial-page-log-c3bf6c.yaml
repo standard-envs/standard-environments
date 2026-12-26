@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: Named because it covers routers/trials.py. Searched for trials.py, artifacts and live_log: the hits are the sources entry and the trial stream's authorization, which this change leaves alone. The note was not re-read."
   details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T03:19:01.606840Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log bullet and the sentence on the task page's own list read in the team transcripts bullet against opensOnLog, listFirst and retryWaits in workbench.tsx and teamTracesQuery in team-transcripts.tsx, after the rebase on STA-1602. The rest of the note was not re-read."
+  details: "STA-1624: a failed team run that opens on its log holds the Retry grading read until the file list has answered or failed, as a finished one does."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T03:19:04.642383Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on when Retry grading is drawn against listFirst and retryWaits in workbench.tsx, after the rebase on STA-1602. The rest of the note was not re-read."
+  details: "STA-1624: a failed team run that opens on its log holds the Retry grading read until the file list has answered or failed, as a finished one does."

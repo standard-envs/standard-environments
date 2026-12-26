@@ -272,7 +272,8 @@ chips, offering "Retry grading" when the server marks the trial's grading
 failure retryable and naming why not otherwise. The control reads the trial with its regrade
 fields, which is slow for the run's submitter, so the page draws it only once its own trial read
 has answered or failed, and, on a finished team run where neither the job nor the trial failed,
-once the agents' transcript list has answered or failed too (2026-12-25, STA-1602; every lane).
+once the agents' transcript list has answered or failed too (2026-12-25, STA-1602; every lane). A failed
+team run that opens on its log waits for that list as well, since the list names the log (STA-1624).
 Its lane picker has Recheck readiness to refresh the available lanes before retrying.
 Both grading actions keep an explicit lane choice and block submission if its
 readiness is unknown or the lane is unavailable without a preparation path.

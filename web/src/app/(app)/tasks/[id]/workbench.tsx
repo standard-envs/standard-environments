@@ -245,11 +245,6 @@ export function Workbench({
   const people = usePersonNames(task ? [task.org] : []);
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
-  // The Retry control's slow read waits for a team's agent list; a failed run opens on Logs, which asks for no list.
-  const listFirst = Boolean(retainedTrial && sourceJobTerminal && isTeamTrial && !runHasError);
-  const teamList = useQuery({ ...teamTracesQuery(retainedTrial ?? "", identity.userId), enabled: listFirst });
-  // Fetched is answered or refused at least once, so a re-read after a failure never takes the control away.
-  const retryWaits = !trialRead.isFetched || listFirst && !teamList.isFetched;
   const startRun = useCallback(() => {
     if (taskRunRefusal) return;
     setConfiguring(false);
@@ -264,11 +259,16 @@ export function Workbench({
   // The run whose log ended without a line, so the page opens on what it does have.
   const [emptyJob, setEmptyJob] = useState<string>();
   const markEmpty = useCallback(() => setEmptyJob(run.job?.id), [run.job?.id]);
-  // The run this page saw live: its failure moves a reader to Logs, as opening a failed run does not.
+  // The run this page saw live: its failure moves a reader to Logs. Opening a run that had failed does not.
   const [liveJob, setLiveJob] = useState<string>();
   if (run.job && !sourceJobTerminal && liveJob !== run.job.id) setLiveJob(run.job.id);
   const logEmpty = emptyJob !== undefined && emptyJob === run.job?.id;
   const opensOnLog = Boolean(task?.liveLog) && !logEmpty && !(runHasError && liveJob === run.job?.id);
+  // The Retry control's slow read waits for a team's file list, except on a failed run that opens on Logs, which asks for none.
+  const listFirst = Boolean(retainedTrial && sourceJobTerminal && isTeamTrial && (opensOnLog || !runHasError));
+  const teamList = useQuery({ ...teamTracesQuery(retainedTrial ?? "", identity.userId), enabled: listFirst });
+  // Fetched is answered or refused at least once, so a re-read after a failure never takes the control away.
+  const retryWaits = !trialRead.isFetched || listFirst && !teamList.isFetched;
   const launch = run.start;
   /** Start the version's own start.sh; a refused start leaves the setup and its picks open. */
   const startPackage = useCallback(async (request: RunLaunchRequest) => {

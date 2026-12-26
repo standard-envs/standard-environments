@@ -4,9 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DownloadTrace } from "@/components/download-trace";
+import { teamTracesQuery } from "@/components/team-transcripts";
 import { Button } from "@/components/ui/button";
 import { useLiveTranscript } from "@/data/hooks";
-import { fetchTrialTrace, fetchTrialTraces, isLiveTrialReference, taskLogOf, tracesQueryKey } from "@/data/trial-stream";
+import { fetchTrialTrace, isLiveTrialReference, taskLogOf } from "@/data/trial-stream";
 import { redactSecrets } from "@/lib/atif";
 import { followsAfterScroll, stayAtEnd, toEnd } from "@/lib/follow-end";
 import { cn } from "@/lib/utils";
@@ -83,11 +84,7 @@ function LogOf(view: LogOfProps) {
   const { reference, devUserId, running, cancel, onText } = view;
   // Set once: the end of a run never takes an open stream, and the reader's place in it, away.
   const [ended] = useState(!running && !isLiveTrialReference(reference));
-  const traces = useQuery({
-    queryKey: tracesQueryKey(reference, devUserId, false),
-    queryFn: () => fetchTrialTraces(reference, { outputs: false }),
-    enabled: ended,
-  });
+  const traces = useQuery({ ...teamTracesQuery(reference, devUserId), enabled: ended });
   const file = ended ? taskLogOf(traces.data) : undefined;
   if (ended && traces.isPending) return <LogText text="" running={false} empty={LOADING} actions={cancel} />;
   if (file) return <StoredLog trialId={reference} devUserId={devUserId} name={file.name} onText={onText} />;
