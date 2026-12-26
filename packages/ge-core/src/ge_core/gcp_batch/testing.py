@@ -28,6 +28,7 @@ from ge_core.gcp_batch.client import (
     BatchJobRequest,
     BatchJobView,
     ReservationHold,
+    TaskPreemptions,
 )
 from ge_core.gcp_batch.gpus import GPU_OFFERINGS
 from ge_core.gcp_batch.handle import batch_job_id
@@ -144,6 +145,10 @@ class FakeBatch:
         #: Every task group `machine_started` was asked for, in call order.
         self.machine_reads: list[str] = []
         self.machine_read_error: Exception | None = None
+        #: Preemption reports by job name; unset returns no preemptions.
+        self.preemptions: dict[str, TaskPreemptions] = {}
+        self.preemption_reads: list[str] = []
+        self.preemption_read_error: Exception | None = None
         self.reservations = reservations
         #: Opt in: a new job is RUNNING only when bound to a held reservation in
         #: its zone, else SCHEDULED. Off, jobs start QUEUED and tests set states.
@@ -212,6 +217,15 @@ class FakeBatch:
     async def spot_preempted(self, name: str) -> bool:
         """Default to an ordinary failure unless the test supplies a task event."""
         return False
+
+    async def task_preemptions(self, name: str) -> TaskPreemptions | None:
+        """Return configured `TaskPreemptions` for *name*, or raise if set."""
+        self.preemption_reads.append(name)
+        if self.preemption_read_error is not None:
+            raise self.preemption_read_error
+        return self.preemptions.get(
+            name.partition("/taskGroups/")[0], TaskPreemptions()
+        )
 
     async def machine_started(self, name: str) -> datetime | None:
         """The start the test gave the job of task group *name*, or its refusal."""

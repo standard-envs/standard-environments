@@ -60,6 +60,7 @@ from ge_core.gcp_batch.handle import (
     AdvanceTarget,
     GcpBatchHandle,
     PhaseRecord,
+    PreemptedSliceRecord,
     TerminalFailure,
     batch_job_id,
     secret_id_for,
@@ -1016,6 +1017,40 @@ class GcpBatchRunner:
         clients = await self._c()
         started = await billed_start(view, clients.batch.machine_started)
         return record.model_copy(update={"machine_started_at": started})
+
+    async def _with_preemptions(
+        self, typed: GcpBatchHandle, record: PhaseRecord, view: BatchJobView
+    ) -> PhaseRecord:
+        """Record exit-50001 slices once when a non-operator Spot phase terminates."""
+        if (
+            typed.operator_id is not None
+            or self._provisioning_of(typed) != "SPOT"
+            or view.state not in TERMINAL_STATES
+            or view.task_group is None
+            or record.preemption_checked
+        ):
+            return record
+        try:
+            clients = await self._c()
+            found = await clients.batch.task_preemptions(view.task_group)
+        except Exception as exc:  # noqa: BLE001 -- usage metering must not fail a run
+            logger.warning("preemption read failed for %s: %s", view.name, exc)
+            return record
+        if found is None:
+            return record.model_copy(update={"preemption_checked": True})
+        return record.model_copy(
+            update={
+                "preempted_slices": [
+                    PreemptedSliceRecord(running_at=s.running_at, ended_at=s.ended_at)
+                    for s in found.preempted_slices
+                ],
+                "preempted": found.final_preempted,
+                "final_running_at": (
+                    found.final_running_at if found.preempted_slices else None
+                ),
+                "preemption_checked": True,
+            }
+        )
 
     async def _list_jobs(
         self, label_filter: str, *, regions: list[str]
@@ -4294,6 +4329,8 @@ class GcpBatchRunner:
 
         if cancel_at is not None:
             if view.state == CANCELLED:
+                record = await self._with_preemptions(typed, typed.live(), view)
+                typed = _with_record(typed, record)
                 return await self._finish_group_grader_cancel(typed, cancel_at)
             if view.state in LIVE_STATES:
                 typed, waiting = await self._cancel_unstarted_grader(
@@ -4367,6 +4404,8 @@ class GcpBatchRunner:
                     # The final check saw the job running before we sent anything.
                     typed = typed.model_copy(update={"pause_cancel_requested_at": None})
             if typed.pause_cancel_requested_at is not None and view.state == CANCELLED:
+                record = await self._with_preemptions(typed, typed.live(), view)
+                typed = _with_record(typed, record)
                 return await self._finish_pause_cancel(typed, observer)
             if (
                 typed.pause_cancel_requested_at is not None
@@ -4461,6 +4500,9 @@ class GcpBatchRunner:
                         return await self._refuse_placement(typed, exc)
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
+        if view.state in TERMINAL_STATES:
+            record = await self._with_preemptions(typed, typed.live(), view)
+            typed = _with_record(typed, record)
         if view.state == CANCELLED and target is not None:
             if typed.cancel_requested or await _cancel_wanted(observer):
                 return await self._terminal(typed, RunStatus.CANCELLED, None)
@@ -4494,6 +4536,10 @@ class GcpBatchRunner:
                     lambda clients: clients.batch.spot_preempted(group),
                 )
             ):
+                record = record.model_copy(
+                    update={"preempted": True, "preemption_checked": True}
+                )
+                typed = _with_record(typed, record)
                 return await self._terminal(
                     typed,
                     RunStatus.FAILED,
@@ -4645,6 +4691,8 @@ class GcpBatchRunner:
             view = await self._get_job(job_name)
         typed = _with_record(typed, await self._looked(record, view))
         if view.state == CANCELLED:
+            record = await self._with_preemptions(typed, typed.live(), view)
+            typed = _with_record(typed, record)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         await self._write_handle(typed)
         return self._run_handle(
@@ -5299,15 +5347,29 @@ def _phase_endings(
 
 
 def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEnding:
-    """A record's attempt key (the Batch job id ending its name) and its times."""
+    """A record's attempt key, times, and any prior exit-50001 Spot slices."""
     assert record.job_name is not None
+    slices = [item.model_dump(mode="json") for item in record.preempted_slices]
+    if (
+        slices
+        and record.machine_started_at is not None
+        and record.preempted_slices[0].running_at is not None
+    ):
+        slices[0]["running_at"] = record.machine_started_at.isoformat()
+    if slices:
+        running_at = record.final_running_at
+        if running_at is None and completed:
+            running_at = record.preempted_slices[-1].ended_at or record.running_at
+    else:
+        running_at = record.machine_started_at or record.running_at
     return PhaseEnding(
         attempt_key=record.job_name.rsplit("/", 1)[-1],
-        running_at=record.machine_started_at or record.running_at,
+        running_at=running_at,
         ended_at=record.ended_at or now,
         completed=completed,
         machine_type=record.machine_type,
         usage=record.usage.model_dump(mode="json") if record.usage else None,
+        preempted_slices=slices,
     )
 
 
