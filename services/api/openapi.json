@@ -23878,8 +23878,18 @@
       },
       "Refine": {
         "additionalProperties": false,
-        "description": "`seen` is the newest round of the run that the page showed, or null.",
+        "description": "`seen` is the newest round shown, or null; `agent` overrides one round.",
         "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefineAgent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "lane": {
             "pattern": "^[^\\x00]+$",
             "title": "Lane",
@@ -23908,6 +23918,34 @@
           "seen"
         ],
         "title": "Refine",
+        "type": "object"
+      },
+      "RefineAgent": {
+        "additionalProperties": false,
+        "description": "CLI, model and effort for one round; the service checks and fills empty ones.",
+        "properties": {
+          "cli": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Cli",
+            "type": "string"
+          },
+          "effort": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Effort",
+            "type": "string"
+          },
+          "model": {
+            "pattern": "^[^\\x00]*$",
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cli",
+          "model",
+          "effort"
+        ],
+        "title": "RefineAgent",
         "type": "object"
       },
       "RefinementCreate": {
