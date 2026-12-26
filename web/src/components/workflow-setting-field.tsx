@@ -25,6 +25,19 @@ export interface SettingPlace {
   readonly owned: boolean;
 }
 
+/** Effective CLI and model an agent batch targets, checked against pending parent batches. */
+export interface AgentTarget {
+  readonly cli: string;
+  readonly model?: string;
+}
+
+/** Local optimistic selections for the split agent selects while writes are in flight. */
+export interface LocalAgent {
+  readonly cli?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
 /** Shared card save engine: debounced per-field saves, unified agent coordinator and one bottom status line. */
 export interface SettingSaver {
   /** Queue one save of *field*; *wait* ms debounce (default 600; 0 for selects). */
@@ -34,25 +47,19 @@ export interface SettingSaver {
     wait?: number,
     onSettled?: (ok: boolean) => void,
   ) => void;
-  /** Dispatch one agent change on the shared scope coordinator, deriving parent dependencies from *entries*. */
+  /** Dispatch one agent change on the shared scope coordinator, checking *expected* against pending parents. */
   readonly saveAgent: (
     entries: readonly (readonly [string, string])[],
-    onSettled?: (ok: boolean) => void,
+    expected: AgentTarget,
   ) => void;
   /** Current shared agent queue state for this scope across remounts. */
   readonly agentState: () => {
     readonly hasPendingParent: boolean;
     readonly suppressedRepair: boolean;
+    readonly pendingAgent: LocalAgent;
   };
   /** Record a field as having local unsaved edits (or clear it when settled or discarded). */
   readonly markDirty: (field: string, dirty: boolean, owner?: object) => void;
-}
-
-/** Local optimistic selections for the split agent selects while writes are in flight. */
-interface LocalAgent {
-  readonly cli?: string;
-  readonly model?: string;
-  readonly effort?: string;
 }
 
 /** The label of a choice's value, or the value itself for one with no choice. */
@@ -143,40 +150,24 @@ export function SettingRow({ setting, inherited, place, saver }: {
     control = <p className="break-words whitespace-pre-wrap text-[12px]">{valueText(setting, text)}</p>;
   } else if (setting.type === "agent") {
     control = (
-      <div className="space-y-1.5">
-        <AgentSettingField
-          setting={setting}
-          draft={draft as AgentDraft | null}
-          onDraft={(next) => {
-            setDraft(next);
-            agentDirtyRef.current = next !== null;
-            saver.markDirty(setting.name, next !== null, draftOwnerRef.current);
-          }}
-          onPick={(pick) => {
-            setDraft(pick);
-            agentDirtyRef.current = false;
-            saver.markDirty(setting.name, false, draftOwnerRef.current);
-            // Review (PR 4845, keep refused pick): typed boxes keep refused text, but selects and AgentSettingField
-            // (workflow-agent-field.tsx) revert to server state on refusal so the owner can re-select the refused
-            // option to retry while the bottom alert reports the error.
-            saver.save(setting.name, pick, 0, () => setDraft((now) => (now === pick ? null : now)));
-          }}
-        />
-        {own ? (
-          <button
-            type="button"
-            className="button-secondary"
-            onClick={() => {
-              setDraft(null);
-              agentDirtyRef.current = false;
-              saver.markDirty(setting.name, false, draftOwnerRef.current);
-              saver.save(setting.name, "", 0);
-            }}
-          >
-            {lane ? "Use the workflow's" : "Use the default"}
-          </button>
-        ) : null}
-      </div>
+      <AgentSettingField
+        setting={setting}
+        draft={draft as AgentDraft | null}
+        onDraft={(next) => {
+          setDraft(next);
+          agentDirtyRef.current = next !== null;
+          saver.markDirty(setting.name, next !== null, draftOwnerRef.current);
+        }}
+        onPick={(pick) => {
+          setDraft(pick);
+          agentDirtyRef.current = false;
+          saver.markDirty(setting.name, false, draftOwnerRef.current);
+          // Review (PR 4845, keep refused pick): typed boxes keep refused text, but selects and AgentSettingField
+          // (workflow-agent-field.tsx) revert to server state on refusal so the owner can re-select the refused
+          // option to retry while the bottom alert reports the error.
+          saver.save(setting.name, pick, 0, () => setDraft((now) => (now === pick ? null : now)));
+        }}
+      />
     );
   } else if (setting.type === "choice") {
     const saved = lane && !own ? "" : String(setting.value ?? "");
@@ -277,6 +268,20 @@ export function SettingRow({ setting, inherited, place, saver }: {
       <span className="self-start text-[12px] text-muted">{setting.label}</span>
       <div className="min-w-0 space-y-1">
         {control}
+        {controlled && own && (setting.type === "agent" || (setting.withheld !== null && TYPED.has(setting.type))) ? (
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              setDraft(null);
+              agentDirtyRef.current = false;
+              saver.markDirty(setting.name, false, setting.type === "agent" ? draftOwnerRef.current : undefined);
+              saver.save(setting.name, "", 0);
+            }}
+          >
+            {lane ? "Use the workflow's" : "Use the default"}
+          </button>
+        ) : null}
         {setting.help ? <p className="text-[11px] text-muted">{setting.help}</p> : null}
       </div>
     </div>
@@ -309,17 +314,16 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     cliRecord.inheritedFrom === "default" &&
     modelRecord.inheritedFrom === "default" &&
     effortRecord.inheritedFrom === "default";
-  const [local, setLocal] = useState<LocalAgent>({});
-  const seqRef = useRef(0);
   const correctedRef = useRef<string | null>(null);
 
   const ownCli = cliRecord.inheritedFrom === "lane";
   const ownModel = modelRecord.inheritedFrom === "lane";
   const ownEffort = effortRecord.inheritedFrom === "lane";
+  const { pendingAgent } = saver.agentState();
 
   const baseWfCli = String((wfCli ?? cliRecord).value ?? "");
   const laneCli = ownCli ? String(cliRecord.value ?? "") : "";
-  const queriedCli = (local.cli ?? (lane ? laneCli : baseWfCli)) || baseWfCli;
+  const queriedCli = (pendingAgent.cli ?? (lane ? laneCli : baseWfCli)) || baseWfCli;
   const asked = owned && (allDefault || appCli(queriedCli) !== undefined);
   const credentials = useRefinementCredentials(userId, workflowId, lane, asked);
 
@@ -341,40 +345,28 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     ? pluginPick!.agent.effort
     : String((wfEffort ?? effortRecord).value ?? "");
 
-  const cliShown = local.cli ?? (lane ? laneCli : wfCliVal);
+  const cliShown = pendingAgent.cli ?? (lane ? laneCli : wfCliVal);
   const effectiveCli = cliShown || wfCliVal;
   const laneModel = ownModel ? String(modelRecord.value ?? "") : "";
-  const modelShown = local.model ?? (lane ? laneModel : rawWfModelVal);
+  const modelShown = pendingAgent.model ?? (lane ? laneModel : rawWfModelVal);
   const rawEffectiveModel = modelShown || rawWfModelVal;
-  const serviceInstead = local.cli === undefined && local.model === undefined ? modelRecord.instead : null;
+  const serviceInstead = pendingAgent.cli === undefined && pendingAgent.model === undefined ? modelRecord.instead : null;
   // Prefer the service's effective model when presenting read-only state or choosing efforts, while keeping raw saved value.
   let effectiveModel = rawEffectiveModel;
   if (!usingPluginsAgent) {
     if (serviceInstead) effectiveModel = serviceInstead;
-    else if (local.model !== undefined) effectiveModel = local.model || effectiveWfModelVal;
+    else if (pendingAgent.model !== undefined) effectiveModel = pendingAgent.model || effectiveWfModelVal;
   }
   const laneEffort = ownEffort ? String(effortRecord.value ?? "") : "";
-  const effortShown = local.effort ?? (lane ? laneEffort : wfEffortVal);
+  const effortShown = pendingAgent.effort ?? (lane ? laneEffort : wfEffortVal);
   const effectiveEffort = effortShown || wfEffortVal;
-
-  /** Dispatch any agent write (user change, Plugins materialization or repair) through one coordinator. */
-  const submitAgent = (
-    entries: readonly (readonly [string, string])[],
-    nextLocal: LocalAgent | ((was: LocalAgent) => LocalAgent) | null,
-  ) => {
-    const seq = ++seqRef.current;
-    if (nextLocal !== null) setLocal(nextLocal);
-    saver.saveAgent(entries, () => {
-      if (seqRef.current === seq) setLocal({});
-    });
-  };
 
   // Correct a model listed under another CLI in `choices` (owner only); never write solely because `instead` exists.
   // Review (PR 4845, send lane repair to workflow): saves in the active scope (lane or workflow);
   // repairing to workflow from a lane with its own CLI would corrupt the workflow and sibling lanes.
   useEffect(() => {
     if (!owned || allDefault || !rawEffectiveModel) return;
-    if (local.cli !== undefined || local.model !== undefined || local.effort !== undefined) return;
+    if (pendingAgent.cli !== undefined || pendingAgent.model !== undefined || pendingAgent.effort !== undefined) return;
     const { hasPendingParent, suppressedRepair } = saver.agentState();
     if (hasPendingParent || suppressedRepair) return;
     const listed = modelsOf(cliRecord, effectiveCli);
@@ -395,10 +387,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     const entries: (readonly [string, string])[] = nextEffort !== effortShown
       ? [["model", replacement], ["effort", nextEffort]]
       : [["model", replacement]];
-    const seq = ++seqRef.current;
-    saver.saveAgent(entries, () => {
-      if (seqRef.current === seq) setLocal({});
-    });
+    saver.saveAgent(entries, { cli: effectiveCli, model: replacement });
   }, [
     owned,
     allDefault,
@@ -406,9 +395,9 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     rawEffectiveModel,
     effectiveEffort,
     effortShown,
-    local.cli,
-    local.model,
-    local.effort,
+    pendingAgent.cli,
+    pendingAgent.model,
+    pendingAgent.effort,
     cliRecord,
     modelRecord.instead,
     workflowId,
@@ -443,9 +432,9 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   const onCliChange = (nextCli: string) => {
     const nextEffCli = nextCli || wfCliVal;
     const firstModel = lane && !nextCli ? "" : (modelsOf(cliRecord, nextEffCli)[0]?.value ?? "");
-    submitAgent(
+    saver.saveAgent(
       [["cli", nextCli], ["model", firstModel], ["effort", ""]],
-      { cli: nextCli, model: firstModel, effort: "" },
+      { cli: nextEffCli, model: firstModel || effectiveWfModelVal },
     );
   };
 
@@ -468,25 +457,17 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     } else {
       entries = [["model", nextModel], ["effort", nextEffort]];
     }
-    submitAgent(entries, (was) => ({
-      ...was,
-      ...(materialize ? { cli: effectiveCli } : {}),
-      model: nextModel,
-      ...(materialize || !keepEffort ? { effort: nextEffort } : {}),
-    }));
+    saver.saveAgent(entries, { cli: effectiveCli, model: nextEffModel });
   };
 
   /** Save effort (materializing Plugins CLI/model on first edit), dependent on pending CLI or model saves. */
   const onEffortChange = (nextEffort: string) => {
     const { hasPendingParent } = saver.agentState();
-    if (usingPluginsAgent && !hasPendingParent) {
-      submitAgent(
-        [["cli", effectiveCli], ["model", effectiveModel], ["effort", nextEffort]],
-        { cli: effectiveCli, model: effectiveModel, effort: nextEffort },
-      );
-      return;
-    }
-    submitAgent([["effort", nextEffort]], (was) => ({ ...was, effort: nextEffort }));
+    const expected: AgentTarget = { cli: effectiveCli, model: effectiveModel };
+    const entries: (readonly [string, string])[] = usingPluginsAgent && !hasPendingParent
+      ? [["cli", effectiveCli], ["model", effectiveModel], ["effort", nextEffort]]
+      : [["effort", nextEffort]];
+    saver.saveAgent(entries, expected);
   };
 
   const effectiveCliLabel = choiceLabel(cliRecord, effectiveCli);
@@ -544,6 +525,8 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
               <SelectOptions options={effortOptions} value={effortShown} />
             </select>
           ) : (
+            // Review (PR 4857, lane read-only effort): GET /settings returns saved or inherited effort
+            // verbatim (only launch coerces it) and shared responses omit choices[].models.
             <p className="break-words text-[12px]">{effectiveEffort || "The CLI's own default"}</p>
           )}
           {effortRecord.help ? <p className="text-[11px] text-muted">{effortRecord.help}</p> : null}

@@ -941,21 +941,23 @@ get no control and make zero writes. Target uses app-owned repository links stri
 requested scope (workflow embeds `WorkflowRepository`; a lane stays unlinked with no workflow
 fallback). `extras` (`folders`, "Skills and plugins to bundle") takes multiline
 repository-root-relative folders independently of Target's link scope with withheld/Replace
-handling, refusal draft preservation and clear-to-reset. `WorkflowRepository` (`key="target"`)
+and own-scope reset handling, refusal draft preservation and clear-to-reset. `WorkflowRepository` (`key="target"`)
 and `WorkflowDatabase` (`key="database"`, after `linear` or at the foot) render as direct keyed
 siblings in one flat list so pending or 503 transitions never remount open pickers or forms. A
 lane's `group` and workflow `hide_off` stay on the workflows list. Split `cli`/`model`/`effort`
 records render as three linked selects (`AgentSettingsRows` in `workflow-setting-field.tsx`,
 preserving legacy `type: "agent"` controls with reset and raw `model.value` vs. effective
 `model.instead`, never writing solely because `instead` exists). A per-`(QueryClient, userId,
-workflowId, lane)` `ScopeCoordinator` (`WeakMap`, client-local drafts, errors and status) and
-cross-client `SCOPE_LIFECYCLES` record (holding non-secret per-queue `chains`, direct
-`pendingCli`/`pendingModel` outcome handles, `pendingAgentBatches`, `interrupted`, and active
+workflowId, lane)` `ScopeCoordinator` (`WeakMap`, client-local drafts, errors, status, and
+same-client `pendingAgent` cleared on that client's last agent batch) and cross-client
+`SCOPE_LIFECYCLES` record (holding non-secret per-queue `chains`, direct `pendingCli`/`pendingModel`
+outcome and target handles, `pendingAgentBatches`, `suppressedRepair`, `interrupted`, and active
 `views`) serialize agent and field saves across remounts and `ViewerQueryClient` replacements,
-skip dependent agent writes on parent refusal or client retirement (surfacing a non-sensitive
-notice in the active scope when no local refusal or interruption banner is already shown, cleared
-by a later successful agent save), suppress automatic cross-CLI repair after a `cli`/`model`
-refusal until a subsequent `cli`/`model` save succeeds (effort alone does not clear it) and on
+skip dependent agent writes on parent refusal, client retirement, or expected CLI/model target
+mismatch (surfacing a non-sensitive notice in the active scope when no local refusal or
+interruption banner is already shown, cleared by a later successful agent save), suppress
+automatic cross-CLI repair across client replacements (including refusal after retirement) until a
+subsequent active `cli`/`model` save succeeds (effort alone does not clear it) and on
 account-interrupted partial agent writes until a successful active owner agent batch clears the
 interruption, cancel pre-commit GETs on late commits, prevent cross-account writes or fetches,
 clear abandoned legacy agent dirty markers on unmount without disturbing other drafts or timers,
