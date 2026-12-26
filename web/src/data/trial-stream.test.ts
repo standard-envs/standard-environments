@@ -1757,3 +1757,21 @@ describe("empty trajectory preview opt-in", () => {
     ]);
   });
 });
+
+it("keeps the server's refusal on a listed output and on an archive member", async () => {
+  const row = { name: "artifacts/out.tar", media_type: "application/x-tar", size_bytes: 9, truncated: false };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json([
+        { ...row, kind: "output-archive", members: [{ name: "big.log", media_type: "text/plain", size_bytes: 9, downloadable: false }] },
+        { ...row, name: "artifacts/huge.csv", kind: "output-file", downloadable: false },
+      ]),
+    ),
+  );
+
+  const [archive, file] = await fetchTrialTraces("36af7554-ad7d-4141-b9bb-d31b12933aa0");
+
+  expect(archive!.members![0]!.downloadable).toBe(false);
+  expect(file!.downloadable).toBe(false);
+});

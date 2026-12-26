@@ -182,6 +182,8 @@ class TrialArtifactMemberRead(BaseModel):
     name: str
     media_type: str
     size_bytes: int
+    #: False for a member listed but never served: over the cap, or named as an archive.
+    downloadable: bool = True
 
 
 class TrialArtifactRead(BaseModel):
@@ -202,6 +204,9 @@ class TrialArtifactRead(BaseModel):
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
     members: tuple[TrialArtifactMemberRead, ...] = ()
+    #: False for an output these routes do not serve: a file over its cap (a large text
+    #: one may still be in the run folder), or a refused archive, with no member listed.
+    downloadable: bool = True
 
 
 class TrialArtifactContent(TrialArtifactRead):
@@ -1141,8 +1146,11 @@ def _output_declaration(record: object) -> tuple[str, str] | None:
     return kind, destination
 
 
-def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
-    """The output files and archives the trial's manifest records."""
+def _output_catalog(
+    resolved: ResolvedTrialArtifacts, refused: list[tuple[_Entry, int]] | None = None
+) -> list[_Entry]:
+    """The manifest's output files and archives that can be opened; *refused*
+    collects the ones too large to open, each with its size."""
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
@@ -1215,11 +1223,28 @@ def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
             if found is None or (
                 entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
             ):
+                # Review finding shown invalid: no incident, so no cap (Code rule
+                # 12). Sparse local files use no disk: 12,000 such rows listed in
+                # under 2 s (2026-12-25).
+                if refused is not None and (size := _recorded_size(entry)) is not None:
+                    refused.append((entry, size))
                 continue
             entries.append(entry)
             if len(entries) >= MAX_OUTPUT_MEMBERS:
                 return entries
     return entries
+
+
+def _recorded_size(entry: _Entry) -> int | None:
+    """A file's size, also one too large to open; None when absent or unsafe."""
+    if entry.tree is None:
+        opened = _open_local(entry, _owned_file)
+        if opened is None:
+            return None
+        os.close(opened[0])
+        return opened[1].st_size
+    stored = entry.tree.entries.get(entry.stored_path)
+    return None if stored is None or stored.digest is None else stored.size or 0
 
 
 def _is_tar_archive(name: str) -> bool:
@@ -1237,8 +1262,8 @@ def _media_type(name: str, kind: str) -> str:
 def _scan_archive(
     entry: _Entry, wanted: str | None = None
 ) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
-    """One streamed pass over a retained archive: its listable members under
-    today's caps, plus *wanted*'s bytes when it is one; None when refused."""
+    """One streamed pass over a retained archive: its safely named members, plus
+    *wanted*'s bytes when it is one that can be served; None when refused."""
     opened = _open_entry(entry)
     if opened is None:
         return None
@@ -1287,20 +1312,21 @@ def _archive_pass(
             if expanded > MAX_OUTPUT_EXPANDED_BYTES or member.name in names:
                 return None
             names.add(member.name)
-            if (
-                member.size > MAX_OUTPUT_MEMBER_BYTES
-                or not _safe_member_name(member.name)
-                or _is_nested_archive(member.name)
-            ):
+            if not _safe_member_name(member.name):
                 continue
+            servable = (
+                member.size <= MAX_OUTPUT_MEMBER_BYTES
+                and not _is_nested_archive(member.name)
+            )
             members.append(
                 TrialArtifactMemberRead(
                     name=member.name,
                     media_type=_media_type(member.name, "output-member"),
                     size_bytes=member.size,
+                    downloadable=servable,
                 )
             )
-            if member.name == wanted:
+            if servable and member.name == wanted:
                 extracted = archive.extractfile(member)
                 if extracted is None:
                     return None
@@ -1595,7 +1621,8 @@ def list_artifacts(
         )
     if not outputs:
         return rows
-    for entry in _output_catalog(resolved):
+    refused: list[tuple[_Entry, int]] = []
+    for entry in _output_catalog(resolved, refused):
         found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None or (
             entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
@@ -1603,12 +1630,13 @@ def list_artifacts(
             continue
         size, modified_at = found
         members: tuple[TrialArtifactMemberRead, ...] = ()
+        discovered = None
         if entry.kind == "output-archive":
             discovered = _archive_members(entry)
-            if discovered is None:
-                continue
             members = tuple(
-                member for member in discovered if _unmasked(resolved, member.name)
+                member
+                for member in discovered or ()
+                if _unmasked(resolved, member.name)
             )
         rows.append(
             TrialArtifactRead(
@@ -1619,8 +1647,24 @@ def list_artifacts(
                 modified_at=modified_at,
                 truncated=(entry.kind == "output-file" and size > MAX_ARTIFACT_BYTES),
                 members=members,
+                # Review finding shown invalid: `/artifacts/{name}/download` takes
+                # only `output-file` entries from this catalog, so a refused tar
+                # cannot leave through it.
+                downloadable=entry.kind != "output-archive" or discovered is not None,
             )
         )
+    rows.extend(
+        TrialArtifactRead(
+            name=entry.name,
+            kind=entry.kind,
+            media_type=_media_type(entry.name, entry.kind),
+            size_bytes=size,
+            truncated=False,
+            downloadable=False,
+        )
+        for entry, size in refused
+        if _unmasked(resolved, entry.name)
+    )
     return rows
 
 
@@ -4211,14 +4255,21 @@ def _safe_directory(descriptor: int) -> None:
         raise OSError("trial artifact is not in a safe directory")
 
 
-def _safe_file(file_stat: os.stat_result) -> None:
+def _owned_file(file_stat: os.stat_result) -> None:
+    """Our own single-link regular file that no one else can write, of any size."""
     if (
         not stat.S_ISREG(file_stat.st_mode)
         or file_stat.st_uid != os.geteuid()
         or file_stat.st_nlink != 1
         or stat.S_IMODE(file_stat.st_mode) & 0o022
-        or file_stat.st_size > MAX_SOURCE_BYTES
     ):
+        raise OSError("trial artifact is not a safe regular file")
+
+
+def _safe_file(file_stat: os.stat_result) -> None:
+    """An `_owned_file` small enough to read."""
+    _owned_file(file_stat)
+    if file_stat.st_size > MAX_SOURCE_BYTES:
         raise OSError("trial artifact is not a safe regular file")
 
 
@@ -4246,8 +4297,10 @@ def _open_entry(entry: _Entry) -> _Opened | None:
     return None if opened is None else _LocalFile(*opened)
 
 
-def _open_local(entry: _Entry) -> tuple[int, os.stat_result] | None:
-    """Descriptor-relative open of a file on this host, or None if unsafe."""
+def _open_local(
+    entry: _Entry, check: Callable[[os.stat_result], None] | None = None
+) -> tuple[int, os.stat_result] | None:
+    """Descriptor-relative open of a host file, or None if *check* refuses it."""
     try:
         _require_descriptor_traversal()
     except OSError:
@@ -4273,7 +4326,7 @@ def _open_local(entry: _Entry) -> tuple[int, os.stat_result] | None:
             return None
         try:
             file_stat = os.fstat(descriptor)
-            _safe_file(file_stat)
+            (check or _safe_file)(file_stat)
         except BaseException:
             os.close(descriptor)
             raise

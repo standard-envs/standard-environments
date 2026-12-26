@@ -1,0 +1,105 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:01:58.224477Z"
+  kind: reread
+  status: pass
+  method: "Read the artifact-serving paragraph against _output_catalog, _recorded_size, _scan_archive, _archive_pass and list_artifacts in trial_artifacts.py. The rest of the note was not re-read."
+  details: "Outputs names the files, members and archives it will not serve."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:01.720138Z"
+  kind: reread
+  status: pass
+  method: "Read the workbench tabs paragraph against listsOutputs and TrialOutputs in trial-outputs.tsx. The rest of the note was not re-read."
+  details: "Outputs marks a file it cannot serve."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:05.032260Z"
+  kind: reread
+  status: pass
+  method: "Read the run pane's Outputs paragraph and the team transcripts paragraph against workbench.tsx, trial-outputs.tsx, run-folder.tsx and the list mapping in trial-stream.ts. The rest of the note was not re-read."
+  details: "The Outputs tab names rows it cannot serve; the run folder's mark is shared with it."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:08.581952Z"
+  kind: reread
+  status: pass
+  method: "Read the artifact-listing paragraph against artifact_page, list_artifacts and _scan_archive in trial_artifacts.py. The rest of the note was not re-read."
+  details: "An archive over the byte cap is named without being read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-25T23:02:11.908319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
+  details: "No behaviour these notes describe changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-26T02:39:34.726982Z"
+  kind: reread
+  status: pass
+  method: "Re-read the output-archive paragraph and its new sentence against _output_catalog, list_artifacts, _manifest_row and _run_file_read in trial_artifacts.py, and ran a local and a stored tree through both download routes. The rest of the note was not re-read."
+  details: "The Outputs mark reads no download here; the run folder still serves a large text file."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-26T02:39:38.921945Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed Outputs sentence in each against TrialOutputs in trial-outputs.tsx and NotServed in run-folder.tsx. The rest of each note was not re-read."
+  details: "The Outputs mark reads no download here."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-26T02:39:38.921945Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed Outputs sentence in each against TrialOutputs in trial-outputs.tsx and NotServed in run-folder.tsx. The rest of each note was not re-read."
+  details: "The Outputs mark reads no download here."

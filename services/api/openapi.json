@@ -34378,6 +34378,11 @@
       "TrialArtifactContent": {
         "description": "Scrubbed text: a trace whole, a retained output's head when truncated.",
         "properties": {
+          "downloadable": {
+            "default": true,
+            "title": "Downloadable",
+            "type": "boolean"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -34436,6 +34441,11 @@
       },
       "TrialArtifactMemberRead": {
         "properties": {
+          "downloadable": {
+            "default": true,
+            "title": "Downloadable",
+            "type": "boolean"
+          },
           "media_type": {
             "title": "Media Type",
             "type": "string"
@@ -34460,6 +34470,11 @@
       "TrialArtifactRead": {
         "description": "One trace or retained output a trial produced, as a listing row.\n\nDeliberately not in ``schemas.py``: the artifact routes are the only thing\nthat returns these, and the module that computes them is the module that\nshould own their shape.",
         "properties": {
+          "downloadable": {
+            "default": true,
+            "title": "Downloadable",
+            "type": "boolean"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"

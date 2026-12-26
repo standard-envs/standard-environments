@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -8,6 +8,7 @@ import type { TrialTrace } from "@/data/trial-stream";
 import {
   OutputLinkBoundary,
   TrialOutputs,
+  listsOutputs,
   resolveOutputHref,
 } from "./trial-outputs";
 
@@ -275,3 +276,79 @@ it("gives outputs whose names differ only in punctuation their own links", () =>
   expect(dotted).not.toBe(dashed);
 });
 
+
+it("names what it will not serve, with nothing to open or download", async () => {
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
+  const rows: readonly TrialTrace[] = [
+    {
+      ...ROWS[0]!,
+      members: [
+        { name: "app/report.pdf", mediaType: "application/pdf", sizeBytes: 2400 },
+        { name: "app/big.log", mediaType: "text/plain", sizeBytes: 40_000_000, downloadable: false },
+      ],
+    },
+    { ...ROWS[0]!, name: "artifacts/oversized.tar.gz", members: [], downloadable: false },
+    { ...ROWS[0]!, name: "artifacts/huge.csv", kind: "output-file", mediaType: "text/csv", members: [], downloadable: false },
+  ];
+  window.history.replaceState(null, "", `#${resolveOutputHref("app/big.log", rows).slice(1)}`);
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={rows} />
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: /show 4 outputs/i }));
+  for (const name of ["app/big.log", "artifacts/oversized.tar.gz", "artifacts/huge.csv"]) {
+    expect(screen.getByText(name)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  }
+  expect(screen.getAllByText("no download here")).toHaveLength(3);
+  expect(screen.queryByText("not served")).not.toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(1);
+  expect(fetched).not.toHaveBeenCalled();
+});
+
+it("shows the output a link names in a collapsed list, served or download-only", async () => {
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
+  const scrolled: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+  const rows: readonly TrialTrace[] = [
+    {
+      ...ROWS[0]!,
+      members: [
+        { name: "app/report.pdf", mediaType: "application/pdf", sizeBytes: 2400 },
+        { name: "app/big.log", mediaType: "text/plain", sizeBytes: 40_000_000, downloadable: false },
+      ],
+    },
+  ];
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <OutputLinkBoundary rows={rows}>
+        <a href="app/big.log">the log</a>
+        <a href="app/report.pdf">the report</a>
+        <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={rows} />
+      </OutputLinkBoundary>
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("link", { name: "the log" }));
+  expect(await screen.findByText("app/big.log")).toBeInTheDocument();
+  expect(screen.getByText("no download here")).toBeInTheDocument();
+  expect(screen.queryByText("app/report.pdf")).not.toBeInTheDocument();
+  await waitFor(() => expect(scrolled.at(-1)).toContain("app/big.log"));
+
+  await user.click(screen.getByRole("link", { name: "the report" }));
+  expect(await screen.findByText("app/report.pdf")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "download" })).toBeInTheDocument();
+  await waitFor(() => expect(scrolled.at(-1)).toContain("app/report.pdf"));
+  expect(fetched).not.toHaveBeenCalled();
+});
+
+it("counts an unserved archive as an output, and an archive with no member as none", () => {
+  expect(listsOutputs([{ ...ROWS[0]!, members: [], downloadable: false }])).toBe(true);
+  expect(listsOutputs([{ ...ROWS[0]!, members: [] }])).toBe(false);
+});

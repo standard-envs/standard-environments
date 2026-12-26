@@ -626,6 +626,7 @@ const artifactMemberSchema = z.object({
   name: z.string().min(1),
   media_type: z.string().min(1),
   size_bytes: z.number().int().nonnegative(),
+  downloadable: z.boolean().default(true),
 });
 
 const artifactSchema = z.object({
@@ -646,6 +647,7 @@ const artifactSchema = z.object({
   // Only an output file's retained head is ever cut; a trace is served whole.
   truncated: z.boolean().default(false),
   members: z.array(artifactMemberSchema).optional(),
+  downloadable: z.boolean().default(true),
 });
 
 const artifactContentSchema = artifactSchema.extend({ text: z.string() });
@@ -658,12 +660,16 @@ export interface TrialTrace {
   readonly modifiedAt: string | null;
   readonly truncated: boolean;
   readonly members?: readonly TrialOutputMember[];
+  /** False for an output the server lists but does not serve from this list. */
+  readonly downloadable?: boolean;
 }
 
 export interface TrialOutputMember {
   readonly name: string;
   readonly mediaType: string;
   readonly sizeBytes: number;
+  /** False for a member the server lists but never serves. */
+  readonly downloadable?: boolean;
 }
 
 export interface TrialOutputContent extends TrialOutputMember {
@@ -708,12 +714,14 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
     sizeBytes: wire.size_bytes,
     modifiedAt: wire.modified_at,
     truncated: wire.truncated,
+    ...(wire.downloadable ? {} : { downloadable: false }),
     ...(wire.members
       ? {
           members: wire.members.map((member) => ({
             name: member.name,
             mediaType: member.media_type,
             sizeBytes: member.size_bytes,
+            ...(member.downloadable ? {} : { downloadable: false }),
           })),
         }
       : {}),

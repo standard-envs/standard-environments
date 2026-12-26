@@ -365,7 +365,7 @@ def test_safe_member_name_rejects_traversal_absolute_and_non_normalized_paths() 
 def test_scan_archive_enforces_caps_dedup_safety_and_eof_digest_drain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`_scan_archive` filters unsafe/nested members, enforces caps, and drains EOF."""
+    """`_scan_archive` drops unsafe names, never reads nested ones, enforces caps."""
     tar_bytes = _build_tar(
         [
             ("subdir", b"", "dir"),
@@ -383,8 +383,13 @@ def test_scan_archive_enforces_caps_dedup_safety_and_eof_digest_drain(
     scanned = ta._scan_archive(entry, wanted="good/report.txt")
     assert scanned is not None
     members, payload = scanned
-    assert [m.name for m in members] == ["good/report.txt"]
+    assert [(m.name, m.downloadable) for m in members] == [
+        ("inner.tar.gz", False),
+        ("good/report.txt", True),
+    ]
     assert payload == b"hello-world"
+    nested = ta._scan_archive(entry, wanted="inner.tar.gz")
+    assert nested is not None and nested[1] is None
     assert digest_bytes(tar_bytes) in store.eof_digests
 
     # Uncompressed tar with trailing padding forces the explicit EOF digest drain.
@@ -498,6 +503,88 @@ def test_output_member_read_scrubbed_head_and_downloads(
     monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 4)
     assert "artifacts/text.txt" not in [e.name for e in ta._output_catalog(resolved)]
     assert ta.open_artifact_download(resolved, "artifacts/text.txt") is None
+
+
+def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file or member too large, a nested archive and an unreadable one are named."""
+    monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    names = ["out.tar", "large.txt", "broken.tar", "over.tar"]
+    manifest = [
+        {"status": "ok", "type": "file", "destination": f"artifacts/{name}"}
+        for name in names
+    ]
+    tar_bytes = _build_tar(
+        [
+            ("ok.txt", b"small", "file"),
+            ("big.bin", b"x" * 9, "file"),
+            ("inner.tar.gz", b"z", "file"),
+            ("../escape.txt", b"no", "file"),
+        ]
+    )
+    resolved, _ = _stored_resolved(
+        "job-1/trial-1",
+        {
+            "job-1/trial-1/artifacts/manifest.json": json.dumps(manifest).encode(),
+            "job-1/trial-1/artifacts/out.tar": tar_bytes,
+            "job-1/trial-1/artifacts/large.txt": b"x" * 9,
+            "job-1/trial-1/artifacts/broken.tar": b"not-a-tar",
+            "job-1/trial-1/artifacts/over.tar": tar_bytes,
+        },
+        # The stored view drops a file over its cap before the catalog can stat it.
+        select=lambda entry: not entry.path.endswith("/over.tar"),
+    )
+
+    rows = {row.name: row for row in ta.list_artifacts(resolved)}
+    assert {name: (row.downloadable, row.size_bytes) for name, row in rows.items()} == {
+        "artifacts/out.tar": (True, len(tar_bytes)),
+        "artifacts/large.txt": (False, 9),
+        "artifacts/broken.tar": (False, 9),
+        "artifacts/over.tar": (False, len(tar_bytes)),
+    }
+    listed = rows["artifacts/out.tar"].members
+    assert [(member.name, member.downloadable) for member in listed] == [
+        ("ok.txt", True),
+        ("big.bin", False),
+        ("inner.tar.gz", False),
+    ]
+    for member in ("big.bin", "inner.tar.gz"):
+        assert (
+            ta.open_output_member_download(resolved, "artifacts/out.tar", member)
+            is None
+        )
+    assert (
+        ta.open_output_member_download(resolved, "artifacts/over.tar", "ok.txt") is None
+    )
+    for name in ("artifacts/large.txt", "artifacts/over.tar"):
+        assert ta.open_artifact_download(resolved, name) is None
+        assert ta.read_artifact(resolved, name) is None
+
+
+def test_outputs_name_a_local_file_past_the_read_limit(tmp_path: Path) -> None:
+    """A host file too large to open is named; a link out of the run gets no row."""
+    trial_dir = tmp_path / "trial-1"
+    outputs = trial_dir / "artifacts"
+    manifest = [
+        {"status": "ok", "type": kind, "destination": f"artifacts/{name}"}
+        for kind, name in (("file", "huge.bin"), ("directory", "out"), ("file", "link"))
+    ]
+    _write_private(outputs / "manifest.json", json.dumps(manifest).encode())
+    huge = ta.MAX_SOURCE_BYTES + 1
+    for path in (outputs / "huge.bin", outputs / "out/in.bin", tmp_path / "outside"):
+        os.truncate(_write_private(path, b""), huge)
+    os.symlink(tmp_path / "outside", outputs / "link")
+    local = ta.ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=trial_dir, job_dir=tmp_path, agent_name="agent"
+    )
+
+    rows = {r.name: (r.downloadable, r.size_bytes) for r in ta.list_artifacts(local)}
+    assert rows == {
+        "artifacts/huge.bin": (False, huge),
+        "artifacts/out/in.bin": (False, huge),
+    }
+    for name in rows:
+        assert ta.open_artifact_download(local, name) is None
+        assert ta.read_artifact(local, name) is None
 
 
 # -- Cluster 3: live control, agent file, and local/stored reward details ------

@@ -25,7 +25,7 @@ import {
   TaskPageSection,
   TaskRunsSection,
 } from "@/components/task-sections/task-sections";
-import { OutputLinkBoundary, OutputsReadError, OutputsReadPending, TrialOutputs } from "@/components/trial-outputs";
+import { OutputLinkBoundary, OutputsReadError, OutputsReadPending, TrialOutputs, listsOutputs } from "@/components/trial-outputs";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
 import { useRouter } from "next/navigation";
@@ -915,16 +915,7 @@ export function WorkbenchOutputsTab({
   if (traces.isError) {
     return <OutputsReadError error={traces.error} onRetry={() => void traces.refetch()} />;
   }
-  /* An output-archive row is not itself an output: every member over the
-     archive's cap is dropped server-side (_archive_members), which leaves
-     `members: []` on a row whose `kind` still says "output-archive". Match
-     TrialOutputs's own flattening (`row.members ?? []`) or the tab goes
-     blank instead of naming the empty state. */
-  const hasOutputs = traces.data.some(
-    (row) =>
-      row.kind === "output-file" ||
-      (row.kind === "output-archive" && (row.members?.length ?? 0) > 0),
-  );
+  const hasOutputs = listsOutputs(traces.data);
   return (
     <>
       {hasOutputs ? (

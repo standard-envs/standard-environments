@@ -218,6 +218,19 @@ export function FilePreview({
   );
 }
 
+/** The mark in place of a download: never served, or with *here* only not from this list,
+ *  as the run folder serves a large text file that Outputs does not. */
+export function NotServed({ here = false }: { here?: boolean }) {
+  return (
+    <span
+      title={here ? undefined : "The site cannot check this file, so it is not served."}
+      className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
+    >
+      {here ? "no download here" : "not served"}
+    </span>
+  );
+}
+
 /** One file row: previewable names open, unservable ones say why not. */
 export function FileRow({
   trialId,
@@ -266,12 +279,7 @@ export function FileRow({
             fetchFile={() => fetchTrialFileDownload(trialId, file.path, phase)}
           />
         ) : (
-          <span
-            title="This file cannot be scrubbed for publication, so it is not served."
-            className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
-          >
-            not served
-          </span>
+          <NotServed />
         )}
       </div>
       {open ? (
