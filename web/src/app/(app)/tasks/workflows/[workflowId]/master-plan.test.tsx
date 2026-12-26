@@ -128,7 +128,15 @@ function show(shape: Shape = {}) {
   const folder = { folder_id: WF, owner_id: USER, name: "checkout-flow", created_at: "2026-12-04T10:00:00Z" };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...folder, groups: [], refinement: { repository: null } });
-  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(shape.runs ?? []);
+  const byLane = new Map<string, WorkflowRun[]>();
+  for (const run of shape.runs ?? []) {
+    const list = byLane.get(run.lane) ?? [];
+    list.push(run);
+    byLane.set(run.lane, list);
+  }
+  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue(
+    [...byLane.entries()].map(([name, list]) => ({ name, runs: list.length, newest: list[0]! })),
+  );
   const { Wrapper } = liveWrapper();
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
   return made;
@@ -316,7 +324,7 @@ it("shows someone who may not act the group and no button or box", async () => {
 
 it("draws no card for a workflow that never grouped a lane", async () => {
   show({ group: null, actions: [], lanes: [lane("billing", { grouping: "off" })] });
-  expect(await screen.findByRole("region", { name: "billing lane" })).toBeInTheDocument();
+  expect(await screen.findByRole("listitem", { name: "billing lane" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Master plan" })).toBeNull();
 });
 

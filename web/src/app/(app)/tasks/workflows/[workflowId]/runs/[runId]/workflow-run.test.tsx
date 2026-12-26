@@ -151,11 +151,18 @@ it("renders running state, source_url link, structured steps, and updates URL", 
   renderRun();
 
   expect(await screen.findByRole("heading", { name: "nightly-2026-12-22" })).toBeInTheDocument();
-  expect(screen.getByText("server-b")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "server-b" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WORKFLOW_ID}/lanes/server-b`,
+  );
   expect(screen.getByText(/^2026-12-2[12] · 1 session/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute(
     "href",
     "/tasks?section=workflows",
+  );
+  expect(screen.getByRole("link", { name: "Workflow" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WORKFLOW_ID}`,
   );
   expect(screen.getByRole("link", { name: "Source" })).toHaveAttribute(
     "href",

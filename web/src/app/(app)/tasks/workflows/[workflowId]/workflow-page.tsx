@@ -4,15 +4,18 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { TraceGroupRow } from "@/components/agent-traces";
 import { SECTION_FRAME, sectionClass } from "@/components/benchmark-sections";
+import { useWorkflowLanes } from "@/components/use-workflow-lanes";
+import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { WorkflowDownloadButton } from "@/components/workflow-download";
-import { hideable, HideOffLanes, isOn, LaneHeading } from "@/components/workflow-lane-controls";
+import { hideable, HideOffLanes, isOn } from "@/components/workflow-lane-controls";
+import { WorkflowLaneRow } from "@/components/workflow-lane-row";
 import { Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
-import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import type { WorkflowRecords } from "@/data/refinement-client";
-import { fetchTraceFolder, type TraceFolderDetail, traceKeys } from "@/data/traces-client";
+import { fetchTraceFolder, type TraceFolderDetail, type TraceGroup, traceKeys } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
@@ -21,11 +24,12 @@ import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow
 import { CustomRefinements } from "./custom-refinements";
 import { MasterPlan } from "./master-plan";
 import { WorkflowEvents } from "./workflow-events";
-import { WorkflowPageRun } from "./workflow-page-run";
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
-export function WorkflowFolder({ workflowId, children }: {
+export function WorkflowFolder({ workflowId, requireRefinement = true, children }: {
   workflowId: string;
+  /** When true (default), answers not found if the refinement service is not configured. */
+  requireRefinement?: boolean;
   /** Given the folder, who reads it, and what to say when a later read of it failed. */
   children: (folder: TraceFolderDetail, userId: string, failed: ReactNode) => ReactNode;
 }) {
@@ -52,63 +56,94 @@ export function WorkflowFolder({ workflowId, children }: {
     );
   }
   // Where refinement is not set up there is no page, and the service is never asked.
-  if (!folder.data.refinement) return scroller(<div className="p-6"><Failure text="This page was not found." /></div>);
+  if (requireRefinement && !folder.data.refinement) return scroller(<div className="p-6"><Failure text="This page was not found." /></div>);
   const failed = folder.isError ? <Failure text="Could not load this workflow." onRetry={retry} /> : null;
   return scroller(children(folder.data, identity.userId, failed));
 }
 
-/** One workflow's page: its finished runs by lane with what the refinement service holds of each, or its event log. */
+/** Level 2: one workflow's lanes and uploaded trace groups, or with `?view=log` its event log. */
 export function WorkflowPageView({ workflowId, log = false }: { workflowId: string; log?: boolean }) {
   return (
-    <WorkflowFolder workflowId={workflowId}>
-      {(folder, userId, failed) => (
-        <div className="mx-auto w-full max-w-4xl">
-          <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-            <Link className="button-secondary" href={tasksSectionHref("workflows")}>
-              Workflows
-            </Link>
-            <h1 className="min-w-0 break-words text-[15px] font-medium">{folder.name}</h1>
-            {folder.owner_id === userId ? (
-              <WorkflowDownloadButton folder={folder}>
-                <Link className="button-secondary" href={workflowSettingsHref(workflowId)}>
-                  Settings
-                </Link>
-              </WorkflowDownloadButton>
-            ) : null}
-          </header>
-          <div className="space-y-3 p-4">
-            {failed}
-            <nav aria-label="Workflow views" className={SECTION_FRAME}>
-              <Link href={workflowHref(workflowId)} aria-current={log ? undefined : "page"} className={sectionClass(!log)}>
-                Runs
-              </Link>
-              <Link href={workflowLogHref(workflowId)} aria-current={log ? "page" : undefined} className={sectionClass(log)}>
-                Event log
-              </Link>
-            </nav>
-            {log ? (
-              <WorkflowEvents workflowId={workflowId} userId={userId} />
-            ) : (
-              <WorkflowLanes
-                workflowId={workflowId}
-                userId={userId}
-                owned={folder.owner_id === userId}
-                linked={Boolean(folder.refinement?.repository)}
+    <WorkflowFolder workflowId={workflowId} requireRefinement={log}>
+      {(folder, userId, failed) => {
+        const owned = folder.owner_id === userId;
+        const serviceOn = Boolean(folder.refinement);
+        return (
+          <div className="mx-auto w-full max-w-4xl">
+            <header className="space-y-1.5 border-b border-border px-4 py-3">
+              <WorkflowCrumbs
+                items={
+                  log
+                    ? [
+                        { label: "Workflows", href: tasksSectionHref("workflows") },
+                        { label: folder.name, href: workflowHref(workflowId) },
+                      ]
+                    : [{ label: "Workflows", href: tasksSectionHref("workflows") }]
+                }
               />
-            )}
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="min-w-0 break-words text-[15px] font-medium">
+                  {log ? "Event log" : folder.name}
+                </h1>
+                {!log && owned ? (
+                  <WorkflowDownloadButton folder={folder}>
+                    {serviceOn ? (
+                      <Link className="button-secondary" href={workflowSettingsHref(workflowId)}>
+                        Settings
+                      </Link>
+                    ) : null}
+                  </WorkflowDownloadButton>
+                ) : null}
+              </div>
+            </header>
+            <div className="space-y-3 p-4">
+              {failed}
+              {serviceOn ? (
+                <nav aria-label="Workflow views" className={SECTION_FRAME}>
+                  <Link href={workflowHref(workflowId)} aria-current={log ? undefined : "page"} className={sectionClass(!log)}>
+                    Runs
+                  </Link>
+                  <Link href={workflowLogHref(workflowId)} aria-current={log ? "page" : undefined} className={sectionClass(log)}>
+                    Event log
+                  </Link>
+                </nav>
+              ) : null}
+              {log ? (
+                <WorkflowEvents workflowId={workflowId} userId={userId} />
+              ) : serviceOn ? (
+                <RefinedLanes
+                  workflowId={workflowId}
+                  userId={userId}
+                  owned={owned}
+                  linked={Boolean(folder.refinement?.repository)}
+                  groups={folder.groups}
+                />
+              ) : (
+                <LaneList
+                  workflowId={workflowId}
+                  userId={userId}
+                  owned={owned}
+                  linked={false}
+                  serviceOn={false}
+                  records={null}
+                  groups={folder.groups}
+                />
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      }}
     </WorkflowFolder>
   );
 }
 
 /** The service's line about the workflow, then its lanes, each read on its own so one failing hides neither. */
-function WorkflowLanes({ workflowId, userId, owned, linked }: {
+function RefinedLanes({ workflowId, userId, owned, linked, groups }: {
   workflowId: string;
   userId: string;
   owned: boolean;
   linked: boolean;
+  groups: readonly TraceGroup[];
 }) {
   const records = useWorkflowRecords(workflowId, userId);
   const held = records.data;
@@ -121,60 +156,72 @@ function WorkflowLanes({ workflowId, userId, owned, linked }: {
         <Failure text={UNAVAILABLE} onRetry={retry} />
       ) : null}
       <CustomRefinements workflowId={workflowId} userId={userId} owned={owned} linked={linked} />
-      {/* Records the list card cached hold no runs or rounds, so no run's status is read from them. */}
-      <Lanes
+      {/* Records the list card cached hold no runs or rounds, so no lane's full status is read from them. */}
+      <LaneList
         workflowId={workflowId}
         userId={userId}
         owned={owned}
         linked={linked}
+        serviceOn
         records={held?.runs && held.rounds ? held : null}
+        groups={groups}
       />
     </>
   );
 }
 
-/** The finished runs by lane, newest first, a page at a time, and each lane the service knows besides. */
-function Lanes({
+/** Every lane of a workflow newest activity first, plus any service-only lanes and uploaded groups. */
+function LaneList({
   workflowId,
   userId,
   owned,
   linked,
+  serviceOn,
   records,
+  groups,
 }: {
   workflowId: string;
   userId: string;
   owned: boolean;
   linked: boolean;
+  serviceOn: boolean;
   records: WorkflowRecords | null;
+  groups: readonly TraceGroup[];
 }) {
-  const list = useRunPages(workflowId, userId, owned);
-  const retry = () => void list.refetch();
-  if (!list.data) {
-    return list.isError ? (
-      <Failure text="Could not load this workflow's runs." onRetry={retry} />
+  const query = useWorkflowLanes(workflowId, userId);
+  const retry = () => void query.refetch();
+  if (!query.data) {
+    return query.isError ? (
+      <Failure text="Could not load this workflow's lanes." onRetry={retry} />
     ) : (
-      <p className="font-mono text-[11px] text-faint">Loading runs…</p>
+      <p className="font-mono text-[11px] text-faint">Loading lanes…</p>
     );
   }
-  const loaded = list.data.pages.flatMap((page) => page.runs);
-  const ended = loaded.filter((run) => run.ended_at !== null);
-  // A lane's row and its hiding read the runs still going too, as on the list.
-  const every = new Map(lanesOf(loaded).map((lane) => [lane.name, lane.runs]));
-  const grouped = lanesOf(ended);
-  const ran = new Set(grouped.map((lane) => lane.name));
-  // A lane the service knows with no finished run loaded is listed after the rest, as on the list.
-  const lanes = [
-    ...grouped,
-    ...(records?.lanes ?? []).filter((lane) => !ran.has(lane.name)).map((lane) => ({ name: lane.name, runs: [] })),
+  const byName = new Map(query.data.map((lane) => [lane.name, lane]));
+  // A lane the service knows with no app run yet is listed after the rest.
+  const entries = [
+    ...query.data.map((lane) => ({ name: lane.name, lane })),
+    ...(records?.lanes ?? [])
+      .filter((lane) => !byName.has(lane.name))
+      .map((lane) => ({ name: lane.name, lane: undefined })),
   ];
-  const anyOff = owned && records !== null && lanes.some((lane) => !isOn(records, lane.name));
+  const anyOff = owned && records !== null && entries.some((entry) => !isOn(records, entry.name));
   const hideOff = owned && (records?.workflow?.hideOff ?? false);
-  const shown = hideOff && records
-    ? lanes.filter((lane) => !hideable({ name: lane.name, runs: every.get(lane.name) ?? [] }, records))
-    : lanes;
+  const shown =
+    hideOff && records
+      ? entries.filter(
+          (entry) =>
+            !hideable(
+              { name: entry.name, runs: entry.lane ? [entry.lane.newest] : [] },
+              records,
+            ),
+        )
+      : entries;
   return (
     <>
-      {list.isError ? <Failure text="Could not refresh this workflow's runs." onRetry={retry} /> : null}
+      {query.isError ? (
+        <Failure text="Could not refresh this workflow's lanes." onRetry={retry} />
+      ) : null}
       {records?.workflow?.group ? (
         <MasterPlan
           workflowId={workflowId}
@@ -183,46 +230,54 @@ function Lanes({
           group={records.workflow.group}
           lanes={records.lanes}
           rounds={records.rounds ?? []}
-          runs={ended}
+          runs={query.data.map((lane) => lane.newest)}
           linked={linked}
         />
       ) : null}
-      {hideOff || anyOff ? <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} /> : null}
-      {shown.map(({ name, runs }) => (
-        <section key={name} aria-label={`${name} lane`} className="surface-card overflow-hidden">
-          <div className="flex items-start gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
-            <div className="min-w-0 flex-1">
-              {records ? (
-                // The list's own row, its h4 name and all: one component on both pages.
-                <LaneHeading workflowId={workflowId} userId={userId} name={name} runs={every.get(name) ?? []} records={records} owned={owned} linked={linked} />
-              ) : (
-                <h2 className="min-w-0 break-words font-mono text-[11.5px] font-medium">{name}</h2>
-              )}
-            </div>
-            {owned ? (
-              <Link className="button-secondary -mt-1" href={workflowSettingsHref(workflowId, name)} aria-label={`${name} settings`}>
-                Settings
-              </Link>
-            ) : null}
-          </div>
-          {runs.length > 0 ? (
-            <ul className="divide-y divide-border-soft px-4">
-              {runs.map((run) => (
-                <WorkflowPageRun key={run.run_id} run={run} records={records} owned={owned} userId={userId} linked={linked} />
-              ))}
-            </ul>
-          ) : null}
-        </section>
-      ))}
-      {/* Said only once every page is read: an older run may have ended. */}
-      {ended.length === 0 && !list.hasNextPage && !list.isError ? (
-        <p className="font-mono text-[11px] text-faint">No finished runs yet.</p>
+      {hideOff || anyOff ? (
+        <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} />
       ) : null}
-      {list.hasNextPage ? (
-        <button type="button" className="button-secondary" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-          Show more
-        </button>
+      {shown.length > 0 ? (
+        <ul className="space-y-2">
+          {shown.map(({ name, lane }) => (
+            <WorkflowLaneRow
+              key={name}
+              workflowId={workflowId}
+              userId={userId}
+              name={name}
+              lane={lane}
+              records={records}
+              owned={owned}
+              linked={linked}
+              serviceOn={serviceOn}
+            />
+          ))}
+        </ul>
+      ) : entries.length > 0 ? (
+        <p className="font-mono text-[11px] text-faint">
+          Every lane is off: untick Hide to see them.
+        </p>
+      ) : !query.isError ? (
+        <p className="font-mono text-[11px] text-faint">No runs yet.</p>
       ) : null}
+      <UploadedGroups groups={groups} />
     </>
+  );
+}
+
+/** Uploaded trace groups at the foot of level 2, omitted when the workflow has none. */
+function UploadedGroups({ groups }: { groups: readonly TraceGroup[] }) {
+  if (groups.length === 0) return null;
+  return (
+    <section aria-label="Uploaded traces" className="surface-card overflow-hidden">
+      <div className="border-b border-border-soft bg-elev/65 px-4 py-2">
+        <h2 className="section-label">Uploaded traces</h2>
+      </div>
+      <ul className="divide-y divide-border-soft px-4 py-2">
+        {groups.map((group) => (
+          <TraceGroupRow key={group.group_id} group={group} />
+        ))}
+      </ul>
+    </section>
   );
 }

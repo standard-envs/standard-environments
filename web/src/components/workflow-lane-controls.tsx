@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import {
@@ -70,7 +71,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -80,6 +81,12 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   owned: boolean;
   /** Whether the workflow has a linked repository. */
   linked: boolean;
+  /** Custom title element (for example, a link to level 3); defaults to a plain heading. */
+  title?: ReactNode;
+  /** Accurate state label for the newest run when open (never inferred across older runs). */
+  runningLabel?: string;
+  /** Extra right-side control placed before Grouping and On (for example, a Settings link). */
+  extra?: ReactNode;
 }) {
   const record: RefinementLane | undefined = records.lanes.find((each) => each.name === name);
   const client = useQueryClient();
@@ -106,7 +113,8 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>
+        {title ?? <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>}
+        {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
         {label ? <Chip tone={tone}>{label}</Chip> : null}
         {record ? (
           <span className="font-mono text-[10.5px] text-faint">
@@ -114,6 +122,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
           </span>
         ) : null}
         <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px]">
+          {extra}
           {owned && grouping ? (
             <select
               className="input text-[12px]"

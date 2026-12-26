@@ -809,20 +809,28 @@ and folder from its own rows, and refuses with 409 where none is linked. The app
 the text. The workflow's page lists them under Custom refinements and
 `/tasks/workflows/{id}/refine` is the form, which keeps what was typed in the tab.
 
-Where the folder's `refinement` is set, its name on the list links to the workflow's own
-page, `/tasks/workflows/{id}` (STA-1395). The page lists the ended runs of
-`GET /workflows/{id}/runs` by lane and joins each to the service's record by lane and run
-folder; a run with no record says the service has no report from the workflow that it ended,
-unless the service holds nothing about the workflow at all. Each lane's heading is the list's
-(`LaneHeading`), with "Hide the lanes that are off" (`HideOffLanes`, one saved setting for both
-pages), so its owner turns a lane on and picks its grouping here too. It reads the folder, its runs and
-`GET /refinement/workflows/{id}`, each under the rules above, re-reads the last on
-`refinement:<id>` and the other two on `trace_folder:<id>`. Only its owner gets buttons, drawn
-from the records' actions (STA-1440); a finished run with no record has Refine too. An owner
-whom Settings, Plugins leaves out gets none that starts a job, here and on the plan's page, and
-the form pages say why (ADR-0092). After a press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
+Workflows navigate across four addresses (STA-1612): the list on `/tasks?section=workflows`
+summarizes each workflow from `GET /workflows/{id}/lanes` (`useWorkflowLanes`, re-read on
+`trace_folder:<id>` only, with no `/runs`, `gateway_calls` or `trace_run` traffic and no
+running total inferred from `newest`). Every workflow's name links to level 2,
+`/tasks/workflows/{id}`, whether `folder.refinement` is set or not. Level 2 lists lanes from
+`useWorkflowLanes` newest activity first (labeling an open newest run `newest running` only),
+any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot; it
+keeps the `Runs` and `Event log` tabs, `LaneHeading`, `HideOffLanes`, `MasterPlan`,
+`CustomRefinements` and `Settings` links when `folder.refinement` is set, and renders no
+disabled refinement controls when it is not. Each lane links to level 3,
+`/tasks/workflows/{id}/lanes/{lane}` (`encodeURIComponent(lane)`), which reads
+`GET /workflows/{id}/runs?lane=` a page at a time via `useRunPages` (re-read on
+`trace_folder:<id>` only, omitting `gateway_calls`) and shows both running (`EndRun` for the
+owner, unchanged payload) and ended runs; when `folder.refinement` is set it joins each run
+to `GET /refinement/workflows/{id}` by lane and run folder, keeps the unsent notice and run
+actions on ended runs only, and follows the owner/Plugins rules (STA-1440, ADR-0092). After a
+press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
 a 404 that the run or the round was not found, and for a 502, 503 or dropped connection that the
-press may be under way (unless the app says it sent nothing), and presses nothing again.
+press may be under way (unless the app says it sent nothing), and presses nothing again. Level 4,
+`/tasks/workflows/{id}/runs/{runId}`, is the only level that opens `trace_run:<runId>` and the
+live session SSE stream; its header shows breadcrumbs to `Workflows`, the workflow and the lane
+while collected runs keep their back link to `Workflow refinement`.
 
 The page's second view, Event log (`?view=log`, STA-1421), reads
 `GET /refinement/workflows/{id}/events` with the search fields the reader picks, `from` as
