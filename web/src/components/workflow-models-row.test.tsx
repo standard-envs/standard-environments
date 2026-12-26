@@ -1,8 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { LoopSettingsCard } from "@/components/loop-settings";
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
 import {
   parseRefinementSettings,
@@ -11,9 +12,10 @@ import {
   type RefinementSettings,
   type SettingModel,
 } from "@/data/refinement-client";
+import type { TraceFolderDetail } from "@/data/traces-client";
 import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { ViewerQueryClient } from "@/lib/viewer-cache";
 
 import { effortChoicesOf, YourModelsRow } from "./workflow-models-row";
@@ -412,8 +414,7 @@ it("shows 422/409/503 refusals even when folded, keeps draft text, and clears er
     "Your models: Could not change the model list: Refinement is unavailable. Try again later.",
   );
 
-  // Switching CLI clears draft text/checked efforts and hides the prior CLI's refusal.
-
+  // Switching CLI clears draft text/checked efforts and hides the prior CLI's refusal, even if switched back.
   rerender(
     <LoopSettingsAlerts.Provider value={outlet}>
       <YourModelsRow
@@ -431,6 +432,24 @@ it("shows 422/409/503 refusals even when folded, keeps draft text, and clears er
   expect(screen.getByRole("checkbox", { name: "low" })).not.toBeChecked();
   expect(within(outlet!).queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: "Add to Codex" })).toBeEnabled();
+
+  rerender(
+    <LoopSettingsAlerts.Provider value={outlet}>
+      <YourModelsRow
+        workflowId={WF}
+        userId={USER}
+        cli="claude"
+        cliLabel="Claude Code"
+        models={BUILTIN_CLAUDE_MODELS}
+        efforts={["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]}
+        serviceOn
+      />
+    </LoopSettingsAlerts.Provider>,
+  );
+  expect(screen.getByRole("textbox", { name: "Custom model name" })).toHaveValue("");
+  expect(screen.getByRole("checkbox", { name: "low" })).not.toBeChecked();
+  expect(within(outlet!).queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Add to Claude Code" })).toBeEnabled();
 });
 
 it("forwards 401/403/404 to onAccessLost and suppresses writes and invalidations when inactive or retired", async () => {
@@ -524,4 +543,390 @@ it("renders read-only with zero writes before switch-on and handles legacy paylo
   expect(screen.queryByRole("button", { name: /^Take / })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("checkbox", { name: "persistent" })).toBeInTheDocument();
+});
+
+const SETTINGS_PATH = `/refinement/workflows/${WF}/settings`;
+const MODELS_NOTICE = `refinement_models:${USER}`;
+
+/** Build one folder detail record for mounted LoopSettingsCard integration tests. */
+function cardFolder(over: Partial<TraceFolderDetail> = {}): TraceFolderDetail {
+  return {
+    folder_id: WF,
+    owner_id: USER,
+    name: "Shop workflow",
+    created_at: "2026-12-25T10:00:00Z",
+    groups: [],
+    refinement: { repository: null },
+    ...over,
+  };
+}
+
+/** Build workflow and optional lane settings rows matching MODEL-REPLAY (with optional app redaction). */
+function cardDoc(opts: {
+  claudeModels?: SettingModel[];
+  codexModels?: SettingModel[];
+  wfCli?: string;
+  wfModel?: string;
+  wfInstead?: string | null;
+  wfEffort?: string;
+  lane?: string;
+  overrideLane?: boolean;
+  owner?: boolean;
+  settingEfforts?: { value: string }[];
+  notesText?: string;
+} = {}): RawSettingsDoc {
+  const owner = opts.owner ?? true;
+  const rawChoices = [
+    { value: "claude", label: "Claude Code", models: opts.claudeModels ?? BUILTIN_CLAUDE_MODELS },
+    { value: "codex", label: "Codex", models: opts.codexModels ?? BUILTIN_CODEX_MODELS },
+    { value: "agy", label: "Antigravity (agy)", models: BUILTIN_AGY_MODELS },
+  ];
+  const choices = owner ? rawChoices : rawChoices.map(({ value, label }) => ({ value, label }));
+  const makeRows = (scope: string | null, overrides?: { cli: string; model: string; effort: string; instead?: string | null; from: string }): RawSetting[] => {
+    const cliVal = overrides?.cli ?? opts.wfCli ?? "claude";
+    const modelVal = overrides?.model ?? opts.wfModel ?? "claude-opus-5-5";
+    const effortVal = overrides?.effort ?? opts.wfEffort ?? "high";
+    const insteadVal = overrides ? overrides.instead : opts.wfInstead;
+    const from = overrides?.from ?? (scope ? "workflow" : "workflow");
+    return [
+      { workflow: WF, lane: scope, name: "cli", type: "choice", label: "Agent CLI", help: "What each round runs on.", placeholder: null, choices, value: cliVal, set: true, inherited_from: from, withheld: null },
+      { workflow: WF, lane: scope, name: "model", type: "model", label: "Model", help: "The model.", placeholder: null, choices: null, value: modelVal, set: true, inherited_from: from, withheld: null, ...(insteadVal ? { instead: insteadVal } : {}) },
+      { workflow: WF, lane: scope, name: "effort", type: "effort", label: "Effort", help: "The effort.", placeholder: null, choices: null, value: effortVal, set: Boolean(effortVal), inherited_from: from, withheld: null },
+      { workflow: WF, lane: scope, name: "notes", type: "long_text", label: "Notes", help: "Extra context.", placeholder: null, choices: null, value: null, set: Boolean(opts.notesText), inherited_from: from, withheld: null },
+    ];
+  };
+  const laneRows = opts.lane
+    ? makeRows(
+        opts.lane,
+        opts.overrideLane
+          ? { cli: "codex", model: "gpt-6.2-sol", effort: "medium", from: "lane" }
+          : { cli: opts.wfCli ?? "claude", model: opts.wfModel ?? "claude-opus-5-5", effort: opts.wfEffort ?? "high", instead: opts.wfInstead, from: "workflow" },
+      )
+    : [];
+  const doc: RawSettingsDoc = {
+    format: 1,
+    settings: [...makeRows(null), ...laneRows],
+    setting_texts: opts.notesText ? [{ workflow: WF, lane: null, field: "notes", value: opts.notesText }] : [],
+    ...(owner ? { setting_defaults: [{ field: "brief", value: "Synthetic default brief." }] } : {}),
+  };
+  if (owner) {
+    doc.setting_efforts =
+      opts.settingEfforts ??
+      ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"].map((value) => ({ value }));
+  }
+  return doc;
+}
+
+/** Stub settings, POST /models, credentials, and database endpoints for mounted card tests. */
+function stubCardService(
+  getDoc: (lane: string | null) => RawSettingsDoc,
+  onModelPost?: (body: Record<string, unknown>) => Response | Promise<Response>,
+) {
+  const reads: string[] = [];
+  const modelPosts: Record<string, unknown>[] = [];
+  const settingPosts: { field: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === MODELS_PATH && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        modelPosts.push(body);
+        return onModelPost ? onModelPost(body) : Response.json(getDoc(null));
+      }
+      if (path === SETTINGS_PATH && (!init?.method || init.method === "GET")) {
+        const lane = url.searchParams.get("lane");
+        reads.push(lane ?? "");
+        return Response.json(getDoc(lane));
+      }
+      if (path.startsWith(`${SETTINGS_PATH}/`) && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        settingPosts.push({ field: path.slice(SETTINGS_PATH.length + 1), body });
+        return Response.json(getDoc(typeof body.lane === "string" ? body.lane : null));
+      }
+      if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+      if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+    }),
+  );
+  return { reads, modelPosts, settingPosts };
+}
+
+/** Create a QueryClient matching the app's staleTime and no-retry defaults. */
+function freshClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+}
+
+it("places Your models right after Effort on owner workflow cards, hides it on lanes and shared reads, and preserves empty setting_efforts", async () => {
+  const withAdded = [...BUILTIN_CLAUDE_MODELS, { value: "custom-claude-only", efforts: ["low", "high"], added: true }];
+  const service = stubCardService((lane) => cardDoc({ claudeModels: withAdded, lane: lane ?? undefined, settingEfforts: [] }));
+  const client = freshClient();
+  const { Wrapper } = liveWrapper(client);
+
+  const wfView = render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
+  const yours = await screen.findByRole("group", { name: "Your models" });
+  const effort = screen.getByRole("group", { name: "Effort" });
+  expect(effort.nextElementSibling).toBe(yours);
+  expect(within(yours).queryAllByRole("checkbox")).toEqual([]);
+  expect(within(yours).getByRole("button", { name: "Take custom-claude-only off Claude Code's list" })).toBeInTheDocument();
+  await userEvent.setup().type(within(yours).getByRole("textbox", { name: "Custom model name" }), "agy-model");
+  await userEvent.setup().click(within(yours).getByRole("button", { name: "Add to Claude Code" }));
+  await waitFor(() =>
+    expect(service.modelPosts).toEqual([{ cli: "claude", model: "agy-model", efforts: [] }]),
+  );
+  wfView.unmount();
+
+  const laneView = render(<LoopSettingsCard folder={cardFolder()} userId={USER} lane="inherit-lane" />, { wrapper: Wrapper });
+  await screen.findByRole("combobox", { name: "Model" });
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  laneView.unmount();
+
+  const sharedService = stubCardService((lane) => cardDoc({ owner: false, claudeModels: withAdded, lane: lane ?? undefined }));
+  const sharedView = render(
+    <LoopSettingsCard folder={cardFolder({ owner_id: "other-owner" })} userId={USER} />,
+    { wrapper: liveWrapper(freshClient()).Wrapper },
+  );
+  await screen.findByRole("group", { name: "Model" });
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Take / })).toBeNull();
+  expect(sharedService.modelPosts).toEqual([]);
+  expect(sharedService.settingPosts).toEqual([]);
+  sharedView.unmount();
+
+  const sharedLaneView = render(
+    <LoopSettingsCard folder={cardFolder({ owner_id: "other-owner" })} userId={USER} lane="inherit-lane" />,
+    { wrapper: liveWrapper(freshClient()).Wrapper },
+  );
+  await screen.findByRole("group", { name: "Model" });
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(sharedService.modelPosts).toEqual([]);
+  expect(sharedService.settingPosts).toEqual([]);
+  sharedLaneView.unmount();
+});
+
+it("handles MODEL-REPLAY Case A unique removal across workflow, inherit-lane and override-lane with workflow-only POST reply", async () => {
+  let removed = false;
+  const service = stubCardService(
+    (lane) =>
+      cardDoc({
+        claudeModels: removed
+          ? BUILTIN_CLAUDE_MODELS
+          : [...BUILTIN_CLAUDE_MODELS, { value: "custom-claude-only", efforts: ["low", "high"], added: true }],
+        wfModel: "custom-claude-only",
+        wfEffort: "high",
+        lane: lane ?? undefined,
+        overrideLane: lane === "override-lane",
+      }),
+    () => {
+      removed = true;
+      return Response.json(
+        cardDoc({ claudeModels: BUILTIN_CLAUDE_MODELS, wfModel: "custom-claude-only", wfEffort: "high" }),
+      );
+    },
+  );
+  const { Wrapper } = liveWrapper(freshClient());
+  render(
+    <>
+      <div data-testid="wf"><LoopSettingsCard folder={cardFolder()} userId={USER} /></div>
+      <div data-testid="inherit"><LoopSettingsCard folder={cardFolder()} userId={USER} lane="inherit-lane" /></div>
+      <div data-testid="override"><LoopSettingsCard folder={cardFolder()} userId={USER} lane="override-lane" /></div>
+    </>,
+    { wrapper: Wrapper },
+  );
+
+  const wf = within(screen.getByTestId("wf"));
+  const inherit = within(screen.getByTestId("inherit"));
+  const override = within(screen.getByTestId("override"));
+  const removeBtn = await wf.findByRole("button", { name: "Take custom-claude-only off Claude Code's list" });
+  await inherit.findByRole("combobox", { name: "Model" });
+  await override.findByRole("combobox", { name: "Model" });
+  const readsBefore = service.reads.length;
+
+  await userEvent.setup().click(removeBtn);
+  await waitFor(() =>
+    expect(wf.queryByRole("button", { name: "Take custom-claude-only off Claude Code's list" })).toBeNull(),
+  );
+  await waitFor(() => expect(service.reads.length).toBeGreaterThanOrEqual(readsBefore + 3));
+  expect(service.modelPosts).toEqual([{ cli: "claude", model: "custom-claude-only", remove: true }]);
+  expect(service.settingPosts).toEqual([]);
+  expect(wf.getByRole("combobox", { name: "Model" })).toHaveValue("custom-claude-only");
+  expect(wf.getByRole("combobox", { name: "Effort" })).toHaveValue("high");
+  expect(inherit.getByRole("combobox", { name: "Model" })).toHaveValue("");
+  expect(within(inherit.getByRole("combobox", { name: "Model" })).getByRole("option", { name: "Same as Shop workflow: custom-claude-only" })).toBeInTheDocument();
+  expect(override.getByRole("combobox", { name: "Model" })).toHaveValue("gpt-6.2-sol");
+  expect(override.getByRole("combobox", { name: "Effort" })).toHaveValue("medium");
+});
+
+it("handles MODEL-REPLAY Case B cross-CLI removal without writes while mounted and repairs on reopen", async () => {
+  let removed = false;
+  const shared = { value: "shared-model", efforts: ["low", "medium"], added: true };
+  const codexShared = { value: "shared-model", efforts: ["high", "xhigh"], added: true };
+  const docFor = (lane: string | null) =>
+    cardDoc({
+      claudeModels: removed ? BUILTIN_CLAUDE_MODELS : [...BUILTIN_CLAUDE_MODELS, shared],
+      codexModels: [...BUILTIN_CODEX_MODELS, codexShared],
+      wfModel: "shared-model",
+      wfInstead: removed ? "claude-opus-5-5" : null,
+      wfEffort: "medium",
+      lane: lane ?? undefined,
+      overrideLane: lane === "override-lane",
+    });
+  const service = stubCardService(docFor, () => {
+    removed = true;
+    return Response.json(docFor(null));
+  });
+  const client = freshClient();
+  const { Wrapper } = liveWrapper(client);
+  const mounted = render(
+    <>
+      <div data-testid="wf"><LoopSettingsCard folder={cardFolder()} userId={USER} /></div>
+      <div data-testid="inherit"><LoopSettingsCard folder={cardFolder()} userId={USER} lane="inherit-lane" /></div>
+      <div data-testid="override"><LoopSettingsCard folder={cardFolder()} userId={USER} lane="override-lane" /></div>
+    </>,
+    { wrapper: Wrapper },
+  );
+
+  const wf = within(screen.getByTestId("wf"));
+  const inherit = within(screen.getByTestId("inherit"));
+  const override = within(screen.getByTestId("override"));
+  const removeBtn = await wf.findByRole("button", { name: "Take shared-model off Claude Code's list" });
+  await inherit.findByRole("combobox", { name: "Model" });
+  await override.findByRole("combobox", { name: "Model" });
+
+  await userEvent.setup().click(removeBtn);
+  await waitFor(() =>
+    expect(wf.queryByRole("button", { name: "Take shared-model off Claude Code's list" })).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(within(inherit.getByRole("combobox", { name: "Model" })).getByRole("option", { name: "Same as Shop workflow: claude-opus-5-5" })).toBeInTheDocument(),
+  );
+  expect(wf.getByRole("combobox", { name: "Model" })).toHaveValue("shared-model");
+  expect(wf.getByRole("combobox", { name: "Effort" })).toHaveValue("medium");
+  expect(override.getByRole("combobox", { name: "Model" })).toHaveValue("gpt-6.2-sol");
+  expect(service.settingPosts).toEqual([]);
+  mounted.unmount();
+
+  render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
+  await waitFor(() =>
+    expect(service.settingPosts).toEqual([{ field: "model", body: { value: "claude-opus-5-5" } }]),
+  );
+});
+
+it("latches 403 from POST /models through markWriteAccessLost, drops queued debounced saves, and renders pre-switch-on read-only", async () => {
+  const user = userEvent.setup();
+  const service = stubCardService(
+    () => cardDoc(),
+    () => Response.json({ detail: "Forbidden." }, { status: 403 }),
+  );
+  const view = render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: liveWrapper(freshClient()).Wrapper });
+  const input = await screen.findByRole("textbox", { name: "Custom model name" });
+  const notes = screen.getByRole("textbox", { name: "Notes" });
+
+  await user.type(input, "blocked");
+  fireEvent.change(notes, { target: { value: "unsaved note" } });
+  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("You don't have access to these settings.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  await new Promise((resolve) => setTimeout(resolve, 650));
+  expect(service.settingPosts).toEqual([]);
+  view.unmount();
+
+  const offService = stubCardService(() => cardDoc());
+  render(<LoopSettingsCard folder={cardFolder({ refinement: undefined })} userId={USER} />, { wrapper: liveWrapper(freshClient()).Wrapper });
+  const offYours = screen.getByRole("group", { name: "Your models" });
+  expect(within(offYours).getByRole("textbox", { name: "Custom model name" })).toHaveAttribute("readonly");
+  expect(within(offYours).getByRole("button", { name: "Add to Claude Code" })).toBeDisabled();
+  expect(within(offYours).getByRole("button", { name: "Add to Claude Code" })).toHaveAttribute("title", "Refinement is not switched on yet");
+  expect(offService.reads).toEqual([]);
+  expect(offService.modelPosts).toEqual([]);
+  expect(offService.settingPosts).toEqual([]);
+});
+
+it("resets Your models draft and error on Agent CLI switch and refreshes workflow and lane scopes on refinement_models notice", async () => {
+  const user = userEvent.setup();
+  const reads: string[] = [];
+  let added = false;
+  let currentCli = "claude";
+  // Echo updated CLI/model on settings POST so the mounted selects reflect the switch.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === MODELS_PATH && init?.method === "POST") {
+        return Response.json({ detail: "Name the model as its CLI takes it." }, { status: 422 });
+      }
+      if (path === SETTINGS_PATH && (!init?.method || init.method === "GET")) {
+        const lane = url.searchParams.get("lane");
+        reads.push(lane ?? "");
+        return Response.json(
+          cardDoc({
+            wfCli: currentCli,
+            wfModel: currentCli === "codex" ? "gpt-6.3-astra" : "claude-opus-5-5",
+            claudeModels: added
+              ? [...BUILTIN_CLAUDE_MODELS, { value: "remote-added", efforts: ["high"], added: true }]
+              : BUILTIN_CLAUDE_MODELS,
+            lane: lane ?? undefined,
+            notesText: "saved note",
+          }),
+        );
+      }
+      if (path.startsWith(`${SETTINGS_PATH}/`) && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        if (path.endsWith("/cli")) currentCli = body.value;
+        return Response.json(
+          cardDoc({
+            wfCli: currentCli,
+            wfModel: currentCli === "codex" ? "gpt-6.3-astra" : "claude-opus-5-5",
+            lane: undefined,
+            notesText: "saved note",
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+      if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+      throw new Error(`unexpected fetch ${url.pathname}`);
+    }),
+  );
+
+  render(
+    <>
+      <div data-testid="wf"><LoopSettingsCard folder={cardFolder()} userId={USER} /></div>
+      <div data-testid="lane"><LoopSettingsCard folder={cardFolder()} userId={USER} lane="inherit-lane" /></div>
+    </>,
+    { wrapper: liveWrapper(freshClient()).Wrapper },
+  );
+  const wf = within(screen.getByTestId("wf"));
+  const input = await wf.findByRole("textbox", { name: "Custom model name" });
+  const notes = wf.getByRole("textbox", { name: "Notes" });
+  fireEvent.change(notes, { target: { value: "draft kept across notice" } });
+
+  await user.type(input, "bad model!");
+  await user.click(wf.getByRole("checkbox", { name: "low" }));
+  await user.click(wf.getByRole("button", { name: "Add to Claude Code" }));
+  expect(await wf.findByRole("alert")).toHaveTextContent("Name the model as its CLI takes it.");
+
+  const cliSelect = wf.getByRole("combobox", { name: "Agent CLI" });
+  await user.selectOptions(cliSelect, "codex");
+  await waitFor(() => expect(wf.getByRole("button", { name: "Add to Codex" })).toBeInTheDocument());
+  expect(input).toHaveValue("");
+  expect(wf.getByRole("checkbox", { name: "low" })).not.toBeChecked();
+  expect(wf.queryByRole("alert")).toBeNull();
+
+  await user.selectOptions(cliSelect, "claude");
+  await waitFor(() => expect(wf.getByRole("button", { name: "Add to Claude Code" })).toBeInTheDocument());
+  expect(input).toHaveValue("");
+  expect(wf.getByRole("checkbox", { name: "low" })).not.toBeChecked();
+  expect(wf.queryByRole("alert")).toBeNull();
+
+  added = true;
+  await waitFor(() => expect(streamSubjects()).toContain(MODELS_NOTICE));
+  await act(async () => emitChange([MODELS_NOTICE]));
+  await wf.findByRole("button", { name: "Take remote-added off Claude Code's list" });
+  expect(notes).toHaveValue("draft kept across notice");
+  expect(reads.filter((lane) => lane === "inherit-lane").length).toBeGreaterThanOrEqual(2);
 });

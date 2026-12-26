@@ -647,7 +647,21 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     }
     if (setting.name === "cli" && cliRecord && modelRecord && effortRecord) {
       flatRows.push(
-        <AgentSettingsRows key="agent-trio" cliRecord={cliRecord} modelRecord={modelRecord} effortRecord={effortRecord} wfCli={wfCli} wfModel={wfModel} wfEffort={wfEffort} place={place} saver={saver} claimOpeningRepair={claimOpeningRepair} />,
+        <AgentSettingsRows
+          key="agent-trio"
+          cliRecord={cliRecord}
+          modelRecord={modelRecord}
+          effortRecord={effortRecord}
+          wfCli={wfCli}
+          wfModel={wfModel}
+          wfEffort={wfEffort}
+          serviceEfforts={source?.efforts}
+          place={place}
+          saver={saver}
+          claimOpeningRepair={claimOpeningRepair}
+          onAccessLost={markWriteAccessLost}
+          canKeepWriting={viewerStillActive}
+        />,
       );
       continue;
     }

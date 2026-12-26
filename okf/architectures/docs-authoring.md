@@ -384,6 +384,9 @@ changing and removing it, what others see, a login that can only read it, and bo
 the server.
 The saves paragraph (`tasks-agent-traces-loop-settings-save-p`, STA-1694) covers
 model list updates on an open page and when the settings can correct a saved choice on load.
+STA-1633 adds the workflow-only owner `Your models` control (add/remove, efforts, keeping
+saved selections after removal, folded refusals, draft reset and pre-switch-on read-only
+behavior) to the same paragraph.
 The model list paragraph (`tasks-agent-traces-loop-settings-model-api-p`, STA-1631)
 describes the owner's API request to add or remove a model, the request defaults and
 the shared reader's view of the settings.

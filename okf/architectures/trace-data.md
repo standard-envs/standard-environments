@@ -1091,7 +1091,17 @@ model that the active CLI lacks and another CLI lists, subject to the existing p
 refused and all-default checks. A listed `instead` takes precedence over the active CLI's
 first model. The repair clears an explicit effort the replacement does not take. An
 agent save before the opening read finishes consumes the check. Later reads refresh the
-choices and preserve the saved model and effort.
+choices and preserve the saved model and effort. Directly after `Effort` on owned workflow
+scopes (`owned && !lane`), `AgentSettingsRows` renders `YourModelsRow`
+(`web/src/components/workflow-models-row.tsx`, STA-1633), passing `serviceEfforts` from
+`parseRefinementSettings` (`setting_efforts`, preserving `[]`; when omitted by an older
+service, `effortChoicesOf` orders built-in efforts before added-only efforts). It calls
+`saveRefinementModel` (`POST /refinement/workflows/{workflow_id}/models` with no `lane`),
+invalidates `refinementKeys.settings(userId, workflowId)` rather than writing workflow-only
+replies into lane caches, routes `401`/`403`/`404` refusals to `markWriteAccessLost`, checks
+`viewerStillActive` and `isViewerClientRetired`, shows other refusals via `SettingFailure`,
+resets draft text, checked efforts and mutation errors on `cli` change, and renders read-only
+with zero requests when `serviceOn` is false.
 
 Standalone direct-link handling lives in `settings/page.tsx` (`resolveSettingsLane`) and level 3
 lane path handling in `lanes/[lane]/page.tsx` (`resolvePathLane`), sharing `trimLane` in

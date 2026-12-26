@@ -165,7 +165,7 @@ the body. Like `evidence-groups`, the inventory classifies it as `page-read`
 attributed to `web/src/data/task-qa-client.ts` via `qaRequest`'s glued literal.
 
 STA-1631 adds `POST /refinement/workflows/{workflow_id}/models`. The inventory
-classifies it as a `write`.
+classifies it as a `write`, called from `web/src/data/refinement-client.ts` (`saveRefinementModel`, STA-1633).
 
 STA-1641 adds `GET /refinement/refinements`. The inventory classifies it as a
 `page-read` once the Refinements page calls it through `web/src/data/refinement-cards-client.ts` (STA-1651).

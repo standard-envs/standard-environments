@@ -95,6 +95,16 @@ export function YourModelsRow({
     },
   });
 
+  // Match dev drawYours(): changing Agent CLI drops the prior draft and refusal even if switched back.
+  const prevCliRef = useRef(cli);
+  const resetChange = change.reset;
+  useEffect(() => {
+    if (prevCliRef.current === cli) return;
+    prevCliRef.current = cli;
+    setDraft({ cli, name: "", checked: EMPTY_EFFORTS });
+    resetChange();
+  }, [cli, resetChange]);
+
   /** Toggle one effort checkbox in the draft for the current CLI. */
   const toggleEffort = (effort: string) => {
     if (!serviceOn) return;
