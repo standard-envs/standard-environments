@@ -562,18 +562,18 @@ def test_no_report_within_the_timeout_fails(vm: VM) -> None:
     )
 
 
-def test_default_timeout_is_900_seconds(vm: VM, tmp_path: Path) -> None:
+def test_default_timeout_is_900_seconds(vm: VM) -> None:
     """Wait 900 s by default when GE_RELEASE_TIMEOUT_SECONDS is unset (STA-1345)."""
-    sleep_env = tmp_path / "sleep-30.sh"
-    sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 30)); }\n")
-    vm.env["BASH_ENV"] = str(sleep_env)
     vm.env.pop("GE_RELEASE_TIMEOUT_SECONDS", None)
     vm.set_state(_release("1111111", "b"), "1111111 healthy")
 
     done = _run(vm, _release("2222222", "a"))
 
     assert done.returncode == 1
-    assert "did not report 2222222 within 900s" in done.stderr
+    assert (
+        "no report within 900s\nset-release: ge-dev-main did not report 2222222\n"
+        in done.stderr
+    )
 
 
 def test_a_release_written_by_someone_else_meanwhile_is_not_overwritten(
