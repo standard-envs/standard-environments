@@ -185,6 +185,10 @@ deferred settlement trigger pass**:
        `run_groups` (`UPDATE`/`DELETE`), `run_group_task_revisions` (even on non-reviewed tasks),
        and `tasks` (`UPDATE` of `org`/`name` and `DELETE`), run as single-table statement triggers.
 
+For version deletion, [repository human review](../architectures/repository-human-review.md#deletion)
+describes which comparisons receive `owner_due_reset` (STA-1511). The separate
+`task_removed` request still routes by task family across scopes.
+
 ### 4. Slice C (STA-859C) • Expand requests alongside the full selector
 
 Only the full selector claims owners. The reconcile reads its ordered, locked batch,
