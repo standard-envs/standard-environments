@@ -9,7 +9,6 @@ import json
 import pytest
 
 from ge_cli_core.file_scrub import (
-    MAX_OUTPUT_MEMBER_BYTES,
     READ_BYTES,
     is_archive,
     is_compressed,
@@ -31,7 +30,7 @@ LZ4_FRAME = b"\x04\x22\x4d\x18\x64\x40\xa7"
 def _served(body: bytes, name: str = "trial/agent/log.txt") -> bytes | None:
     """The bytes the route would serve for *body*, read in the store's chunks."""
     source = io.BufferedReader(io.BytesIO(body), buffer_size=READ_BYTES)
-    chunks = scrubbed_run_file(source, name, len(body))
+    chunks = scrubbed_run_file(source, name)
     return None if chunks is None else b"".join(chunks)
 
 
@@ -102,13 +101,48 @@ def test_lz4_is_a_compressed_format() -> None:
     assert is_compressed("renamed.bin", LZ4_FRAME)
 
 
-def test_a_binary_file_past_the_scrub_limit_is_refused() -> None:
-    """A binary file is read whole to scrub it, so a larger one is not served."""
-    source = io.BytesIO(b"\x00" * 16)
+def test_a_binary_file_of_any_size_is_masked_at_its_own_length() -> None:
+    """A binary of several windows is served whole: a secret that two reads split is
+    masked, and no byte moves."""
+    body = bytearray(READ_BYTES * 2 + 100)
+    places = (READ_BYTES - 9, READ_BYTES * 2 - 1)
+    for place in places:
+        body[place - 40] = ord("\n")
+        body[place : place + len(SECRET)] = SECRET.encode()
 
-    chunks = scrubbed_run_file(source, "trial/core.bin", MAX_OUTPUT_MEMBER_BYTES + 1)
+    served = _served(bytes(body), "trial/core.bin")
 
-    assert chunks is None
+    for place in places:
+        body[place : place + len(SECRET)] = b"*" * len(SECRET)
+    assert served == bytes(body)
+
+
+def test_a_forced_cut_keeps_a_same_length_mask_whole() -> None:
+    """With no newline to cut at, a registered value across a full window is still held
+    back and masked in place."""
+    from ge_cli_core.scrubber import Scrubber
+
+    value = "opaque-0123456789-value"
+    text = "\x00" * 50 + value + "\x00" * 90
+    scrubber = Scrubber([value]).same_length()
+
+    served = "".join(
+        scrubbed_text_chunks(
+            [text], read_bytes=1, flush_chars=20, max_buffer_chars=60, scrubber=scrubber
+        )
+    )
+
+    assert served == text.replace(value, "*" * len(value))
+
+
+def test_a_binary_file_is_masked_as_it_is_read() -> None:
+    """The first bytes leave before the file has been read to its end."""
+    source = io.BytesIO(b"\x00\xff\n" * READ_BYTES)
+
+    chunks = scrubbed_run_file(source, "trial/core.bin")
+
+    assert chunks is not None and next(chunks)
+    assert source.tell() < READ_BYTES * 3
 
 
 @pytest.mark.parametrize(

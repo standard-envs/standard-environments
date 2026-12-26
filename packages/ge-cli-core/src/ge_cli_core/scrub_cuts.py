@@ -10,7 +10,7 @@ from functools import cache
 from typing import Any
 
 from ge_cli_core.linear_shapes import linear_shape
-from ge_cli_core.scrubber import SHAPES, is_sensitive_key, json_pair
+from ge_cli_core.scrubber import SHAPES, is_sensitive_key, json_pair, shapes_filled
 
 __all__ = ["before_open_match"]
 
@@ -37,7 +37,8 @@ def before_open_match(text: str, cut: int, longest: int | None = None) -> int:
     # without holding them all (2026-11-21, PR 2519: a list took 66x the text).
     spans = heapq.merge(
         *(_shape_spans(pattern, text, held) for pattern in _partial_shapes()),
-        _keyed_spans(_shapes_filled(text), held),
+        # Keys and values pair on filled text as they do once `scrub` masked its shapes.
+        _keyed_spans(shapes_filled(text), held),
         # A cut in or just after a backslash run gives the next quote a wrong depth.
         ((run.start(), run.end() + 1) for run in re.finditer(r"\\+", text)),
     )
@@ -62,14 +63,6 @@ def _shape_spans(pattern: Any, text: str, held: int) -> Iterator[tuple[int, int]
     for match in pattern.finditer(text, partial=True):
         if match.start() < match.end():
             yield match.start(), held if match.end() == len(text) else match.end()
-
-
-def _shapes_filled(text: str) -> str:
-    """*text* with each shape match filled to its own length, so keys and values pair
-    on the offsets of *text* as they do once `scrub` has masked its shapes."""
-    for _label, pattern in SHAPES:
-        text = pattern.sub(lambda match: "#" * len(match[0]), text)
-    return text
 
 
 def _keyed_spans(text: str, held: int) -> Iterator[tuple[int, int]]:

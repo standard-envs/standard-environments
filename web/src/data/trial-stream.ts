@@ -627,6 +627,7 @@ const artifactMemberSchema = z.object({
   media_type: z.string().min(1),
   size_bytes: z.number().int().nonnegative(),
   downloadable: z.boolean().default(true),
+  previewable: z.boolean().default(true),
 });
 
 const artifactSchema = z.object({
@@ -673,7 +674,7 @@ export interface TrialOutputMember {
   readonly sizeBytes: number;
   /** False for a member the server lists but never serves. */
   readonly downloadable?: boolean;
-  /** A loose output row's `previewable`; an archive member has none. */
+  /** The server's `previewable`, kept only when false. */
   readonly previewable?: boolean;
 }
 
@@ -728,6 +729,7 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
             mediaType: member.media_type,
             sizeBytes: member.size_bytes,
             ...(member.downloadable ? {} : { downloadable: false }),
+            ...(member.previewable ? {} : { previewable: false }),
           })),
         }
       : {}),

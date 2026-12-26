@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import re
@@ -29,6 +30,7 @@ __all__ = [
     "scrub_structure",
     "scrub",
     "shape_label",
+    "shapes_filled",
     "credential_shape_in",
 ]
 
@@ -423,7 +425,7 @@ def json_pair(text: str, key_open: int) -> JsonPair:
     return JsonPair(depth, key_close, separator, value_open, value_close)
 
 
-def _scrub_keyed_json_strings(text: str) -> str:
+def _scrub_keyed_json_strings(text: str, *, same_length: bool = False) -> str:
     """Mask JSON string values in one bounded scan, including encoded JSON.
 
     Delimiters at each JSON encoding depth have the same number of immediately
@@ -453,7 +455,8 @@ def _scrub_keyed_json_strings(text: str) -> str:
         key = text[key_open + 1 : key_close - depth]
         value = text[value_open + 1 : value_end]
         if value.strip() and is_sensitive_key(key) and not _MASK.match(value):
-            out.extend((text[copied : value_open + 1], "[redacted:keyed-secret]"))
+            mask = "*" * len(value) if same_length else "[redacted:keyed-secret]"
+            out.extend((text[copied : value_open + 1], mask))
             copied = value_end
             cursor = value_close + 1
         elif '\\"' in value:
@@ -698,6 +701,14 @@ def _mask_exact_forms(text: str, forms: list[tuple[str, str, bool]]) -> str:
     return text
 
 
+def shapes_filled(text: str) -> str:
+    """*text* with each shape match filled with `*` to its own length, so every offset
+    of *text* still holds."""
+    for _label, pattern in SHAPES:
+        text = pattern.sub(lambda match: "*" * len(match[0]), text)
+    return text
+
+
 def _canonical_json(value: Any) -> str:
     """Canonical JSON with booleans kept distinct from numeric 0/1.
 
@@ -874,9 +885,17 @@ class Scrubber:
     moves to whichever one was missed.
     """
 
-    __slots__ = ("_composites", "_form_bounds", "_forms", "_json_texts", "_secrets")
+    __slots__ = (
+        "_composites",
+        "_form_bounds",
+        "_forms",
+        "_json_texts",
+        "_same_length",
+        "_secrets",
+    )
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
+        self._same_length = False
         self._secrets: dict[str, None] = {}
         self._composites: list[tuple[str, str]] = []
         self._json_texts: set[str] = set()
@@ -889,6 +908,13 @@ class Scrubber:
     def combine(cls, scrubbers: Iterable[Scrubber]) -> Scrubber:
         """Rebuild a canonical union with exact matches before every shape pass."""
         return cls(secret for scrubber in scrubbers for secret in scrubber._secrets)
+
+    def same_length(self) -> Scrubber:
+        """This scrubber, over the same secrets, writing a `*` for each character it
+        masks, so a binary file's offsets and length hold."""
+        kept = copy.copy(self)
+        kept._same_length = True
+        return kept
 
     def register(self, secret: str) -> None:
         """Add a secret, refusing anything unsafe to mask."""
@@ -944,13 +970,19 @@ class Scrubber:
         depth = self._depth(text)
         for secret in self._secrets:
             marker = f"[redacted:{shape_label(secret)}]"
-            json_text = secret in self._json_texts
+            json_text = secret in self._json_texts and not self._same_length
             exact_forms.extend(
-                (form, marker, json_text and form == secret)
+                (
+                    form,
+                    "*" * len(form) if self._same_length else marker,
+                    json_text and form == secret,
+                )
                 for form in self._known_forms(secret, len(text), depth)
                 if len(form) <= len(text)
             )
         masked = _mask_exact_forms(masked, exact_forms)
+        if self._same_length:
+            return _scrub_keyed_json_strings(shapes_filled(masked), same_length=True)
         for label, pattern in SHAPES:
             masked = pattern.sub(f"[redacted:{label}]", masked)
         return _scrub_keyed_json_strings(masked)

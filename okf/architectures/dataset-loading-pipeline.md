@@ -669,9 +669,9 @@ never rebuilds any of it on disk: `load_stored_tree` reads the tree's layer mani
 (refused above `MAX_LAYER_MANIFEST_BYTES`, 32 MiB) into a `StoredTree` of
 entries by path, and each route streams one entry through the store's verifying
 reader. `trial_slice` limits the tree to job-level files and the requested trial's
-own, each under the cap its reader already enforces (`MAX_SOURCE_BYTES` for traces,
-`MAX_OUTPUT_ARCHIVE_BYTES` under `artifacts/`), so a measured grader tree's 1.4 GB
-output archive is listed but never fetched; `trial_scope` drops a sibling trial's
+own: a file under `artifacts/` at any size, any other up to the cap its reader enforces
+(`MAX_SOURCE_BYTES`). Listing a trial's outputs therefore reads a measured grader tree's
+1.4 GB output archive, up to the scan's limits; `trial_scope` drops a sibling trial's
 entries as the manifest is decoded, so one trial's read never holds them. A stored file
 has no modification time, so the files listing sends `modified_at: null` for it
 (`web/src/data/trial-stream.ts` accepts null). A stored file whose bytes fail their digest
@@ -1015,25 +1015,35 @@ listing and the archive walk it.
 
 A file is previewable when its media type is text or its first 8 KiB decode as UTF-8 without
 a NUL (`.jsonl` and extensionless logs have no useful media type). Previews serve the last
-4 MiB. Two kinds of file are listed but never served, marked `downloadable: false`: a binary
-above `MAX_OUTPUT_MEMBER_BYTES`, which cannot be scrubbed in memory, and any compressed
+4 MiB. Two kinds of file are listed but never served, marked `downloadable: false`: one past
+the read bound (`MAX_SOURCE_BYTES`, 512 MiB), and any compressed
 container, known by its suffix (`file_scrub.is_archive`) or by its magic bytes whatever it
 is named, because a secret inside one is invisible to a scrubber reading its bytes. `.lz4`
-joined that rule on 2026-10-31, on every page and lane that lists run files. The classify and
+joined that rule on 2026-10-31, on every page and lane that lists run files. A binary of any
+size up to that bound is served since 2026-12-26: it is masked in windows as text is, each
+mask as long as what it covers. The classify and
 scrub code lives in `ge_cli_core.file_scrub`, shared with a plugin run's staging. A path is
-served verbatim, so a name the scrubber would change is never listed at all. A declared output archive stays
-reachable member by member through the Outputs catalog, which scrubs each member. A declared
-file over `MAX_OUTPUT_MEMBER_BYTES` that the rule above serves (text) is listed there with
-`previewable: false`, and `open_artifact_download` streams it through the run folder's own
-`_run_entry_download` to whoever may read the trial (`trial_readable_to`), not only the
-submitter or an admin (2026-12-25). Outputs decides this from the file's name and first 8 KiB,
-while the manifest listing below decides by name alone, so Outputs can offer a file the run
-folder lists as unservable. The catalog names what it will not serve, marks it `downloadable: false` and serves
-no byte of it: a binary or compressed declared file over the cap, a file over its read bound
-(`MAX_SOURCE_BYTES`, and `MAX_OUTPUT_ARCHIVE_BYTES` in a stored phase tree's `trial_slice`), a
-member over the cap or named as a container, and, by its own name alone, an archive over
-`MAX_OUTPUT_ARCHIVE_BYTES`, over another scan limit or unreadable. The Outputs mark reads
-`no download here`.
+served verbatim, so a name the scrubber would change is never listed at all.
+
+A declared output archive stays reachable member by member through the Outputs catalog, which
+scrubs each member. No size refuses an output's download since 2026-12-26
+([ADR-0102](../adrs/adr-0102-outputs-of-any-size-download.md)): `open_artifact_download` streams
+a declared file, and `open_output_member_download` a file inside an archive as that archive is
+read once, to whoever may read the trial (`trial_readable_to`), not only the submitter or an
+admin. `_masked_output` masks both in windows. A text file, by the test above, gets
+`[redacted:…]` markers and keeps its bytes that are not UTF-8; in any other file a mask is as
+long as what it covers. A file over `MAX_OUTPUT_PREVIEW_BYTES` (32 MiB), loose or in an archive,
+is marked `previewable: false`, because a preview scrubs the file whole. The run folder keeps its
+own rule, so Outputs can offer a file the run folder lists as unservable.
+
+The catalog names what it will not serve, marks it `downloadable: false` and serves no byte of
+it: a member named as a container, and, by its own name alone, an archive that is unreadable,
+gives a file name twice, or passes a scan limit: `MAX_OUTPUT_EXPANDED_BYTES` (1 GiB unpacked),
+`MAX_OUTPUT_MEMBERS` (10,000 entries) or `MAX_OUTPUT_ARCHIVE_HEADER_BYTES` (16 MiB of entry
+headers). The Outputs mark reads `no download here`. A member's download starts before its
+archive was read to the end. An archive that fails one of those checks further on, or its
+digest, ends the download with an error (`_member_bytes`), and so does a loose file that changed
+or fails its digest. The page then shows `failed` and saves no file.
 
 ### Listed from the manifest (452)
 
@@ -1055,8 +1065,8 @@ as binary, so their records dropped them. That is looser than sniffing, which is
 file and applies the real checks, so a row that says previewable and turns out to be binary
 fails closed with 404 rather than serving unscrubbed or compressed bytes. It is also stricter
 in one direction: magic bytes are invisible to it, so a compressed container named `.txt` is
-offered here and refused on read. `downloadable` is the same rule plus the size cap and
-`trial_slice`'s own caps -- a file the slice would not fetch is listed and marked not
+offered here and refused on read. `downloadable` is any name but a container's, up to the read
+bound (`MAX_SOURCE_BYTES`) -- a file the reader would not fetch is listed and marked not
 downloadable rather than dropped. A manifest carries no modification time, so `modified_at` is
 null on these rows.
 
@@ -1085,10 +1095,11 @@ the reader refuses (world-writable, a broken link, an unsafe mode) is still list
 The page offers the folder only to a viewer the trial is not redacted for. A name with a
 backslash or a control character is never listed or packed: to a Windows extractor a backslash
 is a path separator. The archive is never silently short: a file that was cut, not served, or
-refused by the reader's safety check is named in an `OMITTED.txt` member. An archive whose
-scrubbed content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused with 413 before a byte
-is sent: `open_run_folder_archive` sizes every scrubbed member first, then streams the tar.gz
-as it reads each file again (SN-U7). The tar and gzip framing now comes from
+refused by the reader's safety check is named in an `OMITTED.txt` member. The archive has no
+size limit since 2026-12-26; before, one past 1 GiB was refused with 413.
+`open_run_folder_archive` streams the tar.gz and takes each file as it reaches it: a binary at
+its own size, a text file after a pass that sizes it scrubbed (SN-U7). A file that changes after
+its sizing, or fails while it is read, ends the download with an error. The tar and gzip framing now comes from
 `ge_core.tar_stream` and is shared with [task bundle downloads](task-bundle-downloads.md).
 The download holds no temporary file. It still costs
 the API a thread per download; ticket 452's later layers would build it once into the bucket

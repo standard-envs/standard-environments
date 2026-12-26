@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { TrialTrace } from "@/data/trial-stream";
+import { saveBlob } from "@/lib/download";
 
 import {
   OutputLinkBoundary,
@@ -11,6 +12,8 @@ import {
   listsOutputs,
   resolveOutputHref,
 } from "./trial-outputs";
+
+vi.mock("@/lib/download", () => ({ saveBlob: vi.fn() }));
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const ARCHIVE = "artifacts/tmp/apex_final.tar.gz";
@@ -31,6 +34,7 @@ const ROWS: readonly TrialTrace[] = [
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.mocked(saveBlob).mockClear();
   window.history.replaceState(null, "", window.location.pathname);
 });
 
@@ -285,13 +289,12 @@ it("names what it will not serve, with nothing to open or download", async () =>
       ...ROWS[0]!,
       members: [
         { name: "app/report.pdf", mediaType: "application/pdf", sizeBytes: 2400 },
-        { name: "app/big.log", mediaType: "text/plain", sizeBytes: 40_000_000, downloadable: false },
+        { name: "app/inner.tar.gz", mediaType: "application/gzip", sizeBytes: 2400, downloadable: false, previewable: false },
       ],
     },
-    { ...ROWS[0]!, name: "artifacts/oversized.tar.gz", members: [], downloadable: false },
-    { ...ROWS[0]!, name: "artifacts/huge.csv", kind: "output-file", mediaType: "text/csv", members: [], downloadable: false },
+    { ...ROWS[0]!, name: "artifacts/broken.tar.gz", members: [], downloadable: false },
   ];
-  window.history.replaceState(null, "", `#${resolveOutputHref("app/big.log", rows).slice(1)}`);
+  window.history.replaceState(null, "", `#${resolveOutputHref("app/inner.tar.gz", rows).slice(1)}`);
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -299,23 +302,32 @@ it("names what it will not serve, with nothing to open or download", async () =>
     </QueryClientProvider>,
   );
 
-  await user.click(screen.getByRole("button", { name: /show 4 outputs/i }));
-  for (const name of ["app/big.log", "artifacts/oversized.tar.gz", "artifacts/huge.csv"]) {
+  await user.click(screen.getByRole("button", { name: /show 3 outputs/i }));
+  for (const name of ["app/inner.tar.gz", "artifacts/broken.tar.gz"]) {
     expect(screen.getByText(name)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
-  expect(screen.getAllByText("no download here")).toHaveLength(3);
+  expect(screen.getAllByText("no download here")).toHaveLength(2);
   expect(screen.queryByText("not served")).not.toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(1);
   expect(fetched).not.toHaveBeenCalled();
 });
 
-it("downloads a text output too large to preview, without opening or requesting it", async () => {
+it.each<{ kind: string; name: string; row: TrialTrace }>([
+  {
+    kind: "loose file",
+    name: "artifacts/big.log",
+    row: { ...ROWS[0]!, name: "artifacts/big.log", kind: "output-file", mediaType: "text/plain", sizeBytes: 40_000_000, members: [], previewable: false },
+  },
+  {
+    kind: "file in an archive",
+    name: "app/big.log",
+    row: { ...ROWS[0]!, members: [{ name: "app/big.log", mediaType: "text/plain", sizeBytes: 40_000_000, previewable: false }] },
+  },
+])("downloads a $kind too large to preview, without opening or requesting it", async ({ name, row }) => {
   const fetched = vi.fn();
   vi.stubGlobal("fetch", fetched);
-  const rows: readonly TrialTrace[] = [
-    { ...ROWS[0]!, name: "artifacts/big.log", kind: "output-file", mediaType: "text/plain", sizeBytes: 40_000_000, members: [], previewable: false },
-  ];
+  const rows: readonly TrialTrace[] = [row];
   window.history.replaceState(null, "", `#${resolveOutputHref("big.log", rows).slice(1)}`);
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -323,11 +335,46 @@ it("downloads a text output too large to preview, without opening or requesting 
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByText("artifacts/big.log")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "artifacts/big.log" })).not.toBeInTheDocument();
+  expect(await screen.findByText(name)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "download" })).toBeInTheDocument();
   expect(screen.queryByText("no download here")).not.toBeInTheDocument();
   expect(fetched).not.toHaveBeenCalled();
+});
+
+it.each<{ kind: string; row: TrialTrace }>([
+  { kind: "loose file", row: { ...ROWS[0]!, name: "artifacts/core.bin", kind: "output-file", mediaType: "application/octet-stream", members: [] } },
+  { kind: "file in an archive", row: { ...ROWS[0]!, members: [{ name: "core.bin", mediaType: "application/octet-stream", sizeBytes: 9 }] } },
+])("saves a whole $kind, and shows one that breaks off as failed without saving it", async ({ row }) => {
+  let breaks = false;
+  const body = () =>
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (breaks) controller.error(new Error("terminated"));
+        else controller.close();
+      },
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+    });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(body(), { status: 200 })));
+  const saved = vi.mocked(saveBlob);
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={[row]} />
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole("button", { name: /show 1 output/i }));
+
+  await user.click(screen.getByRole("button", { name: "download" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  expect(saved.mock.calls[0]![1].size).toBe(3);
+  breaks = true;
+  await user.click(await screen.findByRole("button", { name: "download" }));
+
+  expect(await screen.findByRole("button", { name: "failed" })).toBeInTheDocument();
+  expect(saved).toHaveBeenCalledTimes(1);
 });
 
 it("shows the output a link names in a collapsed list, served or download-only", async () => {
@@ -340,7 +387,7 @@ it("shows the output a link names in a collapsed list, served or download-only",
       ...ROWS[0]!,
       members: [
         { name: "app/report.pdf", mediaType: "application/pdf", sizeBytes: 2400 },
-        { name: "app/big.log", mediaType: "text/plain", sizeBytes: 40_000_000, downloadable: false },
+        { name: "app/inner.tar.gz", mediaType: "application/gzip", sizeBytes: 2400, downloadable: false, previewable: false },
       ],
     },
   ];
@@ -348,18 +395,18 @@ it("shows the output a link names in a collapsed list, served or download-only",
   render(
     <QueryClientProvider client={new QueryClient()}>
       <OutputLinkBoundary rows={rows}>
-        <a href="app/big.log">the log</a>
+        <a href="app/inner.tar.gz">the archive</a>
         <a href="app/report.pdf">the report</a>
         <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={rows} />
       </OutputLinkBoundary>
     </QueryClientProvider>,
   );
 
-  await user.click(screen.getByRole("link", { name: "the log" }));
-  expect(await screen.findByText("app/big.log")).toBeInTheDocument();
+  await user.click(screen.getByRole("link", { name: "the archive" }));
+  expect(await screen.findByText("app/inner.tar.gz")).toBeInTheDocument();
   expect(screen.getByText("no download here")).toBeInTheDocument();
   expect(screen.queryByText("app/report.pdf")).not.toBeInTheDocument();
-  await waitFor(() => expect(scrolled.at(-1)).toContain("app/big.log"));
+  await waitFor(() => expect(scrolled.at(-1)).toContain("app/inner.tar.gz"));
 
   await user.click(screen.getByRole("link", { name: "the report" }));
   expect(await screen.findByText("app/report.pdf")).toBeInTheDocument();

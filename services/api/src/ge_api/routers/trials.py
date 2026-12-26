@@ -134,7 +134,6 @@ from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
     ResolvedTrialArtifacts,
     RunCredentialsUnmaskable,
-    RunFolderTooLarge,
     TrialArtifactContent,
     TrialArtifactRead,
     TrialBuildLogRead,
@@ -2283,12 +2282,7 @@ async def download_trial_run_folder(
         phase=phase,
     )
     transfer = await _trial_download_transfer(session, principal, trial_id, resolved)
-    try:
-        download = await _open_resolved_download(resolved, open_run_folder_archive)
-    except RunFolderTooLarge as refusal:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(refusal)
-        ) from refusal
+    download = await _open_resolved_download(resolved, open_run_folder_archive)
     assert download is not None
     return _AttachmentResponse(download, resolved, transfer)
 
