@@ -35,6 +35,7 @@ import {
   type ShownWorkflowKey,
 } from "./workflow-keys";
 import { useWorkflowLanes } from "./use-workflow-lanes";
+import { WorkflowProxyLine } from "./workflow-proxy-line";
 import { counted, RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine } from "./workflow-refinement";
 import { WorkflowRepository } from "./workflow-repository";
 
@@ -192,6 +193,7 @@ export function AgentTraces() {
         />
       }
     >
+      <div className="px-4 pt-2 empty:hidden"><WorkflowProxyLine /></div>
       {/* Drawn here, not in a panel: a panel can close, and a row can go on a 404. */}
       {slot.step === "shown" ? <OneTimeKeyNotice shownKey={slot.secret} onDismiss={() => { createKey.reset(); freeSlot(); }} /> : null}
       {createdWorkflow ? (

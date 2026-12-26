@@ -303,6 +303,8 @@ breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. Its actions 
 finished run and on a failed or unstarted build, what a pressed run reads until its round shows
 or while a new sign-in's models are being read, what the page says when a press gets no answer,
 and what is left for an owner whom Settings → Plugins leaves out.
+The Plugins paragraph (`tasks-agent-traces-workflow-plugin-p`, STA-1646) explains where the
+viewer sees their Workflow refinement pick, how to change it and what the credential states mean.
 Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a
 round's plan with Open the plan, its versions and what Compare with marks, who may comment and
 when a comment is saved, what happens to words not yet saved, and what an approved plan and a

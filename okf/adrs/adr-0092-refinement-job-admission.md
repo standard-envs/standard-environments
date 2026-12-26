@@ -46,6 +46,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1420"
   - "https://linear.app/standard-environments/issue/STA-1415"
   - "https://linear.app/standard-environments/issue/STA-1441"
+  - "https://linear.app/standard-environments/issue/STA-1646"
   - "https://linear.app/standard-environments/issue/STA-1431"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
@@ -404,6 +405,10 @@ another: every job's machine runs as the same Google account.
     Where neither level has saved an agent, it shows the one picked under Settings, Plugins.
     The service's records name a CLI as it does itself (`claude`, `codex`, `agy`), so the page
     maps each to the app's name, and draws nothing for one it can't name.
+
+    The read-only **CLI proxy / API keys** line links to the viewer's Workflow refinement
+    pick in Plugins (STA-1646). It shows the choice at step 4, before admission applies the
+    order above. [Trace data](../architectures/trace-data.md) covers visibility on each list.
 
 17. **A job opens the team database itself.** A workflow's owner may save one Postgres
     connection for the workflow, and another for any of its lanes. A job asks for it and gets

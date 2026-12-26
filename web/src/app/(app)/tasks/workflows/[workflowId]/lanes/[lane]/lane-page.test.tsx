@@ -2,8 +2,11 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } from "@/components/workflow-proxy-line.test-support";
 import * as analysesApi from "@/data/analyses-client";
+import * as api from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import * as plugins from "@/data/plugin-settings-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
@@ -183,6 +186,7 @@ function setup({
 
 beforeEach(() => {
   installFakeEventSource();
+  vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   live.cards = undefined;
 });
@@ -191,6 +195,19 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("keeps the lane's runs and Plugins link available when the credential read fails", async () => {
+  vi.mocked(plugins.fetchOwnPluginPicks).mockResolvedValue([workflowPluginCard(AGY_ID)]);
+  vi.spyOn(api, "fetchCredentials").mockRejectedValue(new Error("private failure detail"));
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  setup();
+
+  const header = within(await screen.findByRole("banner"));
+  expect(await header.findByRole("alert")).toHaveTextContent("Could not load credentials.");
+  expect(screen.queryByText(/private failure detail/)).toBeNull();
+  expect(header.getByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
+  expect(await screen.findByRole("link", { name: "nightly" })).toHaveAttribute("href", `/tasks/workflows/${WF}/runs/r-1`);
 });
 
 it("renders crumbs, dated runs, End run for open owned runs, and no off-state controls when refinement is off", async () => {
@@ -266,6 +283,8 @@ it("refreshes owned lane gateway cost on gateway_calls and omits it for shared r
 });
 
 it("hides End run and Settings from a shared reader even when refinement is on", async () => {
+  vi.mocked(plugins.fetchOwnPluginPicks).mockResolvedValue([workflowPluginCard(AGY_ID)]);
+  const credentials = vi.spyOn(api, "fetchCredentials").mockResolvedValue([workflowCredential()]);
   service(doc(refinedBy("pr_opened")));
   setup({
     owner: "someone-else",
@@ -276,6 +295,9 @@ it("hides End run and Settings from a shared reader even when refinement is on",
   const live = await screen.findByRole("listitem", { name: "live-run" });
   expect(within(live).queryByRole("button", { name: "End run" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(screen.queryByText("CLI proxy / API keys")).toBeNull();
+  expect(plugins.fetchOwnPluginPicks).not.toHaveBeenCalled();
+  expect(credentials).not.toHaveBeenCalled();
 });
 
 it("shows Settings for owner when refinement is on and encodes literal percent in lane link", async () => {

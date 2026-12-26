@@ -61,6 +61,7 @@ sources:
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
+  - resource: "web/src/components/workflow-proxy-line.tsx"
   - resource: "web/src/components/workflow-manage.tsx"
   - resource: "web/src/components/workflow-download.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
@@ -95,6 +96,7 @@ covers:
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
   - "web/src/components/agent-traces.test.tsx"
+  - "web/src/components/workflow-proxy-line.test.tsx"
   - "web/src/data/traces-client.test.ts"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
@@ -847,6 +849,16 @@ press may be under way (unless the app says it sent nothing), and presses nothin
 `/tasks/workflows/{id}/runs/{runId}`, is the only level that opens `trace_run:<runId>` and the
 live session SSE stream; its header shows breadcrumbs to `Workflows`, the workflow and the lane
 while collected runs keep their back link to `Workflow refinement`.
+
+The Workflows overview shows the signed-in viewer's **CLI proxy / API keys** line even
+when every workflow is shared with them (STA-1646). On a workflow's lane list and each
+lane's run list, only the owner gets the line. Shared readers and the Event log skip its
+reads. The line uses the `workflow-refinement` card's `agent` pick and links to that card
+in Settings → Plugins. An unlisted card hides the line. Off and an empty pick skip the vault.
+For a saved pick on an enabled card, the line reads the viewer's credential label, kind and
+usability and looks up a removed label if the live list lacks the pick. A failed read leaves
+navigation available. [ADR-0092](../adrs/adr-0092-refinement-job-admission.md) gives the
+order in which a job takes saved choices.
 
 The page's second view, Event log (`?view=log`, STA-1421), reads
 `GET /refinement/workflows/{id}/events` with the search fields the reader picks, `from` as
