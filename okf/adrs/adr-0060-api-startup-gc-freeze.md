@@ -5,7 +5,7 @@ description: "Call gc.collect() and gc.freeze() in ge_api.serve._GracefulServer.
 resource: "services/api/src/ge_api/serve.py"
 tags: [adr, api, gc, performance, uvicorn]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-26"
 sources:
   - "services/api/src/ge_api/serve.py"
   - "services/api/src/ge_api/main.py"

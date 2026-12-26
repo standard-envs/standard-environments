@@ -45,3 +45,10 @@
   status: pass
   method: "Read the consequence on first requests again after its last edit against two bench runs of the start command (scratch, commits 4a15fa5f81 and c26291fd35). The rest of the ADR was not read again."
   details: "Figures from both runs."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "agy/sta-1573-warm-start"
+  at: "2026-12-26T02:38:20.149076Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0060-api-startup-gc-freeze.md lines 1-92 in full against services/api/src/ge_api/serve.py, harbor_roster.py, site_counts.py, FastAPI 0.163.2 iter_route_contexts, infra/main-vm/ge-release.sh, and the 4-process local proof run on a41ce6a81; 2026-12-16/17 and 2026-12-24 historical production figures were not re-queried."
+  details: "Updated frontmatter timestamp to 2026-12-26 to match rebased serve.py mtime for FRS-003 freshness."
