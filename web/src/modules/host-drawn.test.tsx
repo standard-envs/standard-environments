@@ -9,6 +9,8 @@ const gates = vi.hoisted(() => ({
   ok: Promise.withResolvers<{ default: () => ReactNode }>(),
   stackOne: Promise.withResolvers<{ default: () => ReactNode }>(),
   stackTwo: Promise.withResolvers<{ default: () => ReactNode }>(),
+  swapA: Promise.withResolvers<{ default: () => ReactNode }>(),
+  swapB: Promise.withResolvers<{ default: () => ReactNode }>(),
   fail: Promise.withResolvers<{ default: () => ReactNode }>(),
 }));
 
@@ -33,6 +35,8 @@ vi.mock("./registry", async () => {
       "pending-ok": manifest("pending-ok", () => gates.ok.promise),
       "stack-one": manifest("stack-one", () => gates.stackOne.promise),
       "stack-two": manifest("stack-two", () => gates.stackTwo.promise),
+      "swap-a": manifest("swap-a", () => gates.swapA.promise),
+      "swap-b": manifest("swap-b", () => gates.swapB.promise),
       "pending-fail": manifest("pending-fail", () => gates.fail.promise),
       "needs-transcript": manifest("needs-transcript", () => gates.ok.promise, ["transcript"]),
     },
@@ -40,6 +44,8 @@ vi.mock("./registry", async () => {
       "pending-ok": lazy(() => gates.ok.promise),
       "stack-one": lazy(() => gates.stackOne.promise),
       "stack-two": lazy(() => gates.stackTwo.promise),
+      "swap-a": lazy(() => gates.swapA.promise),
+      "swap-b": lazy(() => gates.swapB.promise),
       "pending-fail": lazy(() => gates.fail.promise),
     },
   };
@@ -134,6 +140,34 @@ describe("ModuleHost module drawn signal", () => {
     });
     expect(await screen.findByText("second drawn")).toBeInTheDocument();
     expect(onDrawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets drawn state when the layout changes to another module", async () => {
+    const firstDrawn = vi.fn();
+    const secondDrawn = vi.fn();
+    const layoutFor = (id: string, moduleId: string): LayoutConfig => ({
+      id,
+      name: id,
+      slots: { main: { presentation: "stack", instances: [{ instanceId: "one", moduleId, config: {} }] } },
+    });
+    const { rerender } = render(
+      <ModuleHost layout={layoutFor("first", "swap-a")} slot="main" resources={{}} actions={{}} capabilities={CAPS} onModuleDrawn={firstDrawn} />,
+    );
+    await act(async () => {
+      gates.swapA.resolve({ default: () => createElement("p", null, "first module") });
+    });
+    expect(await screen.findByText("first module")).toBeInTheDocument();
+    expect(firstDrawn).toHaveBeenCalledTimes(1);
+    rerender(
+      <ModuleHost layout={layoutFor("second", "swap-b")} slot="main" resources={{}} actions={{}} capabilities={CAPS} onModuleDrawn={secondDrawn} />,
+    );
+    expect(screen.getByText("loading module…")).toBeInTheDocument();
+    expect(secondDrawn).not.toHaveBeenCalled();
+    await act(async () => {
+      gates.swapB.resolve({ default: () => createElement("p", null, "second module") });
+    });
+    expect(await screen.findByText("second module")).toBeInTheDocument();
+    await waitFor(() => expect(secondDrawn).toHaveBeenCalledTimes(1));
   });
 
   it("calls onModuleDrawn when the slot is missing", async () => {

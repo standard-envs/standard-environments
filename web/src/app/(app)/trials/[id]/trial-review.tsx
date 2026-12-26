@@ -346,6 +346,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
           {transcript ? (
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
+              key={`${trialId}:transcript`}
               layout={trialReviewLayout}
               slot="transcript"
               resources={resources}
@@ -426,6 +427,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
               {verifierData ? (
                 <>
                   <ModuleHost
+                    key={`${trialId}:verifier`}
                     layout={trialReviewLayout}
                     slot="verifier"
                     // `validityGate` is null on purpose: `showGate` is false in
@@ -466,6 +468,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
             </>
           ) : (
             <ModuleHost
+              key={`${trialId}:grading`}
               layout={trialReviewLayout}
               slot="grading"
               resources={resources}

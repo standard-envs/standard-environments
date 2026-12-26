@@ -578,6 +578,7 @@ export function Workbench({
                   sets, so an edited generated version could not run before this removal either. */}
               {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}
               <ModuleHost
+                key={`${taskId}:author`}
                 layout={workbenchLayout}
                 slot="author"
                 resources={resources}
@@ -599,6 +600,7 @@ export function Workbench({
             {workbenchLayout.slots.criteria ? (
               <TaskPageSection id="criteria" label="Criteria" root={definitionPane} focused={openView === "criteria"}>
                 <ModuleHost
+                  key={`${taskId}:criteria`}
                   layout={workbenchLayout}
                   slot="criteria"
                   resources={resources}
@@ -645,7 +647,7 @@ export function Workbench({
           ) : !showRunSetup && activeTrial ? (
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
-              key={run.job?.id}
+              key={`${drawKey}:${run.job?.id ?? ""}`}
               reopenKey={String(runHasError)}
               initialTabId={runHasError ? "wb-logs" : task.liveLog && !(sourceJobTerminal && retainedTrial) ? "wb-live-log" : undefined}
               layout={workbenchLayout}

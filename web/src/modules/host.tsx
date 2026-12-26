@@ -286,16 +286,35 @@ export function ModuleHost({
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
   const [openedFor, setOpenedFor] = useState(reopenKey);
-  const totalInstances = !slotConfig ? 0 : slotConfig.presentation === "stack" ? slotConfig.instances.length : 1;
-  const [drawnIds, setDrawnIds] = useState<ReadonlySet<string>>(() => new Set());
-  /** Count each drawn instance and notify once every module the shown slot renders has drawn. */
+  const tabIds = slotConfig?.presentation === "tabs"
+    ? [...slotConfig.instances.map((instance) => instance.instanceId), ...additionalTabs.map((tab) => tab.id)]
+    : [];
+  const activeTabId = slotConfig?.presentation === "tabs"
+    ? (selectedTab && tabIds.includes(selectedTab) ? selectedTab : tabIds[0] ?? "")
+    : undefined;
+  const requiredIds = !slotConfig
+    ? []
+    : slotConfig.presentation === "stack"
+      ? slotConfig.instances.map((instance) => instance.instanceId)
+      : activeTabId ? [activeTabId] : [];
+  const instanceKey = slotConfig
+    ? slotConfig.instances.map((instance) => `${instance.instanceId}:${instance.moduleId}`).join(",")
+    : "missing";
+  const drawnKey = `${layout.id}\u0000${slot}\u0000${instanceKey}\u0000${activeTabId ?? ""}`;
+  const [drawn, setDrawn] = useState<{ key: string; ids: ReadonlySet<string> }>(() => ({ key: drawnKey, ids: new Set() }));
+  const drawnIds = drawn.key === drawnKey ? drawn.ids : new Set<string>();
+  /** Count each drawn instance for the current layout and notify once every required module has drawn. */
   const noteModuleDrawn = useCallback((instanceId: string) => {
-    setDrawnIds((current) => (current.has(instanceId) ? current : new Set(current).add(instanceId)));
-  }, []);
-  const allDrawn = drawnIds.size >= totalInstances;
+    setDrawn((current) => {
+      const ids = current.key === drawnKey ? current.ids : new Set<string>();
+      if (ids.has(instanceId)) return current.key === drawnKey ? current : { key: drawnKey, ids };
+      return { key: drawnKey, ids: new Set(ids).add(instanceId) };
+    });
+  }, [drawnKey]);
+  const allDrawn = requiredIds.every((id) => drawnIds.has(id));
   useEffect(() => {
     if (allDrawn) onModuleDrawn?.();
-  }, [allDrawn, onModuleDrawn]);
+  }, [allDrawn, drawnKey, onModuleDrawn]);
   if (openedFor !== reopenKey) {
     setOpenedFor(reopenKey);
     if (!additionalTabs.some((tab) => tab.id === selectedTab && tab.staysOpen)) setSelectedTab(initialTabId);
