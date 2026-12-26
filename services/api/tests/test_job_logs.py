@@ -26,7 +26,10 @@ def no_redaction_materials(monkeypatch):
     from ge_api.services import job_logs
 
     monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        job_logs, "read_job_log_redaction_materials", AsyncMock(return_value=[])
     )
 
 
@@ -557,7 +560,11 @@ async def test_rotated_subscription_logs_still_serve_masked_by_live_keys_and_sha
     new_token = "newopaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
     (tmp_path / "harbor.log").write_text(f"ran ok {new_token}")
     credential = SimpleNamespace(
-        user_id="owner", kind=CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="rotated-B"
+        credential_id=credential_id,
+        user_id="owner",
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret_ref="rotated-B",
+        revoked_at=None,
     )
     job = SimpleNamespace(
         job_id=job_id,
@@ -607,7 +614,6 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
     import json
 
     from ge_api.db.tables import JobSubmission
-    from ge_api.services import job_logs
     from ge_core.ports.secrets import SecretNotFound
 
     job_id, credential_id = uuid4(), uuid4()
@@ -615,6 +621,7 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
     blob = json.dumps({"tokens": {"access_token": current_token}})
     (tmp_path / "harbor.log").write_text(f"agent diagnostic x{current_token}\n")
     credential = SimpleNamespace(
+        credential_id=credential_id,
         user_id="owner",
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret_ref="oauth-B",
@@ -646,9 +653,6 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
         raise SecretNotFound(ref)
 
     store = SimpleNamespace(get=AsyncMock(side_effect=vault))
-    monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
-    )
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
@@ -680,6 +684,7 @@ async def test_a_pattern_scrubbed_run_keeps_reading_once_its_key_is_revoked(
     job_id, credential_id = uuid4(), uuid4()
     live_secret = "LiveOpaqueSecret1234567890abcdef"
     credential = SimpleNamespace(
+        credential_id=credential_id,
         user_id="owner",
         kind=CredentialKind.API_KEY,
         secret_ref="revoked-ref",
@@ -695,13 +700,30 @@ async def test_a_pattern_scrubbed_run_keeps_reading_once_its_key_is_revoked(
     session = SimpleNamespace(
         get=AsyncMock(return_value=credential), execute=_empty_execute()
     )
+    from ge_api.services import credentials
+
     monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=None)
     )
-    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(return_value=[live_secret]))
+    monkeypatch.setattr(
+        credentials,
+        "list_credentials",
+        AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    credential_id=uuid4(),
+                    user_id="owner",
+                    secret_ref="live-ref",
+                    revoked_at=None,
+                )
+            ]
+        ),
+    )
 
     async def vault(ref):
-        """Simulate the deleted blob of a revoked key."""
+        """Simulate the deleted blob of a revoked key and return the live secret."""
+        if ref == "live-ref":
+            return live_secret
         raise SecretNotFound(ref)
 
     store = SimpleNamespace(get=AsyncMock(side_effect=vault))
@@ -769,12 +791,19 @@ async def test_only_a_vault_or_capture_outage_stops_building_a_run_scrubber(
         get=get, scalar=AsyncMock(return_value="bound-ref"), execute=_empty_execute()
     )
     store = SimpleNamespace(get=vault)
+    from ge_api.services import credentials
+
     monkeypatch.setattr(
         job_logs,
-        "load_job_log_redaction_materials",
-        AsyncMock(return_value=None, side_effect=captures[capture]),
+        "load_job_log_redaction_refs",
+        AsyncMock(return_value=None if capture is None else ["cap-ref"]),
     )
-    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        job_logs,
+        "read_job_log_redaction_materials",
+        AsyncMock(return_value=[], side_effect=captures[capture]),
+    )
+    monkeypatch.setattr(credentials, "list_credentials", AsyncMock(return_value=[]))
 
     built = await job_logs.build_run_scrubber(session, store, job_id)
     ran = await job_logs.run_scrubber(session, store, job_id)
@@ -809,8 +838,11 @@ async def test_a_mismatched_gateway_route_still_masks_its_secret(monkeypatch):
         return secret
 
     monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=["cap-ref"])
+    )
+    monkeypatch.setattr(
         job_logs,
-        "load_job_log_redaction_materials",
+        "read_job_log_redaction_materials",
         AsyncMock(return_value=[capture]),
     )
     scrubber, _ = await job_logs.credential_scrubber(
@@ -843,16 +875,31 @@ async def test_a_scrubber_build_logs_its_time_and_every_vault_read_it_made(monke
         credential_for=lambda role: None,
     )
 
-    async def captured(session, store, job_id):
+    from ge_api.services import credentials
+
+    async def read_captured(store, refs):
         """Read the one recorded capture through the store, as production does."""
-        return [await store.get("capture")]
+        return [await store.get(refs[0])]
 
-    async def submitter_keys(session, store, *, user_id, include_revoked):
-        """Read the submitter's two saved keys through the store."""
-        return [await store.get("first"), await store.get("second")]
-
-    monkeypatch.setattr(job_logs, "load_job_log_redaction_materials", captured)
-    monkeypatch.setattr(job_logs, "live_secrets", submitter_keys)
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=["capture"])
+    )
+    monkeypatch.setattr(job_logs, "read_job_log_redaction_materials", read_captured)
+    monkeypatch.setattr(
+        credentials,
+        "list_credentials",
+        AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    credential_id=uuid4(),
+                    user_id="owner",
+                    secret_ref=ref,
+                    revoked_at=None,
+                )
+                for ref in ("first", "second")
+            ]
+        ),
+    )
     store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets[ref]))
     timings = performance.RequestTimings()
     token = performance._timings.set(timings)
@@ -897,23 +944,41 @@ async def test_a_missing_regrade_source_job_falls_back_to_submitter_keys(monkeyp
             return trial
         return None
 
-    async def live(_session, _store, *, user_id, include_revoked):
-        """Return each owner's revoked key."""
+    from ge_api.services import credentials
+
+    async def list_owner(_session, *, user_id, include_revoked):
+        """Return each owner's revoked key reference."""
         assert include_revoked is True
-        return {
-            "source-owner": [source_secret],
-            "grader": [grader_secret],
-        }.get(user_id, [])
+        return [
+            SimpleNamespace(
+                credential_id=uuid4(),
+                user_id=user_id,
+                secret_ref=f"ref:{user_id}",
+                revoked_at=None,
+            )
+        ]
 
     monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=["cap-ref"])
+    )
+    monkeypatch.setattr(
         job_logs,
-        "load_job_log_redaction_materials",
+        "read_job_log_redaction_materials",
         AsyncMock(return_value=[capture_secret]),
     )
-    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=live))
+    monkeypatch.setattr(
+        credentials, "list_credentials", AsyncMock(side_effect=list_owner)
+    )
     built = await job_logs.build_run_scrubber_with_fingerprint(
         SimpleNamespace(get=get, execute=_empty_execute()),
-        SimpleNamespace(get=AsyncMock()),
+        SimpleNamespace(
+            get=AsyncMock(
+                side_effect=lambda ref: {
+                    "ref:source-owner": source_secret,
+                    "ref:grader": grader_secret,
+                }[ref]
+            )
+        ),
         job.job_id,
     )
     assert built is not None
@@ -929,7 +994,6 @@ async def test_a_missing_regrade_source_job_falls_back_to_submitter_keys(monkeyp
 async def test_job_logs_route_masks_a_regrade_source_credential(tmp_path, monkeypatch):
     """STA-154: /jobs/{id}/logs joins a regrade's source run, not just its own keys."""
     from ge_api.db.tables import JobSubmission
-    from ge_api.services import job_logs
 
     source_secret = "OpaqueSource7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
     source_id, job_id = uuid4(), uuid4()
@@ -963,11 +1027,26 @@ async def test_job_logs_route_masks_a_regrade_source_credential(tmp_path, monkey
             return job
         return source if key == source_id else None
 
-    async def live(_session, _store, *, user_id, include_revoked):
-        """Return the source owner's revoked key."""
-        return [source_secret] if user_id == "source-owner" else []
+    from ge_api.services import credentials
 
-    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=live))
+    async def list_owner(_session, *, user_id, include_revoked):
+        """Return the source owner's revoked key reference."""
+        return (
+            [
+                SimpleNamespace(
+                    credential_id=uuid4(),
+                    user_id=user_id,
+                    secret_ref="ref:source-owner",
+                    revoked_at=None,
+                )
+            ]
+            if user_id == "source-owner"
+            else []
+        )
+
+    monkeypatch.setattr(
+        credentials, "list_credentials", AsyncMock(side_effect=list_owner)
+    )
     from ge_api.routers.jobs import get_job_logs
 
     logs = await get_job_logs(
@@ -979,7 +1058,9 @@ async def test_job_logs_route_masks_a_regrade_source_credential(tmp_path, monkey
             close=AsyncMock(),
         ),
         SimpleNamespace(
-            settings=None, secrets=SimpleNamespace(get=AsyncMock()), storage=None
+            settings=None,
+            secrets=SimpleNamespace(get=AsyncMock(return_value=source_secret)),
+            storage=None,
         ),
         job_id,
     )
@@ -995,7 +1076,6 @@ async def test_a_missing_source_fallback_outage_returns_unavailable(
     """STA-154: a failed fallback returns unavailable and never reads the log."""
     from ge_api.db.tables import JobSubmission
     from ge_api.routers.jobs import get_job_logs
-    from ge_api.services import job_logs
 
     source_secret = "OpaqueSource7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
     source_id, job_id = uuid4(), uuid4()
@@ -1017,11 +1097,13 @@ async def test_a_missing_source_fallback_outage_returns_unavailable(
         """Return the regrade job and no source job."""
         return job if model is JobSubmission and key == job_id else None
 
-    async def outage(_session, _store, *, user_id, include_revoked):
-        """Fail like an unreachable vault."""
+    from ge_api.services import credentials
+
+    async def outage(_session, *, user_id, include_revoked):
+        """Fail like an unreachable database or vault."""
         raise OSError("vault down")
 
-    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=outage))
+    monkeypatch.setattr(credentials, "list_credentials", AsyncMock(side_effect=outage))
     logs = await get_job_logs(
         SimpleNamespace(user_id="grader", is_admin=False),
         SimpleNamespace(
@@ -1077,9 +1159,6 @@ async def test_null_submitter_still_masks_bound_vault_credentials(monkeypatch):
 
     session = SimpleNamespace(get=get, execute=_empty_execute())
     store = SimpleNamespace(get=vault)
-    monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
-    )
 
     scrubber, _ = await job_logs.credential_scrubber(session, store, job)
     assert opaque not in scrubber(f"leaked {opaque}")
@@ -1574,7 +1653,12 @@ async def test_captured_context_scrubs_original_tokens_without_current_credentia
     token = "originalOpaqueToken-" + "xY9aB7cD3" * 5
     material = json.dumps({"tokens": {"access_token": token}})
     monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=[material])
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=["cap-ref"])
+    )
+    monkeypatch.setattr(
+        job_logs,
+        "read_job_log_redaction_materials",
+        AsyncMock(return_value=[material]),
     )
     session = SimpleNamespace(
         get=AsyncMock(side_effect=AssertionError("must not read rotated metadata")),
@@ -2126,10 +2210,15 @@ async def test_credential_scrubber_masks_judge_gateway_and_plugin_route_roles(
         "vault:plugin-judge": plugin_judge,
         "vault:plugin-extra": plugin_extra,
     }
+    from ge_api.services import credentials
+
     monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=[])
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=[])
     )
-    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        job_logs, "read_job_log_redaction_materials", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(credentials, "list_credentials", AsyncMock(return_value=[]))
 
     store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets_map[ref]))
     scrubber, _ = await job_logs.credential_scrubber(session, store, job)
@@ -2189,14 +2278,26 @@ async def test_a_regrade_reads_each_key_its_two_runs_share_once(monkeypatch):
         for job_id, source in ((regrade_id, source_id), (source_id, None))
     }
 
-    async def submitter_keys(session, store, *, user_id, include_revoked):
-        """Read the submitter's two saved keys through the store."""
-        return [await store.get("first"), await store.get("second")]
+    from ge_api.services import credentials
 
     monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=None)
     )
-    monkeypatch.setattr(job_logs, "live_secrets", submitter_keys)
+    monkeypatch.setattr(
+        credentials,
+        "list_credentials",
+        AsyncMock(
+            return_value=[
+                SimpleNamespace(
+                    credential_id=uuid4(),
+                    user_id="owner",
+                    secret_ref=ref,
+                    revoked_at=None,
+                )
+                for ref in ("first", "second")
+            ]
+        ),
+    )
     store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets[ref]))
     session = SimpleNamespace(
         get=AsyncMock(side_effect=lambda table, job_id, **_: rows[job_id]),
@@ -2235,9 +2336,6 @@ async def test_a_bound_key_is_read_once_beside_its_owners_list(monkeypatch):
         gateway_route=None,
         log_redaction_by_pattern=True,
         credential_for=lambda role: bound.credential_id,
-    )
-    monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(
         credentials, "list_credentials", AsyncMock(return_value=[bound, other])
@@ -2522,3 +2620,217 @@ async def test_a_runs_gateway_keys_are_read_together():
     )
 
     assert materials == [secrets["route"], secrets["judge"]]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("regrade", [False, True])
+async def test_run_scrubber_releases_connection_before_vault_and_skips_unused_tables(
+    monkeypatch, regrade
+):
+    """`before_io` runs before vault reads; unused side tables stay unloaded."""
+    from ge_api.db.tables import JobSubmission, UserCredential
+    from ge_api.services import credentials, job_log_redaction, job_logs
+
+    job_id, source_id = uuid4(), uuid4()
+    bound_id = uuid4()
+    secrets = {
+        "gw-main": _opaque("gw-main"),
+        "gw-src": _opaque("gw-src"),
+        "owner-1": _opaque("owner-1"),
+        "bound-1": _opaque("bound-1"),
+    }
+    rows = {
+        job_id: SimpleNamespace(
+            job_id=job_id,
+            submitted_by="owner",
+            gateway_route=SimpleNamespace(job_id=job_id, secret_ref="gw-main"),
+            log_redaction_by_pattern=True,
+            credential_for=lambda role: bound_id,
+            source_agent_job_id=source_id if regrade else None,
+        ),
+        source_id: SimpleNamespace(
+            job_id=source_id,
+            submitted_by="owner",
+            gateway_route=SimpleNamespace(job_id=source_id, secret_ref="gw-src"),
+            log_redaction_by_pattern=True,
+            credential_for=lambda role: None,
+            source_agent_job_id=None,
+        ),
+    }
+    bound_cred = SimpleNamespace(
+        credential_id=bound_id, user_id="owner", secret_ref="bound-1", revoked_at=None
+    )
+    owner_cred = SimpleNamespace(
+        credential_id=uuid4(), user_id="owner", secret_ref="owner-1", revoked_at=None
+    )
+    events: list[str] = []
+    seen_options: list[tuple] = []
+
+    async def get(model, key, *, populate_existing=False, options=()):
+        """Record job load options and serve the mocked job or bound credential."""
+        events.append(f"db:{model.__name__}")
+        if model is JobSubmission:
+            seen_options.append(tuple(options))
+            return rows[key]
+        if model is UserCredential and key == bound_id:
+            return bound_cred
+        return None
+
+    async def list_creds(session, *, user_id, include_revoked=False):
+        """Record owner credential query and return one saved credential."""
+        events.append("db:list_credentials")
+        assert include_revoked is True
+        return [owner_cred]
+
+    async def load_refs(session, jid):
+        """Record capture ref lookup and return no legacy capture rows."""
+        events.append("db:capture_refs")
+        return None
+
+    async def before_io():
+        """Record when the caller releases its DB connection."""
+        events.append("close")
+
+    async def vault(ref: str) -> str:
+        """Record vault access and return the matching opaque secret."""
+        events.append(f"vault:{ref}")
+        return secrets[ref]
+
+    monkeypatch.setattr(job_logs, "load_job_log_redaction_refs", load_refs)
+    monkeypatch.setattr(
+        job_logs,
+        "read_job_log_redaction_materials",
+        job_log_redaction.read_job_log_redaction_materials,
+    )
+    monkeypatch.setattr(credentials, "list_credentials", list_creds)
+    session = SimpleNamespace(get=get, execute=_empty_execute())
+    store = SimpleNamespace(get=AsyncMock(side_effect=vault))
+
+    built = await job_logs.build_run_scrubber_with_fingerprint(
+        session, store, job_id, before_io=before_io
+    )
+
+    assert built is not None
+    assert "close" in events
+    close_idx = events.index("close")
+    vault_idxs = [i for i, e in enumerate(events) if e.startswith("vault:")]
+    assert vault_idxs and all(i > close_idx for i in vault_idxs)
+    assert len(seen_options) == (2 if regrade else 1)
+    for opts in seen_options:
+        assert opts == job_logs.SCRUBBER_JOB_OPTIONS
+    masked = built[0](
+        f"{secrets['gw-main']} {secrets['owner-1']} {secrets['bound-1']}"
+        + (f" {secrets['gw-src']}" if regrade else "")
+    )
+    assert secrets["gw-main"] not in masked
+    assert secrets["owner-1"] not in masked
+    assert secrets["bound-1"] not in masked
+    if regrade:
+        assert secrets["gw-src"] not in masked
+
+
+@pytest.mark.anyio
+async def test_legacy_capture_missing_falls_back_and_closes_again(monkeypatch):
+    """A missing legacy capture falls back to saved keys and calls `before_io` again."""
+    from ge_api.services import credentials, job_log_redaction, job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    owner_secret = _opaque("legacy-owner")
+    owner_cred = SimpleNamespace(
+        credential_id=uuid4(), user_id="owner", secret_ref="owner-ref", revoked_at=None
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        submitted_by="owner",
+        gateway_route=None,
+        log_redaction_by_pattern=False,
+        credential_for=lambda role: None,
+        source_agent_job_id=None,
+    )
+    events: list[str] = []
+
+    async def load_refs(session, jid):
+        """Return one legacy capture ref whose vault blob is gone."""
+        events.append("db:capture_refs")
+        return ["missing-cap"]
+
+    async def list_creds(session, *, user_id, include_revoked=False):
+        """Record the fallback credential lookup after the capture miss."""
+        events.append("db:list_credentials")
+        return [owner_cred]
+
+    async def before_io():
+        """Track each release of the DB connection before vault I/O."""
+        events.append("close")
+
+    async def vault(ref: str) -> str:
+        """Fail the capture blob and serve the owner's live key."""
+        events.append(f"vault:{ref}")
+        if ref == "missing-cap":
+            raise SecretNotFound(ref)
+        return owner_secret
+
+    monkeypatch.setattr(job_logs, "load_job_log_redaction_refs", load_refs)
+    monkeypatch.setattr(
+        job_logs,
+        "read_job_log_redaction_materials",
+        job_log_redaction.read_job_log_redaction_materials,
+    )
+    monkeypatch.setattr(credentials, "list_credentials", list_creds)
+    session = SimpleNamespace(get=AsyncMock(return_value=job), execute=_empty_execute())
+
+    built = await job_logs.build_run_scrubber_with_fingerprint(
+        session, SimpleNamespace(get=vault), job.job_id, before_io=before_io
+    )
+
+    assert built is not None
+    assert owner_secret not in built[0](f"leaked {owner_secret}")
+    assert events.index("close") < events.index("vault:missing-cap")
+    assert events.index("db:list_credentials") < events.index("vault:owner-ref")
+    closes_after_fallback = [
+        i
+        for i, e in enumerate(events)
+        if e == "close"
+        and events.index("db:list_credentials") < i < events.index("vault:owner-ref")
+    ]
+    assert closes_after_fallback
+
+
+@pytest.mark.anyio
+async def test_load_job_log_redaction_refs_uses_one_query_and_enforces_checks():
+    """One query validates revoked, invalidated, and >128 capture contexts."""
+    from ge_api.services import job_log_redaction as jlr
+    from ge_core.ports.secrets import SecretNotFound
+
+    def _session(rows):
+        """Return a session stub yielding *rows* and counting execute calls."""
+        return SimpleNamespace(
+            execute=AsyncMock(return_value=rows),
+        )
+
+    s_empty = _session([])
+    assert await jlr.load_job_log_redaction_refs(s_empty, uuid4()) is None
+    assert s_empty.execute.await_count == 1
+
+    s_ok = _session([("ref-1", None, False), ("ref-2", None, False)])
+    assert await jlr.load_job_log_redaction_refs(s_ok, uuid4()) == ["ref-1", "ref-2"]
+    assert s_ok.execute.await_count == 1
+
+    with pytest.raises(jlr.JobLogRedactionUncertified):
+        await jlr.load_job_log_redaction_refs(
+            _session([("ref-1", None, True)]), uuid4()
+        )
+    with pytest.raises(jlr.JobLogRedactionUncertified):
+        await jlr.load_job_log_redaction_refs(
+            _session([("ref-1", "2026-01-01", False)]), uuid4()
+        )
+    with pytest.raises(jlr.JobLogRedactionUncertified):
+        await jlr.load_job_log_redaction_refs(
+            _session([(f"ref-{i}", None, False) for i in range(jlr.MAX_CONTEXTS + 1)]),
+            uuid4(),
+        )
+    with pytest.raises(jlr.JobLogRedactionMissing):
+        await jlr.read_job_log_redaction_materials(
+            SimpleNamespace(get=AsyncMock(side_effect=SecretNotFound("ref-1"))),
+            ["ref-1"],
+        )

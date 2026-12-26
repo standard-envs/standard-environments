@@ -347,6 +347,7 @@ async def job_output_reference(
     trace_file_cap: int = 0,
     output_file_cap: int = 0,
     phases: tuple[str, ...] = _PHASE_ORDER,
+    phase_rows: list[tuple[str, str | None]] | None = None,
 ) -> JobOutputReference | None:
     """The local tree while this host still has it, else the stored tree: a CLI
     snapshot, or the shipped phase tree sliced to *trial_name* when one is given."""
@@ -368,16 +369,18 @@ async def job_output_reference(
     )
     if lane_output_storage is None or complete:
         return local
-    rows = (
-        await session.execute(
-            sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest).where(
-                JobProviderPhase.job_id == job.job_id
+    if phase_rows is None:
+        rows = (
+            await session.execute(
+                sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest).where(
+                    JobProviderPhase.job_id == job.job_id
+                )
             )
-        )
-    ).tuples()
+        ).tuples()
+        phase_rows = list(rows)
     # Remote tombstones have no phase digests, so retained CAS cannot be opened.
     # Preserve the existing empty-tree response for a purged remote trial.
-    digests = phase_output_digests(job, list(rows))
+    digests = phase_output_digests(job, phase_rows)
     phase = next((name for name in phases if digests.get(name)), None)
     if phase is None:
         return local

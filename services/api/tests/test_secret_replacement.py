@@ -95,7 +95,7 @@ async def test_a_runs_replaced_sign_in_is_still_masked(monkeypatch) -> None:
     """The run's own credential is followed too, whoever's list it is missing from."""
     _, session = _loaded("file:new")
     monkeypatch.setattr(
-        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=None)
     )
     job = SimpleNamespace(
         job_id=uuid4(),
