@@ -80,7 +80,6 @@ from ge_core.harbor.provider_support import (
     harness_accepts_provider,
     harness_is_credentialless,
     harness_key_path_is_reachable,
-    offers_proxy,
     supports_proxy,
 )
 from ge_core.models.agent_roster import (
@@ -640,7 +639,6 @@ async def list_agent_roster(
                 for c in credentials
                 if c.kind is CredentialKind.API_PROXY
                 and c.provider is not provider
-                and offers_proxy(definition.name, c.provider)
                 and credential_health(c) in RUNNABLE_HEALTH
             )
         offered = _offered_credentials(runnable, runnable_selected)

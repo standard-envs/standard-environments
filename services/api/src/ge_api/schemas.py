@@ -1019,6 +1019,8 @@ class JobSubmitRequest(BaseModel):
                         name
                         for name in ("gateway", "compaction")
                         if getattr(seat, name) is not None
+                        # On a saved key it only says that the key is another maker's.
+                        and not (name == "gateway" and seat.credential_id)
                     }
                     ignored += [f"{name} of agent {agent!r}" for name in named]
             if ignored:
@@ -2955,6 +2957,8 @@ class StartEnvAgentLoginRead(BaseModel):
 
     credential_id: UUID
     clis: list[str]
+    #: Harness -> the login's models it takes no level for, whatever levels they list.
+    no_effort: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class StartEnvJudgeLoginRead(BaseModel):

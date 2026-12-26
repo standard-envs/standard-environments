@@ -34,16 +34,17 @@ export function TeamSeatPicker({ user, credentials: saved, endpoints, vaultError
     : saved;
   const strips = Boolean(startSh);
   const seat = startSh?.seat;
-  const rows = useMemo(() => seat ? new Map([...agents.rows].map(([key, row]) => {
+  const logins = startSh?.logins;
+  const rows = useMemo(() => logins ? new Map([...agents.rows].map(([key, row]) => {
     const own = targets.find((target) => cardRowKey(target) === key);
-    return [key, startShRow(row, own, seat)];
-  })) : agents.rows, [agents.rows, seat, targets]);
+    return [key, startShRow(row, logins, own, seat)];
+  })) : agents.rows, [agents.rows, logins, seat, targets]);
   /** A harness read in full, as start.sh can use it. */
-  const load: typeof agents.loadAgentModels = async (...args) => startShRow(await agents.loadAgentModels(...args));
+  const load: typeof agents.loadAgentModels = async (...args) => startShRow(await agents.loadAgentModels(...args), logins ?? []);
   /** The same for one already read. */
   const held: typeof agents.heldAgentModels = (...args) => {
     const row = agents.heldAgentModels(...args);
-    return row && startShRow(row);
+    return row && startShRow(row, logins ?? []);
   };
 
   return <div className="@container min-w-0">

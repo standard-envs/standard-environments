@@ -4549,7 +4549,7 @@ async def _refuse_a_gateway_tier_without_effort(
         ):
             # A gateway job names one exact model (its intent refuses more), so the
             # options check turns on the agents alone.
-            raise JobSubmissionRefused(
+            raise EffortUnnamed(
                 f"{agent} needs a reasoning effort for {gateway_model}; "
                 f"{_how_to_name_a_level(len(agents) == 1)}"
             )

@@ -22,7 +22,7 @@ from ge_api.schemas import (
     StartEnvNameRead,
     TaskStartEnvRead,
 )
-from ge_api.services.api_proxy import proxy_address
+from ge_api.services.api_proxy import proxy_address, proxy_catalog
 from ge_api.services.credentials import (
     CredentialShapeRejected,
     credential_health,
@@ -50,6 +50,7 @@ from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
+    names_no_level,
     provider_address,
     team_cli_route,
 )
@@ -91,10 +92,18 @@ def agent_login_env(
 ) -> dict[str, Any]:
     """The names that give *agent*, on *cli*, a saved login: its address, key and how it
     is sent. The worker refuses by name a login with no address to write."""
-    mode = team_cli_route(cli, provider, kind).mode
+    route = team_cli_route(cli, provider, kind)
     saved = {"credential": str(credential_id)}
-    address = None if mode in ("proxy", "byok") else provider_address(provider)
-    sent = {"proxy": "bearer", "login": "oauth"}.get(mode, "provider")
+    # Another maker's key goes to that maker's own API: no gateway of ours is there.
+    byok = route.mode == "byok"
+    address = (
+        None
+        if route.mode == "proxy"
+        else provider_address(provider, route.protocol if byok else None)
+    )
+    sent = {"proxy": "bearer", "byok": "bearer", "login": "oauth"}.get(
+        route.mode, "provider"
+    )
     # Review findings answered in PR 4762, neither with a new refusal (Code rule 14):
     # two agents whose names end up as one get one login, as the guide says, and a key
     # with no address, which the page never offers, stops the run by name.
@@ -121,6 +130,16 @@ def agent_clis(key: UserCredential) -> list[str]:
         if all("value" in entry or entry["part"] in parts for entry in names):
             clis.append(cli)
     return clis
+
+
+def _no_effort(key: UserCredential, clis: list[str]) -> dict[str, list[str]]:
+    """The harnesses of *clis* that take a level by the model's name, each with the
+    models of *key* that have none there, though its own list gives them levels."""
+    if key.kind is not CredentialKind.API_PROXY:
+        return {}
+    listed = [m.provider_model_id for m in proxy_catalog(key).models if m.efforts]
+    bare = {cli: [name for name in listed if names_no_level(cli, name)] for cli in clis}
+    return {cli: names for cli, names in bare.items() if names}
 
 
 def judge_login_env(key: UserCredential) -> dict[str, Any] | None:
@@ -311,7 +330,11 @@ async def read_start_env(
             for part in login_parts(key)
         ],
         agent_logins=[
-            StartEnvAgentLoginRead(credential_id=key.credential_id, clis=clis)
+            StartEnvAgentLoginRead(
+                credential_id=key.credential_id,
+                clis=clis,
+                no_effort=_no_effort(key, clis),
+            )
             for key in keys
             if (clis := agent_clis(key))
         ],

@@ -16,6 +16,7 @@ const KEY = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
 const FILE = "c44d6bba-372d-4645-be3d-1867299e9067";
 const TOKEN = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const ROUTER = "5f0c1f0e-6d0b-4c39-9d5e-2f6a0f1f7f11";
+const DEEPSEEK = "7be2f6b0-3f57-4c43-9a50-0f5a2c1d8e42";
 
 /** One saved login as the vault lists it. */
 function login(id: string, label: string, provider: string, kind: string): Credential {
@@ -26,6 +27,7 @@ const VAULT = [
   login(FILE, "codex sign-in", "openai", "oauth_subscription"),
   login(TOKEN, "claude token", "anthropic", "oauth_subscription"),
   login(ROUTER, "router key", "openrouter", "api_key"),
+  login(DEEPSEEK, "deepseek key", "deepseek", "api_key"),
 ];
 /** The API sends a login only for the agents and judges it can go to: the sign-in file has neither. */
 const OFFER: StartEnvOptions = {
@@ -93,11 +95,11 @@ const member = { name: "lead", cli: "codex", model: "gpt-5", start: "now", role:
   harnesses: ["codex"], own_command: true, model_in_command: true, reasoning_in_command: true };
 const PLAN = { members: [member, { ...member, name: "worker", cli: "claude", harnesses: ["claude-code"], model: "opus", role: "worker" }],
   lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
-/** Answer with a team whose lead, or its worker, differs from the usual one. */
-function lead(more: Partial<typeof member>, worker: Partial<typeof member> = {}) {
+/** Answer with a team whose lead, or its worker, differs from the usual one, and with the agents its logins go to. */
+function lead(more: Partial<typeof member>, worker: Partial<typeof member> = {}, agent_logins = OFFER.agent_logins) {
   const plan = { ...PLAN, members: [{ ...member, ...more }, { ...PLAN.members[1], ...worker }] };
   vi.mocked(fetch).mockImplementation(async (url) =>
-    Response.json(String(url).endsWith("/start-env") ? OFFER : { tasks: { [TASK]: plan }, trials: "1" }));
+    Response.json(String(url).endsWith("/start-env") ? { ...OFFER, agent_logins } : { tasks: { [TASK]: plan }, trials: "1" }));
 }
 const start = vi.fn();
 beforeEach(() => {
@@ -405,6 +407,127 @@ it("waits for a model where a login's harness lists none, as the site takes no l
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
   expect(await screen.findByText("lead: Pick a model to start the run.")).toBeVisible();
   expect(startButton()).toBeDisabled();
+});
+
+/** One model of another maker as the roster lists it on that maker's own key: named by our gateway's id. */
+const flash = { ...model("deepseek/deepseek-flash"), harborModelName: "deepseek/deepseek-flash", provider: "deepseek", price: null, efforts: ["low", "high"] };
+/** A harness beside a saved DeepSeek key, with or without a login of its own maker's. */
+function beside(row: AgentRosterEntry, native = true): AgentRosterEntry {
+  const levels = { name: "reasoning_effort", kind: "enum" as const, choices: ["low", "high", "max"], source: "cli_flag" as const, gatewayProviders: ["deepseek"] };
+  const none = { state: "unknown" as const, choices: [] };
+  return {
+    ...row, launchOptions: [levels],
+    ...(!native && { credentialChoices: undefined, satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined, modelCatalog: none, gatewayModels: undefined }),
+    modelRoutes: [{ provider: "deepseek", credentialId: DEEPSEEK, credentialLabel: "deepseek key", gateway: "litellm",
+      catalog: { state: "credential_derived", freshness: "fresh", choices: [flash.providerModelId], models: [flash] } }],
+  };
+}
+/** The API offers the DeepSeek key to Codex. */
+const TO_CODEX = { credential_id: DEEPSEEK, clis: ["codex"] };
+const KEY_ROUTE = "DeepSeek · deepseek key";
+
+it.each([
+  { what: "beside its own maker's login", native: true },
+  { what: "with no other login", native: false },
+])("offers another maker's key to an agent $what, and keeps the package's login until it is picked", async ({ native }) => {
+  roster = selectorRoster([beside(CODEX, native)]);
+  lead({}, {}, native ? [...OFFER.agent_logins, TO_CODEX] : [TO_CODEX]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  const route = () => screen.getByRole("combobox", { name: "codex route" });
+  expect(await screen.findByRole("combobox", { name: "codex route" })).toHaveDisplayValue("Task default");
+  expect(options("codex route")).toEqual(["Task default", ...(native ? [expect.stringContaining("work key")] : []), KEY_ROUTE]);
+  // The key's models come with the key: until then only the harness's own are listed.
+  if (native) expect(options("codex model")).toEqual([expect.stringContaining("gpt-5"), expect.stringContaining("gpt-6")]);
+  else expect(screen.queryByRole("combobox", { name: "codex model" })).toBeNull();
+  const unpicked = { lead: { harness: "codex", ...(native && { providerModelId: "gpt-5" }) } };
+  expect((await run()).teamSeats).toEqual(unpicked);
+
+  await userEvent.selectOptions(route(), KEY_ROUTE);
+  await waitFor(() => expect(route()).toHaveDisplayValue(KEY_ROUTE));
+  expect(effort()).toHaveDisplayValue("Task default (high)");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  const picked = { harness: "codex", providerModelId: "deepseek/deepseek-flash", gateway: "litellm", credentialId: DEEPSEEK };
+  expect((await run()).teamSeats.lead).toMatchObject(picked);
+  expect(start.mock.lastCall?.[0].teamSeats.lead).not.toHaveProperty("options");
+  await userEvent.selectOptions(effort()!, "low");
+  expect((await run()).teamSeats.lead).toMatchObject({ ...picked, options: { reasoning_effort: "low" } });
+
+  await userEvent.selectOptions(route(), "Task default");
+  await waitFor(() => expect(route()).toHaveDisplayValue("Task default"));
+  expect((await run()).teamSeats).toEqual(unpicked);
+});
+
+it("asks an effort of another maker's model for an agent moved to another CLI", async () => {
+  roster = selectorRoster([beside(CODEX)]);
+  lead({ cli: "claude", harnesses: ["claude-code"] }, {}, [TO_CODEX]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY_ROUTE);
+  await waitFor(() => expect(effort()).toHaveDisplayValue("select reasoning effort"));
+  expect(await screen.findByText("lead: deepseek/deepseek-flash needs a reasoning effort; pick one of its tiers.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+});
+
+it("offers no key start.sh cannot give the agent, and leaves out one picked before the option went on", async () => {
+  roster = selectorRoster([beside(CODEX)]);
+  await show();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY_ROUTE);
+  await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("deepseek/deepseek-flash"));
+  await toggle();
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("codex · gpt-5 · high");
+  expect((await run()).teamSeats).toBeUndefined();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await screen.findByRole("combobox", { name: "codex route" });
+  expect(options("codex route")).toEqual(["Task default", expect.stringContaining("work key")]);
+});
+
+it.each([
+  { what: "an agent moved to that CLI", seat: { cli: "claude", harnesses: ["claude-code"] }, asks: false },
+  { what: "an agent on it whose model's name carries the effort", seat: { model: "gpt-4-high", reasoning_in_command: false }, asks: false },
+  { what: "an agent on it whose command has a place for the effort", seat: {}, asks: true },
+])("asks no effort for a model the CLI has no name with a level of: $what", async ({ seat, asks }) => {
+  const row = tiered(["low", "high"]);
+  roster = selectorRoster([{ ...row, credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind: "api_proxy" }] }]);
+  lead(seat, {}, [{ credential_id: KEY, clis: ["codex"], no_effort: { codex: ["gpt-5"] } }]);
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key"));
+  await waitFor(() => expect(effort() && options("codex reasoning effort")).toEqual(asks ? ["Task default (high)", "low", "high"] : null));
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect((await run()).teamSeats.lead).not.toHaveProperty("options");
+
+  // Another model of the same login has a name with each level.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex model" }), "gpt-6");
+  await waitFor(() => expect(effort() && options("codex reasoning effort")!.slice(1)).toEqual(["low", "high"]));
+});
+
+it("says an effort picked before the option went on does not fit a model that takes none, and lets go of it", async () => {
+  const row = tiered(["low", "high"]);
+  roster = selectorRoster([{ ...row, credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind: "api_proxy" }] }]);
+  lead({ model: "gpt-4", reasoning_in_command: false }, {}, [{ credential_id: KEY, clis: ["codex"], no_effort: { codex: ["gpt-5"] } }]);
+  await show();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
+  await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key"));
+  await userEvent.selectOptions(effort()!, "low");
+  await toggle();
+  expect(await screen.findByText("lead: reasoning_effort low is not offered for gpt-5.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  // The package's own effort is not claimed either.
+  await userEvent.selectOptions(effort()!, "Task default");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect((await run()).teamSeats.lead).not.toHaveProperty("options");
 });
 
 it("claims no effort for a picked agent whose effort was left to the package", async () => {

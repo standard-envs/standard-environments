@@ -121,6 +121,7 @@ from ge_core.harbor.provider_support import (
     TeamCatalogUnread,
     TeamCliRoute,
     TeamCredential,
+    names_no_level,
     native_credential_provider,
     resolve_team_judge,
     resolve_team_seat,
@@ -524,10 +525,16 @@ class TeamLaunch:
                 for role, key in selected.items()
                 if role is CredentialRole.AGENT
             }
-        if seat.gateway or credential_requirements_for_agents([seat.cli]) == [None]:
-            key = await assert_usable_for_run(
-                self.session, credential_id=seat.credential_id, user_id=user_id
-            )
+        key = await assert_usable_for_run(
+            self.session, credential_id=seat.credential_id, user_id=user_id
+        )
+        # Harbor's rule for a CLI's own sign-in does not hold for another maker's key.
+        try:
+            byok = team_cli_route(seat.cli, key.provider, key.kind).mode == "byok"
+        except ValueError:
+            byok = False
+        named = byok or seat.gateway
+        if named or credential_requirements_for_agents([seat.cli]) == [None]:
             return {CredentialRole.AGENT: key}
         return await self.admission.select(
             self.session,
@@ -1311,17 +1318,20 @@ def _launcher_member(
     and an effort left unpicked; on another it is named by the program that starts, or
     by its harness when others run that program too."""
     cli = picked["cli"]
+    bare = {"reasoning": None} if names_no_level(cli, picked.get("model")) else {}
     if not _keeps_cli(stored, cli):
         row = PINNED_HARNESS_PROVIDER_SUPPORT.get(cli)
         program = row.programs[0] if row and row.programs else cli
         alone = seat_harnesses(program) == (cli,)
         member = {**picked, "cli": program if alone else cli}
-        return member | _frozen_runtime(member, binding)
+        return member | _frozen_runtime(member, binding) | bare
     model, effort = stored.get("model") or "", stored.get("reasoning")
     member = {**stored, "model": picked.get("model") or model}
     member["reasoning"] = picked.get("reasoning")
     member |= _frozen_runtime(member, binding)
-    if effort and model.endswith(f"-{effort}") and not command_inputs(member)[1]:
+    if bare and not command_inputs(member)[1]:
+        member |= bare
+    elif effort and model.endswith(f"-{effort}") and not command_inputs(member)[1]:
         # Its command has no other place for a level than the model's name.
         level = f"-{member['reasoning'] or ''}"
         if level != "-" and not member["model"].endswith(level):
@@ -1343,12 +1353,18 @@ async def _login_binding(
     picked: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     """What *seat* runs on its picked login. Where that needs an effort and none was
-    picked, it is asked with the one the agent keeps, if its command takes one."""
+    picked, it is asked with the one the agent keeps, if its command takes one, and with
+    none where its CLI has no name for one."""
+    own_cli = _keeps_cli(stored, seat.cli)
+    bare = names_no_level(seat.cli, seat.model) and not (
+        own_cli and command_inputs(stored)[1]
+    )
+    choices = (launch.team_lineup or LineupChoices()).seats
     try:
         [admitted] = await context.admit(launch, [replace(target, seats=(seat,))])
     except RunGroupRefused as refused:
         unnamed = isinstance(refused.__cause__, EffortUnnamed)
-        if not unnamed or not _keeps_cli(stored, seat.cli):
+        if not unnamed or not (own_cli or bare):
             raise
         # Review findings (a KeyError or a 500 below) shown invalid: only a lineup's own
         # entry raises `EffortUnnamed`, so the seat has one, and a key revoked since the
@@ -1363,11 +1379,11 @@ async def _login_binding(
                 own[CredentialRole.AGENT],
                 versions=launch.harness_versions,
                 frozen=context.versions,
-                selection=(launch.team_lineup or LineupChoices()).seats[seat.seat_name],
+                selection=None if bare else choices[seat.seat_name],
                 lists=lists,
             )
             # Its CLI may have levels where the model lists none: none is asked of it.
-            if not any(
+            if bare or not any(
                 model.efforts
                 for catalog in lists.values()
                 for model in catalog.models
@@ -1383,6 +1399,7 @@ async def _login_binding(
         if effort is not None:
             seat = replace(seat, reasoning=effort, options={EFFORT_OPTION: effort})
             named |= {"provider_model_id": seat.model, "options": seat.options}
+            named["gateway"] = seat.gateway
             choice = SeatTarget(harness=seat.cli, **named)
         lineup = LineupChoices(seats={seat.seat_name: choice})
         [admitted] = await context.admit(
@@ -1412,6 +1429,10 @@ async def start_sh_picks(
             if seat.credential_id
             else None
         )
+        if binding is not None and binding["route"] == "byok":
+            # The provider knows the model without the prefix our gateway gives it.
+            prefix = f"{binding['model'].partition('/')[0]}/"
+            new = {**new, "model": new["model"].removeprefix(prefix)}
         if seat.is_override:
             changed = _launcher_member(old, new, binding)
             members[seat.seat_name] = {

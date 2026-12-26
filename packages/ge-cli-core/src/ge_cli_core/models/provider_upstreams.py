@@ -102,6 +102,9 @@ class ProviderUpstream:
     #: The wire protocol this provider's own SDK speaks, which picks the base URL
     #: and key variables a caller sets to reach a saved key of this provider.
     client_protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
+    #: Each API the provider answers itself, with the path its address has there, for a
+    #: CLI that calls it with no gateway of ours in between (paths probed 2026-12-26).
+    apis: tuple[tuple[str, str], ...] = (("chat_completions", ""),)
 
     def __post_init__(self) -> None:
         """Refuse a non-HTTPS endpoint or a relative listing path."""
@@ -171,6 +174,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 cache_marker_models=("claude-*",),
                 openrouter_namespace="anthropic",
                 client_protocol=GatewayProtocol.ANTHROPIC_COMPATIBLE,
+                apis=(("messages", ""), ("chat_completions", "")),
             ),
             ProviderUpstream(
                 CredentialProvider.OPENAI,
@@ -178,6 +182,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 api_base="https://api.openai.com/v1",
                 catalog_path="/models",
                 openrouter_namespace="openai",
+                apis=(("chat_completions", ""), ("responses", "")),
             ),
             ProviderUpstream(
                 CredentialProvider.OPENROUTER,
@@ -187,6 +192,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 cache_marker_models=("anthropic/*",),
                 marks_on_write_price=True,
                 cache_marker_points=(("google/*", SYSTEM_ONLY_POINTS),),
+                apis=(("chat_completions", ""), ("messages", ""), ("responses", "")),
             ),
             ProviderUpstream(
                 CredentialProvider.CHEAPERINFERENCE,
@@ -201,6 +207,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                     "qwen3.7-flash",
                 ),
                 cache_marker_vendors=("Anthropic",),
+                apis=(("chat_completions", ""), ("messages", ""), ("responses", "")),
             ),
             #: 460: the first upstream with a litellm-native provider; its
             #: `/models` path was recorded live on 2026-09-22.
@@ -213,6 +220,12 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 #: Any `json_schema` format is a 400 on both models and endpoints; a
                 #: judge prompt asks for JSON anyway and its parser reads plain text.
                 gateway_drop_params=("response_format",),
+                #: By its own guides (2026-12-26): it answers 401 on any path unasked.
+                apis=(
+                    ("chat_completions", ""),
+                    ("messages", "/anthropic"),
+                    ("responses", ""),
+                ),
             ),
             #: OpenAI-compatible inference (Gradiated API reference, 2026-12-18);
             #: a saved key rides the gateway's `ge-sk-openai` entry at this base.
@@ -222,6 +235,7 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 api_base="https://api.gradiated.com/v1",
                 catalog_path="/models",
                 one_system_message=True,
+                apis=(("chat_completions", ""), ("messages", ""), ("responses", "")),
             ),
         )
     }

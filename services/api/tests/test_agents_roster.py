@@ -1611,6 +1611,43 @@ async def test_an_xai_sign_in_or_proxy_comes_before_the_openrouter_keys(
     assert "key_4" in [choice.label for choice in row.credential_choices]
 
 
+@pytest.mark.parametrize(
+    ("harness", "maker"),
+    [
+        ("claude-code", CredentialProvider.ANTHROPIC),
+        ("codex", CredentialProvider.OPENAI),
+        ("antigravity-cli", CredentialProvider.ANTIGRAVITY),
+        ("grok-build", CredentialProvider.XAI),
+        ("pi", None),
+    ],
+)
+async def test_every_proxy_a_launch_takes_is_offered_and_none_is_picked_by_itself(
+    monkeypatch, harness, maker
+) -> None:
+    """2026-12-26: Claude Code hid the DeepSeek proxy its launch takes. The harness's
+    own sign-in stays the default beside them."""
+    makers = ("openai", "anthropic", "antigravity", "xai", "deepseek")
+    keys = [
+        _xai_sign_in(
+            **{**_PROXY, "label": name, "is_default": False},
+            provider=CredentialProvider(name),
+        )
+        for name in makers
+        if name != (maker and maker.value)
+    ]
+    sign_in = _xai_sign_in(label="own", provider=maker or CredentialProvider.XAI)
+    saved = [
+        SimpleNamespace(**{**vars(key), "credential_id": UUID(int=n)})
+        for n, key in enumerate([sign_in, *keys], start=1)
+    ]
+
+    row = await _roster_row(monkeypatch, harness, saved, include_models=False)
+
+    offered = {choice.label for choice in row.credential_choices}
+    assert offered == {key.label for key in keys} | ({"own"} if maker else set())
+    assert row.satisfying_credential_id == (UUID(int=1) if maker else None)
+
+
 async def test_a_member_gets_a_gateway_cli_only_with_a_key_it_can_run_on(
     monkeypatch,
 ) -> None:

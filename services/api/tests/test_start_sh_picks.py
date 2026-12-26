@@ -44,7 +44,8 @@ ODD = {**FEW, "provider_model_id": "odd"}
 #: One agent for each way a package gives its effort: the command takes it, the model
 #: does not list it, the command takes none (and one is named all the same), nobody
 #: named the one it takes (with a command and without), and the model's name holds it.
-#: The last one's CLI has levels of its own, whatever its model lists.
+#: The next one's CLI has levels of its own, whatever its model lists. Then one runs
+#: another maker's model, and one has a place for a level its CLI also puts in the name.
 LEVELS = b"""
 [metadata.team]
 name = "levels"
@@ -100,7 +101,28 @@ cli = "pi"
 model = "deepseek-pro"
 reasoning = "max"
 command = "pi --model {model} --thinking {reasoning}"
+
+[[metadata.team.members]]
+name = "other-maker"
+cli = "codex"
+model = "deepseek-flash"
+command = "codex -m {model}"
+
+[[metadata.team.members]]
+name = "beside-name"
+cli = "agy"
+model = "gemini-4-hydrogen"
+reasoning = "medium"
+command = "agy --model {model} --effort {reasoning}"
 """
+#: A DeepSeek key as the page picks it for an agent: under the mark an ordinary run
+#: needs for our gateway, with the name the key's own list gives the model.
+DEEPSEEK_KEY = UUID(int=75)
+KEY_PICK = {
+    "credential_id": str(DEEPSEEK_KEY),
+    "provider_model_id": "deepseek/deepseek-flash",
+    "gateway": "litellm",
+}
 #: What the names form fills, which no pick touches.
 FORM = {"LANE": {"value": "https://shared.example.com"}}
 
@@ -209,6 +231,26 @@ def checked(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Any:  # noqa: F8
     return pick
 
 
+@pytest.fixture
+def keyed(monkeypatch: pytest.MonkeyPatch, checked: Any, launch: Launch) -> Any:  # noqa: F811
+    """The same for picks on a DeepSeek key, with only the gateway's own plan stood in
+    for: submit a body and return the `start_sh` its job keeps."""
+    key = saved(DEEPSEEK_KEY, "deepseek", API_KEY)
+    monkeypatch.setitem(SAVED, DEEPSEEK_KEY, key)
+    listed = listing(key, {"deepseek-flash": ("low", "high", "max")})  # noqa: F811
+    read: Any = AsyncMock(return_value=listed)
+    monkeypatch.setattr(team_submission, "credential_models_catalog", read)
+    monkeypatch.setattr(launch.admission, "catalog", read)
+
+    async def planned(_context: Any, seat: Any, *, own_key: bool) -> Any:
+        """The plan our gateway makes for a model of the caller's own key."""
+        assert own_key
+        return SimpleNamespace(plan=SimpleNamespace(gateway_model=seat.model))
+
+    monkeypatch.setattr(team_submission.TeamLaunch, "_gateway_intent", planned)
+    return _submitting(monkeypatch, launch)
+
+
 @pytest.mark.parametrize(
     ("agent", "harness", "model", "key"),
     [
@@ -238,6 +280,25 @@ async def test_an_effort_left_alone_is_the_packages(
     assert kept["members"] == {agent: {"model": model}}
 
 
+@pytest.mark.parametrize("options", [{}, {"options": {"reasoning_effort": "high"}}])
+@pytest.mark.parametrize(
+    ("agent", "changed"),
+    [
+        ("in-name", {}),
+        ("blank", {"cli": "agy", "command": None}),
+    ],
+    ids=["on its own CLI", "moved to it"],
+)
+async def test_antigravity_runs_a_model_it_names_no_level_of(
+    checked: Any, agent: str, changed: dict[str, Any], options: dict[str, Any]
+) -> None:
+    """The proxy lists levels for it, but no model has one in its name: the site asks
+    for none, and one sent all the same is left out."""
+    kept = await checked(agent, "antigravity-cli", **FEW, **options)
+    effort = {"reasoning": None} if agent == "in-name" else {}
+    assert kept["members"] == {agent: {"model": "few", **changed, **effort}}
+
+
 @pytest.mark.parametrize(
     ("agent", "harness", "more", "refusal"),
     [
@@ -245,6 +306,7 @@ async def test_an_effort_left_alone_is_the_packages(
         ("own-list", "pi", FEW, "an explicit effort listed"),
         ("own-list", "pi", ODD, "an explicit effort listed"),
         ("unset", "claude-code", ODD, "needs a reasoning effort"),
+        ("beside-name", "antigravity-cli", FEW, "is not offered"),
         ("own-list", "pi", {"options": {"reasoning_effort": "low"}}, "is not offered"),
         ("own-list", "pi", {"provider_model_id": "claude-x"}, "not allowed"),
         ("unnamed", "pi", {}, "needs a reasoning effort"),
@@ -262,6 +324,7 @@ async def test_an_effort_left_alone_is_the_packages(
         "the same on a CLI with its own levels",
         "the model has only levels the CLI lacks",
         "the same with no effort in the package to keep",
+        "the same on a CLI with levels in its names, whose command has a place for one",
         "a level picked for a model with none",
         "a model the login lacks, on a CLI with its own levels",
         "another CLI with its own levels",
@@ -320,6 +383,69 @@ async def test_a_pick_reaches_the_launcher_and_the_others_keep_its_own(
     }
 
 
+def _key_env(agent: str, address: str) -> dict[str, Any]:
+    """The names of *agent* on the DeepSeek key, sent to *address*."""
+    named = {"credential": str(DEEPSEEK_KEY)}
+    return FORM | {
+        f"TEAM_SEAT_{agent}_URL": {"value": address},
+        f"TEAM_SEAT_{agent}_KEY": named | {"part": "key"},
+        f"TEAM_SEAT_{agent}_AUTH": {"value": "bearer"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("harness", "moved", "address"),
+    [
+        ("codex", {}, "https://api.deepseek.com"),
+        ("pi", {"cli": "pi", "command": None}, "https://api.deepseek.com"),
+        ("grok-build", {"cli": "grok", "command": None}, "https://api.deepseek.com"),
+        (
+            "claude-code",
+            {"cli": "claude", "command": None},
+            "https://api.deepseek.com/anthropic",
+        ),
+    ],
+)
+async def test_another_makers_key_goes_to_the_launcher_with_that_makers_address(
+    keyed: Any, harness: str, moved: dict[str, Any], address: str
+) -> None:
+    """Our gateway stands in no start.sh run: the agent gets the provider's address for
+    the API its CLI calls, and the model by the name the provider knows."""
+    pick = {**KEY_PICK, "harness": harness, "options": {"reasoning_effort": "high"}}
+    kept = await keyed(_body({"blank": pick}))
+    assert kept["env"] == _key_env("BLANK", address)
+    changed = {"model": "deepseek-flash", "reasoning": "high"}
+    assert kept["members"] == {"blank": moved | changed}
+
+
+async def test_an_effort_left_alone_on_another_makers_key_is_the_packages(
+    keyed: Any,
+) -> None:
+    """As on any other login: the pick is admitted with the effort the agent keeps."""
+    kept = await keyed(_body({"own-list": {**KEY_PICK, "harness": "pi"}}))
+    assert kept["env"] == _key_env("OWN_LIST", "https://api.deepseek.com")
+    assert kept["members"] == {"own-list": {"model": "deepseek-flash"}}
+
+
+async def test_another_makers_key_goes_to_an_agent_left_as_its_package_has_it(
+    keyed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A login picked alone is judged by the seat's own route, not by the maker Harbor
+    signs Codex in with."""
+    kinds = frozenset({API_KEY})
+    monkeypatch.setattr(
+        team_submission,
+        "credential_requirements_for_agents",
+        lambda _agents: [(CredentialProvider.OPENAI, kinds)],
+    )
+    pick = {"credential_id": str(DEEPSEEK_KEY)}
+    kept = await keyed(_body({"other-maker": pick}))
+    assert kept == {
+        "args": [],
+        "env": _key_env("OTHER_MAKER", "https://api.deepseek.com"),
+    }
+
+
 async def test_a_model_picked_with_no_login_stays_on_the_packages_own(
     started: Any,
 ) -> None:
@@ -366,7 +492,8 @@ async def test_a_login_that_does_not_serve_the_model_is_refused_by_agent(
 def test_the_request_refuses_what_a_roster_cannot_hold(
     extra: dict[str, Any], named: str
 ) -> None:
-    """Our gateway, compaction and other options would be dropped without a word."""
+    """The owner's keys on our gateway, compaction and other options would be dropped
+    without a word."""
     with pytest.raises(ValidationError, match=f"sees {named} of agent 'lead'"):
         _body({"lead": {"harness": "codex", "provider_model_id": "sol", **extra}})
 
@@ -378,6 +505,13 @@ GROK = {
     "model": "grok-4.7-high",
     "reasoning": "high",
     "command": "cursor-agent --model {model}",
+}
+#: An Antigravity agent as packages write it, with no place for a level but the name.
+AGY = {
+    "cli": "agy",
+    "model": "gemini-4-hydrogen-high",
+    "reasoning": "high",
+    "command": "agy --model {model}",
 }
 
 
@@ -426,14 +560,14 @@ async def test_cursor_picked_for_a_grok_agent_does_not_start_grok(
         (
             {
                 "cli": "agy",
-                "model": "gem-high",
+                "model": "gemini-4-hydrogen-high",
                 "reasoning": "high",
                 "command": "agy --model {model}",
             },
-            {"cli": "antigravity-cli", "model": "neon", "reasoning": "low"},
+            {"cli": "antigravity-cli", "model": "gemini-4-neon", "reasoning": "low"},
             {
                 "cli": "agy",
-                "model": "neon-low",
+                "model": "gemini-4-neon-low",
                 "reasoning": "low",
                 "command": "agy --model {model}",
             },
@@ -441,14 +575,18 @@ async def test_cursor_picked_for_a_grok_agent_does_not_start_grok(
         (
             {
                 "cli": "agy",
-                "model": "gem-high",
+                "model": "gemini-4-hydrogen-high",
                 "reasoning": "high",
                 "command": "agy --model {model}",
             },
-            {"cli": "antigravity-cli", "model": "gem-high", "reasoning": "low"},
+            {
+                "cli": "antigravity-cli",
+                "model": "gemini-4-hydrogen-high",
+                "reasoning": "low",
+            },
             {
                 "cli": "agy",
-                "model": "gem-low",
+                "model": "gemini-4-hydrogen-low",
                 "reasoning": "low",
                 "command": "agy --model {model}",
             },
@@ -456,12 +594,47 @@ async def test_cursor_picked_for_a_grok_agent_does_not_start_grok(
         (
             {
                 "cli": "agy",
-                "model": "gem-high",
+                "model": "gemini-4-hydrogen-high",
                 "reasoning": "high",
                 "command": "agy --model {model}",
             },
-            {"cli": "antigravity-cli", "model": "neon", "reasoning": None},
-            {"cli": "agy", "model": "neon", "command": "agy --model {model}"},
+            {"cli": "antigravity-cli", "model": "gemini-4-neon", "reasoning": None},
+            {"cli": "agy", "model": "gemini-4-neon", "command": "agy --model {model}"},
+        ),
+        (
+            AGY,
+            {"cli": "antigravity-cli", "model": "deepseek-flash", "reasoning": "low"},
+            {**AGY, "model": "deepseek-flash", "reasoning": None},
+        ),
+        (
+            AGY,
+            {"cli": "antigravity-cli", "model": "claude-opus-5-5", "reasoning": "low"},
+            {**AGY, "model": "claude-opus-5-5", "reasoning": None},
+        ),
+        (
+            {**AGY, "command": "agy --model {model} --effort {reasoning}"},
+            {"cli": "antigravity-cli", "model": "deepseek-flash", "reasoning": "low"},
+            {
+                "cli": "agy",
+                "model": "deepseek-flash",
+                "reasoning": "low",
+                "command": "agy --model {model} --effort {reasoning}",
+            },
+        ),
+        (
+            {"cli": "codex", "model": "sol", "command": CODEX},
+            {"cli": "antigravity-cli", "model": "deepseek-flash", "reasoning": "low"},
+            {"cli": "agy", "model": "deepseek-flash"},
+        ),
+        (
+            {"cli": "codex", "model": "sol", "command": CODEX},
+            {"cli": "antigravity-cli", "model": "gemini-4-neon", "reasoning": "low"},
+            {"cli": "agy", "model": "gemini-4-neon", "reasoning": "low"},
+        ),
+        (
+            GROK,
+            {"cli": "grok-build", "model": "deepseek-flash", "reasoning": "low"},
+            {**GROK, "model": "deepseek-flash-low", "reasoning": "low"},
         ),
         (
             GROK,
@@ -501,6 +674,12 @@ async def test_cursor_picked_for_a_grok_agent_does_not_start_grok(
         "level in name",
         "only the level in name",
         "the level goes with the name",
+        "a model Antigravity names no level of",
+        "the same of another maker",
+        "the same with a place in the command",
+        "the same on a CLI it moved to",
+        "a level the package adds to the name",
+        "Grok, which names one of any model",
         "Grok under its older name",
         "a program only one harness runs",
         "a program two harnesses run",
@@ -514,7 +693,9 @@ def test_a_picked_agent_starts_the_way_its_package_starts_it(
 ) -> None:
     """Its own CLI keeps the command written for it; another drops it."""
     changed = _launcher_member(stored, picked, None)
-    assert {k: v for k, v in changed.items() if v is not None} == expected
+    assert {k: v for k, v in changed.items() if v is not None} == {
+        k: v for k, v in expected.items() if v is not None
+    }
 
 
 @pytest.mark.parametrize(
@@ -530,8 +711,14 @@ def test_a_picked_agent_starts_the_way_its_package_starts_it(
             "provider",
         ),
         ("codex", "openai", PROXY, None, "bearer"),
-        # Neither has an address to write, so the worker refuses it by this name.
-        ("claude", "openrouter", API_KEY, None, "provider"),
+        # Another maker's key goes to the API its CLI calls, where the maker has it.
+        ("claude", "openrouter", API_KEY, "https://openrouter.ai/api", "bearer"),
+        ("claude", "deepseek", API_KEY, "https://api.deepseek.com/anthropic", "bearer"),
+        ("codex", "deepseek", API_KEY, "https://api.deepseek.com", "bearer"),
+        ("pi", "deepseek", API_KEY, "https://api.deepseek.com", "bearer"),
+        # None has an address to write, so the worker refuses it by this name.
+        ("claude", "openai", API_KEY, None, "bearer"),
+        ("agy", "deepseek", API_KEY, None, "bearer"),
         ("cursor-agent", "cursor", API_KEY, None, "provider"),
     ],
 )

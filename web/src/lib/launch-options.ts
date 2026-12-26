@@ -70,7 +70,8 @@ export function offeredLaunchOptions(
       const choices = option.choices.length
         ? model.efforts.filter((value) => option.choices.includes(value))
         : [...model.efforts];
-      return choices.length ? [{ ...option, choices, catalogField: undefined, default: undefined, required: true }] : [];
+      const required = option.unset === undefined;
+      return choices.length ? [{ ...option, choices, catalogField: undefined, default: undefined, required }] : [];
     });
   }
   return (agent.launchOptions ?? []).filter(

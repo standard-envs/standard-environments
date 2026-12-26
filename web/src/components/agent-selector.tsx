@@ -244,8 +244,9 @@ function targetFor(
   };
 }
 
-/** The card with no login named. */
+/** The card with no login named, and with none of what only a key's own route serves. */
 function withoutLogin(target: RunTargetSelection): RunTargetSelection {
+  if (target.gateway) return withHarnessVersion({ harness: target.harness }, target.harnessVersion);
   return { ...target, credentialId: undefined, credentialSource: undefined };
 }
 
@@ -1675,7 +1676,8 @@ export function AgentSelector({
                   : undefined;
           // Only the search below lists an own-key route's models, so any row with one
           // uses it (a plugin's langgraph, an account with a key beside or without a sign-in).
-          const hasOwnKeyRoute = byokRoutes.length > 0;
+          // A card on no login has none of them yet: its key is picked first.
+          const hasOwnKeyRoute = byokRoutes.length > 0 && routeValue !== "unpicked";
           // 193: a gateway-only row searches the same platform OpenRouter
           // catalog a BYO credential does; no credential path is required.
           const searchesOpenRouter =
@@ -1779,7 +1781,11 @@ export function AgentSelector({
           /** Moves the card, or every gateway card, onto the route `value` names. */
           const pickRoute = (value: string) => {
             if (value === "unpicked") {
-              changeTarget(withoutLogin(target));
+              // A key's own route takes its model along, so the card starts over.
+              const fresh = target.gateway
+                ? targetFor(agent, undefined, undefined, undefined, false, credentials, endpoints)
+                : null;
+              changeTarget(withoutLogin(fresh ?? target));
               return;
             }
             if (value.startsWith("byok:")) {

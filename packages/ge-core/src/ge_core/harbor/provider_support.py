@@ -76,6 +76,7 @@ __all__ = [
     "credential_provider_named",
     "harness_credential_kinds",
     "native_credential_provider",
+    "names_no_level",
     "offers_proxy",
     "proxy_protocol",
     "supports_proxy",
@@ -297,7 +298,8 @@ def proxy_protocol(provider: CredentialProvider) -> GatewayProtocol:
 
 
 def offers_proxy(harness: str, provider: CredentialProvider) -> bool:
-    """Pair native CLIs with their own proxies and keep generic clients available."""
+    """Pair native CLIs with their own proxies and keep generic clients available: the
+    analysis and refinement lists. A run's own show all that `supports_proxy` takes."""
     cli = provider_for_harness(harness)
     if cli is None or cli.credential_provider not in PROXY_PROVIDERS:
         return True
@@ -421,15 +423,30 @@ def team_cli_route(
     return route
 
 
-def provider_address(provider: CredentialProvider) -> str | None:
+def provider_address(
+    provider: CredentialProvider, protocol: str | None = None
+) -> str | None:
     """*provider*'s own API address without its version path, or None for one that
-    publishes none."""
+    publishes none, or that does not answer the *protocol* named."""
     from ge_core.adapters.provider_http_catalogs import GoogleModelsCatalog
 
-    if provider is CredentialProvider.GOOGLE:
+    if provider is CredentialProvider.GOOGLE and protocol is None:
         return GoogleModelsCatalog.ENDPOINT.removesuffix("/v1beta/models")
     upstream = provider_upstream(provider)
-    return upstream.api_base.removesuffix("/v1") if upstream else None
+    if upstream is None:
+        return None
+    path = "" if protocol is None else dict(upstream.apis).get(protocol)
+    return None if path is None else upstream.api_base.removesuffix("/v1") + path
+
+
+def names_no_level(harness: str, model: str | None) -> bool:
+    """Whether *harness* takes a level by the model's name and has no such name of
+    *model*: DeepSeek or Claude on Antigravity."""
+    row = provider_for_harness(harness)
+    name = (model or "").rpartition("/")[2]
+    if row is None or row.effort_for_slug is None or not name:
+        return False
+    return not row.effort_for_slug(name)
 
 
 def team_owner_route(cli: str, model: str) -> TeamCliRoute:

@@ -1375,9 +1375,11 @@ async def test_a_kept_command_takes_only_a_key_its_cli_can_use(
     monkeypatch: pytest.MonkeyPatch, listed: Any
 ) -> None:
     """Harbor knows codex, so its key must fit it; it does not know claude, so that
-    key must only be Alice's and live. A refusal names the seat."""
+    key must only be Alice's and live, as each is. A refusal names the seat."""
     context = _context()
-    usable = AsyncMock(return_value=SAVED[LEAD_KEY])
+    usable = AsyncMock(
+        side_effect=lambda _session, **named: SAVED[named["credential_id"]]
+    )
     monkeypatch.setattr(team_submission, "assert_usable_for_run", usable)
     context.admission.select.return_value = {  # type: ignore[attr-defined]
         CredentialRole.AGENT: SAVED[WORKER_KEY]
@@ -1393,8 +1395,10 @@ async def test_a_kept_command_takes_only_a_key_its_cli_can_use(
     run = _body({"authored": True}, profile_credentials=keys).run
     targets, _ = team_submission.plan_lineups(TEAM, run, {})
     await context.admit(run, targets)
-    assert usable.await_args is not None
-    assert usable.await_args.kwargs == {"credential_id": LEAD_KEY, "user_id": "alice"}
+    assert [call.kwargs for call in usable.await_args_list] == [
+        {"credential_id": key, "user_id": "alice"}
+        for key in (LEAD_KEY, WORKER_KEY, WORKER_KEY)
+    ]
     checked = context.admission.select.await_args_list  # type: ignore[attr-defined]
     assert [call.kwargs for call in checked] == 2 * [
         {

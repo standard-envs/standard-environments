@@ -30688,6 +30688,16 @@
             "format": "uuid",
             "title": "Credential Id",
             "type": "string"
+          },
+          "no_effort": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "No Effort",
+            "type": "object"
           }
         },
         "required": [

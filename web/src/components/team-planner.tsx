@@ -185,7 +185,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         </div>
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
-      {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} startSh={offer && { choices, members }} onRead={setRefusals} />}
+      {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} startSh={offer && { choices, members, logins: offer.agent_logins }} onRead={setRefusals} />}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
         keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
@@ -333,7 +333,8 @@ function refusalKey(pick: SeatPick, seat?: Seat): string {
 /** One roster read judges every picked seat, mounted only while a seat has a harness pick.
  *  It hands up Run setup's own refusal of each pick; nothing here is blocked. */
 function SeatRefusalRead({ user, picks, startSh, onRead }: {
-  user: string; picks: RunTargetSelection[]; startSh?: { choices: Choices; members: Seat[] }; onRead: (refusals: Refusals) => void;
+  user: string; picks: RunTargetSelection[]; startSh?: { choices: Choices; members: Seat[]; logins: StartSh["offer"]["agent_logins"] };
+  onRead: (refusals: Refusals) => void;
 }) {
   const vault = useVault(user);
   // Review (PR 4521), declined: the open picker's live list is not passed here. Holding it was built and taken out:
@@ -343,7 +344,7 @@ function SeatRefusalRead({ user, picks, startSh, onRead }: {
   // Handed up as text, so the effect runs when a message changes, not when the roster's objects do.
   const read = JSON.stringify(Object.fromEntries(startSh ? startSh.members.flatMap((seat) => {
     const pick = pickOnLogin(startSh.choices, seat.name);
-    const refusal = pick && startShRefusal(cardRow(roster, pick), pick, seat, refusalFor);
+    const refusal = pick && startShRefusal(cardRow(roster, pick), pick, seat, startSh.logins, refusalFor);
     return refusal ? [[refusalKey(pick, seat), refusal]] : [];
   }) : picks.flatMap((pick) => {
     const pickRefusal = refusalFor([pick]);
