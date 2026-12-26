@@ -90,6 +90,9 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
             """No job id."""
             return None
 
+        async def close(self) -> None:
+            """Release the stub session."""
+
     monkeypatch.setattr(router, "_stored_trial_projection", no_row)
     monkeypatch.setattr(router, "_resolve_trial_artifacts", resolve)
     monkeypatch.setattr(

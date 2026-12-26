@@ -266,7 +266,12 @@ async def _authoritative_or_projected_trajectory(
         return None, availability
     agent_name = resolved.meta.agent_name
     async with stream_sessionmaker() as projection_session:
-        scrubber = await run_scrubber(projection_session, secrets, resolved.job_id)
+        scrubber = await run_scrubber(
+            projection_session,
+            secrets,
+            resolved.job_id,
+            before_io=projection_session.close,
+        )
         if scrubber is None:
             # No exact scrub, no fold: the sealed document alone is shown.
             return trajectory, availability
@@ -1713,7 +1718,9 @@ async def get_trial_projected_transcript(
     job_id = await session.scalar(
         sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
     )
-    scrubber = await run_scrubber(session, services.secrets, job_id)
+    scrubber = await run_scrubber(
+        session, services.secrets, job_id, before_io=session.close
+    )
     if scrubber is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -2027,13 +2034,14 @@ async def _run_folder_of(
     missing = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
     )
-    await _owned_run_folder_trial(principal, session, trial_id)
+    trial = await _owned_run_folder_trial(principal, session, trial_id)
     resolved = await _resolve_trial_artifacts(
         session,
         principal,
         artifact_storage,
         original_artifact_storage,
         trial_id,
+        trial=trial,
         lane_outputs=lane_outputs,
         secrets=secrets,
         phase=phase,
@@ -2231,7 +2239,7 @@ async def list_trial_build_logs(
 ) -> list[TrialBuildLogRead]:
     """#2281: each build log of the trial's run folder and its regraded agent-tree
     folder, with the `phase` that serves it, for its submitter or an admin."""
-    await _owned_run_folder_trial(principal, session, trial_id)
+    trial = await _owned_run_folder_trial(principal, session, trial_id)
     logs: list[TrialBuildLogRead] = []
     # Review (2026-11-18), shown invalid: either tree failing to read is a 503 for the
     # list, because a partial list would look complete and could hide the grader tree's
@@ -2243,6 +2251,7 @@ async def list_trial_build_logs(
             artifact_storage,
             original_artifact_storage,
             trial_id,
+            trial=trial,
             lane_outputs=lane_outputs,
             secrets=services.secrets,
             phase=phase,
@@ -2357,6 +2366,7 @@ async def _resolve_trial_artifacts(
     original_artifact_storage: OriginalArtifactStorage,
     trial_id: UUID,
     *,
+    trial: Trial | None = None,
     lane_outputs: LaneOutputStorage | None = None,
     secrets: SecretStore | None,
     phase: str | None = None,
@@ -2370,6 +2380,7 @@ async def _resolve_trial_artifacts(
             artifact_storage,
             original_artifact_storage,
             trial_id,
+            trial=trial,
             lane_outputs=lane_outputs,
             secrets=secrets,
             phase=phase,
@@ -2387,6 +2398,7 @@ async def _resolve_trial_artifacts_or_raise(
     original_artifact_storage: OriginalArtifactStorage,
     trial_id: UUID,
     *,
+    trial: Trial | None = None,
     lane_outputs: LaneOutputStorage | None = None,
     secrets: SecretStore | None = None,
     phase: str | None = None,
@@ -2396,6 +2408,7 @@ async def _resolve_trial_artifacts_or_raise(
         session,
         principal,
         trial_id,
+        trial=trial,
         storage=artifact_storage,
         original_storage=original_artifact_storage,
         lane_output_storage=lane_outputs,

@@ -64,7 +64,10 @@ from sqlalchemy.orm import raiseload
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial
 from ge_api.services.display_limits import bounded_json_size
-from ge_api.services.job_logs import run_scrubber
+from ge_api.services.job_logs import (
+    SCRUBBER_JOB_OPTIONS,
+    build_run_scrubber_for_job,
+)
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
     JobOutputReference,
@@ -569,6 +572,7 @@ async def resolve_job_trial(
     storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     phases: tuple[str, ...] | None = None,
+    phase_rows: list[tuple[str, str | None]] | None = None,
     before_io: Callable[[], Awaitable[None]] | None = None,
     output_dir_copy: bool = True,
 ) -> ResolvedTrialArtifacts | None:
@@ -582,6 +586,7 @@ async def resolve_job_trial(
         trial_name=trial_name,
         trace_file_cap=MAX_SOURCE_BYTES,
         output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
+        phase_rows=phase_rows,
         **({"phases": phases} if phases is not None else {}),
     )
     if located is None:
@@ -614,44 +619,70 @@ async def resolve_trial_artifacts(
     principal: Principal,
     trial_id: UUID,
     *,
+    trial: Trial | None = None,
     storage: ObjectStorage | None = None,
     original_storage: ObjectStorage | None = None,
     lane_output_storage: LaneOutputStorage | None = None,
     secrets: SecretStore | None,
     phase: str | None = None,
 ) -> ResolvedTrialArtifacts | None:
-    """Authorize *trial_id* and locate its tree (*phase* as `locate_trial_artifacts`),
-    masked by its run's credentials given *secrets*; None if absent or not yours."""
-    trial = (
-        await owned_run_folder_trial(session, principal, trial_id)
-        if phase is not None
-        else await session.scalar(
-            sa.select(Trial).where(
-                Trial.trial_id == trial_id, trial_traces_visible_to(principal)
+    """Authorize *trial_id* (or reuse *trial*), locate its tree, and mask it with
+    its run's credentials; returns None if absent or unreadable."""
+    if trial is None:
+        trial = (
+            await owned_run_folder_trial(session, principal, trial_id)
+            if phase is not None
+            else await session.scalar(
+                sa.select(Trial).where(
+                    Trial.trial_id == trial_id, trial_traces_visible_to(principal)
+                )
             )
         )
-    )
     if trial is None:
         return None
-    job_id = trial.job_id
-    resolved = await locate_trial_artifacts(
+    if trial.job_id is None:
+        return None
+    if secrets is None:
+        return await locate_trial_artifacts(
+            session,
+            trial,
+            storage=storage,
+            original_storage=original_storage,
+            lane_output_storage=lane_output_storage,
+            phase=phase,
+        )
+    # Load once with only the two relationships the scrubber walks.
+    job = await session.get(
+        JobSubmission,
+        trial.job_id,
+        populate_existing=True,
+        options=SCRUBBER_JOB_OPTIONS,
+    )
+    if job is None or job.output_dir is None:
+        return None
+    purged = job.purged_at is not None
+    located = await _locate_job_trial(
         session,
         trial,
+        job,
         storage=storage,
         original_storage=original_storage,
         lane_output_storage=lane_output_storage,
         phase=phase,
     )
-    if resolved is None or secrets is None:
-        return resolved
+    if located is None:
+        return None
+    resolved = replace(located, purged=purged)
     try:
-        scrubber = await run_scrubber(session, secrets, job_id)
+        scrubber = await build_run_scrubber_for_job(
+            session, secrets, job, before_io=session.close
+        )
         # Review (PR 1899), shown invalid: a local tree keeps the session, as on `main`,
         # where `open_job_trial` releases it only before object I/O. No production lane
         # keeps a trial on this host (`okf/architectures/lane-contract.md`).
         if scrubber is not None and resolved.tree is not None:
-            # The locate released the connection before object I/O; the scrubber's
-            # queries took one again, and the stored tree's reads come next.
+            # Close again in case a rare SecretNotFound or legacy capture fallback
+            # re-opened the session during masking.
             await session.close()
     except BaseException:
         # A cancelled request leaves here too, and the tree's store is already open.
@@ -677,21 +708,30 @@ def regraded_source(trial: Trial) -> str | None:
     return PurePosixPath(path).name or None if isinstance(path, str) else None
 
 
-async def agent_phase_source(
+async def _agent_phase_rows(
     session: AsyncSession, trial: Trial, job: JobSubmission | None
-) -> str | None:
-    """#2281: the agent-tree folder *trial*'s grader regraded, when *job* shipped
-    that agent tree; a failed image build leaves its log only there."""
+) -> tuple[str | None, list[tuple[str, str | None]]]:
+    """Return the regraded agent-tree folder name and its fetched phase rows."""
     name = regraded_source(trial)
     if name is None or job is None or job.output_dir is None:
-        return None
+        return None, []
     rows = await session.execute(
         sa.select(JobProviderPhase.phase, JobProviderPhase.output_digest).where(
             JobProviderPhase.job_id == job.job_id
         )
     )
-    digests = phase_output_digests(job, list(rows.tuples()))
-    return name if digests.get(AGENT_PHASE) else None
+    phase_rows = list(rows.tuples())
+    digests = phase_output_digests(job, phase_rows)
+    return (name if digests.get(AGENT_PHASE) else None), phase_rows
+
+
+async def agent_phase_source(
+    session: AsyncSession, trial: Trial, job: JobSubmission | None
+) -> str | None:
+    """#2281: the agent-tree folder *trial*'s grader regraded, when *job* shipped
+    that agent tree; a failed image build leaves its log only there."""
+    source, _ = await _agent_phase_rows(session, trial, job)
+    return source
 
 
 def _cli_evidence_projection(job: JobSubmission) -> dict[str, Any] | None:
@@ -760,7 +800,7 @@ async def _locate_job_trial(
     original, or the job's own output."""
     trial_id = trial.trial_id
     if phase is not None:
-        source = await agent_phase_source(session, trial, job)
+        source, phase_rows = await _agent_phase_rows(session, trial, job)
         if phase != AGENT_PHASE or source is None:
             return None
         return await resolve_job_trial(
@@ -772,6 +812,7 @@ async def _locate_job_trial(
             storage=storage,
             lane_output_storage=lane_output_storage,
             phases=(AGENT_PHASE,),
+            phase_rows=phase_rows,
             before_io=session.close,
             # A split job's `output_dir` is the grader tree, never this agent tree.
             output_dir_copy=False,

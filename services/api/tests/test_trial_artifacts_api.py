@@ -1115,3 +1115,62 @@ def test_stored_reward_details_returns_none_on_unsafe_or_oversized_steps() -> No
         path = f"{trial}/steps/s{idx:04d}/verifier/reward-details.json"
         oversized[path] = LayerEntry(path=path, digest=step_digest, size=len(step_doc))
     assert read_retained_reward_details(_resolved(oversized)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/files",
+        "/files?phase=agent",
+        "/files/content?path=harbor.log",
+        "/files/build-logs",
+    ],
+)
+async def test_run_folder_routes_check_ownership_once(monkeypatch, path: str) -> None:
+    """Run-folder routes reuse the authorized trial instead of querying it twice."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import httpx
+    from fastapi import FastAPI
+
+    from ge_api.deps import (
+        get_artifact_storage,
+        get_current_user,
+        get_lane_output_storage,
+        get_original_artifact_storage,
+        get_services,
+        get_session,
+    )
+    from ge_api.routers import trials as trials_router_mod
+    from ge_core.ports.identity import Principal, Role
+
+    trial_id = uuid4()
+    trial = SimpleNamespace(trial_id=trial_id, job_id=uuid4(), submitted_by=RUNNER)
+    owned = AsyncMock(return_value=trial)
+    resolve = AsyncMock(return_value=None)
+    monkeypatch.setattr(trials_router_mod, "owned_run_folder_trial", owned)
+    monkeypatch.setattr(trials_router_mod, "resolve_trial_artifacts", resolve)
+
+    app = FastAPI()
+    app.include_router(trials_router_mod.router)
+    app.dependency_overrides[get_current_user] = lambda: Principal(
+        user_id=RUNNER, role=Role.CONTRIBUTOR
+    )
+    app.dependency_overrides[get_session] = lambda: SimpleNamespace(close=AsyncMock())
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        secrets=SimpleNamespace()
+    )
+    app.dependency_overrides[get_artifact_storage] = lambda: SimpleNamespace()
+    app.dependency_overrides[get_original_artifact_storage] = lambda: SimpleNamespace()
+    app.dependency_overrides[get_lane_output_storage] = lambda: None
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        await client.get(f"/trials/{trial_id}{path}")
+
+    assert owned.await_count == 1
+    assert resolve.await_count >= 1
+    assert all(call.kwargs.get("trial") is trial for call in resolve.await_args_list)

@@ -25,7 +25,7 @@ import asyncio
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import count
@@ -2713,7 +2713,11 @@ async def read_current_secret(
 
 
 async def _replacing_secret(
-    session: AsyncSession, store: SecretStore, credential: UserCredential
+    session: AsyncSession,
+    store: SecretStore,
+    credential: UserCredential,
+    *,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[str, str]:
     """The ref and secret the stored row names once the loaded ref proved missing."""
     ref = credential.secret_ref
@@ -2726,6 +2730,8 @@ async def _replacing_secret(
                 UserCredential.credential_id == credential.credential_id
             )
         )
+        if before_io is not None:
+            await before_io()
         if current is None or current == ref:
             raise SecretNotFound(ref)
         ref = current
@@ -2734,7 +2740,11 @@ async def _replacing_secret(
 
 
 async def current_secrets(
-    session: AsyncSession, store: SecretStore, credentials: Sequence[UserCredential]
+    session: AsyncSession,
+    store: SecretStore,
+    credentials: Sequence[UserCredential],
+    *,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> list[str]:
     """Each credential's current secret for the log maskers, missing ones skipped: the
     loaded refs are read together, then each miss's row again, one at a time."""
@@ -2748,7 +2758,13 @@ async def current_secrets(
     for credential, read in zip(credentials, reads, strict=True):
         if isinstance(read, SecretNotFound):
             with contextlib.suppress(SecretNotFound):
-                secrets.append((await _replacing_secret(session, store, credential))[1])
+                secrets.append(
+                    (
+                        await _replacing_secret(
+                            session, store, credential, before_io=before_io
+                        )
+                    )[1]
+                )
         elif isinstance(read, BaseException):
             raise read
         else:

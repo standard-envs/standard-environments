@@ -8,9 +8,10 @@ import json
 import logging
 import os
 import stat
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -18,6 +19,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload, selectinload
 
 from ge_api.db.tables import (
     JobGatewayRoute,
@@ -32,15 +34,16 @@ from ge_api.performance import (
     count_shared_secret,
     measure_stage,
 )
+from ge_api.services import credentials as _credentials_service
 from ge_api.services.credentials import (
     current_secrets,
-    live_secrets,
     secret_reference_attributes,
 )
 from ge_api.services.job_log_redaction import (
     JobLogRedactionMissing,
     JobLogRedactionUncertified,
-    load_job_log_redaction_materials,
+    load_job_log_redaction_refs,
+    read_job_log_redaction_materials,
 )
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
@@ -107,10 +110,38 @@ async def plugin_gateway_secret_refs(
     return tuple(dict.fromkeys(refs))
 
 
-async def gateway_redaction_materials(
-    session: AsyncSession, store: SecretStore, job: JobSubmission
-) -> list[str]:
-    """Resolve every gateway role secret for *job*; skip deleted vault blobs."""
+#: Load options keeping only the two job relationships the scrubber reads.
+SCRUBBER_JOB_OPTIONS = (
+    raiseload("*"),
+    selectinload(JobSubmission.gateway_route),
+    selectinload(JobSubmission.credentials),
+)
+
+
+@dataclass(frozen=True)
+class _SecretTarget:
+    """Plain credential fields retained across `before_io` without ORM detachment."""
+
+    credential_id: UUID
+    secret_ref: str
+    revoked_at: datetime | None
+
+
+@dataclass(frozen=True)
+class _ScrubberInputs:
+    """Database inputs for one job's scrubber, safe after session close."""
+
+    job_id: UUID
+    by_pattern: bool
+    submitted_by: str | None
+    capture_refs: tuple[str, ...] | None
+    gateway_refs: tuple[str, ...]
+    credential_ids: tuple[UUID, ...]
+    saved_targets: tuple[_SecretTarget, ...] | None
+
+
+def _gateway_refs_from_job(job: JobSubmission) -> list[str]:
+    """Extract gateway route secret refs from an already-loaded *job*."""
     refs: list[str] = []
     gateway_route = getattr(job, "gateway_route", None)
     if gateway_route is not None:
@@ -124,7 +155,22 @@ async def gateway_redaction_materials(
             ref = getattr(gateway_route, attr, None)
             if ref is not None:
                 refs.append(ref)
+    return refs
+
+
+async def gateway_redaction_materials(
+    session: AsyncSession, store: SecretStore, job: JobSubmission
+) -> list[str]:
+    """Resolve every gateway role secret for *job*; skip deleted vault blobs."""
+    refs = _gateway_refs_from_job(job)
     refs.extend(await plugin_gateway_secret_refs(session, job.job_id))
+    return await _read_gateway_materials(store, refs)
+
+
+async def _read_gateway_materials(
+    store: SecretStore, refs: list[str] | tuple[str, ...]
+) -> list[str]:
+    """Fetch every unique gateway ref concurrently, skipping deleted vault blobs."""
     reads = await asyncio.gather(
         *(_vault_material(store, ref) for ref in dict.fromkeys(refs)),
         return_exceptions=True,
@@ -172,7 +218,14 @@ class _SavedKeys:
         read = self._reads[ref] = asyncio.create_task(self._store.get(ref))
         if key not in _SAVED_KEY_READS:
             _SAVED_KEY_READS[key] = read
-            read.add_done_callback(lambda _: _SAVED_KEY_READS.pop(key))
+
+            def _drop(task: asyncio.Task[str], *, _key: tuple[int, str] = key) -> None:
+                """Drop finished read and retrieve its error for abandoned tasks."""
+                _SAVED_KEY_READS.pop(_key, None)
+                if not task.cancelled():
+                    task.exception()
+
+            read.add_done_callback(_drop)
         return await asyncio.shield(read)
 
 
@@ -234,51 +287,159 @@ def _timed_build(build: _ScrubberBuild) -> _ScrubberBuild:
     return timed
 
 
+async def _load_saved_targets(
+    session: AsyncSession,
+    credential_ids: tuple[UUID, ...],
+    submitted_by: str | None,
+) -> tuple[_SecretTarget, ...]:
+    """Load bound and owner credential rows as plain values, deduplicated by ref."""
+    targets: dict[str, _SecretTarget] = {}
+    for credential_id in credential_ids:
+        credential = await session.get(UserCredential, credential_id)
+        if credential is None or (
+            submitted_by is not None and credential.user_id != submitted_by
+        ):
+            continue
+        targets.setdefault(
+            credential.secret_ref,
+            _SecretTarget(
+                credential.credential_id,
+                credential.secret_ref,
+                credential.revoked_at,
+            ),
+        )
+    if submitted_by:
+        for credential in await _credentials_service.list_credentials(
+            session, user_id=submitted_by, include_revoked=True
+        ):
+            targets.setdefault(
+                credential.secret_ref,
+                _SecretTarget(
+                    credential.credential_id,
+                    credential.secret_ref,
+                    credential.revoked_at,
+                ),
+            )
+    return tuple(targets.values())
+
+
+async def _load_scrubber_inputs(
+    session: AsyncSession, job: JobSubmission
+) -> _ScrubberInputs:
+    """Gather all database inputs for *job*'s scrubber before vault I/O starts."""
+    try:
+        refs = await load_job_log_redaction_refs(session, job.job_id)
+        capture_refs: tuple[str, ...] | None = tuple(refs) if refs is not None else None
+    except JobLogRedactionUncertified:
+        # STA-115: revoked/uncertified captures fall back to live keys plus shapes.
+        capture_refs = None
+    gateway_refs = _gateway_refs_from_job(job)
+    gateway_refs.extend(await plugin_gateway_secret_refs(session, job.job_id))
+    by_pattern = bool(job.log_redaction_by_pattern)
+    submitted_by = getattr(job, "submitted_by", None)
+    credential_for = getattr(job, "credential_for", None)
+    credential_ids = (
+        tuple(bound_id for role in CredentialRole if (bound_id := credential_for(role)))
+        if callable(credential_for)
+        else ()
+    )
+    saved_targets: tuple[_SecretTarget, ...] | None = None
+    if capture_refs is None or by_pattern:
+        saved_targets = await _load_saved_targets(session, credential_ids, submitted_by)
+    return _ScrubberInputs(
+        job_id=job.job_id,
+        by_pattern=by_pattern,
+        submitted_by=submitted_by,
+        capture_refs=capture_refs,
+        gateway_refs=tuple(dict.fromkeys(gateway_refs)),
+        credential_ids=credential_ids,
+        saved_targets=saved_targets,
+    )
+
+
+async def _read_scrubber_materials(
+    session: AsyncSession,
+    store: SecretStore,
+    inputs: _ScrubberInputs,
+    *,
+    before_io: Callable[[], Awaitable[None]] | None = None,
+) -> tuple[Scrubber, str]:
+    """Read vault secrets for *inputs*; re-release on a rare legacy capture miss."""
+    captured: list[str] | None = None
+    if inputs.capture_refs is not None:
+        try:
+            captured = await read_job_log_redaction_materials(
+                store, inputs.capture_refs
+            )
+        except (JobLogRedactionUncertified, JobLogRedactionMissing):
+            # STA-115: missing/uncertified capture blobs fall back to live keys.
+            captured = None
+    materials = list(captured or [])
+    materials.extend(await _read_gateway_materials(store, inputs.gateway_refs))
+    if captured is not None and not inputs.by_pattern:
+        return scrubber_for_materials(materials)
+    targets = inputs.saved_targets
+    if targets is None:
+        fallback_ids = tuple(inputs.credential_ids)
+        targets = await _load_saved_targets(session, fallback_ids, inputs.submitted_by)
+        if before_io is not None:
+            await before_io()
+    saved = _saved_keys(store)
+    materials.extend(
+        await current_secrets(
+            session,
+            saved,
+            cast(list[UserCredential], list(targets)),
+            before_io=before_io,
+        )
+    )
+    return scrubber_for_materials(materials)
+
+
 @_timed_build
 async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
     """Scrub with remaining live vault secrets plus shapes; never refuse key removal."""
-    try:
-        captured = await load_job_log_redaction_materials(session, store, job.job_id)
-    except (JobLogRedactionUncertified, JobLogRedactionMissing):
-        # Review note: principal (STA-115, 2026-12-01) ruled no trial data may depend
-        # on a credential; revoked/missing captures and vault blobs intentionally fall
-        # back to live keys plus shapes (TM-03 accepted residual) instead of withholding
-        # transcripts, grading details, logs, or artifacts.
-        captured = None
-    by_pattern = job.log_redaction_by_pattern
-    materials = list(captured or [])
-    materials.extend(await gateway_redaction_materials(session, store, job))
-    if captured is not None and not by_pattern:
-        return scrubber_for_materials(materials)
-    ids = {
-        bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
-    }
-    bound: list[UserCredential] = []
-    for credential_id in ids:
-        credential = await session.get(UserCredential, credential_id)
-        if credential is None or (
-            job.submitted_by is not None and credential.user_id != job.submitted_by
-        ):
-            continue
-        bound.append(credential)
-    saved = _saved_keys(store)
-    materials.extend(await current_secrets(session, saved, bound))
-    if job.submitted_by:
-        materials.extend(
-            await live_secrets(
-                session, saved, user_id=job.submitted_by, include_revoked=True
-            )
-        )
-    return scrubber_for_materials(materials)
+    inputs = await _load_scrubber_inputs(session, job)
+    return await _read_scrubber_materials(session, store, inputs)
 
 
 async def run_scrubber(
-    session: AsyncSession, secrets: SecretStore, job_id: UUID | None
+    session: AsyncSession,
+    secrets: SecretStore,
+    job_id: UUID | None,
+    *,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> Callable[[str], str] | None:
     """Run scrubber joined with its source agent run for a regrade; None on outage."""
-    return await build_run_scrubber(session, secrets, job_id)
+    return await build_run_scrubber(session, secrets, job_id, before_io=before_io)
+
+
+async def _load_missing_source_targets(
+    session: AsyncSession, job: JobSubmission
+) -> tuple[_SecretTarget, ...]:
+    """Load source and grading owners' saved credential rows as plain values."""
+    owners = {job.submitted_by} if job.submitted_by else set()
+    retry_of_trial_id = getattr(job, "retry_of_trial_id", None)
+    if retry_of_trial_id is not None:
+        trial = await session.get(Trial, retry_of_trial_id)
+        if trial is not None and trial.submitted_by:
+            owners.add(trial.submitted_by)
+    targets: dict[str, _SecretTarget] = {}
+    for owner in sorted(owners):
+        for credential in await _credentials_service.list_credentials(
+            session, user_id=owner, include_revoked=True
+        ):
+            targets.setdefault(
+                credential.secret_ref,
+                _SecretTarget(
+                    credential.credential_id,
+                    credential.secret_ref,
+                    credential.revoked_at,
+                ),
+            )
+    return tuple(targets.values())
 
 
 @_timed_build
@@ -287,18 +448,11 @@ async def _missing_source_scrubber(
 ) -> tuple[Scrubber, str]:
     """Missing-source fallback: source and grading owners' live/revoked
     keys plus shapes."""
-    owners = {job.submitted_by} if job.submitted_by else set()
-    retry_of_trial_id = getattr(job, "retry_of_trial_id", None)
-    if retry_of_trial_id is not None:
-        trial = await session.get(Trial, retry_of_trial_id)
-        if trial is not None and trial.submitted_by:
-            owners.add(trial.submitted_by)
-    materials: list[str] = []
+    targets = await _load_missing_source_targets(session, job)
     saved = _saved_keys(store)
-    for owner in sorted(owners):
-        materials.extend(
-            await live_secrets(session, saved, user_id=owner, include_revoked=True)
-        )
+    materials = await current_secrets(
+        session, saved, cast(list[UserCredential], list(targets))
+    )
     return scrubber_for_materials(materials)
 
 
@@ -311,16 +465,27 @@ async def build_run_scrubber_with_fingerprint(
         [AsyncSession, SecretStore, JobSubmission],
         Coroutine[Any, Any, tuple[Scrubber, str]],
     ] = credential_scrubber,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[Scrubber, str] | None:
     """Build run scrubber and digest with source run (warns if absent); None if down."""
     if job_id is None:
         return Scrubber(), digest_bytes(b"[]")
-    # Reloaded whole: the scrubber walks the row's eager relationships.
-    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    # Load only the two relationships the scrubber walks.
+    job = await session.get(
+        JobSubmission,
+        job_id,
+        populate_existing=True,
+        options=SCRUBBER_JOB_OPTIONS,
+    )
     if job is None:
         return None
     return await _build_run_scrubber(
-        session, secrets, job, job_id, build_scrubber=build_scrubber
+        session,
+        secrets,
+        job,
+        job_id,
+        build_scrubber=build_scrubber,
+        before_io=before_io,
     )
 
 
@@ -333,10 +498,16 @@ async def build_run_scrubber_for_job(
         [AsyncSession, SecretStore, JobSubmission],
         Coroutine[Any, Any, tuple[Scrubber, str]],
     ] = credential_scrubber,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> Scrubber | None:
     """Build a loaded job's scrubber with source join; None when it cannot be built."""
     result = await _build_run_scrubber(
-        session, secrets, job, job.job_id, build_scrubber=build_scrubber
+        session,
+        secrets,
+        job,
+        job.job_id,
+        build_scrubber=build_scrubber,
+        before_io=before_io,
     )
     return None if result is None else result[0]
 
@@ -351,6 +522,7 @@ async def _build_run_scrubber(
         [AsyncSession, SecretStore, JobSubmission],
         Coroutine[Any, Any, tuple[Scrubber, str]],
     ] = credential_scrubber,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[Scrubber, str] | None:
     """Build the source-joined scrubber from one loaded job row."""
     # A regrade's two builds share one counted store, so a shared key is read once.
@@ -359,11 +531,14 @@ async def _build_run_scrubber(
     secrets = cast(SecretStore, _CountedSecrets(secrets))
     # A regrade serves files its source agent run wrote, that run's live keys too.
     jobs: list[JobSubmission] = [job]
-    fallback: tuple[Scrubber, str] | None = None
+    source_missing = False
     source_agent_job_id = getattr(job, "source_agent_job_id", None)
     if source_agent_job_id not in (None, job_id):
         source_job = await session.get(
-            JobSubmission, source_agent_job_id, populate_existing=True
+            JobSubmission,
+            source_agent_job_id,
+            populate_existing=True,
+            options=SCRUBBER_JOB_OPTIONS,
         )
         if source_job is not None:
             jobs.append(source_job)
@@ -373,13 +548,26 @@ async def _build_run_scrubber(
                 source_agent_job_id,
                 job_id,
             )
-            try:
-                fallback = await _missing_source_scrubber(session, secrets, job)
-            except Exception as error:  # noqa: BLE001 -- vault or database outage
-                logger.warning(
-                    "no exact scrubber for run %s: %s", job_id, type(error).__name__
-                )
-                return None
+            source_missing = True
+    if build_scrubber is credential_scrubber:
+        return await _build_default_run_scrubber(
+            session,
+            secrets,
+            jobs,
+            job,
+            job_id,
+            source_missing=source_missing,
+            before_io=before_io,
+        )
+    fallback: tuple[Scrubber, str] | None = None
+    if source_missing:
+        try:
+            fallback = await _missing_source_scrubber(session, secrets, job)
+        except Exception as error:  # noqa: BLE001 -- vault or database outage
+            logger.warning(
+                "no exact scrubber for run %s: %s", job_id, type(error).__name__
+            )
+            return None
     built: list[Scrubber] = []
     fingerprints: list[str] = []
     for row in jobs:
@@ -400,11 +588,73 @@ async def _build_run_scrubber(
     return Scrubber.combine(built), digest_bytes(json.dumps(fingerprints).encode())
 
 
+async def _build_default_run_scrubber(
+    session: AsyncSession,
+    secrets: SecretStore,
+    jobs: list[JobSubmission],
+    job: JobSubmission,
+    job_id: UUID,
+    *,
+    source_missing: bool,
+    before_io: Callable[[], Awaitable[None]] | None,
+) -> tuple[Scrubber, str] | None:
+    """Load DB inputs for all rows, call *before_io*, then read vault secrets."""
+    with measure_stage("scrubber_ms"):
+        try:
+            all_inputs = [await _load_scrubber_inputs(session, row) for row in jobs]
+            fallback_targets = (
+                await _load_missing_source_targets(session, job)
+                if source_missing
+                else None
+            )
+        except Exception as error:  # noqa: BLE001 -- vault or database outage
+            logger.warning(
+                "no exact scrubber for run %s: %s", job_id, type(error).__name__
+            )
+            return None
+        if before_io is not None:
+            await before_io()
+        built: list[Scrubber] = []
+        fingerprints: list[str] = []
+        try:
+            for inputs in all_inputs:
+                scrubber, fingerprint = await _read_scrubber_materials(
+                    session, secrets, inputs, before_io=before_io
+                )
+                built.append(scrubber)
+                fingerprints.append(fingerprint)
+            if fallback_targets is not None:
+                saved = _saved_keys(secrets)
+                materials = await current_secrets(
+                    session,
+                    saved,
+                    cast(list[UserCredential], list(fallback_targets)),
+                    before_io=before_io,
+                )
+                scrubber, fingerprint = scrubber_for_materials(materials)
+                built.append(scrubber)
+                fingerprints.append(fingerprint)
+        except Exception as error:  # noqa: BLE001 -- vault or database outage
+            logger.warning(
+                "no exact scrubber for run %s: %s", job_id, type(error).__name__
+            )
+            return None
+    if len(built) == 1:
+        return built[0], fingerprints[0]
+    return Scrubber.combine(built), digest_bytes(json.dumps(fingerprints).encode())
+
+
 async def build_run_scrubber(
-    session: AsyncSession, secrets: SecretStore, job_id: UUID | None
+    session: AsyncSession,
+    secrets: SecretStore,
+    job_id: UUID | None,
+    *,
+    before_io: Callable[[], Awaitable[None]] | None = None,
 ) -> Callable[[str], str] | None:
     """Build the run's scrubber; None when a vault or database outage stopped it."""
-    result = await build_run_scrubber_with_fingerprint(session, secrets, job_id)
+    result = await build_run_scrubber_with_fingerprint(
+        session, secrets, job_id, before_io=before_io
+    )
     return None if result is None else result[0]
 
 

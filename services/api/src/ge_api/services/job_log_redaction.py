@@ -131,25 +131,16 @@ async def record_job_log_redaction_context(
     return context
 
 
-async def load_job_log_redaction_materials(
-    session: AsyncSession, secret_store: SecretStore, job_id: UUID
+async def load_job_log_redaction_refs(
+    session: AsyncSession, job_id: UUID
 ) -> list[str] | None:
-    """Return every recorded capture, or None when this job has no capture context."""
-    invalid = await session.scalar(
-        sa.select(sa.literal(True))
-        .select_from(JobLogRedactionContext)
-        .where(
-            JobLogRedactionContext.job_id == job_id,
-            revoked_log_context(),
-        )
-        .limit(1)
-    )
-    if invalid:
-        raise JobLogRedactionUncertified("capture credential was revoked or erased")
+    """Return validated capture secret refs in one query, or None when none exist."""
     records = list(
         await session.execute(
             sa.select(
-                JobLogRedactionContext.secret_ref, JobLogRedactionContext.invalidated_at
+                JobLogRedactionContext.secret_ref,
+                JobLogRedactionContext.invalidated_at,
+                revoked_log_context().label("revoked"),
             )
             .where(JobLogRedactionContext.job_id == job_id)
             .order_by(JobLogRedactionContext.context_id)
@@ -158,13 +149,22 @@ async def load_job_log_redaction_materials(
     )
     if not records:
         return None
-    if any(invalidated_at is not None for _, invalidated_at in records):
+    if any(revoked for _, _, revoked in records):
+        raise JobLogRedactionUncertified("capture credential was revoked or erased")
+    if any(invalidated_at is not None for _, invalidated_at, _ in records):
         raise JobLogRedactionUncertified("capture material was revoked")
     if len(records) > MAX_CONTEXTS:
         raise JobLogRedactionUncertified("job redaction context count exceeds limit")
+    return [ref for ref, _, _ in records]
+
+
+async def read_job_log_redaction_materials(
+    secret_store: SecretStore, refs: Sequence[str]
+) -> list[str]:
+    """Read and validate recorded capture blobs from *secret_store* without DB I/O."""
     materials: set[str] = set()
     total_bytes = 0
-    for ref, _ in records:
+    for ref in refs:
         try:
             payload = await secret_store.get(ref)
             size = len(payload.encode())
@@ -196,6 +196,16 @@ async def load_job_log_redaction_materials(
             ) from None
         materials.update(values)
     return sorted(materials)
+
+
+async def load_job_log_redaction_materials(
+    session: AsyncSession, secret_store: SecretStore, job_id: UUID
+) -> list[str] | None:
+    """Return every recorded capture, or None when this job has no capture context."""
+    refs = await load_job_log_redaction_refs(session, job_id)
+    if refs is None:
+        return None
+    return await read_job_log_redaction_materials(secret_store, refs)
 
 
 def revoked_log_context() -> Exists:

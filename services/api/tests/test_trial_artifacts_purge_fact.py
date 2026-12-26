@@ -82,7 +82,9 @@ async def test_the_agent_phase_tree_carries_the_jobs_purge_fact(
     tmp_path, monkeypatch, purged
 ) -> None:
     """The regraded agent-phase variant is marked from the same job row."""
-    monkeypatch.setattr(ta, "agent_phase_source", AsyncMock(return_value="trial-0"))
+    monkeypatch.setattr(
+        ta, "_agent_phase_rows", AsyncMock(return_value=("trial-0", []))
+    )
     monkeypatch.setattr(ta, "resolve_job_trial", AsyncMock(return_value=_resolved()))
     located = await _locate(_job(tmp_path, purged=purged), phase=ta.AGENT_PHASE)
     assert located is not None
@@ -188,8 +190,8 @@ class _JobSession:
         return self.trial
 
     async def execute(self, _query: Any) -> Any:
-        """The job's phase rows."""
-        return SimpleNamespace(tuples=lambda: self.phases)
+        """The job's phase rows, or empty plugin gateway rows."""
+        return SimpleNamespace(tuples=lambda: self.phases, all=lambda: [])
 
     async def close(self) -> None:
         """Give the connection back."""
@@ -288,28 +290,114 @@ def _on_host(tmp_path: Path, *, held: bool = False) -> _JobSession:
 
 
 @pytest.mark.asyncio
-async def test_a_masked_read_masks_from_a_whole_job(tmp_path, monkeypatch) -> None:
-    """The masking after the finder loads the job again, with every side table."""
+async def test_a_masked_read_loads_only_scrubber_side_tables_once(
+    tmp_path, monkeypatch
+) -> None:
+    """A masked read loads the job once with only `gateway_route` and `credentials`."""
     session = _on_host(tmp_path)
+    session.columns["log_redaction_by_pattern"] = False
+    events: list[str] = []
+    orig_close = session.close
 
-    async def keys(_session: Any, _store: Any, job: JobSubmission) -> list[str]:
-        """The run's keys, from a job whose side tables can all be read."""
-        for name in SIDE_TABLES:
-            getattr(job, name)
-        return ["a-made-up-key-0123456789"]
+    async def tracked_close() -> None:
+        """Record when the DB session is released."""
+        events.append("close")
+        await orig_close()
 
-    monkeypatch.setattr(job_logs, "gateway_redaction_materials", keys)
-    for name in ("load_job_log_redaction_materials", "live_secrets", "current_secrets"):
-        monkeypatch.setattr(job_logs, name, AsyncMock(return_value=[]))
+    session.close = tracked_close  # type: ignore[assignment]
+    scrubber_keys = {"gateway_route", "credentials"}
+    seen_options: list[tuple[Any, ...]] = []
+    orig_get = session.get
+
+    async def tracked_get(
+        model: Any, key: Any, *, populate_existing: bool = False, options=()
+    ) -> JobSubmission:
+        """Capture load options and serve a job whose unused side tables raise."""
+        seen_options.append(tuple(options))
+        if options and len(options) > 1:
+            job = JobSubmission(**session.columns)
+            make_transient_to_detached(job)
+            for name in scrubber_keys:
+                many = sa.inspect(JobSubmission).relationships[name].uselist
+                set_committed_value(job, name, [] if many else None)
+            session.loads.append("scrubber")
+            return job
+        return await orig_get(
+            model, key, populate_existing=populate_existing, options=options
+        )
+
+    session.get = tracked_get  # type: ignore[assignment]
+
+    async def fake_vault(ref: str) -> str:
+        """Verify the DB connection closed before any vault call runs."""
+        events.append(f"vault:{ref}")
+        return "a-made-up-key-0123456789"
+
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_refs", AsyncMock(return_value=["cap-1"])
+    )
+
+    async def read_caps(_s: Any, _r: Any) -> list[str]:
+        """Read one capture blob through `fake_vault`."""
+        return [await fake_vault("cap-1")]
+
+    monkeypatch.setattr(job_logs, "read_job_log_redaction_materials", read_caps)
     found = await resolve_trial_artifacts(
         session,  # type: ignore[arg-type]
         Principal(user_id="u", role=Role.ADMIN),
         session.trial.trial_id,
-        secrets=SimpleNamespace(),
+        secrets=SimpleNamespace(get=fake_vault),
     )
-    assert session.loads == ["slim", "full"]
+    assert session.loads == ["scrubber"]
     assert found is not None
-    assert "a-made-up-key" not in found.scrubber("see a-made-up-key-0123456789")
+    assert len(seen_options) == 1 and seen_options[0] == job_logs.SCRUBBER_JOB_OPTIONS
+    assert events.index("close") < events.index("vault:cap-1")
+
+
+@pytest.mark.asyncio
+async def test_resolve_trial_artifacts_reuses_trial_and_queries_agent_phases_once(
+    tmp_path,
+) -> None:
+    """Passing `trial` skips re-querying Trial; `phase=agent` reads phases once."""
+    storage = LocalFileStorage(tmp_path / "store")
+    columns = _columns(tmp_path / "gone")
+    job_id = columns["job_id"]
+    trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name="trial-1",
+        agent_name="codex",
+        submitted_by="u",
+        harbor_payload={"config": {"source_trial": {"path": "jobs/x/trial-0"}}},
+    )
+    root = tmp_path / "run"
+    (root / "jobs" / str(job_id) / "trial-0").mkdir(parents=True)
+    (root / "jobs" / str(job_id) / "trial-0" / "result.json").write_text("{}")
+    digest = (await put_run_tree(storage, root)).digest
+    session = _JobSession(columns, phases=[("agent", digest)], trial=trial)
+    session.scalar = AsyncMock(side_effect=AssertionError("Trial re-queried"))  # type: ignore[assignment]
+    phase_queries = 0
+    orig_execute = session.execute
+
+    async def count_phases(query: Any) -> Any:
+        """Count JobProviderPhase SELECT queries."""
+        nonlocal phase_queries
+        phase_queries += 1
+        return await orig_execute(query)
+
+    session.execute = count_phases  # type: ignore[assignment]
+    found = await resolve_trial_artifacts(
+        session,  # type: ignore[arg-type]
+        Principal(user_id="u", role=Role.ADMIN),
+        trial.trial_id,
+        trial=trial,  # type: ignore[arg-type]
+        storage=storage,
+        lane_output_storage=AsyncMock(return_value=storage),
+        secrets=None,
+        phase=ta.AGENT_PHASE,
+    )
+    assert found is not None and found.trial_dir.name == "trial-0"
+    assert phase_queries == 1
 
 
 @pytest.mark.asyncio

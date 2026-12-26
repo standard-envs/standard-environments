@@ -699,8 +699,14 @@ that means "no such trial". `run_outputs.job_output_reference` is the one seam a
 also uses) and `resolve_trial_stream` each call it and close the lane handle they
 opened (`aclose`). Finding a trial's files (`locate_trial_artifacts`) loads the job
 without its seven side tables (`raiseload("*")`, STA-1493), so a finder step that reads one
-raises instead of costing every file read a query; the masking after it loads the whole
-job again. On a lane bucket only a
+raises instead of costing every file read a query. When masking is requested,
+`resolve_trial_artifacts` loads the job once with `SCRUBBER_JOB_OPTIONS`
+(`raiseload("*")` plus `gateway_route` and `credentials` only), reuses any
+caller-supplied authorized `trial` (run-folder routes), reads agent-phase rows once
+for `phase=agent`, and passes `before_io=session.close` so the scrubber releases the
+DB connection before vault reads (STA-1493; `load_job_log_redaction_refs` checks
+revocation and fetches capture refs in one query, and a rare legacy capture miss or
+replaced secret re-opens and re-closes the session). On a lane bucket only a
 missing object is a miss; a corrupt object or an outage raises `LaneOutputUnavailable`.
 A running batch job's live preview is bucket-first too (ticket 445):
 `resolve_trial_stream` opens the named store the agent VM pushes to

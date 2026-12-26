@@ -1,0 +1,35 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "antigravity/sta-1493-vault-holds-connection"
+  at: "2026-12-26T08:01:28.624407Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/dataset-loading-pipeline.md lines 690-720 against the edited job_logs.py, job_log_redaction.py, run_outputs.py, trial_artifacts.py, and routers/trials.py. The rest of the note was not re-read."
+  details: "Updated the STA-1493 lookup/scrubber sentence to describe SCRUBBER_JOB_OPTIONS, single job load when masking, reused trial/phase_rows, one-query load_job_log_redaction_refs, and before_io=session.close before vault reads."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "antigravity/sta-1493-vault-holds-connection"
+  at: "2026-12-26T08:01:29.980354Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for scrubber, SCRUBBER_JOB_OPTIONS, load_job_log_redaction, before_io, resolve_trial_artifacts, locate_trial_artifacts, agent_phase, job_output_reference, raiseload, selectinload; temporal-orchestration.md had no matches, and run-submission.md / security-threat-model.md policy lines are unchanged. None of the three notes was re-read in full."
+  details: "Dependency-only: STA-1493 releases the DB connection before vault reads and cuts duplicate DB statements without changing masking coverage, refusal rules, or Temporal workflows."
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-1493-vault-holds-connection"
+  at: "2026-12-26T08:01:29.980354Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for scrubber, SCRUBBER_JOB_OPTIONS, load_job_log_redaction, before_io, resolve_trial_artifacts, locate_trial_artifacts, agent_phase, job_output_reference, raiseload, selectinload; temporal-orchestration.md had no matches, and run-submission.md / security-threat-model.md policy lines are unchanged. None of the three notes was re-read in full."
+  details: "Dependency-only: STA-1493 releases the DB connection before vault reads and cuts duplicate DB statements without changing masking coverage, refusal rules, or Temporal workflows."
+- note: "okf/architectures/security-threat-model.md"
+  by: "antigravity/sta-1493-vault-holds-connection"
+  at: "2026-12-26T08:01:29.980354Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for scrubber, SCRUBBER_JOB_OPTIONS, load_job_log_redaction, before_io, resolve_trial_artifacts, locate_trial_artifacts, agent_phase, job_output_reference, raiseload, selectinload; temporal-orchestration.md had no matches, and run-submission.md / security-threat-model.md policy lines are unchanged. None of the three notes was re-read in full."
+  details: "Dependency-only: STA-1493 releases the DB connection before vault reads and cuts duplicate DB statements without changing masking coverage, refusal rules, or Temporal workflows."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "antigravity/sta-1493-vault-holds-connection"
+  at: "2026-12-26T08:30:13.219538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of okf/adrs/adr-0008-platform-owned-subscription-refresh.md (lines 60 to end) for current_secrets, _replacing_secret, before_io, scrubber, and credentials.py with no matches. The ADR was not re-read in full."
+  details: "Dependency-only: credentials.py added optional before_io=None to _replacing_secret and current_secrets; no subscription refresh, lock, or rotation logic changed."
