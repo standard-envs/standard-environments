@@ -51,6 +51,8 @@ vi.mock("@/components/docs/docs-reader", /** Keep the reader's guide fetch out o
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const TRIAL_ID = "e0500b01-e52e-4635-934f-c329c85a432c";
+/** The trial a regrade's run graded. */
+const GRADED_TRIAL_ID = "c2a1f7de-6c0e-4b0f-8a57-5d0a4c1f9e21";
 const LEGACY_TRIAL_DETAIL = {
   trial_id: TRIAL_ID,
   task_id: null,
@@ -172,8 +174,9 @@ function defaultFetchImpl(retryState: Record<string, unknown> = RETRY_STATE_UNAV
   /** Serve the fixture for the requested route. */
   return async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/artifacts")) {
-      return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
+    const { pathname, searchParams } = new URL(url, "http://test");
+    if (pathname.endsWith("/artifacts")) {
+      return Response.json(searchParams.get("outputs") === "false" ? [] : [archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
     }
     if (url.includes("/files?")) return agentPhaseFilesFetch(input);
     return Response.json(retryState);
@@ -1205,8 +1208,8 @@ it("loads a running run's log only while its tab is open, whole again after comi
   expect(cursors, "each opening reads from the first line").toEqual([undefined, undefined]);
 });
 
-it.each([["cancelled", "Live log", 1], ["failed", "Logs", 0]] as const)(
-  "opens a %s run that stored no trial on %s", async (status, opensOn, streams) => {
+it.each(["cancelled", "failed"] as const)(
+  "opens a %s run that stored no trial on its log", async (status) => {
     const ref = `${JOB_ID}:hello__abc1234`;
     await renderActiveWorkbench({
       task: { liveLog: "agent/team.log" },
@@ -1214,9 +1217,9 @@ it.each([["cancelled", "Live log", 1], ["failed", "Logs", 0]] as const)(
       streamImpl: liveLogStream(ref),
     });
 
-    expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true");
-    expect(trialStream.streamTrial).toHaveBeenCalledTimes(streams);
-    if (streams) await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Start."));
+    expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Start."));
+    expect(trialStream.streamTrial).toHaveBeenCalledOnce();
   },
 );
 
@@ -1252,7 +1255,7 @@ it.each([
     await screen.findByRole("tab", { name: "Outputs" });
   }
   await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
-  expect(screen.getByRole("tab", { name: "Live log" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByTestId("live-log-text"), "the same box, never drawn anew").toBe(box);
   expect(box).toHaveTextContent("planner says Start.");
   expect(trialStream.streamTrial, "the log is not read a second time").toHaveBeenCalledOnce();
@@ -1293,7 +1296,6 @@ it("moves a reader on Live log to Logs when the run fails before its log has a l
 });
 
 it("opens another run of the task fresh, not on the log of the run before it", async () => {
-  const user = userEvent.setup();
   const ref = `${JOB_ID}:hello__abc1234`;
   const { fetchJob, changeJob } = await renderActiveWorkbench({
     task: { liveLog: "agent/team.log" },
@@ -1305,9 +1307,8 @@ it("opens another run of the task fresh, not on the log of the run before it", a
   const other = { ...JOB, id: "0b5a2f0e-6a0c-4c53-9a39-0d2f6f3f7f11" };
   fetchJob.mockResolvedValue(other);
   act(() => changeJob(other));
-  expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
-  await user.click(screen.getByRole("tab", { name: "Live log" }));
-  expect(vi.mocked(trialStream.streamTrial).mock.calls.map(([reference]) => reference)).toEqual([ref, TRIAL_ID]);
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() => expect(vi.mocked(trialStream.streamTrial).mock.calls.map(([reference]) => reference)).toEqual([ref, TRIAL_ID]));
 });
 
 it("still says on Transcript why a run that stored no trial failed", async () => {
@@ -1342,20 +1343,72 @@ it("leaves the page as it was for a task that names no log", async () => {
   expect(vi.mocked(trialStream.streamTrial).mock.calls[0]?.[2]?.aborted, "its transcript goes on behind Logs").toBe(false);
 });
 
+it.each(["succeeded", "failed"] as const)("opens a %s run on the log it stored, also on a reload", async (status) => {
+  const row = { name: "live/combined.log", kind: "task-log", mediaType: "text/plain", sizeBytes: 40, modifiedAt: null, truncated: false } as const;
+  vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([row]);
+  vi.spyOn(trialStream, "fetchTrialTrace").mockResolvedValue({ ...row, text: "10:00:01  planner  says  Stored.\n" });
+  const streamImpl = vi.fn(liveLogStream(TRIAL_ID));
+  await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status }, streamImpl });
+
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("tab", { name: "Live log" })).toBeNull();
+  const log = screen.getByRole("region", { name: "Combined log" });
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Stored."));
+  expect(within(log).queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(streamImpl).not.toHaveBeenCalled();
+});
+
+/** A regrade's log is the graded run's, which another version of the task may have named (ADR-0097). */
+it.each(["succeeded", "failed"] as const)("opens a %s regrade on the graded run's log though its own version names none", async (status) => {
+  const row = { name: "live/combined.log", kind: "task-log", mediaType: "text/plain", sizeBytes: 40, modifiedAt: null, truncated: false } as const;
+  vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([row]);
+  vi.spyOn(trialStream, "fetchTrialTrace").mockResolvedValue({ ...row, text: "10:00:01  planner  says  Graded.\n" });
+  await renderActiveWorkbench({ task: { liveLog: null }, job: { status, retryOfTrialId: GRADED_TRIAL_ID } });
+
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true"));
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Graded."));
+});
+
 it.each([["succeeded", "Transcript"], ["failed", "Logs"]] as const)(
-  "opens a %s run on %s as before, and replays its log in its own tab", async (status, opensOn) => {
-    const user = userEvent.setup();
-    const streamImpl = vi.fn(liveLogStream(TRIAL_ID));
-    await renderActiveWorkbench({ task: { liveLog: "agent/team.log" }, job: { status }, streamImpl });
+  "has no log tab on a %s regrade whose graded run stored none, whatever its own version names", async (status, opensOn) => {
+    vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([]);
+    await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status, retryOfTrialId: GRADED_TRIAL_ID } });
 
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Combined log" })).toBeNull());
     expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true");
-    expect(streamImpl).not.toHaveBeenCalled();
+  },
+);
 
-    await user.click(screen.getByRole("tab", { name: "Live log" }));
-    const log = screen.getByRole("region", { name: "Live log" });
-    await waitFor(() => expect(log).toHaveTextContent("planner says Start."));
-    expect(streamImpl.mock.calls[0]?.[0]).toBe(TRIAL_ID);
-    expect(within(log).queryByRole("button", { name: "Cancel" })).toBeNull();
+it("says that a regrade's file list could not be read though its own version names no log, and reads the log on Retry", async () => {
+  const user = userEvent.setup();
+  const row = { name: "live/combined.log", kind: "task-log", mediaType: "text/plain", sizeBytes: 40, modifiedAt: null, truncated: false } as const;
+  const list = vi.spyOn(trialStream, "fetchTrialTraces").mockRejectedValue(new Error("HTTP 503"));
+  vi.spyOn(trialStream, "fetchTrialTrace").mockResolvedValue({ ...row, text: "10:00:01  planner  says  Graded.\n" });
+  await renderActiveWorkbench({ task: { liveLog: null }, job: { status: "succeeded", retryOfTrialId: GRADED_TRIAL_ID } });
+
+  expect(await screen.findByText(/Could not load the log: HTTP 503/)).toBeVisible();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  expect(screen.getByText(/Could not load the log: HTTP 503/)).toBeVisible();
+  // One read for the page and one as the tab opens: a list that keeps failing is not read in a loop.
+  expect(list.mock.calls.length).toBeLessThanOrEqual(2);
+  list.mockResolvedValue([row]);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Graded."));
+});
+
+it.each([["succeeded", "complete", "Transcript"], ["failed", "failed", "Logs"]] as const)(
+  "opens a %s run whose log has no line on another tab, and lets the reader open the log", async (status, ends, opensOn) => {
+    const user = userEvent.setup();
+    vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([]);
+    const streamImpl = vi.fn<typeof trialStream.streamTrial>(async (_reference, onEvent) => {
+      await onEvent({ type: ends, data: { state: ends, trial_id: TRIAL_ID, trajectory: { schema_version: "ATIF-v1.7", agent: { name: "x" }, steps: [] } } } as unknown as Parameters<typeof onEvent>[0]);
+    });
+    await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status }, streamImpl });
+
+    await waitFor(() => expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true"));
+    await user.click(screen.getByRole("tab", { name: "Combined log" }));
+    expect(await screen.findByText("This run streamed no log.")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
   },
 );
 
@@ -1564,6 +1617,21 @@ it.each([
   await renderActiveWorkbench({ job: { status }, transcript: { agent: "team-harness", model: null }, fetchImpl: impl });
 
   expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+});
+
+it("holds the Retry read of a failed team run that opens on its log until the list naming the log has answered", async () => {
+  const listed = Promise.withResolvers<Response>();
+  const { reads, impl } = teamRetryFetch(() => listed.promise);
+  await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status: "failed" }, transcript: { agent: "team-harness", model: null }, fetchImpl: impl });
+
+  await waitFor(() => expect(reads).toContain("list"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(reads).not.toContain("full");
+
+  listed.resolve(Response.json([{ name: "live/combined.log", kind: "task-log", media_type: "text/plain", size_bytes: 40, modified_at: null }]));
+  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+  expect(reads.filter((read) => read === "list")).toHaveLength(1);
 });
 
 it("holds the Retry read for a team run known only by the trial read's harness, before its transcript answers", /** An imported regrade stores no seats (ADR-0076). */ async () => {

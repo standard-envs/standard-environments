@@ -134,7 +134,8 @@ cost. The trial's and the run's tokens are the seats' added up, and their cost k
 [Run outcome classification](../architectures/run-outcome-classification.md) states both.
 The trial page lists each stored seat's state, assignment and usage (STA-1077). It shows no seat of a
 running trial, because seats are stored when the trial's results are. Since STA-1568 it also shows a failed
-seat's recorded error and files and the hub's messages, to viewers who may read the run folder. That page and the planner write
+seat's recorded error and files, to viewers who may read the run folder. Since STA-1624 it shows each agent's
+transcript, and no longer the hub's messages ([What a team run shows](../architectures/ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads)). That page and the planner write
 `default effort` for a planned model seat with no level, on every lane that takes a team launch. Since STA-1591
 (2026-12-25) the page shows the level a seat ran at first, and names the planned one beside it when they differ.
 A script seat has no effort, and a seat with no plan, such as an imported one whose version is unknown, shows only a level its run

@@ -97,7 +97,9 @@ its members, and names a larger one without reading it. It also reads the first 
 loose output over `MAX_OUTPUT_MEMBER_BYTES` that is within its read bound, to tell whether it is
 text. With
 `outputs=false` (default true) it lists no output file and reads no output manifest or
-archive (2026-12-25, STA-1602). A step's files
+archive (2026-12-25, STA-1602). With `task_log=true` (default false) the first page also lists the log the trial's
+task names, as a `task-log` trace, and the read and download routes serve it with the same flag (2026-12-25, STA-1624,
+[What a team run shows](ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads)). A step's files
 travel together. The cursor contains a digest so it does not echo masked paths.
 The caller sends the X-Next-Cursor header value as the next cursor query parameter,
 even after an empty page. A missing header ends the listing. The browser joins

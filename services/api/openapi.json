@@ -67542,7 +67542,7 @@
     },
     "/trials/{trial_id}": {
       "get": {
-        "description": "Return shared trial evidence and its readable task and job targets.\n`grading_actions=false` leaves the regrade fields, and their reads, out.",
+        "description": "Return shared trial evidence and its readable task and job targets.\n`grading_actions=false` returns the regrade fields at their defaults, unread.",
         "operationId": "getTrial",
         "parameters": [
           {
@@ -67961,6 +67961,18 @@
               "title": "Outputs",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+            "in": "query",
+            "name": "task_log",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+              "title": "Task Log",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -68074,6 +68086,18 @@
               "title": "Empty If Unavailable",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+            "in": "query",
+            "name": "task_log",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+              "title": "Task Log",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -68129,6 +68153,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+            "in": "query",
+            "name": "task_log",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+              "title": "Task Log",
+              "type": "boolean"
             }
           }
         ],

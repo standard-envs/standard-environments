@@ -3,6 +3,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { DownloadTrace } from "@/components/download-trace";
 import { TraceBody } from "@/components/trace-body";
 import { Button } from "@/components/ui/button";
 import type { Transcript } from "@/contracts";
@@ -16,7 +17,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 /** The task page's own transcript viewer, so an agent of a team reads as a run with one agent does. */
 const VIEWER = workbenchLayout.slots.run!.instances.find((instance) => instance.moduleId === "transcript-viewer")!;
 
-/** The list a team's agent buttons are drawn from. */
+/** The list a team's agent buttons are drawn from, which also names the task's log. */
 export function teamTracesQuery(trialId: string, devUserId: string) {
   return queryOptions({
     queryKey: tracesQueryKey(trialId, devUserId, false),
@@ -48,19 +49,22 @@ export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities }:
   if (!shown) return null;
   return (
     <>
-      <div role="group" aria-label="Show the transcript of" className="flex flex-wrap items-center gap-1 border-b border-border-soft px-3 py-2">
-        {seats.map(({ row, label }) => (
-          <Button
-            key={row.name}
-            size="sm"
-            variant="ghost"
-            aria-pressed={row === shown.row}
-            className={cn(row === shown.row && "bg-elev2 text-text")}
-            onClick={() => setChosen(row.name)}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="flex items-center gap-2 border-b border-border-soft px-3 py-2">
+        <div role="group" aria-label="Show the transcript of" className="flex flex-1 flex-wrap items-center gap-1">
+          {seats.map(({ row, label }) => (
+            <Button
+              key={row.name}
+              size="sm"
+              variant="ghost"
+              aria-pressed={row === shown.row}
+              className={cn(row === shown.row && "bg-elev2 text-text")}
+              onClick={() => setChosen(row.name)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <DownloadTrace key={shown.row.name} trialId={trialId} name={shown.row.name} label="download" />
       </div>
       <TraceBody key={shown.row.name} trialId={trialId} devUserId={devUserId} row={shown.row} runStatus={runStatus}>
         {(transcript) => (

@@ -464,13 +464,14 @@ Since STA-1591 (2026-12-25) `read-a-trial-team-seat-figures` says a seat shows t
 one, and both when they differ, and that an imported trial's plan is the roster of the version that ran. The Runs guide's `runs-list-reasoning` paragraph says what the Reasoning column shows and
 when it reads `—`, and the benchmark guide's `benchmarks-open-a-benchmark-rows` says a team's row shows its seats' levels.
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-team-why` paragraph says what a team trial shows about
-why it ended, a failed seat and its messages, and who sees each; `read-a-trial-no-trajectory` leaves team trials out.
+why it ended and a failed seat, and who sees each (its message list went with STA-1624); `read-a-trial-no-trajectory` leaves team trials out.
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an
 error with Retry, and keeps a known grade when only a regrade or the grading details cannot be read.
 Its `read-a-trial-traces-unread-p` paragraph says Traces shows a file list it cannot read as an error with Retry, and keeps one already shown.
 Its `read-a-trial-run-end` paragraph (2026-12-25) says what stays on screen when a run ends while its Transcript is read,
 where the workbench keeps a reader's place, when the saved steps replace the live ones, and that signing out or losing access removes them.
-Since STA-1602 (2026-12-25) `read-a-trial-team-traces` also says `outputs=false` leaves the output files out of the list.
+Since STA-1602 (2026-12-25) `read-a-trial-team-traces` also says `outputs=false` leaves the output files out of the list,
+and since STA-1624 that `task_log=true` adds the log a task names.
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-grades-void` paragraph says what a void trial's verifier
 panel shows, who sees the recorded failure text and how a criterion with no id is listed.
 Since 2026-12-18 the Runs guide's `runs-not-on-leaderboard` section is titled What reaches the leaderboard: it lists
@@ -651,11 +652,15 @@ which imports require full validation and which checks can refuse publication.
 It distinguishes a run ID used for recovery from the dataset ID used at launch.
 Replay confirms that repeating the import returns the same publication.
 
-The Task format guide's Live log section says how a task names the log its runs show live, how a line is read,
-when the live view stops and what it leaves out ([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md));
+The Task format guide's Live log section says how a task names the log its runs show live, that a trajectory named there
+stays the agent's transcript, how a line is read, when the live view stops and what it leaves out
+([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md));
 `test_docs_seed_content.py` holds its example and its size to the live reader. The Workbench guide's Live log section
 says what the tab does, that the log loads only while the tab is open, that the text and the place stay when the run
-ends, and that Cancel stands beside it.
+ends, that the tab is then named Combined log and shows the stored file, how a log over 4 MB opens, what the tab does
+when that file cannot be read, when a regrade has the tab, and that Cancel stands beside it.
+The Read a trial guide's What a team run shows section says, in one table, what a team run shows while it is live and
+after it has ended, and which file each part comes from (STA-1624).
 Its Runs section says how Transcript shows a team run: one button for each agent, the order of the buttons, and when a transcript loads (STA-1588).
 
 The Task format guide's Separate verifier approval section explains when Docker and
