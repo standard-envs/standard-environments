@@ -561,7 +561,7 @@ async def _resolve_sandbox(
     start_sh: bool,
 ) -> tuple[str, dict[str, Any]]:
     """Resolve one sandbox within its task image budget. A `start_sh` launch builds and
-    pulls its own images on the run's machine, so none is checked or frozen here."""
+    pulls its own images, so they are frozen only for our own grader, never refused."""
     if start_sh and (selection is None or selection.provider != GCPBATCH):
         raise JobSubmissionRefused(f"start.sh runs on {GCPBATCH} only")
     trusted_ids = await _require_generated_validation(session, [task], storage)
@@ -745,9 +745,26 @@ async def _resolve_sandbox(
                 kwargs["images"] = {**kwargs.get("images", {}), **mapping}
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
-    if start_sh:
-        # The launcher starts its own grader, so no second machine grades it.
-        kwargs[GRADED_IN_PLACE] = True
+    if start_sh and not kwargs.get(GRADED_IN_PLACE):
+        # Our grader takes what an ordinary launch would freeze for it. A task that one
+        # refuses is graded by its launcher, as this launch asks nothing of its images.
+        try:
+            _, ordinary = await _resolve_sandbox(
+                selection,
+                settings=settings,
+                storage=storage,
+                task=task,
+                session=session,
+                image_publisher=None,
+                image_liveness=image_liveness,
+                gateway=gateway,
+                start_sh=False,
+            )
+        except (JobSubmissionRefused, ImageReferenceBudgetError) as exc:
+            logger.info("start.sh of %s grades in place: %s", task.org, exc)
+            kwargs[GRADED_IN_PLACE] = True
+        else:
+            kwargs |= {k: v for k, v in ordinary.items() if k == "images"}
     return GCPBATCH, kwargs
 
 

@@ -127,6 +127,7 @@ async def _create(
     args: list[str],
     env: str,
     members: Mapping[str, Mapping[str, Any]],
+    grades: bool,
 ) -> StartShLaunch:
     """Create the launcher's container, its folders at the VM's own paths, since the
     Docker daemon it drives resolves every mount there."""
@@ -145,6 +146,10 @@ async def _create(
         _mount(jobs),
         "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
     )
+    # A launcher builds Harbor's config itself, so these are how it learns of ours.
+    default = ["--yes", "--job-name", str(job_id)]
+    if not grades:
+        default.append("--disable-verification")
     container = await joined(
         asyncio.create_task(
             _docker(
@@ -163,7 +168,7 @@ async def _create(
                 "-c",
                 _ENTRY,
                 "start.sh",
-                *(args or ["--yes", "--job-name", str(job_id)]),
+                *(args or default),
             )
         )
     )
@@ -185,13 +190,16 @@ async def start_sh_container(
     args: list[str],
     env: str = "",
     members: Mapping[str, Mapping[str, Any]] | None = None,
+    grades: bool = True,
 ) -> AsyncIterator[StartShLaunch]:
     """Hold one launcher container; its package and settings go with it, unshipped.
-    *env* is its `.env`, as `start_env_text` writes it; *members*, the picked agents."""
+    *env* is its `.env` text, *members* the picked agents, *grades* off for a grader."""
     await recover_operator(work, job_id)
     completed = False
     try:
-        yield await _create(work, job_id, bundle, image, args, env, members or {})
+        yield await _create(
+            work, job_id, bundle, image, args, env, members or {}, grades
+        )
         completed = True
     finally:
         try:

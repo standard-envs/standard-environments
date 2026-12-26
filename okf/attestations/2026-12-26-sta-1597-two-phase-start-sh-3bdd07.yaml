@@ -1,0 +1,91 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:25.933617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for start.sh, start_sh, graded_in_place, graded in place, _require_job_compose, judge_selectors_for_jobs and JUDGE_ENV; the only hits are two notes' own earlier attestation lines. The rest of each note was not read."
+  details: "No note text changes: run-submission.md, which these notes depend on, now says when a start.sh run is graded by our grader and when by its script."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:25.933617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for start.sh, start_sh, graded_in_place, graded in place, _require_job_compose, judge_selectors_for_jobs and JUDGE_ENV; the only hits are two notes' own earlier attestation lines. The rest of each note was not read."
+  details: "No note text changes: run-submission.md, which these notes depend on, now says when a start.sh run is graded by our grader and when by its script."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:25.933617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for start.sh, start_sh, graded_in_place, graded in place, _require_job_compose, judge_selectors_for_jobs and JUDGE_ENV; the only hits are two notes' own earlier attestation lines. The rest of each note was not read."
+  details: "No note text changes: run-submission.md, which these notes depend on, now says when a start.sh run is graded by our grader and when by its script."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:25.933617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for start.sh, start_sh, graded_in_place, graded in place, _require_job_compose, judge_selectors_for_jobs and JUDGE_ENV; the only hits are two notes' own earlier attestation lines. The rest of each note was not read."
+  details: "No note text changes: run-submission.md, which these notes depend on, now says when a start.sh run is graded by our grader and when by its script."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:25.933617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for start.sh, start_sh, graded_in_place, graded in place, _require_job_compose, judge_selectors_for_jobs and JUDGE_ENV; the only hits are two notes' own earlier attestation lines. The rest of each note was not read."
+  details: "No note text changes: run-submission.md, which these notes depend on, now says when a start.sh run is graded by our grader and when by its script."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:27.747810Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh launch section, the regrade-images passage and the judge passage against sandbox._resolve_sandbox, start_env.start_sh_grading, jobs.retry_grading_job, jobs.judge_selectors_for_jobs, schemas.JobSubmitRequest and the worker's _require_job_compose. The rest of the note was not re-read."
+  details: "Says when our grader grades a start.sh run, when its script does, and where its judge goes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:29.562773Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh section against start_sh._create, runner.run_phase, runner._build_spec and GcpBatchRunner._grader_config. The rest of the note was not re-read."
+  details: "Adds the Grading item: the second phase, --disable-verification and the logins the grader is not given."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:31.637580Z"
+  kind: reread
+  status: pass
+  method: "Read the Import from GitHub passage against the guide's Grading, Images, Regrade and What may stand beside it items and start_env.start_sh_grading. The rest of the note was not re-read."
+  details: "The guide says who grades a start.sh run."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T01:59:33.627162Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR; checked Who grades and the changed Consequences against start_env.start_sh_grading, sandbox._resolve_sandbox, runner._build_spec and GcpBatchRunner._grader_config."
+  details: "Adds the decision that our grader grades a start.sh run when it can."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T02:32:22.508722Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on what keeps a launch graded in its script against start_env.start_sh_grading and task_env.JUDGE_FILL_NAMES. The rest of each note was not re-read this time."
+  details: "Adds the required name nobody gave, such as the judge's."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T02:32:22.508722Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on what keeps a launch graded in its script against start_env.start_sh_grading and task_env.JUDGE_FILL_NAMES. The rest of each note was not re-read this time."
+  details: "Adds the required name nobody gave, such as the judge's."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T03:06:55.285937Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the new section against GcpBatchRunner.submit, _grader_config and start_env.start_sh_grading; the other sections' claims were not checked against the code again."
+  details: "Adds that a start.sh run is two-VM unless one of ADR-0098's cases keeps the grading with its script."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T04:12:18.611455Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on the judge a regrade of a start.sh run takes against jobs.start_sh_judge_env, jobs.judge_selectors_for_jobs, jobs.start_sh_judge_login and jobs.retry_grading_job. The rest of the note was not re-read."
+  details: "Says the job's judge rows go over the launch's picks, for the reader and the regrade."

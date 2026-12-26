@@ -1,11 +1,11 @@
-"""The names and logins the task page offers for a version's own `start.sh`."""
+"""What a version's own `start.sh` is offered and told, and whether it grades."""
 
 from __future__ import annotations
 
 import asyncio
 import re
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from fnmatch import fnmatchcase
 from typing import Any
 from urllib.parse import urlsplit
@@ -28,11 +28,17 @@ from ge_api.services.credentials import (
     credential_health,
     list_credentials,
     login_parts,
+    read_credential,
 )
 from ge_api.services.owner_trust import start_sh_refusal
+from ge_api.services.regrade import stored_task_toml
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.task_tree import TaskTreeNotFound, TaskTreeUnavailable
 from ge_api.services.visibility import visible_to
+from ge_cli_core.models.job_env import (
+    JOB_ENV_SELECTOR_NAMES,
+    with_default_judge_effort,
+)
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelSurface
 from ge_cli_core.repo_manifest import LAUNCHER
 from ge_core.bundle import (
@@ -40,11 +46,17 @@ from ge_core.bundle import (
     LegacyTarballBundle,
     read_bundle_files,
 )
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
     provider_address,
     team_cli_route,
+)
+from ge_core.harbor.task_env import (
+    JUDGE_FILL_NAMES,
+    required_host_vars,
+    verifier_vars,
 )
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
@@ -59,6 +71,7 @@ from ge_core.models.start_env import (
     JUDGE_ENV_PREFIX,
     declared_names,
 )
+from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
@@ -141,6 +154,59 @@ def judge_login_env(key: UserCredential) -> dict[str, Any] | None:
         f"{JUDGE_ENV_PREFIX}{name}": filled.get(value, {"value": value})
         for name, value in names.items()
     }
+
+
+async def start_sh_grading(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task: Task,
+    start_sh: dict[str, Any],
+    sandbox: dict[str, Any],
+    *,
+    judge: Mapping[str, str],
+    judge_credential_id: UUID | None,
+    user_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The `start_sh` and *sandbox* a launch stores. Its script is told the *judge*, and
+    grades with its login when our grader cannot or would miss a value it was given."""
+    env: dict[str, Any] = start_sh["env"]
+    login = (
+        judge_login_env(
+            await read_credential(
+                session, credential_id=judge_credential_id, user_id=user_id
+            )
+        )
+        if judge_credential_id is not None
+        else None
+    ) or {}
+    told = with_default_judge_effort(judge) or {}
+    # Review finding (a changed roster must keep the grading here) shown invalid: Harbor
+    # gives a verifier the `tests` folders alone, never the roster in `task.toml`.
+    in_place = bool(sandbox.get(GRADED_IN_PLACE) or start_sh["args"])
+    if not in_place:
+        # What the ordinary fields give our grader, so a name for it is no loss. Review
+        # finding (another login under that name) shown invalid: the ordinary field's
+        # grades either way, as `env |= login` below puts it over the script's.
+        given = {name.removeprefix(JUDGE_ENV_PREFIX) for name in login}
+        given |= login.keys() | told.keys()
+        toml = await stored_task_toml(task, storage=storage) or ""
+        read = verifier_vars(toml)
+        # A required name an ordinary run leaves unfilled stops our grader; only the
+        # script can have a value of its own for it.
+        needs = {v.var for v in required_host_vars(toml) if v.section == "verifier"}
+        filled = given | JUDGE_FILL_NAMES | TASK_SECRET_ENV_NAMES
+        in_place = bool(needs - filled) or any(
+            name in read
+            or name in JOB_ENV_SELECTOR_NAMES
+            or name.startswith(JUDGE_ENV_PREFIX)
+            for name in env.keys() - given
+        )
+    env = env | {name: {"value": value} for name, value in told.items()}
+    if in_place:
+        env |= login
+        sandbox = {k: v for k, v in sandbox.items() if k != "images"}
+        sandbox[GRADED_IN_PLACE] = True
+    return start_sh | {"env": env}, sandbox
 
 
 def verifier_reaches(task_toml: bytes) -> Callable[[str | None], bool]:

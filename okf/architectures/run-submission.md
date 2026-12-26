@@ -1403,8 +1403,8 @@ since in production they were mostly quotas that reset hours later.
   images: it keeps every valid digest the source froze, whether or not
   the stored index names it, and resolves the rest through the version's own bindings
   (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
-  So does every regrade of a package's `start.sh` run, on its own version too, since that launch froze none
-  (STA-1597). `retry_grading_job` reads `start_sh` from the job whose output it grades, because a regrade's own
+  So does every regrade of a `start.sh` run that was graded in place, on its own version too, since that launch
+  froze none (STA-1597). `retry_grading_job` reads `start_sh` from the job whose output it grades, because a regrade's own
   config no longer has it. A task that admission refuses is a 409 on the press, before a grader machine starts.
   A run-group slot's regrade names its `task_id` (`_trial_regrade_job`): in a custom
   benchmark's group the newest benchmark member of the root task's `org/name` the run's
@@ -1491,9 +1491,10 @@ since in production they were mostly quotas that reset hours later.
   judge role): Cursor, Meta and xAI always, Google whenever the effective env (the
   request's, or the one inherited) names a judge selector and accepted when it names none, a
   credential-required judge with no credential is refused before enqueue. A run of a
-  package's `start.sh` has no judge rows and no judge credential: its judge is the
-  reviewed selection among its `.env` picks' plain values (`start_sh_judge_env`), which
-  `judge_selectors_for_jobs` reads beside the judge rows, and a regrade takes, as the source's
+  package's `start.sh` can hold its judge in its rows, in `start_sh.env`, or its name in the
+  rows and its model and effort in `start_sh.env`. `start_sh_judge_env` puts the rows over the
+  reviewed selection among those plain values, for `judge_selectors_for_jobs` and for a
+  regrade. A regrade of a run with no judge credential takes, as the source's
   judge credential, the one saved login its `JUDGE_ENV_*` names picked
   (`start_sh_judge_login`; none when they pick two). A judge the request leaves unchanged keeps only what it grades with
   (`_regrade_source_judge_route`, 2026-10-10): a source judge on the gateway
@@ -6111,18 +6112,28 @@ A seat whose binding says a saved key paid never does: without that key the retr
 `POST /jobs` with `start_sh: {"args": [...], "env": {...}}` runs the version's own launcher
 ([ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md)). The request must name
 a stored task and `agents: ["team-harness"]`, and may add only `sandbox`,
-`estimated_usd` and `team_lineup`, since the launcher sees no other choice (422 otherwise). An
+`estimated_usd`, `team_lineup`, and the judge's `env` and `judge_credential_id`, since
+the launcher sees no other choice (422 otherwise). An
 agent in that lineup may name no `gateway`, `compaction` or launch option but effort; the
 same 422 names the agent. Submit answers 409 when the caller is not the version's
 `contributor_id`, admins included (`owner_trust.start_sh_refusal`), when the sandbox is
 not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
-`resolve_sandbox` then skips the Compose policy and the image checks and marks the job
-`graded_in_place`. It also stores `STANDARD` when the request names no
+`resolve_sandbox` then refuses nothing for the Compose policy or the images. It asks what an
+ordinary launch would (STA-1597): when that is admitted it freezes the same images for our
+grader, and when it is refused, or Harbor cannot regrade the task, it marks the job
+`graded_in_place`. `start_sh_grading` marks it too, and drops the images, when the request
+has `args` or when `start_sh.env` holds a judge selector, a `JUDGE_ENV_*` name or a name
+`[verifier.env]` reads that `env` and `judge_credential_id` do not give our grader. So does a
+name `[verifier.env]` requires that is not in `env`, not a judge name the runner leaves empty
+(`JUDGE_FILL_NAMES`) and not a saved task secret: `REWARDKIT_JUDGE` when no judge is picked. It
+writes the judge's names into `start_sh.env`, and its login's names only for a launcher
+that grades. The task page sends the judge in `start_sh.env`, so its launches that name one
+are graded in place. `resolve_sandbox` also stores `STANDARD` when the request names no
 `sandbox.provisioning_model`, whatever the deployment's default, since Batch reruns a
 preempted SPOT task and the launcher would start the whole team again. A request that names
 no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes the task
 declares already take more (`_start_sh_machine`), and one that names no `disk_gb` stores
-100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher, and admits the task as a fresh ordinary run would be, which gives the grader its images. Such a
+100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips one graded in place. A regrade drops the key and the agent name, so it never starts the launcher. For a run graded in place it admits the task as a fresh ordinary run would be, which gives the grader its images. Such a
 job has no lineup row, so `runs_team` does not count it as a team run; its trials name
 `team-harness` and read as a team's. The task page offers this launch to the person who
 added the version and names no machine, so it takes the defaults above; no other page

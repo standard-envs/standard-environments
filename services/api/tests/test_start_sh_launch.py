@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
-from test_gcpbatch_graded_in_place import SELECTION, _serve, _settings
+from test_gcpbatch_graded_in_place import SELECTION, STEPS, _serve, _settings
 from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
 
 from ge_api.routers import jobs as jobs_router
@@ -35,6 +35,7 @@ UNAPPROVED = {
 }
 #: Its verifier is separate, so an ordinary launch grades it on a second machine.
 TASK_TOML = SEPARATE_TOML.read_text()
+SHARED_TOML = 'version = "1.0"\n'
 
 
 async def _resolve(selection: SandboxSelection | None) -> tuple[str, dict[str, object]]:
@@ -49,13 +50,43 @@ async def _resolve(selection: SandboxSelection | None) -> tuple[str, dict[str, o
     )
 
 
-async def test_the_launchers_own_images_are_not_checked_and_one_machine_grades(
+async def test_images_our_grader_cannot_take_leave_the_grading_to_the_launcher(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
-    """The launcher builds on the run's machine and grades there."""
+    """The launch is not refused: it builds on the run's machine and grades there."""
     _serve(monkeypatch, tmp_path, TASK_TOML, START_SH | UNAPPROVED)
     environment, kwargs = await _resolve(SELECTION)
     assert environment == "gcpbatch"
+    assert kwargs[GRADED_IN_PLACE] is True
+    assert "images" not in kwargs
+
+
+async def test_a_task_our_grader_can_grade_freezes_that_graders_images(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """Its verifier is separate and its images are mapped, as ordinary launches ask."""
+    _serve(monkeypatch, tmp_path, TASK_TOML, START_SH)
+    ordinary = await resolve_sandbox(
+        SELECTION,
+        settings=_settings(),
+        storage=object(),
+        task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
+        session=AsyncMock(),
+    )
+    _, kwargs = await _resolve(SELECTION)
+    assert GRADED_IN_PLACE not in kwargs
+    assert kwargs["images"] == ordinary[1]["images"] != {}
+    # The launcher still gets the room it starts its own containers in.
+    assert kwargs["disk_gb"] == 100
+
+
+@pytest.mark.parametrize("task_toml", [TASK_TOML + STEPS, SHARED_TOML])
+async def test_a_task_harbor_cannot_regrade_is_graded_by_its_launcher(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, task_toml: str
+) -> None:
+    """Steps and a shared verifier need the machine the agents ran on."""
+    _serve(monkeypatch, tmp_path, task_toml, START_SH)
+    _, kwargs = await _resolve(SELECTION)
     assert kwargs[GRADED_IN_PLACE] is True
     assert "images" not in kwargs
 
@@ -205,13 +236,67 @@ async def test_only_the_person_who_added_the_version_may_launch_it(
         reached.assert_not_awaited()
 
 
+async def test_the_route_stores_what_the_grading_choice_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The judge of the ordinary fields reaches the choice and the job's own rows."""
+    login, task = uuid4(), SimpleNamespace(archive_digest="a", contributor_id="author")
+    judge = {"REWARDKIT_JUDGE": "claude-code"}
+    chosen = AsyncMock(return_value=({"args": [], "env": {"X": 1}}, {"images": {}}))
+    submitted = AsyncMock(side_effect=JobSubmissionRefused("submitted"))
+    for name, value in {
+        "_submitted_subject": AsyncMock(return_value=task),
+        "refresh_missing_picks": AsyncMock(),
+        "ModelAdmission": Mock(return_value=AsyncMock()),
+        "launch_overlay_record": AsyncMock(),
+        "CredentialPreflight": Mock(return_value=AsyncMock()),
+        "freeze_launch_versions": AsyncMock(),
+        "resolve_sandbox": AsyncMock(return_value=("gcpbatch", {"images": {"a": "b"}})),
+        "remote_lane_reasons": AsyncMock(return_value=[]),
+        "read_task_continuation": AsyncMock(),
+        "gateway_when_reachable": Mock(),
+        "may_spend_owner_keys": Mock(),
+        "start_sh_grading": chosen,
+        "submit_task_job": submitted,
+    }.items():
+        monkeypatch.setattr(jobs_router, name, value)
+    services = Mock()
+    services.settings.runner.lane_refusal.return_value = None
+    with pytest.raises(HTTPException, match="submitted"):
+        await jobs_router.create_job(
+            principal=Principal(user_id="author", role=Role.CONTRIBUTOR),
+            session=AsyncMock(),
+            services=services,
+            settings=Mock(),
+            catalogs=Mock(),
+            harness_registry=Mock(),
+            body=_body(start_sh={}, env=judge, judge_credential_id=str(login)),
+            image_publisher=Mock(),
+            image_liveness=Mock(),
+        )
+    assert chosen.await_args.args[2:] == (
+        task,
+        {"args": [], "env": {}},
+        {"images": {"a": "b"}},
+    )
+    assert chosen.await_args.kwargs == {
+        "judge": judge,
+        "judge_credential_id": login,
+        "user_id": "author",
+    }
+    job = submitted.await_args.kwargs
+    assert job["start_sh"] == {"args": [], "env": {"X": 1}}
+    assert job["environment_kwargs"] == {"images": {}}
+    assert (job["env"], job["judge_credential_id"]) == (judge, login)
+
+
 @pytest.mark.parametrize(
     "changes",
     [
         {"agents": ["oracle"]},
         {"n_attempts": 2},
         {"models": ["m"]},
-        {"judge_credential_id": str(uuid4())},
+        {"credential_id": str(uuid4())},
         {"start_sh": {"args": [], "shell": "x"}},
     ],
 )
@@ -221,6 +306,14 @@ def test_the_request_refuses_what_a_launcher_would_ignore(
     """A model, a key or a second round would be dropped without a word."""
     with pytest.raises(ValidationError):
         _body(**changes)
+
+
+def test_the_request_takes_a_judge_as_an_ordinary_launch_does() -> None:
+    """Our own grader sees both, so neither is dropped."""
+    login = uuid4()
+    body = _body(judge_credential_id=str(login), env={"REWARDKIT_JUDGE": "claude-code"})
+    assert body.judge_credential_id == login
+    assert body.env.as_mapping() == {"REWARDKIT_JUDGE": "claude-code"}
 
 
 def test_a_request_with_picked_names_dumps_as_the_job_rows_json() -> None:

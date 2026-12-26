@@ -2779,10 +2779,14 @@ async def retry_grading_job(
     inherits = grading.submitted_by == submitted_by
     if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
         raise JobSubmissionRefused(JUDGE_REQUIRED)
-    # A start.sh run keeps its judge and that judge's login in its `.env` picks. Review
-    # finding shown invalid: this copy cannot refuse, only reviewed picks reach it.
+    # A start.sh run can keep its judge, or that judge's model and login, in its `.env`
+    # picks. Unreviewed here: the request may replace a row today's lists refuse.
     launch = grading.harbor_job_config.get(START_SH_KEY)
-    source_rows = grading.env or _copy_env(start_sh_judge_env(launch))
+    judge_rows = {row.name: row.value for row in grading.env}
+    source_rows = [
+        JobEnv(name=name, value=value)
+        for name, value in start_sh_judge_env(launch, judge_rows).items()
+    ]
     source_key = grading.credential_for(CredentialRole.JUDGE) or (
         start_sh_judge_login(launch) if source_rows else None
     )
@@ -2897,12 +2901,14 @@ async def retry_grading_job(
         "sandbox_disk_gib": grading.sandbox_disk_gib,
         "sandbox_gpus": JobSandboxGpu.copies(grading.sandbox_gpus),
     }
-    # A start.sh launch froze no image for our grader. Its regrades drop the key, so the
-    # run that made the output says it, not the last grading.
+    # A start.sh launch that graded in place froze no image for our grader. Its regrades
+    # drop the key, so the run that made the output says it, not the last grading.
+    # Review finding (an added judge passes no admission) shown invalid: it grades run
+    # group slots, and only `POST /jobs` takes `start_sh`, which joins no group.
     admits = (
         task.task_id != trial.task_id
         or switched
-        or START_SH_KEY in source.harbor_job_config
+        or (START_SH_KEY in source.harbor_job_config and source.sandbox_graded_in_place)
     )
     if admits:
         if admit_version is None:
@@ -3406,17 +3412,20 @@ async def regrade_root_trial(
     return root.trial
 
 
-def start_sh_judge_env(launch: Mapping[str, Any] | None) -> dict[str, str]:
-    """The judge a `start.sh` launch's `.env` picks name, from plain values that are a
-    reviewed selection, as a job's rows are; a saved login is never read."""
+def start_sh_judge_env(
+    launch: Mapping[str, Any] | None, rows: Mapping[str, str]
+) -> dict[str, str]:
+    """A job's judge *rows* over the judge its `start.sh` launch's `.env` picks name,
+    from plain values that are a reviewed selection; a saved login is never read."""
     env = (launch or {}).get("env") or {}
     judge = env.get("REWARDKIT_JUDGE", {}).get("value")
     if not judge:
-        return {}
+        return dict(rows)
     names = ("REWARDKIT_JUDGE", "REWARDKIT_MODEL", effort_selector(judge) or "")
-    return safe_job_env_selectors(
+    picked = safe_job_env_selectors(
         {n: env[n]["value"] for n in names if "value" in env.get(n, {})}
     )
+    return picked | dict(rows)
 
 
 def start_sh_judge_login(launch: Mapping[str, Any] | None) -> UUID | None:
@@ -3452,7 +3461,7 @@ async def judge_selectors_for_jobs(
     session: AsyncSession, job_ids: Iterable[UUID]
 ) -> dict[UUID, JudgeSelectorsRead]:
     """One job's reviewed judge selectors, batched over a page (430): its `JobEnv`
-    rows, else its `start.sh` picks; a job naming no judge is absent."""
+    rows over its `start.sh` picks; a job naming no judge is absent."""
     ids = {job_id for job_id in job_ids if job_id is not None}
     if not ids:
         return {}
@@ -3482,15 +3491,15 @@ async def judge_selectors_for_jobs(
         )
     )
     by_job: dict[UUID, dict[str, str]] = {}
-    # Review finding shown invalid: "rows and picks merge in no fixed order". No job
-    # has both: a start.sh request refuses `env`, and a regrade drops `start_sh`.
+    launched: dict[UUID, dict[str, Any]] = {}
     for job_id, name, value in rows:
-        env = by_job.setdefault(job_id, {})
-        env.update(
-            start_sh_judge_env({"env": json.loads(value)})
-            if name is None
-            else {name: value}
-        )
+        if name is None:
+            launched[job_id] = {"env": json.loads(value)}
+        else:
+            by_job.setdefault(job_id, {})[name] = value
+    # A start.sh job can hold both, and its rows are what our grader ran.
+    for job_id, launch in launched.items():
+        by_job[job_id] = start_sh_judge_env(launch, by_job.get(job_id, {}))
     return {
         job_id: JudgeSelectorsRead(
             backend=env["REWARDKIT_JUDGE"],

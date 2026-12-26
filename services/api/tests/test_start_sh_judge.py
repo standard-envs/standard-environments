@@ -72,6 +72,7 @@ def _job(job_id: UUID, config: dict, **changes: object) -> MagicMock:
         sandbox_provisioning_model=ADMITTED["provisioning_model"],
         sandbox_disk_gib=ADMITTED["disk_gb"],
         sandbox_gpus=[],
+        sandbox_graded_in_place="start_sh" in config,
         retained_output_ref=f"cas:sha256:abc:{JOB}",
         harbor_job_config=config,
     )
@@ -155,7 +156,7 @@ def _regrade(
         monkeypatch.setattr(jobs, name, value)
     admit = AsyncMock(return_value=(ADMITTED, {"wait_reason": "image_publish"}))
 
-    async def press(submitter: str = "alice") -> None:
+    async def press(submitter: str = "alice", env: dict | None = None) -> None:
         """Press it as *submitter*; only another person must name a judge."""
         own = submitter == "alice"
         await jobs.retry_grading_job(
@@ -164,7 +165,7 @@ def _regrade(
             meter=MagicMock(),
             principal=MagicMock(user_id=submitter),
             storage=MagicMock(),
-            env=None if own else {"REWARDKIT_JUDGE": "claude-code"},
+            env=env if own else {"REWARDKIT_JUDGE": "claude-code"},
             admit_version=admit,
             may_spend_owner_keys=False,
             purpose=jobs.REPLACE_GRADING if own else jobs.ADDITIONAL_GRADING,
@@ -210,6 +211,40 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
     assert selected["judge_credential_id"] == LOGIN
 
 
+async def test_a_regrade_keeps_the_model_only_the_script_was_given(monkeypatch):
+    """A judge named in the request, with its model and effort in `start_sh.env`,
+    grades again with all three and its login."""
+    source = _start_sh_job()
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value="claude-code")]
+    regrade = _regrade(monkeypatch, source)
+
+    await regrade.press()
+
+    queued = regrade.queued.call_args.kwargs
+    assert {row.name: row.value for row in queued["env"]} == {
+        name: entry["value"] for name, entry in JUDGE.items()
+    }
+    assert [c.credential_id for c in queued["credentials"]] == [LOGIN]
+
+
+async def test_a_picked_judge_replaces_a_row_no_list_admits(monkeypatch):
+    """An ordinary run's judge may be off today's lists; naming another still grades."""
+    source = _job(JOB, {"tasks": []}, sandbox_images=[])
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="codex"),
+        JobEnv(name="REWARDKIT_MODEL", value="old/model"),
+    ]
+    source.credential_for.return_value = LOGIN
+    regrade = _regrade(monkeypatch, source)
+
+    await regrade.press(env={"REWARDKIT_JUDGE": "claude-code"})
+
+    queued = regrade.queued.call_args.kwargs
+    assert {row.name: row.value for row in queued["env"]} == {
+        "REWARDKIT_JUDGE": "claude-code"
+    }
+
+
 @pytest.mark.parametrize("again", [False, True])
 async def test_a_regrade_of_a_start_sh_run_gets_the_graders_images(monkeypatch, again):
     """The launch froze no image, so its task is admitted, on a second press too, whose
@@ -236,9 +271,14 @@ async def test_a_regrade_of_a_start_sh_run_gets_the_graders_images(monkeypatch, 
     assert queued["wait_reason"] == "image_publish"
 
 
-async def test_a_regrade_of_an_ordinary_run_keeps_the_images_it_ran_on(monkeypatch):
-    """On its own version and lane an ordinary run is not admitted again."""
-    regrade = _regrade(monkeypatch, _job(JOB, {"agents": [{"name": "codex"}]}))
+@pytest.mark.parametrize("launcher", [False, True])
+async def test_a_regrade_of_a_run_we_graded_keeps_the_images_it_ran_on(
+    monkeypatch, launcher
+):
+    """On its own version and lane no such run is admitted again, a start.sh one whose
+    grader was ours included."""
+    config = {"agents": [{"name": "codex"}]} | ({"start_sh": {}} if launcher else {})
+    regrade = _regrade(monkeypatch, _job(JOB, config, sandbox_graded_in_place=False))
 
     await regrade.press()
 
@@ -283,6 +323,43 @@ async def test_a_job_with_judge_rows_reads_as_before():
 
     assert (found[JOB].backend, found[JOB].model) == ("codex", "old/model")
     assert session.execute.await_count == 1
+
+
+@pytest.mark.parametrize("rows_first", [True, False])
+async def test_a_start_sh_job_with_judge_rows_shows_the_rows(rows_first):
+    """Its launcher is told the name as picked, and our grader ran the row's; the
+    database may send either first."""
+    rows = [(JOB, "REWARDKIT_JUDGE", "codex"), (JOB, "REWARDKIT_MODEL", "gpt-6-luna")]
+    launch = _launch_row(JUDGE)
+    session = _session(*([*rows, launch] if rows_first else [launch, *rows]))
+
+    found = await jobs.judge_selectors_for_jobs(session, [JOB])
+
+    judge = found[JOB]
+    assert (judge.backend, judge.model, judge.effort) == ("codex", "gpt-6-luna", None)
+
+
+@pytest.mark.parametrize(
+    "launch, row, expected",
+    [
+        (JUDGE, "claude-code", ("claude-code", "claude-opus-5-5", "medium")),
+        # A saved key's gateway route is what graded, not the name the script got.
+        (
+            {"REWARDKIT_JUDGE": {"value": "openrouter/openai/gpt-6-luna"}},
+            "openai/byok/openrouter/openai/gpt-6-luna",
+            ("openai/byok/openrouter/openai/gpt-6-luna", None, None),
+        ),
+    ],
+)
+async def test_a_judge_row_is_read_with_what_only_the_script_was_given(
+    launch, row, expected
+):
+    """The row names the judge; its model and effort may be in `start_sh.env` alone."""
+    session = _session((JOB, "REWARDKIT_JUDGE", row), _launch_row(launch))
+
+    judge = (await jobs.judge_selectors_for_jobs(session, [JOB]))[JOB]
+
+    assert (judge.backend, judge.model, judge.effort) == expected
 
 
 async def test_the_judge_read_takes_the_judge_names_alone():

@@ -8,6 +8,7 @@ status: stable
 timestamp: "2026-12-24"
 sources:
   - "packages/ge-core/src/ge_core/gcp_batch/start_sh.py"
+  - "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "packages/ge-core/src/ge_core/models/start_env.py"
   - "packages/ge-core/tests/test_gcp_batch_start_sh.py"
@@ -16,6 +17,7 @@ sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/services/start_env.py"
   - "services/api/src/ge_api/services/team_submission.py"
+  - "services/api/tests/test_start_sh_grading.py"
   - "services/api/tests/test_start_sh_launch.py"
   - "services/api/tests/test_start_sh_picks.py"
 related:
@@ -27,6 +29,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1565"
   - "https://linear.app/standard-environments/issue/STA-1585"
+  - "https://linear.app/standard-environments/issue/STA-1597"
 ---
 
 # ADR-0098: Launch a team package from its own start.sh
@@ -57,7 +60,31 @@ word. A launcher that names its own job folder has that folder renamed to the jo
 id after it ends, when it is the only one. Until then the live steps are read from
 it under its own name.
 
-The job is graded in place: the launcher runs its own verifier.
+### Who grades (2026-12-25, STA-1597)
+
+`start.sh` runs the agents, and our own grader phase grades what they left, as in any
+two-phase run. The principal asked for this in
+[STA-1597](https://linear.app/standard-environments/issue/STA-1597), so that a run is
+graded and regraded by one step, with the judge picked on the site. The default arguments
+then end in `--disable-verification`, Harbor's own option, and the grader's config has no
+`start_sh`.
+
+The launcher still grades its own run, in place, when our grader could not do it or would
+grade without something the script was given:
+
+- the task has `[[steps]]` or a shared verifier, which Harbor cannot regrade;
+- an ordinary launch of the task would be refused, for its images or its Compose file;
+- the request has `args`, since those go to the script word for word;
+- `start_sh.env` holds a judge name, a `JUDGE_ENV_*` name or a name `[verifier.env]`
+  reads. A name the request's own `env` and `judge_credential_id` give our grader does
+  not count;
+- `[verifier.env]` requires a name that an ordinary run of this request would leave
+  unfilled, such as `REWARDKIT_JUDGE` when no judge is picked. Our grader would stop on
+  it after the agents were paid for, and the script may have a value of its own.
+
+None of these refuses the launch. The judge comes in the request's ordinary `env` and
+`judge_credential_id`. The script gets its names in `.env` either way, and its login only
+when the script grades.
 
 `env` fills the package's `.env` (STA-1585). Each name takes a plain value, or the id of
 one of the submitter's saved credentials and which part of it, its key or a proxy's
@@ -82,8 +109,8 @@ what a launcher already reads. A harness, model or effort becomes that agent's c
 fields in the job config's `start_sh.members`. A login becomes entries of `start_sh.env`,
 so it travels as every other login there does. The machine sets the fields in the run's
 own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
-that file, and the stored version never changes. The judge needs no field: the page writes
-it to `start_sh.env`. An agent nobody changed keeps the package's CLI, model, effort and
+that file, and the stored version never changes. The page writes the judge to
+`start_sh.env`, so a launch from it that names a judge is graded in place. An agent nobody changed keeps the package's CLI, model, effort and
 login.
 
 The names a login is written under are the same for every package. The Import from GitHub
@@ -101,8 +128,10 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
 
 - It runs on the `gcpbatch` lane only. The local Docker lane has no machine to
   give the launcher.
-- Submit neither checks nor freezes images, since the launcher builds and pulls
-  its own. Our Compose policy is not applied either.
+- No image or Compose file refuses the launch, since the launcher builds and pulls its
+  own. Submit asks what an ordinary launch would, and freezes the images for our grader.
+- Both phases read one secret, so the picked judge's login is on the agents' machine too,
+  outside `.env`, as in every two-phase run. The grader drops the launcher's logins.
 - `task.toml` sizes the task's own containers and not what the launcher starts beside
   them. A launch that names no machine type gets 8 vCPUs and 16 GB
   (`e2-custom-8-16384`), and one that names no disk gets 100 GB. A task that declares
@@ -110,11 +139,11 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
 - It gets a STANDARD machine unless the launch names SPOT, whatever the deployment's
   default: Batch reruns a preempted SPOT task, which would pay for the whole team twice.
 - `done.json` records no Harbor commit, because the launcher brings its own Harbor.
-- A regrade runs our Harbor on the recorded trial and never the launcher. Since the launch
-  froze no images, the regrade admits the task as an ordinary run would be and takes the
-  images from that ([STA-1597](https://linear.app/standard-environments/issue/STA-1597)).
+- A regrade runs our Harbor on the recorded trial and never the launcher. A launch
+  graded in place froze no images, so its regrade admits the task as an ordinary run would
+  be and takes the images from that ([STA-1597](https://linear.app/standard-environments/issue/STA-1597)).
   A task whose images cannot be approved is refused there, by name.
-- The judge picked at launch is read from the run's `.env` picks. A regrade by the run's
+- The judge picked at launch is read from the run's judge rows, else its `.env` picks. A regrade by the run's
   submitter that names no other uses it, and the one saved login its `JUDGE_ENV_*`
   names picked.
 - Containers the launcher keeps after it ends go with the machine.

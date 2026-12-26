@@ -21,7 +21,7 @@ from ge_core.gcp_batch.manifest import (
     manifest_object,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
-from ge_core.gcp_batch.runner import PhaseSetupError, run_phase
+from ge_core.gcp_batch.runner import PhaseSetupError, _build_spec, run_phase
 from ge_core.gcp_batch.start_sh import (
     _write_env,
     adopt_job_folder,
@@ -82,6 +82,7 @@ async def _phase(
     secret: SecretPayload | None = None,
     task_toml: str = 'schema_version = "1.4"\n',
     members: dict[str, dict[str, str | None]] | None = None,
+    verifier: dict[str, bool] | None = None,
 ) -> tuple[PhaseManifest, PhaseDone, list[str]]:
     """Run one stored package's phase; its manifest, result and shipped paths."""
     view = tmp_path / "view"
@@ -113,7 +114,8 @@ async def _phase(
             "start_sh": {"args": args}
             | ({"env": env} if env else {})
             | ({"members": members} if members else {}),
-        },
+        }
+        | ({"verifier": verifier} if verifier else {}),
         task_archive_digests=[digest],
         task_cas=location,
         tree_cas=location,
@@ -289,6 +291,26 @@ async def test_a_launch_without_arguments_starts_a_live_run_under_the_jobs_id(
     assert (done.status, done.harbor_exit_code) == (RunStatus.FAILED, 3)
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [([], ["--disable-verification"]), (["--preflight"], ["--preflight"])],
+)
+async def test_a_launcher_whose_run_is_graded_apart_is_told_not_to_grade(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    expected: list[str],
+) -> None:
+    """The default arguments say so, as the launcher never sees the phase's config;
+    typed ones stay word for word."""
+    state = _docker(tmp_path, monkeypatch, folder="any", then="exit 0")
+    await _phase(tmp_path, args=args, verifier={"disable": True})
+    argv = (state / "argv").read_text().splitlines()
+    after = argv[argv.index("start.sh") + 1 :]
+    assert after[-1:] == expected
+    assert (after[:2] == ["--yes", "--job-name"]) is not bool(args)
+
+
 async def test_stop_ends_the_launcher_and_ships_what_it_wrote(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -391,7 +413,8 @@ mkdir "{trial}/agent"
     assert "made-up" in (state / "env").read_text()
     reader = LiveRelayReader(named, job_id=manifest.job_id, phase="agent")
     steps, _ = await reader.steps("task__one", after_sequence=0, after_step=0)
-    line, read = str(steps[-1]["message"]).splitlines()
+    # The reader may catch the file between the launcher's two writes, as two steps.
+    line, read = "\n".join(str(step["message"]) for step in steps).splitlines()
     assert line.replace('"', "") == "KEY=[redacted:credential]"
     assert read == "read [redacted:credential]."
     for file in (tmp_path / "named").rglob("*"):
@@ -436,6 +459,42 @@ async def test_the_key_and_the_named_machine_reach_the_one_batch_job(
     assert request.machine_type == "e2-custom-8-16384"
     with pytest.raises(NamedObjectMissing):
         await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+
+
+async def test_a_launch_our_grader_can_grade_gets_a_grader_that_starts_no_launcher(
+    tmp_path: Path,
+) -> None:
+    """The first machine runs the launcher ungraded; the second only grades."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    spec.harbor_job_config["start_sh"] = {"args": []}
+    await h.launch(spec)
+    agent, grader = [
+        PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, phase))
+        ).harbor_job_config
+        for phase in (BatchPhase.AGENT, BatchPhase.GRADER)
+    ]
+    assert start_sh_args(agent) == []
+    assert agent["verifier"]["disable"] is True
+    assert not {"start_sh", "agents"} & grader.keys()
+    assert "disable" not in grader["verifier"]
+    assert [source["action"] for source in grader["source_jobs"]] == ["regrade"]
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+def test_a_launchers_logins_never_reach_the_grader(phase: BatchPhase) -> None:
+    """Both phases read one secret; the grader keeps the task's own names alone."""
+    saved = {"HF_TOKEN": "hf", "TEAM_SEAT_A_KEY": "k", "JUDGE_ENV_OPENAI_API_KEY": "j"}
+    manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=phase,
+        harbor_job_config={},
+        task_cas=CasLocation(bucket="cas", project="p"),
+    )
+    spec = _build_spec(manifest, {}, SecretPayload(task_secrets=saved))
+    grades = phase is BatchPhase.GRADER
+    assert spec.task_secrets == ({"HF_TOKEN": "hf"} if grades else saved)
 
 
 def test_two_job_folders_are_left_as_they_are(tmp_path: Path) -> None:
