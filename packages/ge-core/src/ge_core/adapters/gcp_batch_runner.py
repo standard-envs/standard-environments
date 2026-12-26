@@ -4494,7 +4494,7 @@ class GcpBatchRunner:
             await self._write_handle(typed)
             return self._run_handle(typed, RunStatus.RUNNING)
         if view.state in TERMINAL_STATES:
-            record = await self._with_preemptions(typed, record, view)
+            record = await self._with_preemptions(typed, typed.live(), view)
             typed = _with_record(typed, record)
         if view.state == CANCELLED and target is not None:
             if typed.cancel_requested or await _cancel_wanted(observer):
