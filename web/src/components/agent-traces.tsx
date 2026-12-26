@@ -244,10 +244,12 @@ function WorkflowSummary({
   workflowId,
   userId,
   groupCount,
+  withRefinement,
 }: {
   workflowId: string;
   userId: string;
   groupCount: number;
+  withRefinement: boolean;
 }) {
   const lanes = useWorkflowLanes(workflowId, userId);
   if (lanes.isError && !lanes.data) {
@@ -267,7 +269,8 @@ function WorkflowSummary({
     parts.push(counted(lanes.data.length, "lane"), counted(totalRuns, "run"));
   }
   if (groupCount > 0) parts.push(counted(groupCount, "uploaded group"));
-  const text = parts.length > 0 ? parts.join(" · ") : "No runs yet.";
+  const body = parts.length > 0 ? parts.join(" · ") : "No runs yet.";
+  const text = withRefinement && parts.length > 0 ? `Stored: ${body}` : body;
   return (
     <div className="space-y-1">
       <p className="font-mono text-[11px] text-faint">{text}</p>
@@ -358,16 +361,13 @@ function TraceFolderRow({
               owned={folder.owner_id === userId}
             />
           ) : null}
-          {detail.data && !refinement ? (
+          {detail.data ? (
             <WorkflowSummary
               workflowId={folder.folder_id}
               userId={userId}
               groupCount={detail.data.groups.length}
+              withRefinement={Boolean(refinement)}
             />
-          ) : detail.data && detail.data.groups.length > 0 ? (
-            <p className="font-mono text-[11px] text-faint">
-              {counted(detail.data.groups.length, "uploaded group")}
-            </p>
           ) : null}
         </>
       )}

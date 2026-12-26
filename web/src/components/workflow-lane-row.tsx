@@ -62,18 +62,25 @@ export function WorkflowLaneRow({
       className={cn("surface-card px-4 py-3", off && "opacity-60")}
     >
       {records ? (
-        <LaneHeading
-          workflowId={workflowId}
-          userId={userId}
-          name={name}
-          runs={lane ? [lane.newest] : []}
-          records={records}
-          owned={owned}
-          linked={linked}
-          title={title}
-          runningLabel={runningLabel}
-          extra={serviceSettings}
-        />
+        <>
+          <LaneHeading
+            workflowId={workflowId}
+            userId={userId}
+            name={name}
+            runs={lane ? [lane.newest] : []}
+            records={records}
+            owned={owned}
+            linked={linked}
+            title={title}
+            runningLabel={runningLabel}
+            extra={serviceSettings}
+          />
+          {lane ? (
+            <p className="mt-1 font-mono text-[10.5px] text-faint">
+              Stored: {counted(lane.runs, "run")} · newest {formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
+            </p>
+          ) : null}
+        </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {title}

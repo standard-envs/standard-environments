@@ -813,11 +813,15 @@ Workflows navigate across four addresses (STA-1612): the list on `/tasks?section
 summarizes each workflow from `GET /workflows/{id}/lanes` (`useWorkflowLanes`, re-read on
 `trace_folder:<id>` only, with no `/runs`, `gateway_calls` or `trace_run` traffic and no
 running total inferred from `newest`). Every workflow's name links to level 2,
-`/tasks/workflows/{id}`, whether `folder.refinement` is set or not. Level 2 lists lanes from
+`/tasks/workflows/{id}`, whether `folder.refinement` is set or not; when refinement records
+also render on level 1 or level 2, `WorkflowSummary` and `WorkflowLaneRow` keep the stored app
+counts and newest timestamp visible under a `Stored:` label so they never disappear or blend
+with service counts. Level 2 lists lanes from
 `useWorkflowLanes` newest activity first (labeling an open newest run `newest running` only,
 and keeping an off lane visible under `HideOffLanes` whenever `has_open_run` is true so an older
 open run is never hidden behind an ended newest run),
-any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot; it
+any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot (still
+rendered while lanes load or fail); it
 keeps the `Runs` and `Event log` tabs, `LaneHeading`, `HideOffLanes`, `MasterPlan`,
 `CustomRefinements` and `Settings` links when `folder.refinement` is set, and renders no
 disabled refinement controls when it is not. Each lane links to level 3,

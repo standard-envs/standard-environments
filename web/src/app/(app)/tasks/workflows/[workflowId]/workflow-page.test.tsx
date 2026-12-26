@@ -456,3 +456,49 @@ it("shows what changed while the reader was away, with no notice, on coming back
   act(() => markReady());
   expect(await screen.findByText("Done")).toBeInTheDocument();
 });
+
+it("keeps stored app lane counts and newest time beside mismatched service counts and for app-only lanes", async () => {
+  app({ lanes: [laneRow("mac", 5), laneRow("app-only", 3)] });
+  service(doc({
+    workflows: [workflowRecord({ lanes_on: 1, runs: 12 })],
+    lanes: [laneRecord("mac", { runs: 12, open: 3 })],
+  }));
+  renderPage();
+
+  const mac = await screen.findByRole("listitem", { name: "mac lane" });
+  expect(await within(mac).findByText("12 runs · 3 not refined yet")).toBeInTheDocument();
+  expect(within(mac).getByText(/^Stored: 5 runs · newest /)).toBeInTheDocument();
+
+  const appOnly = screen.getByRole("listitem", { name: "app-only lane" });
+  expect(within(appOnly).getByText(/^Stored: 3 runs · newest /)).toBeInTheDocument();
+});
+
+it("keeps stored app lane counts and newest time when the refinement service holds no records", async () => {
+  app({ lanes: [laneRow("mac", 5)] });
+  service(doc({ workflows: [], lanes: [], runs: [], rounds: [] }));
+  renderPage();
+
+  expect(await screen.findByText("No refinement records yet.")).toBeInTheDocument();
+  const mac = await screen.findByRole("listitem", { name: "mac lane" });
+  expect(within(mac).getByText(/^Stored: 5 runs · newest /)).toBeInTheDocument();
+});
+
+it("keeps uploaded trace groups visible on level 2 when loading lanes fails", async () => {
+  const { lanes } = app({
+    setUp: false,
+    groups: [group("ready", { lane_count: 1 })],
+  });
+  lanes.mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  service();
+  renderPage();
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load this workflow's lanes.");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  const section = screen.getByRole("region", { name: "Uploaded traces" });
+  expect(within(section).getByRole("listitem", { name: "ready session" })).toBeInTheDocument();
+  expect(within(section).getByRole("link", { name: "Open ready session" })).toHaveAttribute(
+    "href",
+    "/tasks/traces/g-ready",
+  );
+});

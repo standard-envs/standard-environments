@@ -191,10 +191,15 @@ function LaneList({
   const query = useWorkflowLanes(workflowId, userId);
   const retry = () => void query.refetch();
   if (!query.data) {
-    return query.isError ? (
-      <Failure text="Could not load this workflow's lanes." onRetry={retry} />
-    ) : (
-      <p className="font-mono text-[11px] text-faint">Loading lanes…</p>
+    return (
+      <>
+        {query.isError ? (
+          <Failure text="Could not load this workflow's lanes." onRetry={retry} />
+        ) : (
+          <p className="font-mono text-[11px] text-faint">Loading lanes…</p>
+        )}
+        <UploadedGroups groups={groups} />
+      </>
     );
   }
   const byName = new Map(query.data.map((lane) => [lane.name, lane]));

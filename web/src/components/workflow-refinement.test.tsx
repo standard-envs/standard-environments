@@ -677,6 +677,31 @@ it("keeps an off lane visible when hasOpenRun is true even if its newest run end
   expect(hideable({ name: "newest-open", runs: [{ ended_at: null }], hasOpenRun: true }, records)).toBe(false);
 });
 
+it("keeps stored app lane and run counts visible on level 1 alongside mismatched service counts", async () => {
+  folders([FIRST], { runs: [run("mac", "a"), run("mac", "b"), run("app-only", "c")] });
+  answering({
+    workflows: [workflow({ lanes_on: 1, runs: 12 })],
+    lanes: [lane("mac", { on: true, status: "waiting", runs: 12, open: 3 })],
+  });
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  expect(await within(row).findByText("1 lane on · 12 runs")).toBeInTheDocument();
+  expect(await within(row).findByText("Stored: 2 lanes · 3 runs")).toBeInTheDocument();
+});
+
+it("keeps stored app lane and run counts visible on level 1 when the refinement service holds no records", async () => {
+  folders([FIRST], { runs: [run("mac", "a"), run("mac", "b")] });
+  answering({ workflows: [], lanes: [] });
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  expect(await within(row).findByText("No refinement records yet.")).toBeInTheDocument();
+  expect(await within(row).findByText("Stored: 1 lane · 2 runs")).toBeInTheDocument();
+});
+
 it("leaves an owner whom Settings, Plugins leaves out only the way to turn a lane off", async () => {
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: "admins_only" });
   folders([FIRST], { runs: [run("mac", "nightly"), run("cloud", "weekly"), run("new", "daily")] });
