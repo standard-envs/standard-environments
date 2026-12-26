@@ -102,6 +102,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import InventoryStorage
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.publish_progress import end_pass, label_run, record_run, start_pass
+from ge_core.runner_contract import repo_root
 from ge_core.task_taxonomy import parse_subscription_routes
 from ge_core.taxonomy_report import TaskTaxonomyResult
 
@@ -1379,6 +1380,26 @@ class DatasetActivities:
             )
         await self._update(request.run_id, stage="replay", replay_verified=True)
 
+    @activity.defn(name="dataset_cli_run_followup")
+    @_pulsed
+    async def cli_run_followup(self, run_id: str) -> None:
+        """Run the retained-run import the publication just made possible."""
+        root = repo_root(Path(__file__))
+        if root is None:
+            raise ApplicationError("checkout root not found", non_retryable=True)
+        script = root / "scripts" / "cli-run-followup.sh"
+        process = await asyncio.create_subprocess_exec(
+            str(script),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await process.communicate()
+        if process.returncode:
+            raise ApplicationError(
+                f"cli run follow-up for {run_id} exited {process.returncode}: "
+                f"{err.decode(errors='replace') or out.decode(errors='replace')}"
+            )
+
     @activity.defn(name="dataset_cleanup")
     async def cleanup(self, request: DatasetWorkflowInput) -> None:
         # Ticket 124 owns envelope reclamation. Retaining successful evidence is
@@ -1503,6 +1524,7 @@ class DatasetActivities:
             self.publish,
             self.verify,
             self.replay,
+            self.cli_run_followup,
             self.cleanup,
             self.mark_failed,
             self.resume_upload,

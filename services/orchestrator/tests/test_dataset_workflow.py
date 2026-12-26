@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from images_stub import RecordingImagesWorkflow
+from images_stub import RecordingFollowupWorkflow, RecordingImagesWorkflow
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType, TimeoutType
 from temporalio.client import WorkflowFailureError, WorkflowHistory
@@ -1037,3 +1037,91 @@ async def test_retained_upload_skips_finished_stages_and_calls_replay() -> None:
             )
     assert result.task_total == 4
     assert a.calls == ["publish", "verify", "replay", "cleanup"]
+
+
+def _child_starts(history: WorkflowHistory, workflow_type: str) -> list[Any]:
+    """Child starts of one workflow type the parent recorded."""
+    return [
+        event.start_child_workflow_execution_initiated_event_attributes
+        for event in _activity_events(
+            history, EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED
+        )
+        if (
+            event.start_child_workflow_execution_initiated_event_attributes.workflow_type.name
+            == workflow_type
+        )
+    ]
+
+
+async def test_a_completed_publication_starts_the_followup_detached() -> None:
+    """Cleanup starts the follow-up child, and the child outlives the parent."""
+    activities = SuccessfulActivities()
+    request = _workflow_input()
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, RecordingFollowupWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                request,
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=queue,
+            )
+            result = await handle.result()
+            followups = _child_starts(
+                await handle.fetch_history(), "DatasetCliRunFollowupWorkflow"
+            )
+            child = env.client.get_workflow_handle(
+                f"dataset-cli-run-followup-{request.run_id}"
+            )
+            child_result = await child.result()
+    assert len(followups) == 1
+    assert followups[0].parent_close_policy == workflow.ParentClosePolicy.ABANDON
+    assert result.status == "succeeded"
+    assert child_result == request.run_id
+    assert activities.calls[-1] == "cleanup"
+
+
+async def test_a_failed_publication_starts_no_followup() -> None:
+    """A curation failure ends the run before any follow-up child starts."""
+
+    class PartialActivities(SuccessfulActivities):
+        @activity.defn(name="dataset_curate")
+        async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
+            self.calls.append("curate")
+            return CurationResult("sha256:" + "a" * 64, 4, 1)
+
+    activities = PartialActivities()
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-fail-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, RecordingFollowupWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=str(uuid4()),
+                task_queue=queue,
+            )
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+            followups = _child_starts(
+                await handle.fetch_history(), "DatasetCliRunFollowupWorkflow"
+            )
+    assert followups == []
+    assert activities.calls[-1].startswith("mark_failed:")

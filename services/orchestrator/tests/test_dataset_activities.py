@@ -3497,3 +3497,22 @@ async def test_publish_acknowledgement_loss_uses_committed_run_without_cas(
     assert run_id in query.compile().params.values()
     assert context.run.manifest_digest in query.compile().params.values()
     storage.assert_not_called()
+
+
+async def test_followup_activity_runs_the_script_and_reports_its_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The activity runs the follow-up script and raises on a non-zero exit."""
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text('#!/bin/sh\nexit "${FOLLOWUP_EXIT:-0}"\n')
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    activities = DatasetActivities(ApiSettings())
+    environment = ActivityEnvironment()
+    await environment.run(activities.cli_run_followup, "run-1")
+    monkeypatch.setenv("FOLLOWUP_EXIT", "1")
+    with pytest.raises(ApplicationError, match="exited 1"):
+        await environment.run(activities.cli_run_followup, "run-1")

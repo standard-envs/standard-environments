@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T00:47:22.155390Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1728-1760 and adr-0028 point 7 after the edit. The follow-up child starts only after dataset_cleanup on the success path (dataset_workflow.py), and a start failure is caught there. Part B of STA-1135 still owns the healer."
+  details: "A completed publication starts DatasetCliRunFollowupWorkflow; the healer stays explicit."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T00:47:22.155390Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1728-1760 and adr-0028 point 7 after the edit. The follow-up child starts only after dataset_cleanup on the success path (dataset_workflow.py), and a start failure is caught there. Part B of STA-1135 still owns the healer."
+  details: "A completed publication starts DatasetCliRunFollowupWorkflow; the healer stays explicit."

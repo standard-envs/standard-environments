@@ -128,6 +128,26 @@ async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
     )
 
 
+async def _start_cli_run_followup(request: DatasetWorkflowInput) -> None:
+    """Start the follow-up import once publication has finished. A start that
+    fails, or a child that fails, leaves the completed publication succeeded."""
+    if not workflow.patched("dataset-cli-run-followup-v1"):
+        return
+    try:
+        await workflow.start_child_workflow(
+            "DatasetCliRunFollowupWorkflow",
+            request.run_id,
+            id=f"dataset-cli-run-followup-{request.run_id}",
+            task_queue=workflow.info().task_queue,
+            parent_close_policy=ParentClosePolicy.ABANDON,
+            id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+        )
+    except Exception:
+        workflow.logger.warning(
+            "cli run follow-up did not start for %s", request.run_id
+        )
+
+
 async def _start_image_publish(request: DatasetWorkflowInput, dataset_id: str) -> None:
     """Publish the dataset's images as soon as it lands, so a first run never
     bounces on a local-only image (166). Detached: a cold build can take an hour."""
@@ -249,6 +269,26 @@ class DatasetRetryWorkflow:
 
 
 @workflow.defn
+class DatasetCliRunFollowupWorkflow:
+    """Import retained runs after one publication has completed."""
+
+    @workflow.run
+    async def run(self, run_id: str) -> None:
+        """Run the follow-up script; its failure stays inside this child."""
+        await workflow.execute_activity(
+            "dataset_cli_run_followup",
+            run_id,
+            start_to_close_timeout=timedelta(hours=2),
+            heartbeat_timeout=timedelta(minutes=10),
+            retry_policy=RetryPolicy(
+                initial_interval=timedelta(seconds=30),
+                maximum_interval=timedelta(minutes=10),
+            ),
+            result_type=type(None),
+        )
+
+
+@workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
     async def run(self, request: DatasetWorkflowInput) -> DatasetWorkflowResult:
@@ -319,6 +359,7 @@ class DatasetPublishWorkflow:
             await _start_image_publish(request, published.dataset_id)
             await _activity("dataset_replay", request, type(None))
             await _activity("dataset_cleanup", request, type(None))
+            await _start_cli_run_followup(request)
             return DatasetWorkflowResult(
                 status="succeeded",
                 manifest_digest=curated.manifest_digest,
@@ -382,6 +423,7 @@ __all__ = [
     "CurationResult",
     "DatasetCancellationInput",
     "DatasetFailureInput",
+    "DatasetCliRunFollowupWorkflow",
     "DatasetPublishWorkflow",
     "DatasetWorkflowInput",
     "DatasetWorkflowResult",
