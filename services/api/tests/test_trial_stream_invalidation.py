@@ -21,6 +21,7 @@ class _FakeListenerConnection:
         add_error: BaseException | None = None,
         close_error: BaseException | None = None,
     ) -> None:
+        """Configure the fake listener connection's scripted errors and state."""
         self.closed = False
         self.termination_listeners = set()
         self.add_error = add_error

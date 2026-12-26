@@ -28,6 +28,7 @@ class _FakeConnection:
         close_error: BaseException | None = None,
         lock_error: BaseException | None = None,
     ) -> None:
+        """Configure the fake connection's initial state and scripted errors."""
         self.closed = closed
         self.lock_result = lock_result
         self.unlock_error = unlock_error
