@@ -527,6 +527,7 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
   const [includeText, setIncludeText] = useState(false);
   const [passLine, setPassLine] = useState(String(DEFAULT_PASS_LINE));
   const exported = lineup.filter((c) => c.trial_ids?.length);
+  const selection = JSON.stringify([computedAt, exported.map((c) => [boardRowId(c), c.trial_ids])]);
   const exporter = useMutation({
     mutationFn: async () => {
       // The manifest and row order name the runs; a public board lists none, so it names trials only.
@@ -549,10 +550,10 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
       // Some browsers start the download after click() returns; revoking at once can cancel it.
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       // The trials whose trace figures the file lacks because the read failed.
-      return new Set(reports.flatMap((r) => r.executions.filter((e) => e.trace_failed).map((e) => e.trial_id))).size;
+      return { selection, unread: new Set(reports.flatMap((r) => r.executions.filter((e) => e.trace_failed).map((e) => e.trial_id))).size };
     },
   });
-  const unread = exporter.data;
+  const unread = exporter.data?.selection === selection ? exporter.data.unread : 0;
   return <>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeText} onChange={(e) => setIncludeText(e.target.checked)} />Include criterion text</label>
     <PassLineField value={passLine} onChange={setPassLine} className="text-sm" />

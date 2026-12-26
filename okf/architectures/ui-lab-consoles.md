@@ -821,7 +821,8 @@ group's trace reads finish, so a partial load cannot shorten an export.
 A trace read has failed when it gets no answer, an unreadable one, `pending` (the trial's source
 changed during the read) or an error status other than 403 and 404. It is asked once more, except
 after a 401, and each try takes one of the four places. The zip is still built, with that trial's
-trace figures empty, and `ExportControl` says how many trials' traces could not be read. Such an
+trace figures empty, and `ExportControl` says how many trials' traces could not be read while the
+exported lineup and board revision remain selected. Such an
 answer is stale at once (`runTracesQuery`), so a press within five minutes reads only the failed
 traces; an answer without one is kept for five minutes. A 200 `unavailable` is not counted, though the server
 also answers it when its shared bucket faults or both trajectory read slots are busy. A finished trial whose

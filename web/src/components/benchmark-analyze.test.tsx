@@ -596,6 +596,17 @@ it("counts a trial that two rows share once", async () => {
   expect(reads.asked.filter((read) => read === "a-1")).toHaveLength(4);
 });
 
+it("clears the failed export warning when its lineup changes", async () => {
+  const { choose } = countReads(["a", "b"], 1, async (read) => { if (read === "a-1") throw new TypeError("Failed to fetch"); });
+  choose(["a", "b"]);
+  mount("dataset");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Export CSV (2)" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("1 trace could not be read.");
+  await user.click(screen.getByRole("button", { name: "Remove Model a xhigh" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("keeps to four requests while every trace read is asked twice", async () => {
   const { reads, choose } = countReads(["a", "b"], 6, async (read, again) => {
     await new Promise((done) => setTimeout(done, 0));
