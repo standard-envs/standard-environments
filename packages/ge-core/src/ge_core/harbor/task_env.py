@@ -30,6 +30,7 @@ __all__ = [
     "required_host_vars",
     "user_required_vars",
     "verifier_fills",
+    "verifier_vars",
 ]
 
 #: The selector that chooses the judge; a run with none still fails before spend.
@@ -80,6 +81,13 @@ def required_host_vars(task_toml: str) -> tuple[RequiredVar, ...]:
         RequiredVar(section, key, var)
         for section, key, var, default in _declared_vars(task_toml)
         if default is None
+    )
+
+
+def verifier_vars(task_toml: str) -> frozenset[str]:
+    """Every host variable `[verifier.env]` reads, one with a default included."""
+    return frozenset(
+        var for section, _, var, _ in _declared_vars(task_toml) if section == "verifier"
     )
 
 

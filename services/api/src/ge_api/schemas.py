@@ -997,6 +997,9 @@ class JobSubmitRequest(BaseModel):
                 "estimated_usd",
                 "start_sh",
                 "team_lineup",
+                # The judge, for our grader or, as names, for the launcher's own.
+                "env",
+                "judge_credential_id",
             }
             ignored = [
                 name

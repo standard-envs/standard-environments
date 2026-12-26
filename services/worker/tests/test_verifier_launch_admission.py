@@ -565,10 +565,17 @@ async def test_retained_verifier_approval_uses_its_committed_version_and_archive
 
 
 @pytest.mark.parametrize(
-    ("config", "refused"), [({}, True), ({"start_sh": {"args": []}}, False)]
+    ("config", "in_place", "refused"),
+    [
+        ({}, False, True),
+        ({}, True, True),
+        ({"start_sh": {"args": []}}, True, False),
+        # Our grader starts these services itself, as for an ordinary run.
+        ({"start_sh": {"args": []}}, False, True),
+    ],
 )
-async def test_only_a_packages_own_launcher_skips_the_compose_policy(
-    tmp_path: Path, config: dict[str, object], refused: bool
+async def test_only_a_launcher_that_grades_skips_the_compose_policy(
+    tmp_path: Path, config: dict[str, object], in_place: bool, refused: bool
 ) -> None:
     """Submit admits such a launch without the policy, so the worker must not refuse."""
     storage = LocalFileStorage(tmp_path / "store")
@@ -581,6 +588,7 @@ async def test_only_a_packages_own_launcher_skips_the_compose_policy(
     stored = await storage.put_dir_layered(source)
     job = SimpleNamespace(
         environment="gcpbatch",
+        sandbox_graded_in_place=in_place,
         harbor_job_config={"tasks": [{"path": task_reference(stored.digest)}]} | config,
     )
     service = object.__new__(worker.JobService)

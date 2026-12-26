@@ -608,15 +608,16 @@ package. It lists the files excluded on push, the local override mapping,
 the scan and trust options and the layout restored by pull. Its section
 "Run a package's own start.sh" (STA-1585) starts with the task page: who gets the
 option, which names the page lists, what a saved login or a plain value fills, what a
-private proxy's key opens, which logins are not listed, where the `.env` goes, the machine the run gets, what is kept
+private proxy's key opens, which logins are not listed, where the `.env` goes, the machine the run gets,
+who grades the run and when the script does (`start_sh_grading`, STA-1597), what is kept
 and what a regrade does. "Pick its agents and judge" follows: what the team panel's
 picks change in the run's `task.toml`, when an agent needs an effort and Run start.sh
 waits for it, the names a picked login and judge are written
 under, which this guide alone lists, what the trial page shows of the judge and what Retry
 grading takes from it, and what is not offered. The `start_sh` request of
 `POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
-hold, what may stand beside it, and that a regrade checks the task's images first and what its 409
-names (`approved_source_images`, STA-1597). A change to that check, `read_start_env`, `login_parts`,
+hold, what may stand beside it, and that a regrade of a run its script graded checks the task's images first and what its 409
+names (`approved_source_images`, STA-1597). A change to that check, `start_sh_grading`, `read_start_env`, `login_parts`,
 `start_env_text`, `StartShLaunchRequest`, the checks beside it, `_start_sh_machine`,
 `start_sh_picks`, `agent_login_env`, `judge_login_env`, `start_sh_judge_env`,
 `start_sh_judge_login` or the page's

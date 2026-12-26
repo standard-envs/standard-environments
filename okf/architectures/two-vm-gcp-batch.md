@@ -1564,8 +1564,14 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   `launched_folder` which folder to read: the job id's own, or the only one there.
   The final snapshot asks too, and `adopt_job_folder` renames that folder afterwards.
   Two folders without the job id's show nothing further and are left as they are.
-- **What is skipped.** No image is approved, pulled or tagged for the task, and
-  `done.json` carries no `harbor_commit`.
+- **Grading.** Unless the job is `graded_in_place`, a grader phase follows as for any
+  job, and `_grader_config` drops `start_sh` from its config. The agent phase's config
+  has the verifier off, which a launcher never sees, so its default arguments end in
+  `--disable-verification`. Typed arguments are passed as they are. Both phases read one
+  secret, and `_build_spec` leaves the grader only the `task_secrets` that
+  `TASK_SECRET_ENV_NAMES` lists, not the launcher's logins.
+- **What is skipped.** The launcher's phase approves, pulls and tags no image for the task,
+  and its `done.json` carries no `harbor_commit`.
 - **Refused.** `run_phase` raises `PhaseSetupError` for a grader phase, for more
   than one task and without a runner image.
 

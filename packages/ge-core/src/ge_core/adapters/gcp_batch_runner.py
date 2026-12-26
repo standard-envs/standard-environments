@@ -145,6 +145,7 @@ from ge_core.gcp_batch.shape import (
 from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
 )
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.attempt_outcome import ARTIFACT_COLLECTION_FAILED
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
@@ -1340,6 +1341,8 @@ class GcpBatchRunner:
         # Regrade runs Harbor's NopAgent; an exact agent matrix is not replayed.
         config.pop("agents", None)
         config.pop("n_attempts", None)
+        # Nor is a package's launcher: it starts agents, and only they are its work.
+        config.pop(START_SH_KEY, None)
         return config
 
     def _phase_manifest(

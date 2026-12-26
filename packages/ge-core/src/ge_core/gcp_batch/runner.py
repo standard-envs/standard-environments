@@ -121,6 +121,7 @@ from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.models.start_env import login_texts, start_env_text
+from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -247,7 +248,18 @@ def _build_spec(
     if manifest.phase is BatchPhase.GRADER:
         # The regrade runs no agent: only the judge's credential may enter, and
         # an agent channel against an agent-less config is refused at launch.
-        payload = payload.model_copy(update={"credential": None, "team_roles": None})
+        # A launcher's logins share the secret, and none of them is the grader's either.
+        payload = payload.model_copy(
+            update={
+                "credential": None,
+                "team_roles": None,
+                "task_secrets": {
+                    name: value
+                    for name, value in payload.task_secrets.items()
+                    if name in TASK_SECRET_ENV_NAMES
+                },
+            }
+        )
     route = (
         _MODEL_ROUTE.validate_python(manifest.model_route)
         if manifest.model_route is not None
@@ -1563,6 +1575,9 @@ async def run_phase(
                         secret.task_secrets if secret else {},
                     ),
                     manifest.harbor_job_config[START_SH_KEY].get("members"),
+                    grades=not (spec.harbor_job_config.get("verifier") or {}).get(
+                        "disable"
+                    ),
                 )
             )
         elif operator is not None:

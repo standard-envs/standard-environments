@@ -6932,8 +6932,11 @@ class JobService:
         task_bundle_root: Path | None = None,
     ) -> None:
         """Check the actual inputs before every local launch or new Batch phase; a
-        package's own launcher starts its services itself, as submit already allowed."""
-        if start_sh_args(job.harbor_job_config) is not None:
+        launcher that also grades starts every service itself, as submit allowed."""
+        if (
+            start_sh_args(job.harbor_job_config) is not None
+            and job.sandbox_graded_in_place
+        ):
             return
         for entry in job.harbor_job_config.get("tasks") or []:
             path = entry.get("path") if isinstance(entry, dict) else None

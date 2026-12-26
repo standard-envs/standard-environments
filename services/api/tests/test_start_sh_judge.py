@@ -72,6 +72,7 @@ def _job(job_id: UUID, config: dict, **changes: object) -> MagicMock:
         sandbox_provisioning_model=ADMITTED["provisioning_model"],
         sandbox_disk_gib=ADMITTED["disk_gb"],
         sandbox_gpus=[],
+        sandbox_graded_in_place="start_sh" in config,
         retained_output_ref=f"cas:sha256:abc:{JOB}",
         harbor_job_config=config,
     )
@@ -236,9 +237,14 @@ async def test_a_regrade_of_a_start_sh_run_gets_the_graders_images(monkeypatch, 
     assert queued["wait_reason"] == "image_publish"
 
 
-async def test_a_regrade_of_an_ordinary_run_keeps_the_images_it_ran_on(monkeypatch):
-    """On its own version and lane an ordinary run is not admitted again."""
-    regrade = _regrade(monkeypatch, _job(JOB, {"agents": [{"name": "codex"}]}))
+@pytest.mark.parametrize("launcher", [False, True])
+async def test_a_regrade_of_a_run_we_graded_keeps_the_images_it_ran_on(
+    monkeypatch, launcher
+):
+    """On its own version and lane no such run is admitted again, a start.sh one whose
+    grader was ours included."""
+    config = {"agents": [{"name": "codex"}]} | ({"start_sh": {}} if launcher else {})
+    regrade = _regrade(monkeypatch, _job(JOB, config, sandbox_graded_in_place=False))
 
     await regrade.press()
 
@@ -283,6 +289,20 @@ async def test_a_job_with_judge_rows_reads_as_before():
 
     assert (found[JOB].backend, found[JOB].model) == ("codex", "old/model")
     assert session.execute.await_count == 1
+
+
+@pytest.mark.parametrize("rows_first", [True, False])
+async def test_a_start_sh_job_with_judge_rows_shows_the_rows(rows_first):
+    """Its launcher is told the name as picked, and our grader ran the row's; the
+    database may send either first."""
+    rows = [(JOB, "REWARDKIT_JUDGE", "codex"), (JOB, "REWARDKIT_MODEL", "gpt-6-luna")]
+    launch = _launch_row(JUDGE)
+    session = _session(*([*rows, launch] if rows_first else [launch, *rows]))
+
+    found = await jobs.judge_selectors_for_jobs(session, [JOB])
+
+    judge = found[JOB]
+    assert (judge.backend, judge.model, judge.effort) == ("codex", "gpt-6-luna", None)
 
 
 async def test_the_judge_read_takes_the_judge_names_alone():

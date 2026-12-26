@@ -2897,12 +2897,12 @@ async def retry_grading_job(
         "sandbox_disk_gib": grading.sandbox_disk_gib,
         "sandbox_gpus": JobSandboxGpu.copies(grading.sandbox_gpus),
     }
-    # A start.sh launch froze no image for our grader. Its regrades drop the key, so the
-    # run that made the output says it, not the last grading.
+    # A start.sh launch that graded in place froze no image for our grader. Its regrades
+    # drop the key, so the run that made the output says it, not the last grading.
     admits = (
         task.task_id != trial.task_id
         or switched
-        or START_SH_KEY in source.harbor_job_config
+        or (START_SH_KEY in source.harbor_job_config and source.sandbox_graded_in_place)
     )
     if admits:
         if admit_version is None:
@@ -3482,15 +3482,14 @@ async def judge_selectors_for_jobs(
         )
     )
     by_job: dict[UUID, dict[str, str]] = {}
-    # Review finding shown invalid: "rows and picks merge in no fixed order". No job
-    # has both: a start.sh request refuses `env`, and a regrade drops `start_sh`.
+    launched: dict[UUID, dict[str, str]] = {}
     for job_id, name, value in rows:
-        env = by_job.setdefault(job_id, {})
-        env.update(
-            start_sh_judge_env({"env": json.loads(value)})
-            if name is None
-            else {name: value}
-        )
+        if name is None:
+            launched[job_id] = start_sh_judge_env({"env": json.loads(value)})
+        else:
+            by_job.setdefault(job_id, {})[name] = value
+    # A start.sh job can hold both, and its rows are what our grader ran.
+    by_job = launched | by_job
     return {
         job_id: JudgeSelectorsRead(
             backend=env["REWARDKIT_JUDGE"],

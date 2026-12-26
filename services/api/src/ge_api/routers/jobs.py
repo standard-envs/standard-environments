@@ -116,6 +116,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
+from ge_api.services.start_env import start_sh_grading
 from ge_api.services.task_access import QueryViewer, runnable_to, visible_to
 from ge_api.services.team_submission import (
     ChildSandbox,
@@ -475,6 +476,17 @@ async def create_job(
                 credential_preflight,
             )
             return await _read(session, job, principal)
+        if start_sh is not None:
+            start_sh, environment_kwargs = await start_sh_grading(
+                session,
+                services.storage,
+                cast(Task, subject),
+                start_sh,
+                environment_kwargs,
+                judge=body.env.as_mapping(),
+                judge_credential_id=body.judge_credential_id,
+                user_id=principal.user_id,
+            )
         job = await submit_task_job(
             session,
             subject,

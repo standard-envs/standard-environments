@@ -18,7 +18,7 @@ from test_team_run_groups import LEAD_KEY, LOGIN, SAVED, TASK_ID, listing, saved
 from ge_api.routers import jobs as router
 from ge_api.schemas import JobSubmitRequest
 from ge_api.services import jobs as jobs_service
-from ge_api.services import team_submission
+from ge_api.services import start_env, team_submission
 from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.start_env import agent_login_env
 from ge_api.services.team_submission import _launcher_member
@@ -141,6 +141,8 @@ def _submitting(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Any:  # noqa
     launch.services.model_gateway = None
     launch.services.settings.meter = None
     monkeypatch.setattr(router, "gateway_when_reachable", lambda *_: None)
+    stored = AsyncMock(return_value=LEVELS.decode())
+    monkeypatch.setattr(start_env, "stored_task_toml", stored)
     submitted = AsyncMock()
     monkeypatch.setattr(router, "submit_task_job", submitted)
 
