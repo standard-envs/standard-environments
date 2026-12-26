@@ -720,7 +720,9 @@ checkout can be ahead of the shared database even while production remains align
 The control-plane image carries `okf/research/gateway-smokes.json` in its working
 directory `/app`, where the API's registry finds it: without it no harness counts as
 gateway-proven and the roster shows most harnesses unavailable. Editing that ledger on
-`main` rebuilds and releases the image like a code change.
+`main` rebuilds and releases the image like a code change. The same directory holds
+`sandbox_image/shell.digest`, the pinned sandbox shell image reference a setup image
+build reads, and editing it rebuilds and releases the image the same way.
 
 The same `/app` holds `packages/plugins` (2026-10-11), the in-app plugins the API and
 worker find through `ge_core.run_plugins.plugins_root()`; the plugin-run image also

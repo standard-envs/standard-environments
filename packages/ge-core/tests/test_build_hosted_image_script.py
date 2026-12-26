@@ -826,6 +826,31 @@ def test_reuse_stops_when_the_registry_fails_for_another_reason(monkeypatch) -> 
         )
 
 
+def test_the_control_plane_image_ships_the_sandbox_shell_digest(
+    tmp_path: Path,
+) -> None:
+    """The unpaired and paired staging paths both put the shell pin under app/."""
+    from test_build_hosted_image_paired import _init_hosted_repo
+
+    script = _load()
+    pin = (SCRIPTS.parent / "sandbox_image" / "shell.digest").read_bytes()
+
+    script._stage_app(tmp_path)
+    assert (tmp_path / "app" / "sandbox_image" / "shell.digest").read_bytes() == pin
+
+    hosted = tmp_path / "hosted"
+    sha = _init_hosted_repo(hosted)
+    paired = tmp_path / "paired"
+    paired.mkdir()
+    script._stage_app(paired, hosted=script.HostedPair(hosted, sha, "production"))
+    assert (paired / "app" / "sandbox_image" / "shell.digest").read_bytes() == pin
+
+    dockerfile = (
+        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
+    ).read_text()
+    assert "COPY app /app" in dockerfile
+
+
 def test_the_image_ships_the_gateway_smoke_ledger_where_settings_find_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

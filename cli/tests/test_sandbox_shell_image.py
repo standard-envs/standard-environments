@@ -45,6 +45,8 @@ BASE_PACKAGES = (
 )
 DROPPED_PACKAGES = ("default-jdk-headless", "clipboard-bridge", "golang-go")
 REGISTRY_IMAGE = "ghcr.io/standard-envs/se-sandbox-shell"
+SHELL_DIGEST = ROOT / "sandbox_image" / "shell.digest"
+DIGEST_LINE = re.compile(rf"^{re.escape(REGISTRY_IMAGE)}@sha256:[0-9a-f]{{64}}$")
 
 
 def _workflow() -> dict:
@@ -177,3 +179,10 @@ def test_build_sandbox_shell_workflow_is_manual_readonly_and_verifies_pull() -> 
     assert upload_idx < pull_idx
     assert upload["with"]["name"] == "sandbox-shell-digest"
     assert upload["with"]["path"].endswith("shell.digest")
+
+
+def test_the_committed_shell_digest_is_one_pinned_reference() -> None:
+    """The pin the app image ships is one ghcr digest reference."""
+    lines = SHELL_DIGEST.read_text().splitlines()
+    assert len(lines) == 1
+    assert DIGEST_LINE.fullmatch(lines[0])
