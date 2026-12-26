@@ -1731,7 +1731,8 @@ authorization and durable evidence rules.
   to find publication candidates and retained runs; it has no timer. A publication that
   reaches cleanup starts `DatasetCliRunFollowupWorkflow` as a detached child
   (`dataset_workflow.py`), and that child's `dataset_cli_run_followup` activity runs the
-  same script, one attempt per pass. The child id is fixed and may be reused, so a
+  same script, one attempt for an import failure. A worker shutdown retries the pass,
+  and a release waits while the child is open. The child id is fixed and may be reused, so a
   publication that finishes while one is open signals it to run another pass, and a
   publication that finishes after it closed starts it again. The activity finds the script
   through the worker's

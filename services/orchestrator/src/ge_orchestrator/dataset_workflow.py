@@ -321,7 +321,13 @@ class DatasetCliRunFollowupWorkflow:
                     run_id,
                     start_to_close_timeout=timedelta(hours=2),
                     heartbeat_timeout=timedelta(minutes=10),
-                    retry_policy=RetryPolicy(maximum_attempts=1),
+                    # One try for an import failure. A worker shutdown is
+                    # Temporal's own retryable failure, so a release that
+                    # interrupts a pass runs it again.
+                    retry_policy=RetryPolicy(
+                        maximum_attempts=1,
+                        non_retryable_error_types=["ApplicationError"],
+                    ),
                     result_type=type(None),
                 )
             except ActivityError:

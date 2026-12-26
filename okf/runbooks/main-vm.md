@@ -1488,9 +1488,9 @@ not apply are under "Reusing a verified predecessor" in the
 - **First use:** as of 2026-11-28 no publish had run on beast with reuse on. The first one
   that reuses a predecessor has its time per stage, and whether its published task digests
   equal the bundle's, recorded in issue #2910.
-- **Turn it on or off:** add or remove the line. Then, with no `DatasetPublishWorkflow` or
-  `DatasetImagesWorkflow` open, run `systemctl --user restart ge-dataset-orchestrator.service`
-  and run the check above. A restart fails an open activity of either type, as described
+- **Turn it on or off:** add or remove the line. Then, with no `DatasetPublishWorkflow`,
+  `DatasetImagesWorkflow` or `DatasetCliRunFollowupWorkflow` open, run `systemctl --user restart ge-dataset-orchestrator.service`
+  and run the check above. A restart fails an open activity of any of the three, as described
   below, and `release.sh` waits for them only before its own restart. The unit file does
   not change, so it needs no `daemon-reload`.
 - **Which path a run took:** `journalctl --user -u ge-dataset-orchestrator --grep
@@ -1508,8 +1508,9 @@ symlinked from the checkout; `release.sh` makes the link when it is missing and 
 runner has no login session, so `release.sh` points `systemctl --user` at
 `/run/user/<uid>`, which lingering keeps alive.
 
-A restart would fail an open `DatasetPublishWorkflow` or `DatasetImagesWorkflow` activity, so
-`release.sh` lists those two types in Temporal first. While any is open it changes nothing
+A restart would fail an open `DatasetPublishWorkflow`, `DatasetImagesWorkflow` or
+`DatasetCliRunFollowupWorkflow` activity, so `release.sh` lists those three types in Temporal
+first. While any is open it changes nothing
 (the checkout and sync would swap the live process's code), records the commit in
 `~/.local/state/ge/release-pending` and updates the copy of the script the unit runs.
 The deploy first tries to restart `ge-release-apply`, since even a stopping unit can
