@@ -116,3 +116,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because run-submission.md or provider_support.py changed. Searched for start_sh, start.sh, start-env, offers_proxy, provider_address, agent_logins, _own_key and team_cli_route: none is there. The notes were not re-read."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:40:06.783997Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Its one body sentence on provider_support.py, that it keeps no per-module digests to compare, was checked there: source_sha256 is empty on every pinned row and provider_support_drift leaves it out. This PR's change to the file is an API argument on provider_address, a new names_no_level and a docstring; no harness row, route or proof changed. The evidence files behind the note were not re-read or rerun."
+  details: "No text changed."
