@@ -1346,14 +1346,14 @@ describe("a reader at the newest step", () => {
     for (const name of ["scrollHeight", "clientHeight"] as const) {
       Object.defineProperty(panel, name, { configurable: true, get: () => size[name] });
     }
-    /** The viewer showing *count* tool steps, in state *now*. */
-    const view = (count: number, now: Transcript["status"]) => (
+    /** The viewer showing *count* tool steps, in state *now*; *final* labels the last as the answer. */
+    const view = (count: number, now: Transcript["status"], final = false) => (
       <Commit seen={() => committed?.(panel)}>
         <TranscriptViewer
           instanceId="tv"
           config={config()}
           data={{ transcript: transcriptWith(Array.from({ length: count }, (_, i) =>
-            step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" })), { status: now }) }}
+            step({ id: `c${i}`, kind: final && i === count - 1 ? "final" : "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" })), { status: now }) }}
           actions={{}}
           capabilities={CAPS}
         />
@@ -1363,7 +1363,7 @@ describe("a reader at the newest step", () => {
     /** The view is at *top* and the page reads that scroll. */
     const scrolled = (top: number) => act(() => { panel.scrollTop = top; fireEvent.scroll(panel); });
     /** Draw it again with *count* steps. */
-    const steps = (count: number, now = status) => rerender(view(count, now));
+    const steps = (count: number, now = status, final = false) => rerender(view(count, now, final));
     return { panel, size, scrolled, steps };
   }
 
@@ -1424,6 +1424,19 @@ describe("a reader at the newest step", () => {
     expect(panel.scrollTop).toBe(100);
     expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
   });
+
+  it.each([["at the end", 600, 1005], ["scrolled up", 100, 100]])(
+    "keeps a reader %s when a step is relabelled after the run has ended, counting nothing new", (_name, top, after) => {
+      const { panel, size, scrolled, steps } = openInPanel("running");
+      scrolled(600);
+      scrolled(top);
+      steps(1, "complete");
+      // The stream's last frame names the answer: the same rows, one of them taller.
+      size.scrollHeight = 1005;
+      steps(1, "complete", true);
+      expect(panel.scrollTop).toBe(after);
+      expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+    });
 
   it("is still followed when steps land before the scroll of the last write is read", () => {
     const { panel, size, scrolled, steps } = openInPanel("running");

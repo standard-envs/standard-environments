@@ -12,3 +12,10 @@
   status: pass
   method: "Read the added sentence against preparedEnabled in web/src/data/hooks.ts. The rest of the note was not re-read."
   details: "A page that followed a run makes no prepared read while the stream's steps stand in for the stored ones."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T01:30:02.347197Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against the follow effect and fingerprint() in web/src/modules/transcript-viewer/module.tsx. The rest of the note was not re-read."
+  details: "The follow sentence in Turns and following now says any change to the rows is followed and only added or changed steps count as new."

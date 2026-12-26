@@ -219,7 +219,6 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const seen = useRef(steps.length);
   const revised = useRef(revision);
   const mounted = useRef(false);
-  const wasRunning = useRef(running);
   const ran = useRef(running);
   const [unseen, setUnseen] = useState(0);
 
@@ -248,15 +247,12 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       if (scroller) toEnd(scroller, lastTop);
       return;
     }
-    // A run's end can add no step yet change the height, and steps can still land after it.
-    const ended = wasRunning.current && !running;
-    wasRunning.current = running;
-    const grew = added > 0 || changed;
-    if (!ran.current || (!grew && !ended)) return;
+    if (!ran.current) return;
     const scroller = scrollParent(root.current);
+    // The run's end, and a step relabelled after it, change the height with nothing new to count.
     if (follow.current && scroller) toEnd(scroller, lastTop);
-    else if (grew) setUnseen((count) => count + Math.max(added, 1));
-  }, [steps.length, revision, running]);
+    else if (added > 0 || changed) setUnseen((count) => count + Math.max(added, 1));
+  }, [steps, revision, running]);
 
   useEffect(/** Keep a view that has run on the end when its panel changes size; one opened ended stays put. */ () => {
     const scroller = scrollParent(root.current);
