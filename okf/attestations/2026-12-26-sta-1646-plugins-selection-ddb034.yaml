@@ -1,0 +1,42 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1646-plugins-selection"
+  at: "2026-12-26T08:51:07.812996Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Plugins passages against workflow-proxy-line.tsx, AgentTraces, WorkflowPageView, WorkflowLaneView, plugin-cards-hooks.ts, tasks.json and the pick order in refinement_credentials.py. Other sections were not reverified."
+  details: "Documented the viewer\u2019s Workflow refinement pick, owner-only detail headers, direct card read and link, credential states and override precedence."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1646-plugins-selection"
+  at: "2026-12-26T08:51:07.812996Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Plugins passages against workflow-proxy-line.tsx, AgentTraces, WorkflowPageView, WorkflowLaneView, plugin-cards-hooks.ts, tasks.json and the pick order in refinement_credentials.py. Other sections were not reverified."
+  details: "Documented the viewer\u2019s Workflow refinement pick, owner-only detail headers, direct card read and link, credential states and override precedence."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1646-plugins-selection"
+  at: "2026-12-26T08:51:07.812996Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Plugins passages against workflow-proxy-line.tsx, AgentTraces, WorkflowPageView, WorkflowLaneView, plugin-cards-hooks.ts, tasks.json and the pick order in refinement_credentials.py. Other sections were not reverified."
+  details: "Documented the viewer\u2019s Workflow refinement pick, owner-only detail headers, direct card read and link, credential states and override precedence."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1646-plugins-selection"
+  at: "2026-12-26T08:51:07.812996Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Plugins passages against workflow-proxy-line.tsx, AgentTraces, WorkflowPageView, WorkflowLaneView, plugin-cards-hooks.ts, tasks.json and the pick order in refinement_credentials.py. Other sections were not reverified."
+  details: "Documented the viewer\u2019s Workflow refinement pick, owner-only detail headers, direct card read and link, credential states and override precedence."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1646-plugins-selection"
+  at: "2026-12-26T09:00:57.427795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for zero-display-sync, workflow-refinement, usePluginCards, useFollowPlugins, plugins.cards, plugins.picks and the three workflow views. Found links to the Zero note. Did not reread either full note or verify campaign or comparison behavior."
+  details: "The Zero note distinguishes workflow list display from launch and credential invalidation."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1646-plugins-selection"
+  at: "2026-12-26T09:00:57.427795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for zero-display-sync, workflow-refinement, usePluginCards, useFollowPlugins, plugins.cards, plugins.picks and the three workflow views. Found links to the Zero note. Did not reread either full note or verify campaign or comparison behavior."
+  details: "The Zero note distinguishes workflow list display from launch and credential invalidation."

@@ -4,9 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AgentTraces } from "@/components/agent-traces";
+import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } from "@/components/workflow-proxy-line.test-support";
 import * as analysesApi from "@/data/analyses-client";
+import * as api from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { recordsOf, refinementKeys } from "@/data/refinement-client";
+import * as plugins from "@/data/plugin-settings-client";
 import * as tracesApi from "@/data/traces-client";
 import type { TraceGroup } from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
@@ -17,9 +20,10 @@ import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubje
 import { WorkflowPageView } from "./workflow-page";
 
 /** The plugin cards the reader is shown as the app's live rows hold them. */
-const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined }));
+const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined, picks: undefined as object[] | undefined }));
 vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginPicks: /** Return the viewer's saved picks. */ (enabled: boolean) => (enabled ? live.picks : undefined),
   useZeroPluginCards: (enabled: boolean) => (enabled ? live.cards : undefined),
 }));
 
@@ -144,8 +148,10 @@ function renderPage(client?: QueryClient) {
 
 beforeEach(() => {
   installFakeEventSource();
+  vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   live.cards = undefined;
+  live.picks = undefined;
 });
 
 afterEach(() => {
@@ -175,6 +181,39 @@ it("offers no download to someone the workflow is shared with", async () => {
   renderPage();
   await screen.findByRole("listitem", { name: "mac lane" });
   expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+});
+
+it("follows the viewer's Plugins pick in the workflow header without reloading the lane list", async () => {
+  const { lanes } = app({ setUp: false });
+  const { plugin, title, version, description, clis } = workflowPluginCard(null);
+  live.cards = [{
+    plugin, launch: "everyone",
+    card: { plugin, title, version, description, clis, targets: [], external: true, own_picks: true, roles: [{ role: "agent", clis }] },
+  }];
+  live.picks = [];
+  const credentials = vi.spyOn(api, "fetchCredentials").mockResolvedValue([workflowCredential()]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+  const view = renderPage();
+  const row = await screen.findByRole("listitem", { name: "mac lane" });
+  const header = within(screen.getByRole("banner"));
+  expect(header.getByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
+  expect(header.getByText("Uses your defaults")).toBeVisible();
+  expect(credentials).not.toHaveBeenCalled();
+
+  live.picks = [{
+    userId: USER, plugin, role: "agent", agent: "antigravity-cli", model: "gemini-3-pro", pickedModel: "gemini-3-pro",
+    credentialId: AGY_ID, agentOptions: {}, viaGateway: false, updatedAt: Date.parse("2026-12-25T00:00:00Z"),
+  }];
+  view.rerender(<WorkflowPageView workflowId={WF} />);
+  expect(await header.findByText("my-agy-login · OAuth subscription")).toBeVisible();
+  expect(plugins.fetchOwnPluginPicks).not.toHaveBeenCalled();
+
+  live.picks = [];
+  view.rerender(<WorkflowPageView workflowId={WF} />);
+  expect(header.getByText("Uses your defaults")).toBeVisible();
+  expect(header.queryByText(/my-agy-login/)).toBeNull();
+  expect(row).toBeVisible();
+  expect(lanes).toHaveBeenCalledTimes(1);
 });
 
 it("renders level 2 lanes without calling refinement or runs when refinement is off, with no disabled off-state controls", async () => {
@@ -425,6 +464,8 @@ it("shows the workflow's problem on level 2", async () => {
 });
 
 it("gives someone the workflow is shared with the same lane statuses and counts and no buttons", async () => {
+  vi.mocked(plugins.fetchOwnPluginPicks).mockResolvedValue([workflowPluginCard(AGY_ID)]);
+  const credentials = vi.spyOn(api, "fetchCredentials").mockResolvedValue([workflowCredential()]);
   app({ owner: "someone-else" });
   const switched = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
     plugin: "", version: "", targets: [], refusal: null,
@@ -436,6 +477,9 @@ it("gives someone the workflow is shared with the same lane statuses and counts 
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
   await waitFor(() => expect(switched).toHaveResolved());
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
+  expect(screen.queryByText("CLI proxy / API keys")).toBeNull();
+  expect(plugins.fetchOwnPluginPicks).not.toHaveBeenCalled();
+  expect(credentials).not.toHaveBeenCalled();
 });
 
 it("shows what changed while the reader was away, with no notice, on coming back", async () => {

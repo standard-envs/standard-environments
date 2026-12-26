@@ -11,6 +11,7 @@ import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { WorkflowDownloadButton } from "@/components/workflow-download";
 import { hideable, HideOffLanes, isOn } from "@/components/workflow-lane-controls";
 import { WorkflowLaneRow } from "@/components/workflow-lane-row";
+import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
@@ -95,6 +96,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   </WorkflowDownloadButton>
                 ) : null}
               </div>
+              {!log ? <WorkflowProxyLine owned={owned} /> : null}
             </header>
             <div className="space-y-3 p-4">
               {failed}
@@ -108,6 +110,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   </Link>
                 </nav>
               ) : null}
+              {/* Review note: the Event log takes precedence. Runs shows stored lanes directly when refinement is off. */}
               {log ? (
                 <WorkflowEvents workflowId={workflowId} userId={userId} />
               ) : serviceOn ? (
@@ -231,6 +234,7 @@ function LaneList({
       {query.isError ? (
         <Failure text="Could not refresh this workflow's lanes." onRetry={retry} />
       ) : null}
+      {/* Review note: _with_run_names supplies known names for older sources, so MasterPlan needs only the newest run per lane. */}
       {records?.workflow?.group ? (
         <MasterPlan
           workflowId={workflowId}

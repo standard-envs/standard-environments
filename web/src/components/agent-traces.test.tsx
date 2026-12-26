@@ -6,7 +6,9 @@ import * as analysesApi from "@/data/analyses-client";
 import * as apiKeysApi from "@/data/api-keys-client";
 import * as apiKeyHooks from "@/data/api-keys-hooks";
 import type { ApiKey, CreatedApiKey } from "@/data/api-keys-client";
+import * as api from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import * as plugins from "@/data/plugin-settings-client";
 import * as qaApi from "@/data/task-qa-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
@@ -19,6 +21,7 @@ import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from 
 
 import { AgentTraces } from "./agent-traces";
 import { WORKFLOW_CLI_VERSION } from "./workflow-keys";
+import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } from "./workflow-proxy-line.test-support";
 
 vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
 vi.mock("../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
@@ -52,6 +55,8 @@ beforeEach(() => {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([]);
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
+  vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(plugins, "fetchPluginSettings").mockResolvedValue([]);
 });
 afterEach(() => {
   if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
@@ -59,6 +64,23 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("shows the viewer’s Plugins pick above a shared-only workflow list", async () => {
+  const shared = { ...FOLDER, owner_id: "another-user" };
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...shared, groups: [] });
+  vi.mocked(plugins.fetchOwnPluginPicks).mockResolvedValue([workflowPluginCard(AGY_ID)]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([workflowCredential()]);
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  const link = await screen.findByRole("link", { name: "Settings, Plugins, Workflow refinement" });
+  expect(link).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
+  expect(link.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(await screen.findByText("my-agy-login · OAuth subscription")).toBeVisible();
 });
 
 it("summarizes lane and run counts on level 1 without calling runs or inferring running totals", async () => {

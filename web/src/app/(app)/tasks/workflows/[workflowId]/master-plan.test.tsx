@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import * as plugins from "@/data/plugin-settings-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
@@ -152,6 +153,7 @@ const card = () => screen.findByRole("region", { name: "Master plan" });
 
 beforeEach(() => {
   installFakeEventSource();
+  vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
+import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, UNAVAILABLE, useWorkflowRecords } from "@/components/workflow-refinement";
 import { useRunPages } from "@/components/workflow-runs";
 import type { WorkflowRecords } from "@/data/refinement-client";
@@ -45,6 +46,7 @@ export function WorkflowLaneView({
                   </Link>
                 ) : null}
               </div>
+              <WorkflowProxyLine owned={owned} />
             </header>
             <div className="space-y-3 p-4">
               {failed}
