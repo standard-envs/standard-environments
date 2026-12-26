@@ -157,9 +157,7 @@ function StartEnvForm({ offer, names, onNames, args, onArgs, panel, start, disab
         </label>
         {args.exact && <div className="grid gap-2">
           <p className="text-muted">
-            {args.items.length === 0
-              ? "Zero arguments go to start.sh without Harbor flags; start.sh grades the run."
-              : `${args.items.length} literal argument${args.items.length === 1 ? "" : "s"} go${args.items.length === 1 ? "es" : ""} to start.sh without Harbor flags; start.sh grades the run.`}
+            {`start.sh receives ${args.items.length} ${args.items.length === 1 ? "argument" : "arguments"}. The platform adds no flags. The script grades the run.`}
           </p>
           {args.items.map((item, index) => <div key={item.id} className="flex items-start gap-2">
             <textarea rows={1} aria-label={`Argument ${index + 1}`} aria-describedby={note} autoComplete="off"

@@ -188,7 +188,7 @@ it("sends zero exact arguments only when opted in, and notes that start.sh grade
   expect(start.mock.lastCall?.[0]).not.toHaveProperty("startArgs");
 
   await userEvent.click(exact);
-  expect(screen.getByText("Zero arguments go to start.sh without Harbor flags; start.sh grades the run.")).toBeVisible();
+  expect(screen.getByText("start.sh receives 0 arguments. The platform adds no flags. The script grades the run.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
   expect(start.mock.lastCall?.[0]).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {}, startArgs: [] });
 });
@@ -207,8 +207,11 @@ it("keeps exact literal arguments including empty strings, spaces, LF, duplicate
       "Plain values and arguments are saved with the run and visible to anyone who can open it. Pick a saved login for a key.",
     );
     fireEvent.change(field, { target: { value: tokens[i] } });
+    if (i === 0) {
+      expect(screen.getByText("start.sh receives 1 argument. The platform adds no flags. The script grades the run.")).toBeVisible();
+    }
   }
-  expect(screen.getByText("7 literal arguments go to start.sh without Harbor flags; start.sh grades the run.")).toBeVisible();
+  expect(screen.getByText("start.sh receives 7 arguments. The platform adds no flags. The script grades the run.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
   expect(start.mock.lastCall?.[0].startArgs).toEqual(tokens);
 
