@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { workflowRoundHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
+import { REFINEMENTS_PLAN_SOURCE, workflowRoundHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchRefinementCards, refinementCardsKey, type RefinementCard } from "@/data/refinement-cards-client";
 import { fetchTraceFolders, traceKeys, type TraceFolder } from "@/data/traces-client";
@@ -131,7 +131,7 @@ function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder
           <li key={round.id} className="flex flex-wrap items-center gap-2 text-[11.5px]">
             <Link
               className="text-accent underline underline-offset-2"
-              href={workflowRoundHref(card.workflowId, round.id)}
+              href={workflowRoundHref(card.workflowId, round.id, REFINEMENTS_PLAN_SOURCE)}
               prefetch={false}
             >
               {round.id === card.selected.id ? "Open selected plan" : `Open plan ${round.id}`}

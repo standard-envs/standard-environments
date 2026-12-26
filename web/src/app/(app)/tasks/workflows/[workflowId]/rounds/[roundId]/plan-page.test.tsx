@@ -906,3 +906,65 @@ it("shows an owner whom Settings, Plugins leaves out the plan and its comments, 
   expect(screen.getByText("Text of R2.")).toBeVisible();
   expect(screen.queryAllByRole("button", { name: /Comment|Send|Edit|Approve/ })).toEqual([]);
 });
+
+/** Mount the plan page with the optional Refinements source flag. */
+function renderPlanFrom(fromRefinements: boolean) {
+  const { Wrapper } = liveWrapper();
+  return render(<PlanPageView workflowId={WF} roundId={ROUND} fromRefinements={fromRefinements} />, { wrapper: Wrapper });
+}
+
+// Break: the return link omitted on loading, failed or missing plans, or shown without the marker.
+it.each([
+  ["loading", () => new Promise<Response>(() => {}), "Loading plan…"],
+  ["unavailable", () => Promise.resolve(new Response(JSON.stringify({ detail: "down" }), { status: 503 })), "Refinement is unavailable. Try again later."],
+  ["absent", () => Promise.resolve(new Response(JSON.stringify({ detail: "missing" }), { status: 404 })), "This plan was not found."],
+])("shows Back to the list beside the workflow link when an authorized plan is %s", async (_state, answer, text) => {
+  const fetched = vi.fn((input: RequestInfo | URL) => {
+    void input;
+    return answer();
+  });
+  vi.stubGlobal("fetch", fetched);
+  renderPlanFrom(true);
+  expect(await screen.findByText(text)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Back to the list" })).toHaveAttribute("href", "/tasks?section=refinements");
+  expect(screen.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(fetched.mock.calls.map(([input]) => new URL(String(input), "http://localhost").pathname)).toEqual([
+    "/api/ge/analyses/launch-options",
+    `/api/ge/refinement/workflows/${WF}/rounds/${ROUND}`,
+  ]);
+});
+
+it.each([USER, "other"])("shows Back to the list only with the Refinements marker for owner %s and preserves saved location", async (owner) => {
+  folder({ owner });
+  const made = app({ body: { ...roundDoc(owner === USER ? {} : { actions: [] }), ...LOCATION } });
+  const first = renderPlanFrom(true);
+  expect(await screen.findByText("acme/original")).toBeVisible();
+  expect(screen.getByText("1234abc")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Back to the list" })).toHaveAttribute("href", "/tasks?section=refinements");
+  expect(screen.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(made.reads).toBe(1);
+  first.unmount();
+
+  renderPlanFrom(false);
+  expect(await screen.findByText("acme/original")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Back to the list" })).toBeNull();
+  expect(screen.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+});
+
+it.each([401, 403, 404])("hides Back to the list when the workflow read is refused with %i", async (status) => {
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockRejectedValue(new DatasetRequestError("Denied", status));
+  const made = app();
+  renderPlanFrom(true);
+  expect(await screen.findByText(/This workflow was not found|don't have access/)).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Back to the list" })).toBeNull();
+  expect(made.reads).toBe(0);
+});
+
+it("hides Back to the list when refinement is not configured on the workflow", async () => {
+  folder({ setUp: false });
+  const made = app();
+  renderPlanFrom(true);
+  expect(await screen.findByText("This page was not found.")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Back to the list" })).toBeNull();
+  expect(made.reads).toBe(0);
+});

@@ -23,9 +23,13 @@ export function collectedRunHref(workflowId: string, runId: string): string {
   return `/tasks/refinement-sessions/${workflowId}/runs/${runId}`;
 }
 
-/** Where the plan of one of a workflow's rounds is. */
-export function workflowRoundHref(workflowId: string, roundId: string): string {
-  return `${workflowHref(workflowId)}/rounds/${roundId}`;
+/** Fixed query marker for round plans opened from Refinements. */
+export const REFINEMENTS_PLAN_SOURCE = "refinements";
+
+/** Where the plan of one of a workflow's rounds is, optionally marked as opened from Refinements. */
+export function workflowRoundHref(workflowId: string, roundId: string, from?: typeof REFINEMENTS_PLAN_SOURCE): string {
+  const path = `${workflowHref(workflowId)}/rounds/${roundId}`;
+  return from === REFINEMENTS_PLAN_SOURCE ? `${path}?from=${REFINEMENTS_PLAN_SOURCE}` : path;
 }
 
 /** Where a custom refinement of a workflow is started. */

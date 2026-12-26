@@ -54,11 +54,11 @@ it("interleaves signed batches and links to the service-selected plan before the
   expect(within(card).getByText("Goal 3")).toBeVisible();
   expect(within(card).getByText("Plan done")).toBeVisible();
   expect(within(card).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
-    "href", `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1`,
+    "href", `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
   );
   expect(within(card).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
-    `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1`,
-    `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-2`,
+    `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
+    `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-2?from=refinements`,
   ]);
   expect(read.mock.calls.map(([path]) => path)).toEqual([
     "/api/ge/trace-folders", "/api/ge/refinement/refinements",
@@ -80,7 +80,7 @@ it("keeps a tree-only card beside a work run with the same identifier and leaves
   expect(within(tree).queryByRole("heading")).toBeNull();
   expect(within(tree).queryByText("Goal 2")).toBeNull();
   expect(within(tree).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
-    "href", `/tasks/workflows/${workflowId(1)}/rounds/run-2-1`,
+    "href", `/tasks/workflows/${workflowId(1)}/rounds/run-2-1?from=refinements`,
   );
   expect(screen.getByRole("article", { name: "Saved card 1" })).toBeVisible();
 });
