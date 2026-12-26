@@ -35,6 +35,7 @@ from ge_api.db.tables.analyses import (
     PluginSettings,
     PluginSourceDisplay,
     PluginTriggerState,
+    UserPluginCredential,
     UserPluginPick,
 )
 from ge_api.db.tables.analyze_stats import (
@@ -770,6 +771,7 @@ __all__ = [
     "StoredDatasetRounds",
     "StoredCredentialUsage",
     "StudioLoadJob",
+    "UserPluginCredential",
     "UserPluginPick",
     "UserCliModels",
     "GatewayPlatformCatalog",

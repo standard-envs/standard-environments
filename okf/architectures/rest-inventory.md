@@ -40,6 +40,8 @@ The scan parses each non-test `.ts` and `.tsx` file under `web/src/data` (not a 
 
 When the call passes an object with a string `method:`, only operations with that method are reached. With none, every operation at the path is reached, so a file that only reads can appear on a PUT row. The search for that call stops at a function, so a path inside a callback does not take the `method:` of the call that receives the callback. A row's `files` says a data file names the route; it does not say which page loads that file. File names read with `/` on every platform.
 
+The two plugin settings PUTs accept an optional service credential map (STA-1664). The map changes the request body and the card response. It adds no operation to the inventory.
+
 A literal ending in a glued `${...}` (`/settings${path}`) reaches every operation at the path without it and every operation below it, so the routes a helper builds show their caller. The scan cannot tell which of them the helper calls, so such a file can sit on rows it never reaches.
 
 `unresolved` lists the calls the scan cannot settle: each glued literal, and a literal with a path it can read as whose first segment is an API segment but which matches no operation. The scan reads the declared type, not what each caller passes, so a type wider than its callers use leaves a path here that nothing sends, such as `/datasets/{}/leaderboard/round-gap`. A route reached only through a path built elsewhere, such as `${base}/x`, can still have no `files` entry and read as `api-read`. An `unresolved` entry fails nothing by itself. It holds the call's source text, so editing that text changes the file and `--check` then asks for a regeneration.

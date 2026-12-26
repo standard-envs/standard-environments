@@ -41,7 +41,9 @@ import {
   type PluginPick,
   type PluginRole,
   type PluginRun,
+  type PluginServiceCredential,
   type PluginSettings,
+  type PluginSettingsWrite,
   type PluginSignIn,
 } from "@/data/plugin-settings-client";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -55,7 +57,7 @@ import { useIdentity } from "@/lib/identity";
 import { nextWriteSequence } from "@/lib/pending-writes";
 import { cn, formatViewerDate } from "@/lib/utils";
 
-import { pluginSettingsHref } from "./settings-sections";
+import { pluginSettingsHref, settingsSectionHref } from "./settings-sections";
 
 import { PluginSourcesSection } from "./plugin-sources";
 
@@ -147,7 +149,7 @@ export function Plugins() {
           </div>
         </header>
         <PluginForm
-          key={opened.plugin}
+          key={JSON.stringify([identity.userId, opened.plugin])}
           plugin={opened}
           cards={plugins.data}
           admin={capabilities.isAdmin}
@@ -396,6 +398,7 @@ function PickSelector({
   saved,
   clis,
   onReport,
+  onEdit,
   external = false,
   ownLevels = false,
   ownPicks = false,
@@ -404,6 +407,7 @@ function PickSelector({
   saved: PluginPick & Pick<PluginSettings, "gateway">;
   clis: readonly string[];
   onReport: (report: RoleReport) => void;
+  onEdit?: () => void;
   external?: boolean;
   ownLevels?: boolean;
   ownPicks?: boolean;
@@ -448,6 +452,7 @@ function PickSelector({
   }, [reported]);
   /** The harness box's one card. Emptying it goes back to the default where picks are one's own. */
   const choose = (next: readonly RunTargetSelection[]) => {
+    onEdit?.();
     if (next.length > 0) setChosen([next[0]]);
     else setChosen(ownPicks ? null : []);
   };
@@ -487,7 +492,7 @@ function PickSelector({
           <span className="text-[12px] text-muted">Uses your default</span>
         ) : null}
         {ownPicks && chosen !== null ? (
-          <Button type="button" size="sm" className="justify-self-start" onClick={() => setChosen(null)}>
+          <Button type="button" size="sm" className="justify-self-start" onClick={() => choose([])}>
             Use my default
           </Button>
         ) : null}
@@ -518,8 +523,50 @@ function accessLabel(plugin: PluginSettings): string {
   return plugin.external ? "Who its runner may ask as" : "Who can launch it";
 }
 
-/** One plugin's settings form: the run form's own picker for how its runs are made, one
- *  for each role a plugin declares. An admin also sets who may launch it and sees its runs. */
+/** One service credential choice from the current account's live vault. */
+function PluginServiceCredentialField({
+  slot,
+  selected,
+  disabled,
+  choose,
+}: {
+  slot: PluginServiceCredential;
+  selected: string | null | undefined;
+  disabled: boolean;
+  choose: (next: string | null) => void;
+}) {
+  const { identity } = useIdentity();
+  const vault = useVault(identity.userId);
+  const credentials = vault.resources.credentials?.filter(
+    (row) => row.provider === slot.provider && slot.kinds.includes(row.kind) && row.usable && !row.revokedAt,
+  ) ?? [];
+  const present = credentials.some((row) => row.id === selected);
+  const unavailable = selected !== undefined && !present;
+  const known = selected === null || (!vault.isLoading && !vault.error);
+  return (
+    <div className="grid max-w-[340px] gap-1">
+      <label className="grid gap-1 text-[12px] text-muted">
+        {slot.title}
+        <select
+          className="input"
+          value={unavailable ? "unavailable" : selected ?? ""}
+          disabled={disabled}
+          onChange={(event) => choose(event.target.value || null)}
+        >
+          <option value="">None</option>
+          {unavailable ? <option value="unavailable" disabled>{known ? "Unavailable key" : "Saved key"}</option> : null}
+          {credentials.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
+        </select>
+      </label>
+      {unavailable && known ? <p className="text-warn">Choose another key or select None to clear it.</p> : null}
+      {!vault.isLoading && !vault.error && credentials.length === 0 ? (
+        <Link className="text-accent hover:underline" href={settingsSectionHref("credentials")}>Add a key in Credentials</Link>
+      ) : null}
+    </div>
+  );
+}
+
+/** Edit a plugin's own card and save the fields the viewer changed. */
 function PluginForm({
   plugin,
   cards,
@@ -542,15 +589,32 @@ function PluginForm({
     setLaunch(plugin.launch);
   }
   const roles: readonly PluginRole[] = plugin.roles ?? [];
+  const serviceSlots = plugin.serviceCredentials ?? [];
+  const targeted = serviceSlots.length > 0;
+  const [editedRoles, setEditedRoles] = useState<ReadonlySet<string>>(() => new Set());
+  const [serviceEdits, setServiceEdits] = useState<Readonly<Record<string, string | null>>>({});
   const [reports, setReports] = useState<Readonly<Record<string, RoleReport>>>({});
   const report = useCallback(
     (key: string) => (next: RoleReport) => setReports((current) => ({ ...current, [key]: next })),
     [],
   );
   const keys = roles.length > 0 ? roles.map((role) => role.role) : [SINGLE];
-  const blocked = keys.some((key) => reports[key]?.blocked);
+  const blocked = keys.some((key) => (!targeted || editedRoles.has(key)) && reports[key]?.blocked);
+  const switchEdited = admin && launch !== plugin.launch;
+  const hasEdits = switchEdited || editedRoles.size > 0 || Object.keys(serviceEdits).length > 0;
   const save = useMutation({
     mutationFn: () => {
+      if (targeted) {
+        const changes: PluginSettingsWrite = {
+          serviceCredentialPicks: serviceEdits,
+          ...(switchEdited ? { launch } : {}),
+          ...(editedRoles.size
+            ? { rolePicks: Object.fromEntries(roles.filter((role) => editedRoles.has(role.role))
+                .map((role) => [role.role, reports[role.role]?.pick ?? UNSET])) }
+            : {}),
+        };
+        return admin ? savePluginSettings(plugin.plugin, changes) : saveOwnPluginPick(plugin.plugin, changes);
+      }
       const picks =
         roles.length > 0
           ? {
@@ -560,8 +624,12 @@ function PluginForm({
           : (reports[SINGLE]?.pick ?? UNSET);
       return admin ? savePluginSettings(plugin.plugin, { launch, ...picks }) : saveOwnPluginPick(plugin.plugin, picks);
     },
-    onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
-    onSuccess: /** Keep the answer shown, and cached for a hold that ends before the replica shows it. */ (saved, _write, context) => {
+    onMutate: /** Capture the displayed draft and the request's start order. */ () => ({
+      sequence: nextWriteSequence(), editedRoles, serviceEdits,
+    }),
+    onSuccess: /** Keep the answer shown during replica lag and discard the submitted draft. */ (saved, _write, context) => {
+      setEditedRoles((current) => current === context?.editedRoles ? new Set() : current);
+      setServiceEdits((current) => current === context?.serviceEdits ? {} : current);
       if (holdPluginSave(identity.userId, saved, context?.sequence)) {
         queryClient.setQueryData(pluginCardsKey(identity.userId, admin), withSavedCard(cards, saved));
       }
@@ -604,15 +672,30 @@ function PluginForm({
           <Panel title="How it runs">
             {roles.length > 0 ? (
               roles.map((role) => (
-                <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(plugin, launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} external={plugin.external} ownLevels ownPicks={plugin.ownPicks} />
+                <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(plugin, launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} external={plugin.external} ownLevels ownPicks={plugin.ownPicks}
+                  onEdit={targeted ? () => setEditedRoles((current) => new Set(current).add(role.role)) : undefined}
+                />
               ))
             ) : (
               <PickSelector key={plugin.launch} label={pickLegend(plugin, launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} external={plugin.external} ownLevels />
             )}
           </Panel>
+          {serviceSlots.length ? (
+            <Panel title="Service credentials">
+              {serviceSlots.map((slot) => (
+                <PluginServiceCredentialField
+                  key={slot.name}
+                  slot={slot}
+                  selected={Object.hasOwn(serviceEdits, slot.name) ? serviceEdits[slot.name] : plugin.serviceCredentialPicks?.[slot.name]}
+                  disabled={save.isPending}
+                  choose={(next) => setServiceEdits((current) => ({ ...current, [slot.name]: next }))}
+                />
+              ))}
+            </Panel>
+          ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
-            <Button type="submit" variant="primary" disabled={save.isPending || (blocked && launch !== "off")}>
+            {/* Legacy cards let admins save Off over a bad pick. */}
+            <Button type="submit" variant="primary" disabled={save.isPending || (targeted ? !hasEdits || blocked : blocked && launch !== "off")}>
               {save.isPending ? "Saving…" : "Save"}
             </Button>
             {!setUp && !plugin.ownPicks ? (

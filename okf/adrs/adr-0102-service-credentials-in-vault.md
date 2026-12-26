@@ -26,7 +26,7 @@ Add a `SERVICE_PROVIDERS` registry (`packages/ge-core/src/ge_core/models/service
 
 Validate service keys on save and secret replacement with a read-only GraphQL `viewer { id }` probe (`_graphql_viewer_probe` in `live_probe.py`) using the raw `Authorization: <key>` header and `follow_redirects=False`. Reject secrets containing non-ASCII, whitespace, or control characters (`require_header_safe_secret` -> HTTP 422) before any HTTP request leaves. Only HTTP 401 or 403 rejects the key as invalid (HTTP 422); HTTP 200 responses with a non-empty `errors` array, partial errors, missing `data.viewer.id`, invalid JSON, redirects, rate limits, or upstream outages return `ProbeVerdict.UNAVAILABLE` (HTTP 503) without echoing provider response bodies.
 
-Exclude service credentials from every model, plugin, default, and job-environment path:
+Exclude service credentials from model and model-plugin picks, defaults and job environments:
 - `env_for` raises `CredentialNotMaterialisable` for every kind on a service provider, and `reject_kind_without_a_path` refuses any kind outside the provider's row before registration or proxy discovery.
 - `assert_usable_for_run`, `select_credentials_for_job`, `candidate_credentials_for_agent`, and `rerun_credential` exclude service credentials (`_is_service_credential`), while preserving existing compute credential behavior.
 - `set_default_credential` refuses service credentials (HTTP 409) and `CredentialVault` hides `Make default` for service rows even when deployment option metadata is missing or stale.
@@ -38,4 +38,4 @@ Exclude service credentials from every model, plugin, default, and job-environme
 
 ## Consequences
 
-Linear personal API keys use the existing vault's encryption, add, replace, revoke, and exact-value scrubbing without entering model, default, plugin-pick, or job-environment flows. Plugin selection and scoped Linear API calls build on this vault row in follow-up work under STA-1620 without altering model-pick storage or defaults.
+Linear personal API keys use the existing vault's encryption, add, replace, revoke and exact-value scrubbing. [ADR-0103](adr-0103-plugin-service-credential-choices.md) records how an owner selects a vault reference from the Workflow refinement card.

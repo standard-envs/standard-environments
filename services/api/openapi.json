@@ -20562,6 +20562,21 @@
             },
             "title": "Roles",
             "type": "object"
+          },
+          "service_credential_picks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Service Credential Picks",
+            "type": "object"
           }
         },
         "title": "PluginOwnPickWrite",
@@ -20941,6 +20956,37 @@
         "title": "PluginRunRead",
         "type": "object"
       },
+      "PluginServiceCredentialRead": {
+        "description": "One manifest slot and the vault metadata it accepts.",
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CredentialProvider"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "provider",
+          "kinds"
+        ],
+        "title": "PluginServiceCredentialRead",
+        "type": "object"
+      },
       "PluginSettingsRead": {
         "description": "One shipped plugin with its admin settings.",
         "properties": {
@@ -21071,6 +21117,28 @@
               "$ref": "#/components/schemas/PluginRoleRead"
             },
             "title": "Roles",
+            "type": "array"
+          },
+          "service_credential_picks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Service Credential Picks",
+            "type": "object"
+          },
+          "service_credentials": {
+            "items": {
+              "$ref": "#/components/schemas/PluginServiceCredentialRead"
+            },
+            "title": "Service Credentials",
             "type": "array"
           },
           "sign_ins": {
@@ -21212,6 +21280,21 @@
               "$ref": "#/components/schemas/PluginPickWrite"
             },
             "title": "Roles",
+            "type": "object"
+          },
+          "service_credential_picks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Service Credential Picks",
             "type": "object"
           }
         },

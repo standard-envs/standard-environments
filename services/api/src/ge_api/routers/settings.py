@@ -172,6 +172,7 @@ from ge_api.services.plugin_runs import (
     external_order,
     load,
     own_plugin_picks,
+    own_plugin_service_credentials,
     picks_through_gateway,
     plugin_launch,
     plugin_role_settings,
@@ -1456,12 +1457,14 @@ def _plugin_read(
     picked: PluginSettings | UserPluginPick | None,
     credential: UserCredential | None = None,
     roles: list[PluginRoleRead] | None = None,
+    service_credential_picks: dict[str, UUID | None] | None = None,
 ) -> PluginSettingsRead:
     """One shipped plugin's card: *row* holds its switch and *picked* its pick; an
     unsaved plugin shows the defaults."""
     return PluginSettingsRead(
         **card_facts(found),
         roles=roles or [],
+        service_credential_picks=service_credential_picks or {},
         launch=plugin_launch(found, row),
         agent=picked.agent if picked else None,
         model=picked.model if picked else None,
@@ -1485,6 +1488,9 @@ async def _plugin_cards(
     names = [item.name for item, _ in found]
     saved = await plugin_role_settings(session, names)
     mine = await own_plugin_picks(session, principal.user_id, names)
+    service_picks = await own_plugin_service_credentials(
+        session, principal.user_id, [item for item, _ in found]
+    )
     shown: list[
         tuple[
             Plugin,
@@ -1520,6 +1526,7 @@ async def _plugin_cards(
             if picked and picked.credential_id
             else None,
             _role_reads(item, roles, credentials),
+            service_picks.get(item.name),
         )
         for item, row, roles, picked in shown
     ]
@@ -1941,6 +1948,17 @@ def _plugin_save_refusals(
         ) from exc
 
 
+def _service_credential_patch(
+    body: PluginOwnPickWrite,
+) -> dict[str, UUID | None] | None:
+    """Tell a targeted save from a legacy save, including when the patch is empty."""
+    return (
+        body.service_credential_picks
+        if "service_credential_picks" in body.model_fields_set
+        else None
+    )
+
+
 @router.put(
     "/plugins/mine/{name}",
     response_model=PluginSettingsRead,
@@ -1961,6 +1979,7 @@ async def put_own_plugin_pick(
             name,
             pick=_plugin_pick(body),
             roles={role: _plugin_pick(write) for role, write in body.roles.items()},
+            service_credential_picks=_service_credential_patch(body),
         )
     row = await session.get(PluginSettings, name)
     return (await _plugin_cards(session, principal, [(load(name), row)]))[0]
@@ -1980,14 +1999,18 @@ async def put_plugin_settings(
 ) -> PluginSettingsRead:
     """Admins only; the credential must be the admin's own, as runs are submitted as
     its owner."""
+    service_picks = _service_credential_patch(body)
     with _plugin_save_refusals():
         row = await save_settings(
             session,
             principal,
             name,
-            launch=body.launch,
+            launch=body.launch
+            if service_picks is None or "launch" in body.model_fields_set
+            else None,
             pick=_plugin_pick(body),
             roles={role: _plugin_pick(write) for role, write in body.roles.items()},
+            service_credential_picks=service_picks,
         )
     return (await _plugin_cards(session, principal, [(load(name), row)]))[0]
 

@@ -78,6 +78,15 @@ def card_facts(found: Plugin) -> dict[str, Any]:
         ).model_dump(mode="json")
         if sources is not None
         else None,
+        "service_credentials": [
+            {
+                "name": slot.name,
+                "title": slot.title,
+                "provider": slot.provider.credential_provider.value,
+                "kinds": [kind.value for kind in slot.provider.credential_kinds],
+            }
+            for slot in manifest.service_credentials
+        ],
         "sign_ins": [
             {"name": row.name, "title": row.title} for row in manifest.sign_ins
         ],

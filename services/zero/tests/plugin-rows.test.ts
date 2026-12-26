@@ -5,7 +5,7 @@ import {handleQueryRequest} from '@rocicorp/zero/server';
 import {queries} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
 
-type Name = 'plugins.cards' | 'plugins.picks' | 'plugins.settings' | 'plugins.roleSettings';
+type Name = 'plugins.cards' | 'plugins.picks' | 'plugins.serviceCredentials' | 'plugins.settings' | 'plugins.roleSettings';
 
 /** Transform the actual named plugin query for this viewer and stored role. */
 async function queryAST(name: Name, role: string): Promise<AST> {
@@ -59,11 +59,20 @@ test('own picks open by the token account alone, for an admin too', /** Saved pi
   }
 });
 
+test('service picks follow the token owner for every role', /** No shared service choices. */ async () => {
+  for (const role of ['admin', 'dev', 'contributor']) {
+    const ast = await queryAST('plugins.serviceCredentials', role);
+    assert.equal(ast.table, 'user_plugin_credentials');
+    assert.deepEqual(ast.where, equals('user_id', 'alice'));
+  }
+});
+
 test('the pick tables publish their route flag and never who saved a switch', /** Keep `updated_by` out of the replica. */ async () => {
   const published = await import('../publication.json', {with: {type: 'json'}});
   const columns = /** One table's published columns. */ (name: string): string[] =>
     published.default.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns ?? [];
   assert.deepEqual(columns('plugin_cards'), ['card', 'launch', 'plugin']);
+  assert.deepEqual(columns('user_plugin_credentials'), ['credential_id', 'plugin', 'slot', 'user_id']);
   for (const name of ['plugin_settings', 'plugin_role_settings', 'user_plugin_picks']) {
     assert.ok(columns(name).includes('via_gateway'), name);
     assert.ok(!columns(name).includes('updated_by'), name);

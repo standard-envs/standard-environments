@@ -63,3 +63,13 @@ it("asks REST nothing for a disabled read, though a save's one shot has ended", 
 
   expect(listed).not.toHaveBeenCalled();
 });
+
+it("holds a service clear until the replica drops the slot row", () => {
+  const stale = { ...card("workflow-refinement"), serviceCredentialPicks: { linear: null } };
+  const saved = { ...stale, serviceCredentialPicks: {} };
+  holdPluginSave("me", saved, 1);
+  const [write] = pendingWrites("plugin-cards:me");
+
+  expect(write.matches([stale])).toBe(false);
+  expect(write.matches([saved])).toBe(true);
+});

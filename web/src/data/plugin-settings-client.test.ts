@@ -266,3 +266,33 @@ describe("plugin settings roles", () => {
     ]);
   });
 });
+
+it("sends a service clear without resending the role or admin access switch", async () => {
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json({
+      ...PLUGIN_WIRE,
+      service_credentials: [{ name: "linear", title: "Linear key", provider: "linear", kinds: ["api_key"] }],
+      service_credential_picks: {},
+    });
+  }));
+
+  try {
+    const cleared = await savePluginSettings("workflow-refinement", {
+      serviceCredentialPicks: { linear: null },
+    });
+    await saveOwnPluginPick("workflow-refinement", {
+      serviceCredentialPicks: {},
+      rolePicks: { agent: NOTHING },
+    });
+    expect(bodies).toEqual([
+      { service_credential_picks: { linear: null } },
+      { roles: { agent: PICK_WIRE }, service_credential_picks: {} },
+    ]);
+    expect(cleared.serviceCredentials?.[0].provider).toBe("linear");
+    expect(cleared.serviceCredentialPicks).toEqual({});
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

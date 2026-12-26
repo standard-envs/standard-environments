@@ -1016,6 +1016,15 @@
       ]
     },
     {
+      "table": "user_plugin_credentials",
+      "columns": [
+        "credential_id",
+        "plugin",
+        "slot",
+        "user_id"
+      ]
+    },
+    {
       "table": "user_plugin_picks",
       "columns": [
         "agent",

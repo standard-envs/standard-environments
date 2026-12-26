@@ -405,8 +405,7 @@ GraphQL `errors` (including partial errors alongside `data`), missing or blank
 (HTTP 503, `"Linear validation is temporarily unavailable"`) without echoing
 provider response bodies.
 
-Every model, default, plugin-pick, and job-environment path excludes service
-credentials: `assert_usable_for_run`, `select_credentials_for_job`,
+Model picks, defaults and job environments exclude service credentials: `assert_usable_for_run`, `select_credentials_for_job`,
 `candidate_credentials_for_agent`, and `rerun_credential` skip or refuse them;
 `set_default_credential` raises `CredentialUnusable` (HTTP 409); `login_parts`
 returns `()` and `resolve_start_env` refuses them with `TaskSecretMissing`;
@@ -420,6 +419,12 @@ excludes service, compute, task, and admin credentials, falling back to
 stale. No guessed Linear token prefix regex is added to
 `sensitive-key-policy.json`; saved keys are scrubbed by exact value through
 `live_secrets` / `current_secrets`.
+
+Workflow refinement stores its optional Linear key choice as a vault UUID in
+`user_plugin_credentials`. Settings checks the caller owns a usable key for
+the manifest's service. Replacing vault material keeps the UUID. Choosing
+**None** removes the selection row. [ADR-0103](../adrs/adr-0103-plugin-service-credential-choices.md)
+covers the card's access and unavailable state.
 
 ## Task secrets (2026-10-29)
 

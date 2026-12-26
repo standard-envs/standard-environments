@@ -1,0 +1,182 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/adrs/adr-0102-service-credentials-in-vault.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/adrs/adr-0103-plugin-service-credential-choices.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:03.087238Z"
+  kind: reread
+  status: pass
+  method: "Read the edited service selection paragraphs against the manifest and registry, both plugin PUTs and card reads, UserPluginCredential and its migration, the Zero publication and query, and the Settings form. Checked model-row trigger boundaries and the existing guide block. Other sections and deployed behavior were not reread."
+  details: "Added optional owner service credentials on Workflow refinement with separate storage, revocation and deletion display, and owner-scoped Zero sync."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/runbooks/incident-response.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1664"
+  at: "2026-12-26T17:31:04.962812Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the settings route, plugin manifest, ORM, OpenAPI, replication and web hunks with the governed source references. Searched these notes for the plugin settings routes, model picks, plugin card, Workflow refinement, and the guide slug. Read matching passages where relevant. Other passages were not reread."
+  details: "The changes are confined to Workflow refinement service choices. These notes are included by shared schema, exports, settings router, plugin web files or a Zero note dependency."
