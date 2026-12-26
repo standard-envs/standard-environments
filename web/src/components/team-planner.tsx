@@ -4,10 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
+  applyStudioEndpointDetail,
   createStudioSave,
-  recordFailedRefresh,
-  recordSupersededRefresh,
-  recordUnverifiedStudioModel,
+  freshStudioEndpoints,
+  refreshStudioEndpointSettings,
   verifyLaunchStudioRefreshes,
   type PendingStudioRefresh,
   type ReconcileModelSpec,
@@ -23,6 +23,7 @@ import { providerLabel } from "@/lib/credential-catalog";
 import { seatEffortLabel } from "@/lib/effort-label";
 import {
   samplingPendingRefusal,
+  STUDIO_RELOAD_REFUSAL,
   studioLoadNotices,
   studioLoadNoticeText,
   studioLoadRefusal,
@@ -51,7 +52,6 @@ type Version = { id: string; title: string; version: number | string; tags?: rea
 type Refusals = Readonly<Record<string, string>>;
 type StudioStatus = { readonly refusal: string | null; readonly notices: readonly string[] };
 const EMPTY_STUDIO_STATUS: StudioStatus = { refusal: null, notices: [] };
-const RELOAD_REFUSAL = "A self-hosted model is reloading; wait for it to finish before launching.";
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
 /** A seat is judged from its roster row alone, so the planner passes no key's own list.
@@ -178,142 +178,78 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   }), [vault.actions]);
 
   /** Reuse the awaited endpoint list when its query is fresh and idle. */
-  function freshRestEndpoints() {
-    const query = queryClient.getQueryCache().find<readonly ModelEndpoint[]>({
-      queryKey: queryKeys.endpoints(user),
-      exact: true,
-    });
-    return query?.isActive()
-      && query.state.status === "success"
-      && query.state.fetchStatus === "idle"
-      && !query.state.isInvalidated
-      && query.state.data
-      ? studioAliasHandoff.reconcile(query.state.data)
-      : undefined;
-  }
+  const freshRestEndpoints = () =>
+    freshStudioEndpoints(queryClient, queryKeys.endpoints(user), studioAliasHandoff.reconcile);
 
   /** Apply one verified owner-detail snapshot to handoff state, launch tracking, and matching picks only. */
-  function applyEndpointDetail(
+  const applyEndpointDetail = (
     current: ModelEndpoint,
     save: StudioSave | null,
     modelsToReconcile: readonly ReconcileModelSpec[],
-  ) {
-    if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
-    if (save) save.endpoints.set(current.id, current);
-    const previous = endpoints?.find((endpoint) => endpoint.id === current.id);
-    const aliases = new Map<string, string>();
-    for (const model of previous?.models ?? []) {
-      const next = current.models.find((candidate) => candidate.modelId === model.modelId);
-      if (next && next.gatewayAlias !== model.gatewayAlias) aliases.set(model.gatewayAlias, next.gatewayAlias);
-    }
-    for (const { modelId, liveModel, extraPreviousAliases, requirePresent } of modelsToReconcile) {
-      const next = current.models.find((candidate) => candidate.modelId === modelId);
-      const modelKey = `${current.id}:${modelId}`;
-      if (!next) {
-        if (requirePresent) {
-          throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
-        }
-        if (liveModel) recordUnverifiedStudioModel(unverifiedStudioModels.current, current.id, liveModel);
-        continue;
-      }
-      if (save) save.verifiedModels.add(modelKey);
-      unverifiedStudioModels.current.delete(modelKey);
-      if (liveModel) studioAliasHandoff.remember(current, liveModel);
-      const previousAliases = liveModel ? [liveModel.gatewayAlias, ...extraPreviousAliases] : extraPreviousAliases;
-      for (const previousAlias of previousAliases) {
-        if (previousAlias !== next.gatewayAlias) aliases.set(previousAlias, next.gatewayAlias);
-      }
-    }
-    if (!aliases.size) return;
-    const { draft: currentDraft, judgeBackend, judgeModel } = currentStudioPicks.current;
-    const judgeAlias = judgeBackend ? aliases.get(judgeModel) : undefined;
-    const seatHit = Object.values(currentDraft.tasks).some((choices) =>
-      Object.values(choices.seats ?? {}).some(
-        (pick) => "harness" in pick && pick.gateway === "litellm" && !pick.credentialId
-          && pick.providerModelId != null && aliases.has(pick.providerModelId),
-      ),
-    );
-    if (save && (judgeAlias || seatHit)) save.rekeyed = true;
-    setDraft((previousDraft) => {
-      let changed = false;
-      const tasks = Object.fromEntries(
-        Object.entries(previousDraft.tasks).map(([taskId, choices]) => {
-          if (!choices.seats) return [taskId, choices];
-          let taskChanged = false;
-          const seats = Object.fromEntries(
-            Object.entries(choices.seats).map(([seatName, pick]) => {
-              if (
-                "harness" in pick
-                && pick.gateway === "litellm"
-                && !pick.credentialId
-                && pick.providerModelId
-                && aliases.has(pick.providerModelId)
-              ) {
-                taskChanged = true;
-                changed = true;
-                return [seatName, { ...pick, providerModelId: aliases.get(pick.providerModelId)! }];
-              }
-              return [seatName, pick];
+  ) =>
+    applyStudioEndpointDetail({
+      current,
+      save,
+      modelsToReconcile,
+      endpoints,
+      unverifiedStudioModels: unverifiedStudioModels.current,
+      rememberAlias: studioAliasHandoff.remember,
+      rekeyAliases: (aliases) => {
+        const { draft: currentDraft, judgeBackend, judgeModel } = currentStudioPicks.current;
+        const judgeAlias = judgeBackend ? aliases.get(judgeModel) : undefined;
+        const seatHit = Object.values(currentDraft.tasks).some((choices) =>
+          Object.values(choices.seats ?? {}).some(
+            (pick) => "harness" in pick && pick.gateway === "litellm" && !pick.credentialId
+              && pick.providerModelId != null && aliases.has(pick.providerModelId),
+          ),
+        );
+        setDraft((previousDraft) => {
+          let changed = false;
+          const tasks = Object.fromEntries(
+            Object.entries(previousDraft.tasks).map(([taskId, choices]) => {
+              if (!choices.seats) return [taskId, choices];
+              let taskChanged = false;
+              const seats = Object.fromEntries(
+                Object.entries(choices.seats).map(([seatName, pick]) => {
+                  if (
+                    "harness" in pick
+                    && pick.gateway === "litellm"
+                    && !pick.credentialId
+                    && pick.providerModelId
+                    && aliases.has(pick.providerModelId)
+                  ) {
+                    taskChanged = true;
+                    changed = true;
+                    return [seatName, { ...pick, providerModelId: aliases.get(pick.providerModelId)! }];
+                  }
+                  return [seatName, pick];
+                }),
+              );
+              return [taskId, taskChanged ? { ...choices, seats } : choices];
             }),
           );
-          return [taskId, taskChanged ? { ...choices, seats } : choices];
-        }),
-      );
-      return changed ? { ...previousDraft, tasks } : previousDraft;
+          return changed ? { ...previousDraft, tasks } : previousDraft;
+        });
+        if (judgeAlias) judge.pickJudgeModel(judgeAlias);
+        return Boolean(judgeAlias || seatHit);
+      },
     });
-    if (judgeAlias) judge.pickJudgeModel(judgeAlias);
-  }
 
   /** Reconcile a model's alias after a Studio action before any launch can proceed. */
-  async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
-    /** Run one owner-detail read and apply it when this selection is still active. */
-    const execute = async () => {
-      if (!endpoints?.some((endpoint) => endpoint.id === endpointId)) return;
-      const staleForSelection = () => !mounted.current || currentSelectionKey.current !== selectionScope;
-      let current: ModelEndpoint;
-      try {
-        current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
-          ?? await fetchEndpoint(endpointId);
-      } catch (detailError) {
-        if (staleForSelection()) {
-          recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
-          if (mounted.current) recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
-          return;
-        }
-        recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
-        recordFailedRefresh(studioSave.current, endpointId, selectedModel, detailError);
-        throw detailError;
-      }
-      if (staleForSelection()) {
-        recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
-        if (mounted.current) recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
-        return;
-      }
-      try {
-        applyEndpointDetail(current, studioSave.current, [{
-          modelId: selectedModel.modelId,
-          liveModel: selectedModel,
-          extraPreviousAliases: [],
-          requirePresent: Boolean(studioSave.current),
-        }]);
-      } catch (applyError) {
-        recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
-        recordFailedRefresh(studioSave.current, endpointId, selectedModel, applyError);
-        throw applyError;
-      }
-    };
-    const tracked = execute().finally(() => {
-      pendingStudioRefreshes.current.delete(pending);
-    });
-    const pending: PendingStudioRefresh = {
+  const refreshStudioSettings = (endpointId: string, selectedModel: EndpointModel) =>
+    refreshStudioEndpointSettings({
       endpointId,
-      modelId: selectedModel.modelId,
-      gatewayAlias: selectedModel.gatewayAlias,
-      promise: tracked,
-    };
-    pendingStudioRefreshes.current.add(pending);
-    await tracked;
-  }
+      selectedModel,
+      endpoints,
+      isMounted: () => mounted.current,
+      isSelectionStale: () => currentSelectionKey.current !== selectionScope,
+      freshRestEndpoints,
+      fetchEndpoint,
+      studioSave,
+      pendingStudioRefreshes: pendingStudioRefreshes.current,
+      unverifiedStudioModels: unverifiedStudioModels.current,
+      applyEndpointDetail,
+    });
 
   /** Save mounted Studio editors and verify alias refreshes before creating any team run group. */
   async function verifyTeamLaunch(tasksToLaunch: readonly { id: string; title: string }[]) {
@@ -381,7 +317,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const pendingTargets = judgeAlias
     ? [...submittedTargets, { harness: "", providerModelId: judgeAlias }]
     : submittedTargets;
-  const judgeReloadRefusal = judgeAlias && activeStudioLoads.has(judgeAlias) ? RELOAD_REFUSAL : null;
+  const judgeReloadRefusal = judgeAlias && activeStudioLoads.has(judgeAlias) ? STUDIO_RELOAD_REFUSAL : null;
   const launchRefusal = offer
     ? null
     : studioStatus.refusal

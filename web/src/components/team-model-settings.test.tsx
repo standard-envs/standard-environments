@@ -140,6 +140,7 @@ type WireEndpoint = {
 
 type RecordedCall = { method: string; path: string; body: unknown };
 
+/** Create a promise with external resolve and reject handles. */
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -150,6 +151,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** Build one production-shaped endpoint model row with Studio load and sampling defaults. */
 function makeModel(overrides: Partial<WireModel> & { model_id: string; gateway_alias: string }): WireModel {
   return {
     display_name: overrides.model_id.split("/").at(-1) ?? overrides.model_id,
@@ -193,6 +195,7 @@ function makeModel(overrides: Partial<WireModel> & { model_id: string; gateway_a
   };
 }
 
+/** Build one production-shaped self-hosted endpoint row. */
 function makeEndpoint(overrides: Partial<WireEndpoint> & { endpoint_id: string; label: string; models: WireModel[] }): WireEndpoint {
   return {
     access: "public_url",
@@ -210,6 +213,7 @@ function makeEndpoint(overrides: Partial<WireEndpoint> & { endpoint_id: string; 
   };
 }
 
+/** Build the synthetic team roster members for preview responses. */
 function makeMembers(includeThird = false) {
   const base = [
     { name: "lead", role: "lead", start: "open", cli: "grok", own_command: false, model_in_command: false, reasoning_in_command: false, model: "grok-4.7", reasoning: "medium" },
@@ -221,6 +225,7 @@ function makeMembers(includeThird = false) {
   return base;
 }
 
+/** Map non-revoked endpoints into agent roster self-hosted model rows. */
 function rosterModels(endpoints: readonly WireEndpoint[]) {
   return endpoints.filter((ep) => !ep.revoked_at).flatMap((ep) =>
     ep.models.map((m) => ({
@@ -238,6 +243,7 @@ function rosterModels(endpoints: readonly WireEndpoint[]) {
   );
 }
 
+/** Build harness routing metadata for the synthetic roster entries. */
 function makeRouting(protocol: string) {
   return {
     classification: "shared-routing",
@@ -256,6 +262,7 @@ function makeRouting(protocol: string) {
   };
 }
 
+/** Build a `GET /agents` page exposing `grok-build` and `claude-code` on the given endpoints. */
 function makeAgentsPayload(endpoints: readonly WireEndpoint[]) {
   const models = rosterModels(endpoints);
   const choices = models.map((m) => m.provider_model_id);
@@ -321,6 +328,7 @@ function makeAgentsPayload(endpoints: readonly WireEndpoint[]) {
   };
 }
 
+/** Build one `POST /run-groups` wire response matching `groupWireSchema`. */
 function makeGroupResponse(groupId: string, taskId: string) {
   return {
     group_id: groupId,
@@ -348,7 +356,8 @@ function makeGroupResponse(groupId: string, taskId: string) {
   };
 }
 
-function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: boolean; includeJudge?: boolean; endpointsError?: number } = {}) {
+/** Mount a stateful in-memory `/api/ge/` stub keyed by `(endpoint_id, model_id)`. */
+function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: boolean; includeJudge?: boolean } = {}) {
   const endpoints = structuredClone(initialEndpoints);
   const calls: RecordedCall[] = [];
   const members = makeMembers(opts.includeThird);
@@ -359,12 +368,14 @@ function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: b
     onListEndpoints?: () => Promise<Response> | Response | undefined;
   } = {};
 
+  /** Look up one active model row by endpoint ID and current gateway alias. */
   function findRow(epId: string, alias: string) {
     const ep = endpoints.find((candidate) => candidate.endpoint_id === epId);
     const model = ep?.models.find((candidate) => candidate.gateway_alias === alias && candidate.disappeared_at === null);
     return ep && model ? { ep, model } : undefined;
   }
 
+  /** Rotate one model's current gateway alias in place on the fake server. */
   function rotateAlias(epId: string, modelId: string, newAlias: string) {
     const ep = endpoints.find((candidate) => candidate.endpoint_id === epId);
     const model = ep?.models.find((candidate) => candidate.model_id === modelId);
@@ -409,7 +420,6 @@ function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: b
       }]);
     }
     if (method === "GET" && path === "/settings/endpoints") {
-      if (opts.endpointsError) return Response.json({ detail: "endpoints failed" }, { status: opts.endpointsError });
       const custom = await hooks.onListEndpoints?.();
       if (custom) return custom;
       return Response.json(structuredClone(endpoints));
@@ -553,6 +563,7 @@ function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: b
   return { endpoints, calls, hooks, rotateAlias, findRow };
 }
 
+/** Render `TeamSetup` inside a fresh `LiveQueryProvider` for the given team tasks. */
 function renderTeam(tasks = [{ id: TASK_1, title: "Team One", version: 1, tags: ["team-harness"] }]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   render(
@@ -565,6 +576,7 @@ function renderTeam(tasks = [{ id: TASK_1, title: "Team One", version: 1, tags: 
   return client;
 }
 
+/** Open *seat* and select `grok-build` on the given self-hosted route and alias. */
 async function pickSeatModel(seat: string, routeLabel: string, modelAlias: string) {
   fireEvent.click(await screen.findByRole("button", { name: `Configure ${seat}` }));
   const harness = await screen.findByRole("combobox", { name: "Harness" });
@@ -606,9 +618,11 @@ it("shares one settings form across two seats on one alias, persists edits, and 
   fireEvent.change(within(panel).getByLabelText("Lanes"), { target: { value: "2" } });
   fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
 
-  await waitFor(() => expect(within(panel).getByRole("button", { name: "Save settings" })).toBeDisabled());
-  expect(server.findRow(EP_1, ALIAS_1)?.model.sampling).toEqual({ temperature: 0.3, top_p: 0.9, top_k: 0, reasoning: "on" });
-  expect(server.findRow(EP_1, ALIAS_1)?.model.load_options?.requested).toMatchObject({ context_length: 65536, lanes: 2, gguf_variant: "Q4_K_M" });
+  await waitFor(() => {
+    expect(server.findRow(EP_1, ALIAS_1)?.model.sampling).toEqual({ temperature: 0.3, top_p: 0.9, top_k: 0, reasoning: "on" });
+    expect(server.findRow(EP_1, ALIAS_1)?.model.load_options?.requested).toMatchObject({ context_length: 65536, lanes: 2, gguf_variant: "Q4_K_M" });
+    expect(within(panel).getByRole("button", { name: "Save settings" })).toBeDisabled();
+  });
 
   fireEvent.click(screen.getByRole("button", { name: "Configure lead" }));
   fireEvent.click(screen.getByRole("button", { name: "Use task default" }));
@@ -667,7 +681,10 @@ it("keeps two endpoints sharing one raw model and an untouched login seat comple
   fireEvent.change(within(forms[0]).getByLabelText("Temperature"), { target: { value: "0.3" } });
   fireEvent.change(within(forms[0]).getByLabelText("Top-k"), { target: { value: "0" } });
   fireEvent.click(within(forms[0]).getByRole("button", { name: "Save settings" }));
-  await waitFor(() => expect(within(forms[0]).getByRole("button", { name: "Save settings" })).toBeDisabled());
+  await waitFor(() => {
+    expect(server.findRow(EP_1, ALIAS_1)?.model.sampling).toEqual({ temperature: 0.3, top_p: 0.9, top_k: 0, reasoning: "on" });
+    expect(within(forms[0]).getByRole("button", { name: "Save settings" })).toBeDisabled();
+  });
 
   expect(within(forms[1]).getByLabelText("Temperature")).toHaveValue("0.5");
   expect(within(forms[1]).getByLabelText("Top-k")).toHaveValue("20");

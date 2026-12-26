@@ -284,6 +284,9 @@ export function credentialListingRefusal(
   return null;
 }
 
+export const STUDIO_RELOAD_REFUSAL =
+  "A self-hosted model is reloading; wait for it to finish before launching.";
+
 /** An unloaded Studio target no longer blocks launch (423); unresolved
  *  endpoints (PR 409 finding 3) and a manual load in flight still do. */
 export function studioLoadRefusal(
@@ -308,7 +311,7 @@ export function studioLoadRefusal(
       (target) => target.providerModelId != null && activeLoads.has(target.providerModelId),
     )
   ) {
-    return "A self-hosted model is reloading; wait for it to finish before launching.";
+    return STUDIO_RELOAD_REFUSAL;
   }
   return null;
 }

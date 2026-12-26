@@ -31,6 +31,7 @@ import {
   rosterObservedAt,
   rosterWithListings,
   storedListings,
+  STUDIO_RELOAD_REFUSAL,
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
@@ -191,7 +192,7 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
   it("refuses launch while the chosen Studio model is reloading (PR 409 round 4)", () => {
     expect(
       studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set([ALIAS])),
-    ).toMatch(/reloading/i);
+    ).toBe(STUDIO_RELOAD_REFUSAL);
     expect(
       studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set(["other"])),
     ).toBeNull();

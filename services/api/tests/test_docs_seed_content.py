@@ -1846,8 +1846,13 @@ def test_run_setup_explains_team_model_settings():
     assert "Shared model settings" in text
     assert "alias" in text
     assert "every seat and run" in text
-    assert "switching seats" in text
+    assert "switch seats or tasks" in text
+    assert "mounted" not in text
+    assert "Save settings saves that alias's sampling and load settings" in text
+    assert (
+        "Submit team tasks refuses one Studio server running more than one model"
+        in text
+    )
     assert "Save sampling" in text
     assert "start.sh" in text
-    assert "one model at a time" in text
     assert "judge" in text
