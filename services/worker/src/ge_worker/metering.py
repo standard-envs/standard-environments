@@ -590,9 +590,18 @@ async def _close_job_attempts(
         record = phases.get(attempt.attempt_key)
         approximations: tuple[str, ...] = ()
         preempted_slices = (record.get("preempted_slices") or ()) if record else ()
+        reported = (
+            AttemptOutcome.COMPLETED
+            if record and record.get("state") == PHASE_SUCCEEDED
+            else None
+        )
         if record is not None:
             if preempted_slices:
                 running_at = _when(record.get("final_running_at"))
+                if running_at is None and reported is not None:
+                    running_at = _when(preempted_slices[-1].get("ended_at")) or _when(
+                        record.get("running_at")
+                    )
             else:
                 running_at = _when(record.get("machine_started_at")) or _when(
                     record.get("running_at")
@@ -603,13 +612,9 @@ async def _close_job_attempts(
             approximations = ("launch_to_terminal", *unavailable)
         else:
             running_at, ended_at = None, now
-        reported = (
-            AttemptOutcome.COMPLETED
-            if record and record.get("state") == PHASE_SUCCEEDED
-            else None
-        )
         preempted = bool(record and record.get("preempted")) or (
-            reported is None
+            record is not None
+            and reported is None
             and status is RunStatus.FAILED
             and job.failure_reason == PREEMPTED_REASON
         )

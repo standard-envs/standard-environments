@@ -1032,7 +1032,7 @@ class GcpBatchRunner:
         try:
             clients = await self._c()
             found = await clients.batch.task_preemptions(view.task_group)
-        except Exception as exc:  # noqa: BLE001 -- metering fails open per ruling A1
+        except Exception as exc:  # noqa: BLE001 -- usage metering must not fail a run
             logger.warning("preemption read failed for %s: %s", view.name, exc)
             return record
         if found is None:
@@ -5347,11 +5347,12 @@ def _ending(record: PhaseRecord, now: datetime, *, completed: bool) -> PhaseEndi
         and record.preempted_slices[0].running_at is not None
     ):
         slices[0]["running_at"] = record.machine_started_at.isoformat()
-    running_at = (
-        record.final_running_at
-        if slices
-        else (record.machine_started_at or record.running_at)
-    )
+    if slices:
+        running_at = record.final_running_at
+        if running_at is None and completed:
+            running_at = record.preempted_slices[-1].ended_at or record.running_at
+    else:
+        running_at = record.machine_started_at or record.running_at
     return PhaseEnding(
         attempt_key=record.job_name.rsplit("/", 1)[-1],
         running_at=running_at,

@@ -354,8 +354,7 @@ async def test_preempted_spot_slices_split_from_the_counting_run(
 async def test_exhausted_spot_retries_mark_handle_preempted_and_keep_failure_reason(
     tmp_path: Path,
 ) -> None:
-    """Non-operator Spot retries exhausted record `preempted=True` and slices while
-    leaving retryable `failure_reason` untouched (ruling B1)."""
+    """Non-operator Spot retries exhausted record `preempted=True` and keep failure."""
     from ge_core.gcp_batch.client import FAILED, PreemptedSlice, TaskPreemptions
 
     h, _ = _metered(tmp_path)
@@ -393,7 +392,7 @@ async def test_exhausted_spot_retries_mark_handle_preempted_and_keep_failure_rea
 async def test_standard_phase_skips_preemption_reads_and_spot_fails_open(
     tmp_path: Path,
 ) -> None:
-    """STANDARD jobs skip `task_preemptions`; Spot read errors fail open (ruling A1)."""
+    """STANDARD jobs skip `task_preemptions`; Spot read errors fail open."""
     h, meter = _metered(tmp_path / "std")
     spec = h.spec()
     handle = await h.launch(spec)

@@ -292,17 +292,17 @@ def parse_task_preemptions(events: Sequence[Any]) -> TaskPreemptions:
         state = getattr(event, "task_state", None)
         execution = getattr(event, "task_execution", None)
         exit_code = getattr(execution, "exit_code", 0) or 0
-        if "to ASSIGNED" in desc or state == states.ASSIGNED:
+        if exit_code == PREEMPTION_EXIT_CODE:
+            if not last_was_preemption:
+                slices.append(PreemptedSlice(cur_running_at, stamp))
+                cur_running_at = None
+                last_was_preemption = True
+        elif "to ASSIGNED" in desc or state == states.ASSIGNED:
             last_was_preemption = False
         elif "to RUNNING" in desc or state == states.RUNNING:
             if cur_running_at is None:
                 cur_running_at = stamp
             last_was_preemption = False
-        elif exit_code == PREEMPTION_EXIT_CODE:
-            if not last_was_preemption:
-                slices.append(PreemptedSlice(cur_running_at, stamp))
-                cur_running_at = None
-                last_was_preemption = True
         elif "to SUCCEEDED" in desc or state == states.SUCCEEDED or exit_code:
             last_was_preemption = False
     if last_was_preemption:
