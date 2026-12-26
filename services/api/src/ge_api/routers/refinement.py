@@ -220,6 +220,8 @@ async def _round_repository(
     document: dict[str, Any],
 ) -> RoundRepository | None:
     """Read the repository pin matching the selected round of the signed response."""
+    # Review note: the hosted round GET emits one detail for the requested round.
+    # The shared records schema also covers workflow archives with multiple details.
     match document:
         case {
             "rounds": [
