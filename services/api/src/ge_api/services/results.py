@@ -82,11 +82,7 @@ from ge_api.db.tables import (
     TrialTeamMember,
 )
 from ge_api.services.bundles import harbor_content_digest_from_entries
-from ge_api.services.effective_effort import (
-    SEAT_COLUMNS,
-    record_default_efforts,
-    team_levels,
-)
+from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     PROVIDER_DEFAULT,
@@ -3215,20 +3211,7 @@ async def ingest_trial_result(
     )
     if efforts_ran:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(efforts_ran)
-    merged_members: tuple[TeamMemberEvidence, ...] = ()
-    team_evidence_authoritative = (
-        team_sidecars_allowed and evidence.team_evidence_authoritative
-    )
-    if harness == TEAM_HARNESS:
-        record = (
-            evidence.agent_record if evidence.agent_record is not None else trial_result
-        )
-        # The plan is the job's own, so it is kept when the run's files are not trusted.
-        merged_members = merge_team_member_evidence(
-            evidence.team_members if team_evidence_authoritative else (),
-            planned_seats=planned_team_seats,
-            result_payload=record if team_sidecars_allowed else {},
-        )
+
     retained = (
         dict(evidence.retained_metrics)
         if evidence.retained_metrics is not None
@@ -3539,30 +3522,13 @@ async def ingest_trial_result(
             .where(Trial.trial_id == trial_id)
             .values(**configuration_columns(evaluated))
         )
-    label_efforts: Sequence[str] = efforts_ran
-    if harness == TEAM_HARNESS:
-        await _ingest_team_members(
-            session,
-            trial_id,
-            merged_members,
-            authoritative=team_evidence_authoritative,
-            scrub=scrub,
-        )
-        # A lineup's leaderboard and board rows are labelled by the agents stored now,
-        # which a replay may have kept from an earlier read.
-        stored_seats = await session.execute(
-            sa.select(*SEAT_COLUMNS).where(TrialTeamMember.trial_id == trial_id)
-        )
-        label_efforts = team_levels(stored_seats.all(), efforts_ran)
     if isinstance(evaluated, UnrecordedReason):
         # One warning per ingest of an unrecorded trial, so more of them after a
         # Harbor pin move show in the logs the same day.
         logger.warning(
             "evaluation config unrecorded: %s (trial %s)", evaluated.value, trial_id
         )
-    elif await record_default_efforts(
-        session, evaluated[0], evaluated[1], label_efforts
-    ):
+    elif await record_default_efforts(session, evaluated[0], evaluated[1], efforts_ran):
         context.labelled.add(evaluated[1])
     if _context is None:
         await notify_leaderboard_pages(session, configs=context.labelled)
@@ -3616,6 +3582,25 @@ async def ingest_trial_result(
             exception_type=effective_exception_type,
             attempt_failed=attempt_failure is not None,
             reward_withheld=reward_withheld,
+            scrub=scrub,
+        )
+
+    if harness == TEAM_HARNESS:
+        raw_usage_record = (
+            evidence.agent_record if evidence.agent_record is not None else trial_result
+        )
+        authoritative = team_sidecars_allowed and evidence.team_evidence_authoritative
+        # The plan is the job's own, so it is kept when the run's files are not trusted.
+        merged_members = merge_team_member_evidence(
+            evidence.team_members if authoritative else (),
+            planned_seats=planned_team_seats,
+            result_payload=raw_usage_record if team_sidecars_allowed else {},
+        )
+        await _ingest_team_members(
+            session,
+            trial_id,
+            merged_members,
+            authoritative=authoritative,
             scrub=scrub,
         )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +32,7 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import EvaluationConfigurationRead
 from ge_api.services import (
+    effective_effort,
     evaluation_config,
     evaluation_config_backfill,
     ingest,
@@ -43,7 +45,6 @@ from ge_api.services import (
     trial_projection,
 )
 from ge_api.services.evaluation_config import (
-    PROVIDER_DEFAULT,
     TeamClasses,
     UnrecordedReason,
     evaluate_configuration,
@@ -1705,11 +1706,6 @@ class _MockIngestSession:
         if "FROM job_team_seats" in sql:
             seats = self._matching_job_seats(sql, bound)
             return SimpleNamespace(all=lambda: seats)
-        if "FROM trial_team_members" in sql:
-            kept = [
-                TrialTeamMember(**r) for rs in self.team_members.values() for r in rs
-            ]
-            return SimpleNamespace(all=lambda: selected_rows(stmt, kept))
         return SimpleNamespace(
             all=lambda: [],
             tuples=lambda: [],
@@ -2654,19 +2650,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
             role="worker",
             cli="codex",
             model="gpt-6.3-astra",
-            reasoning="medium",
-            harness_version=None,
-            options={},
-            is_scripted=False,
-            is_override=False,
-        ),
-        JobTeamSeat(
-            job_id=job_id,
-            seat_name="agent2",
-            role="worker",
-            cli="pi",
-            model="kimi",
-            reasoning=None,
+            reasoning="high",
             harness_version=None,
             options={},
             is_scripted=False,
@@ -2724,9 +2708,9 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         _evidence=results._TrialEvidence(),
         **_direct_ingest_kwargs(),
     )
-    # Its leaderboard and board rows are labelled by its agents' own levels.
+    # A plan alone labels no leaderboard or board row: only a log's level does.
     assert labelled.await_args is not None
-    assert labelled.await_args.args[-1] == ["medium", PROVIDER_DEFAULT, "high"]
+    assert labelled.await_args.args[-1] == ()
     expected = evaluate_configuration(
         spoofed_payload,
         credential_source=CredentialSource.OWNER_KEYS,
@@ -2743,15 +2727,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
             "agent1": {
                 "cli": "codex",
                 "model": "gpt-6.3-astra",
-                "reasoning": "medium",
-                "harness_version": None,
-                "is_scripted": False,
-                "options": {},
-            },
-            "agent2": {
-                "cli": "pi",
-                "model": "kimi",
-                "reasoning": None,
+                "reasoning": "high",
                 "harness_version": None,
                 "is_scripted": False,
                 "options": {},
@@ -2867,99 +2843,60 @@ async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
     assert states == ["unknown", "completed", "completed"]
 
 
-@pytest.mark.parametrize(
-    ("cli", "harness", "ran", "logged"),
-    [
-        ("claude", "claude-code", "high", False),
-        ("pi", "pi", "off", False),
-        ("claude", "claude-code", "high", True),
-    ],
-    ids=["shared-level", "its-own-level", "only-its-log-says"],
-)
-async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    cli: str,
-    harness: str,
-    ran: str,
-    logged: bool,
+@pytest.mark.parametrize("planned", [None, "xhigh"], ids=["unset", "planned"])
+async def test_a_replay_leaves_a_lineups_logged_level_alone_in_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planned: str | None
 ) -> None:
-    """An agent that ran below its plan keeps that level once its trace is gone."""
+    """The row only grows, so what a first read without the files knew must stay out."""
     job_id, trial_id = uuid4(), uuid4()
-    session = _MockIngestSession(
-        job_seats=[
-            JobTeamSeat(
-                job_id=job_id,
-                seat_name="orchestrator",
-                cli=cli,
-                model="claude-opus-5-5",
-                reasoning="xhigh",
-                options={},
-                is_scripted=False,
-                is_override=False,
-            )
-        ]
-    )
-    labelled = AsyncMock(return_value=False)
-    monkeypatch.setattr(results, "record_default_efforts", labelled)
-    for name in ("_intern_agent", "_intern_model", "notify_leaderboard_pages"):
-        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
-    trace = tmp_path / "t1" / "agent" / "orchestrator" / "trajectory.json"
-    trace.parent.mkdir(parents=True)
-    result = tmp_path / "t1" / "result.json"
-    payload = _team_payload(
-        trial_id=trial_id, seats={"orchestrator": {"cli": cli, "exit": 0}}
-    )
-    result.write_text(json.dumps(payload))
-    extra = {} if logged else {"reasoning_effort": ran}
-    agent = {"name": harness, "extra": extra}
-    trace.write_text(json.dumps({"agent": agent, "steps": []}))
-    if logged:
-        log = trace.parent / "sessions" / "projects" / "-app" / "one.jsonl"
-        log.parent.mkdir(parents=True)
-        log.write_text(json.dumps({"type": "assistant", "perTurnEffort": ran}))
-    for _ in range(2):
-        [read] = results._read_trial_results(tmp_path).candidates
-        await results.ingest_trial_result(
-            cast(AsyncSession, session),
-            cast(dict[str, Any], read.result),
-            job_id=job_id,
-            _evidence=read.evidence,
-            **_direct_ingest_kwargs(),
-        )
-        trace.unlink(missing_ok=True)
-
-    assert [call.args[3] for call in labelled.await_args_list] == [[ran], [ran]]
-
-
-async def test_an_agent_with_no_level_is_labelled_by_the_trials_logs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When only the plan is stored, a logged level stands in for the unset one."""
-    job_id = uuid4()
-    unset = JobTeamSeat(
+    seat = JobTeamSeat(
         job_id=job_id,
         seat_name="orchestrator",
-        cli="claude",
-        model="claude-opus-5-5",
-        reasoning=None,
+        cli="codex",
+        model="gpt-6.3-astra",
+        reasoning=planned,
         options={},
         is_scripted=False,
         is_override=False,
     )
-    labelled = AsyncMock(return_value=False)
-    monkeypatch.setattr(results, "record_default_efforts", labelled)
+    session = _MockIngestSession(job_seats=[seat])
+    row: set[str] = set()
+
+    async def grow(_session: Any, _digest: str, efforts: Sequence[str]) -> bool:
+        """Add to the configuration's row, as its union does."""
+        row.update(efforts)
+        return False
+
+    monkeypatch.setattr(effective_effort, "record_observed_efforts", grow)
     for name in ("_intern_agent", "_intern_model", "notify_leaderboard_pages"):
         monkeypatch.setattr(results, name, AsyncMock(return_value=None))
-    await results.ingest_trial_result(
-        cast(AsyncSession, _MockIngestSession(job_seats=[unset])),
-        _team_payload(seats={"orchestrator": {"cli": "claude", "exit": 0}}),
-        job_id=job_id,
-        _evidence=results._TrialEvidence(reasoning_efforts=("high",)),
-        **_direct_ingest_kwargs(),
+    agent = tmp_path / "t1" / "agent" / "orchestrator"
+    agent.mkdir(parents=True)
+    payload = _team_payload(
+        trial_id=trial_id, seats={"orchestrator": {"cli": "codex", "exit": 0}}
     )
+    (tmp_path / "t1" / "result.json").write_text(json.dumps(payload))
 
-    assert [call.args[3] for call in labelled.await_args_list] == [["high"]]
+    async def read() -> set[str]:
+        """Ingest what the folder holds now, and return the row after it."""
+        [found] = results._read_trial_results(tmp_path).candidates
+        await results.ingest_trial_result(
+            cast(AsyncSession, session),
+            cast(dict[str, Any], found.result),
+            job_id=job_id,
+            _evidence=found.evidence,
+            **_direct_ingest_kwargs(),
+        )
+        return set(row)
+
+    assert await read() == set()
+    log = {"type": "turn_context", "payload": {"effort": "high"}}
+    (agent / "trajectory.json").write_text(
+        json.dumps({"agent": {"name": "codex"}, "steps": []})
+    )
+    (agent / "sessions").mkdir()
+    (agent / "sessions" / "one.jsonl").write_text(json.dumps(log))
+    assert await read() == {"high"}
 
 
 async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_delete(

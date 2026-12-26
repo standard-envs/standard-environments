@@ -587,7 +587,7 @@ async def _capture_grade(
             rewards.append(
                 (params["dimension_m0"], params["value_m0"], params["status_m0"])
             )
-        return Mock(one_or_none=Mock(return_value=None), all=Mock(return_value=[]))
+        return Mock(one_or_none=Mock(return_value=None))
 
     writer: Any = SimpleNamespace(
         execute=AsyncMock(side_effect=execute),

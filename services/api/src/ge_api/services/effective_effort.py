@@ -78,6 +78,8 @@ def team_levels(
             own = [PROVIDER_DEFAULT]
         levels += [level for level in own if level not in levels]
     # A row stored before each agent had its log's level leaves that level over here.
+    # Review finding (show it beside a plan too) shown invalid: such a row does not say
+    # whose log named it, so an agent with a plan keeps that plan.
     rest = [
         level
         for level in (logged if isinstance(logged, (list, tuple)) else ())

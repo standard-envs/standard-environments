@@ -1337,20 +1337,21 @@ def _trial_reasoning_efforts(
     seats: Any,
     configured: object = None,
 ) -> tuple[str, ...]:
-    """A team's own agents, else validated retained efforts, then evaluated identity
-    and agent kwargs, which only a harness with one effort has."""
+    """A team's own agents. A harness with an effort of its own: validated retained
+    efforts, then evaluated identity and agent kwargs. A control run has none."""
     if seats or harness == TEAM_HARNESS:
         # Ingest keeps a team's logged levels only as each agent's own CLI names them.
         return tuple(team_levels(seats, retained))
+    if not has_own_effort(harness):
+        return ()
     efforts = [
-        value
+        accepted
         for value in (retained if isinstance(retained, list) else [])
-        if explicit_reasoning_effort(harness=harness, value=value) is not None
+        if (accepted := explicit_reasoning_effort(harness=harness, value=value))
+        is not None
     ]
-    fallback = None
-    if has_own_effort(harness):
-        fallback = explicit_reasoning_effort(harness=harness, value=configured)
-        fallback = fallback or public_reasoning_effort(harness=harness, kwargs=kwargs)
+    fallback = explicit_reasoning_effort(harness=harness, value=configured)
+    fallback = fallback or public_reasoning_effort(harness=harness, kwargs=kwargs)
     return tuple(dict.fromkeys(efforts or ([fallback] if fallback else [])))
 
 

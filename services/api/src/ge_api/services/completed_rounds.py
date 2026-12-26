@@ -28,11 +28,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import CompletedRoundMemberRead
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
-from ge_api.services.effective_effort import (
-    TEAM_SEATS,
-    record_observed_efforts,
-    team_levels,
-)
+from ge_api.services.effective_effort import record_observed_efforts
 from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     round_identity_digest,
@@ -214,7 +210,6 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
             Trial.evaluation_config,
             Trial.evaluation_config_digest,
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY],
-            TEAM_SEATS,
         ).where(Trial.evaluation_config.is_not(None), Trial.finished_at >= since)
     )
     # Trials only, not `completed_rounds` (Codex on #784): the migration re-keys every
@@ -225,7 +220,7 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
     # watches evaluation_config_digest (20261022_in_transaction_scores.py), so the
     # UPDATE below queues the family and the drain marks its datasets.
     labelled: set[str] = set()
-    for trial_id, document, digest, logged, seats in rows.tuples():
+    for trial_id, document, digest, levels in rows.tuples():
         read += 1
         current = round_identity_digest(document)
         if current is not None and current != digest:
@@ -249,9 +244,10 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
                 )
                 .values(config_digest=current)
             )
-            # So did the levels its log or agents named, which label a default row.
-            levels = team_levels(seats, logged)
-            if levels and await record_observed_efforts(session, current, levels):
+            # So did the levels its log named, which label a default-effort row.
+            if isinstance(levels, list) and await record_observed_efforts(
+                session, current, levels
+            ):
                 labelled.add(current)
     await notify_leaderboard_pages(session, configs=labelled)
     await session.commit()

@@ -180,3 +180,17 @@
   status: pass
   method: "Read the paragraph on a team's reasoning against team_levels, _levels and the ingest label in results.py. The rest of the note was not read."
   details: "An agent with several levels counts at each, and the trial's logged levels stand in for a default."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T04:52:12.159765Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort, up to its paragraph on stored reasoning_effort, against _collect_agent_metadata, logged_levels in reasoning_effort_backfill.py, team_levels, _trial_reasoning_efforts, has_own_effort, record_default_efforts, the ingest label in results.py and _rekey_recent_trials. The rest of the note was not read."
+  details: "Each agent folder decides its own level, a lineup's leaderboard row takes no plan, and a control run's stored level does not show."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T04:52:18.387335Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, record_default_efforts, the ingest label in results.py and _rekey_recent_trials. The rest of the note was not read."
+  details: "A lineup's leaderboard and board rows take the levels its traces and logs state, not a plan."

@@ -1300,7 +1300,8 @@ that word. The level that ran comes from the CLI's own session log, read at inge
 through the provider row's ordered `effort_log_fields` (`<entry type>:<dotted path>`): Claude
 Code's request `output_config.effort`, then its assistant lines' `perTurnEffort` and `effort`;
 Codex's `turn_context.payload.effort`; Grok Build's assistant `reasoning_effort`. The first field
-that states a value decides a trial, so two fields cannot make a false `Mixed`. The levels go on
+that states a value decides one agent folder, so two fields of a log cannot make a false `Mixed`. A trial has the
+levels of all its folders, at ingestion and in the backfill (STA-1591). The levels go on
 the trial as `_ge_reasoning_efforts` and, for a default request, under its digest in
 `configuration_observed_efforts` (written only when a level is new). Antigravity states its level
 in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. One function,
@@ -1308,10 +1309,14 @@ in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. 
 sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
 differ, else `default effort`. A `team-harness` trial takes its levels from its stored agents instead
 (`team_levels`, STA-1591), each judged by that agent's own CLI, and `ge-ingest backfill-reasoning-efforts`
-does not read those. The runs list, a run's trials, the trial read, ingest's label and a re-key all give `team_levels`
+does not read those. The runs list, a run's trials and the trial read give `team_levels`
 the trial's `_ge_reasoning_efforts` too. When no agent has a level, or one has `default effort`, the levels there that no
 agent has show instead: results stored before each agent had its own log's level have it only there.
-A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default. So the runs list
+A lineup's leaderboard and board rows do not read `team_levels`. Like any default run's, they take the levels under its
+digest, where ingest and a re-key write the trial's `_ge_reasoning_efforts` and no agent's plan, so a lineup whose
+traces and logs state no level reads `default effort` there.
+A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default, and a level stored for a
+`nop` or `oracle` trial, as when a solution script leaves a trace, does not show. So the runs list
 shows `—`, and the trial read names no effort, for a team with nothing known, for a team run whose results are not
 stored yet and for a control run. The Reasoning cell of the graded runs table falls back to the evaluated
 configuration when a run lists no level, and skips those harnesses there (`NO_OWN_EFFORT` in `web/src/lib/effort-label.ts`).

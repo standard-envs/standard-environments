@@ -90,11 +90,6 @@ class _EffortScan:
             if accepted is not None:
                 self.values[index].add(accepted)
 
-    def add(self, other: _EffortScan) -> None:
-        """Take what another folder's log of the same harness states, field by field."""
-        for values, more in zip(self.values, other.values, strict=True):
-            values |= more
-
     def decided(self) -> set[str]:
         """The first field that states any level decides; its values."""
         return next((values for values in self.values if values), set())
@@ -478,7 +473,6 @@ def _collect_agent_metadata(
         else _RetainedSessionBudget.create()
     )
     efforts: set[str] = set()
-    scans: dict[str, _EffortScan] = {}
     logged: dict[TaskPath, tuple[str, ...]] = {}
     projections: list[Mapping[str, Any] | None] = []
     metrics: list[dict[str, Any]] = []
@@ -521,7 +515,7 @@ def _collect_agent_metadata(
                 # A Harbor trial runs one agent, so no other CLI spends this budget.
                 usage = _session_metrics(path, session_budget=budget, scan=scan)
                 logged[path] = tuple(sorted(scan.decided()))
-                scans.setdefault(name, scan).add(scan)
+                efforts.update(logged[path])
                 for field, value in usage.items():
                     if field == "extra":
                         measured["extra"] = {
@@ -538,8 +532,6 @@ def _collect_agent_metadata(
         del document  # one parsed trajectory is held at a time
     if not agents:
         return _RetainedAgents(None, (), None, {})
-    for scan in scans.values():
-        efforts |= scan.decided()
     summary = summarize_trajectories(projections, metrics)
     summary["trajectories"] = [
         {

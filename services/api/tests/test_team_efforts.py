@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -16,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.schemas import RunRead
-from ge_api.services import completed_rounds, results, run_list_rows, runs
+from ge_api.services import results, run_list_rows, runs
 from ge_api.services.effective_effort import (
     TEAM_SEATS,
     effective_effort,
@@ -235,6 +234,32 @@ def test_each_agent_gets_the_level_of_its_own_log(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("cli", "fields"),
+    [
+        (str(row.harness), row.effort_log_fields)
+        for row in MODEL_PROVIDERS.values()
+        if len(row.effort_log_fields) > 1
+    ],
+)
+def test_a_trial_keeps_the_level_of_every_agent_whatever_field_its_log_uses(
+    tmp_path: Path, cli: str, fields: tuple[str, ...]
+) -> None:
+    """Two versions of one CLI name their level in different fields; both count."""
+    levels = {"high": fields[0], "low": fields[-1]}
+    team = _read(
+        tmp_path,
+        TEAM_HARNESS,
+        {
+            f"agent/{level}": (cli, None, _stating(field, [level]))
+            for level, field in levels.items()
+        },
+    )
+    ran = {seat.seat_name: seat.observed_reasoning for seat in team.team_members}
+    assert ran == {"high": "high", "low": "low"}
+    assert team.reasoning_efforts == ("high", "low")
+
+
+@pytest.mark.parametrize(
     ("harness", "seats", "retained", "shown"),
     [
         (TEAM_HARNESS, [RAN, PLANNED], ["low"], ("high", "max")),
@@ -248,6 +273,8 @@ def test_each_agent_gets_the_level_of_its_own_log(tmp_path: Path) -> None:
         (TEAM_HARNESS, [UNKNOWN], None, ()),
         ("nop", None, None, ()),
         ("oracle", None, None, ()),
+        ("nop", None, ["high"], ()),
+        ("oracle", None, ["high"], ()),
         ("codex", None, None, (PROVIDER_DEFAULT,)),
         ("codex", None, ["low"], ("low",)),
     ],
@@ -341,32 +368,3 @@ async def test_the_runs_list_shows_the_efforts_its_teams_agents_have(
         monkeypatch.setattr(runs, name, AsyncMock(return_value={}))
     assert await shown(trial(known, [RAN, PLANNED])) == ("high", "max")
     assert await shown(trial(unknown, None)) == ()
-
-
-async def test_a_teams_levels_move_with_its_trials_configuration_key(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A re-keyed team keeps its agents' levels, and any other harness its log's."""
-    rows: list[Any] = [
-        (uuid4(), {}, "old", None, [RAN, PLANNED]),
-        (uuid4(), {}, "old", ["low"], None),
-        (uuid4(), {}, "old", ["max", "medium"], [UNSET, PLANNED]),
-        (uuid4(), {}, "old", None, None),
-    ]
-    found = SimpleNamespace(tuples=MagicMock(return_value=rows))
-    session = AsyncMock()
-    session.execute.side_effect = [found, *(AsyncMock() for _ in range(8))]
-    stored = AsyncMock(return_value=False)
-    monkeypatch.setattr(completed_rounds, "record_observed_efforts", stored)
-    monkeypatch.setattr(completed_rounds, "round_identity_digest", lambda _: "new")
-    monkeypatch.setattr(completed_rounds, "notify_leaderboard_pages", AsyncMock())
-    monkeypatch.setattr(
-        completed_rounds, "database_now", AsyncMock(return_value=datetime.now(UTC))
-    )
-    assert await completed_rounds._rekey_recent_trials(session) == (4, 4)
-    moved = [call.args[1:] for call in stored.await_args_list]
-    assert moved == [
-        ("new", ["high", "max"]),
-        ("new", ["low"]),
-        ("new", ["max", "medium"]),
-    ]
