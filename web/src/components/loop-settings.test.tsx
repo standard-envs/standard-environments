@@ -2251,3 +2251,25 @@ it("cancels an in-flight pre-commit GET when a late interrupted CLI save settles
   expect(screen.getByRole("alert")).toBeVisible();
   expect(saves).toEqual([{ path: `${SAVE_GET}/cli`, body: { value: "codex" } }]);
 });
+
+it("pre-fills owner workflow defaults for number and Brief while keeping inherited lane defaults in placeholders", async () => {
+  stubService(serviceDoc());
+  const wfView = renderCard();
+
+  const wfBrief = await screen.findByRole("textbox", { name: "Brief" });
+  expect(wfBrief).toHaveValue(DEFAULT_BRIEF);
+  expect(wfBrief).toHaveAttribute("placeholder", "Cleared, the brief goes back to the default.");
+  expect(screen.getByRole("textbox", { name: "Compact at" })).toHaveValue("80");
+  expect(screen.getByRole("textbox", { name: "Linear" })).toHaveValue("");
+  wfView.unmount();
+
+  stubService(serviceDoc({ lane: "mac" }));
+  renderCard({}, "mac");
+
+  const laneBrief = await screen.findByRole("textbox", { name: "Brief" });
+  expect(laneBrief).toHaveValue("");
+  expect(laneBrief).toHaveAttribute("placeholder", DEFAULT_BRIEF);
+  const laneCompact = screen.getByRole("textbox", { name: "Compact at" });
+  expect(laneCompact).toHaveValue("");
+  expect(laneCompact).toHaveAttribute("placeholder", "Same as Rex lanes: 80");
+});
