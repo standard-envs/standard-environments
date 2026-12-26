@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/STA-1211"
+  at: "2026-12-26T03:40:09.250260Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 727-745 after the last edit; checked the Agent Control Plane paragraph against the guide's 190 blocks in services/api/src/ge_api/docs_seed/sandboxes.json and the registered se sandbox commands in cli/src/ge_cli/_sandbox.py, _sandbox_mcp.py and _sandbox_schedule.py; searched the guide for MCP tab, ports, carry-in and schedule CLI (0 hits). Not read: the rest of this note; site pages' code was not re-walked in this session, and page sentences rest on the private main 3db80a2 reads recorded in the Stop 2 file."
+  details: "Added the schedule CLI commands to the coverage list and removed schedule CLI commands from the leave-outs per the Stop 2 ruling; guide now has 190 blocks. This is the single attestation file for the PR."

@@ -5,8 +5,12 @@ import inspect
 import json
 import re
 import tomllib
+from functools import cache
 from pathlib import Path
 from typing import get_args
+
+from typer.core import TyperGroup
+from typer.main import get_command
 
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
@@ -28,7 +32,7 @@ from ge_api.services.run_visibility import AUDIENCES
 from ge_cli._entry import main as se_entry
 from ge_cli._push import publishable_files
 from ge_cli.main import app as se_app
-from ge_cli_core.sandbox_manifest import read_sandbox
+from ge_cli_core.sandbox_manifest import SandboxSection, read_sandbox
 from ge_cli_core.secret_scan import ARCHIVE_SUFFIXES, MAX_TASK_TOML_BYTES
 from ge_cli_core.task_layout import (
     MAX_BUNDLE_BYTES,
@@ -1510,3 +1514,208 @@ def test_the_start_sh_request_in_the_import_guide_is_one_submit_accepts():
     request = JobSubmitRequest.model_validate(body)
     assert request.start_sh is not None and request.start_sh.args == []
     assert request.sandbox is not None and request.sandbox.provider == "gcpbatch"
+
+
+def _sandboxes_guide_text() -> str:
+    """Every block of the sandboxes guide as plain text, one line per block."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    return "\n".join(_text(block) for block in walk_blocks(guide["blocks"]))
+
+
+@cache
+def _se_sandbox_group() -> TyperGroup:
+    """The `se sandbox` command group, as the CLI builds it."""
+    root = get_command(se_app)
+    assert isinstance(root, TyperGroup)
+    sandbox = root.commands["sandbox"]
+    assert isinstance(sandbox, TyperGroup)
+    return sandbox
+
+
+def _option_names(group: TyperGroup) -> set[str]:
+    """Every option name the group's commands register, nested groups included."""
+    names: set[str] = set()
+    for command in group.commands.values():
+        for param in command.params:
+            names.update(param.opts, getattr(param, "secondary_opts", []))
+        if isinstance(command, TyperGroup):
+            names |= _option_names(command)
+    return names
+
+
+def test_sandboxes_guide_toml_example_parses_with_the_real_reader():
+    """The guide's [sandbox] example is a table the CLI's own reader accepts."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    [example] = [
+        block
+        for block in walk_blocks(guide["blocks"])
+        if block["type"] == "codeBlock" and block["props"].get("language") == "toml"
+    ]
+    assert read_sandbox(_text(example).encode()) is not None
+
+
+def test_every_se_sandbox_command_the_sandboxes_guide_shows_is_registered():
+    """Each `se sandbox <command>` the guide shows is one the CLI registers.
+    Prose counts too, so no sentence may put a word after `se sandbox`."""
+    shown = set(re.findall(r"\bse sandbox ([a-z]+)", _sandboxes_guide_text()))
+    assert shown and shown <= set(_se_sandbox_group().commands)
+
+
+def _unregistered_command_words(line: str) -> list[str]:
+    """Lowercase words in a `se sandbox` line's command position that the CLI lacks."""
+    node = _se_sandbox_group()
+    for word in line.removeprefix("$ ").split()[2:]:
+        if word in node.commands:
+            found = node.commands[word]
+            if not isinstance(found, TyperGroup):
+                return []
+            node = found
+        elif re.fullmatch(r"[a-z][a-z-]*", word):
+            return [word]
+    return []
+
+
+def _numbers_shown(blocks: list[dict]) -> list[int]:
+    """The number a docs page shows per numbered item, as docs-blocks.tsx counts."""
+    shown: list[int] = []
+    number = 0
+    for block in blocks:
+        if block["type"] != "numberedListItem":
+            number = 0
+            continue
+        start = block["props"].get("start")
+        number = start if isinstance(start, int) else number + 1
+        shown.append(number)
+    return shown
+
+
+def test_every_se_sandbox_command_path_the_guide_shows_is_registered():
+    """Each command a `se sandbox` line shows, nested words too, is registered."""
+    lines = _sandboxes_command_lines()
+    assert lines
+    missing = {line: _unregistered_command_words(line) for line in lines}
+    assert {line: words for line, words in missing.items() if words} == {}
+
+
+def test_command_path_check_catches_a_subcommand_the_cli_lacks():
+    """`setup ssh-config` is caught; `secret set-custom` is registered, so it passes."""
+    assert _unregistered_command_words("se sandbox setup ssh-config") == ["ssh-config"]
+    assert (
+        _unregistered_command_words("$ se sandbox secret set-custom --env NAME") == []
+    )
+
+
+def test_first_launch_steps_show_the_numbers_one_to_five():
+    """The five steps of Your first launch show 1 to 5, not 1 at each step."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")["blocks"]
+    start = next(i for i, b in enumerate(blocks) if b["id"] == "sandboxes-first-launch")
+    end = next(
+        i for i in range(start + 1, len(blocks)) if blocks[i]["type"] == "heading"
+    )
+    assert _numbers_shown(blocks[start + 1 : end]) == [1, 2, 3, 4, 5]
+
+
+def test_setups_messages_start_after_a_lead_in_sentence():
+    """The Setups and builds page messages follow a paragraph that introduces them."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")["blocks"]
+    index = next(i for i, b in enumerate(blocks) if b["id"] == "sandboxes-setups-empty")
+    lead = blocks[index - 1]
+    assert lead["type"] == "paragraph" and _inline(lead["content"]).endswith(":")
+
+
+def test_end_time_bullets_follow_the_when_lead_in():
+    """The `when` lead-in is followed directly by its signal, time and exit bullets."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")["blocks"]
+    index = next(i for i, b in enumerate(blocks) if b["id"] == "sandboxes-end-p")
+    assert [b["id"] for b in blocks[index + 1 : index + 4]] == [
+        "sandboxes-end-signal",
+        "sandboxes-end-time",
+        "sandboxes-end-exit",
+    ]
+
+
+def test_every_option_the_sandboxes_guide_shows_is_one_the_cli_registers():
+    """Each `--flag` the guide shows is an option of some `se sandbox` command.
+    Prose and code blocks both count, so a flag the CLI lacks fails the guide."""
+    shown = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", _sandboxes_guide_text()))
+    assert shown and shown <= _option_names(_se_sandbox_group())
+
+
+def test_sandboxes_guide_sizes_are_the_reader_sizes_with_their_disks():
+    """The size table lists each size the reader accepts, with that size's disk."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    [table] = [b for b in walk_blocks(guide["blocks"]) if b["type"] == "table"]
+    rows = [
+        [_inline(cell["content"]) for cell in row["cells"]]
+        for row in table["content"]["rows"][1:]
+    ]
+    sizes = get_args(SandboxSection.model_fields["size"].annotation)
+    assert [row[0] for row in rows] == list(sizes)
+    for name, *_, disk in rows:
+        section = read_sandbox(f'[sandbox]\nname = "x"\nsize = "{name}"'.encode())
+        assert section is not None and str(section.disk_gb) == disk
+
+
+def _sandboxes_command_lines() -> list[str]:
+    """Guide lines that start a `se sandbox` command, in code or inline code."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
+    lines: list[str] = []
+    for block in walk_blocks(guide["blocks"]):
+        if block["type"] == "codeBlock":
+            lines += _text(block).splitlines()
+        elif isinstance(block.get("content"), list):
+            lines += [
+                i.get("text", "")
+                for i in block["content"]
+                if i.get("styles", {}).get("code")
+            ]
+    return [line for line in lines if line.removeprefix("$ ").startswith("se sandbox")]
+
+
+def _misplaced_flags(line: str) -> list[str]:
+    """Flags a `se sandbox` line gives to a command that does not register them."""
+    words = line.removeprefix("$ ").split()[2:]
+    node = _se_sandbox_group()
+    command = None
+    flags: list[str] = []
+    for word in words:
+        if word == "--":
+            break
+        if command is None and word in node.commands:
+            found = node.commands[word]
+            if isinstance(found, TyperGroup):
+                node = found
+            else:
+                command = found
+        elif word.startswith("--"):
+            flags.append(word)
+    if command is None:
+        return flags
+    names = {"--help"}
+    for param in command.params:
+        names.update(param.opts, getattr(param, "secondary_opts", []))
+    return [flag for flag in flags if flag not in names]
+
+
+def test_each_flag_on_a_se_sandbox_line_belongs_to_the_command_on_that_line():
+    """Each `--flag` on a `se sandbox` line is an option of that line's command."""
+    lines = _sandboxes_command_lines()
+    assert lines
+    assert {
+        line: _misplaced_flags(line) for line in lines if _misplaced_flags(line)
+    } == {}
+
+
+def test_misplaced_flag_check_catches_a_flag_under_a_command_that_lacks_it():
+    """`--download` after `ls` is caught; `--discard` after `rm` passes."""
+    assert _misplaced_flags("se sandbox ls --download") == ["--download"]
+    assert _misplaced_flags("$ se sandbox rm NAME --discard") == []
+
+
+def test_sandboxes_guide_names_no_price_machine_type_region_or_private_name():
+    """The guide shows no price, machine type, region, private name or ticket id."""
+    assert not re.search(
+        r"\$\s?\d|\b[a-z]\d-[a-z]+-\d|\b(?:us|europe|asia)-[a-z]+\d|"
+        r"standard-environments-cloud|ge_hosted|\.hosted|\bSTA-\d",
+        _sandboxes_guide_text(),
+    )
