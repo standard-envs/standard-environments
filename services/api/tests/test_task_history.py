@@ -982,7 +982,9 @@ async def test_a_repeated_import_gains_the_seats_a_first_one_stores(
     session, _, _ = _reimport(None)
     job = session.get.return_value
     job.imported_history = dict(
-        fingerprint=attempt.provenance["fingerprint"], version=1 if planned else None
+        fingerprint=attempt.provenance["fingerprint"],
+        version=1 if planned else None,
+        exact=planned,
     )
     job.task_id = "ran"
     version = SimpleNamespace(archive_digest="sha256:ran")
