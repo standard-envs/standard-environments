@@ -74,6 +74,7 @@ function outputItems(rows: readonly TrialTrace[] | undefined): SelectedOutput[] 
             mediaType: row.mediaType,
             sizeBytes: row.sizeBytes,
             downloadable: row.downloadable,
+            previewable: row.previewable,
           },
         },
       ];
@@ -94,9 +95,13 @@ export function listsOutputs(rows: readonly TrialTrace[] | undefined): boolean {
   return outputItems(rows).length > 0;
 }
 
-/** Whether an output's text can be shown inline: served, and of a readable type. */
+/** Whether an output's text can be shown inline: served, previewable and of a readable type. */
 function opensInline(member: TrialOutputMember): boolean {
-  return member.downloadable !== false && readableOutput(member.mediaType);
+  return (
+    member.downloadable !== false &&
+    member.previewable !== false &&
+    readableOutput(member.mediaType)
+  );
 }
 
 export function resolveOutputHref(

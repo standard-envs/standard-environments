@@ -1775,3 +1775,21 @@ it("keeps the server's refusal on a listed output and on an archive member", asy
   expect(archive!.members![0]!.downloadable).toBe(false);
   expect(file!.downloadable).toBe(false);
 });
+
+it("keeps that a listed output has no preview", async () => {
+  const row = { kind: "output-file", media_type: "text/plain", size_bytes: 9, truncated: false };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json([
+        { ...row, name: "artifacts/big.log", previewable: false },
+        { ...row, name: "artifacts/small.log", previewable: true },
+      ]),
+    ),
+  );
+
+  const [big, small] = await fetchTrialTraces("36af7554-ad7d-4141-b9bb-d31b12933aa0");
+
+  expect(big!.previewable).toBe(false);
+  expect(small!.previewable).toBeUndefined();
+});

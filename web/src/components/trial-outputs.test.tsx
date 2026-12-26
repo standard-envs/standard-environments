@@ -310,6 +310,26 @@ it("names what it will not serve, with nothing to open or download", async () =>
   expect(fetched).not.toHaveBeenCalled();
 });
 
+it("downloads a text output too large to preview, without opening or requesting it", async () => {
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
+  const rows: readonly TrialTrace[] = [
+    { ...ROWS[0]!, name: "artifacts/big.log", kind: "output-file", mediaType: "text/plain", sizeBytes: 40_000_000, members: [], previewable: false },
+  ];
+  window.history.replaceState(null, "", `#${resolveOutputHref("big.log", rows).slice(1)}`);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={rows} />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("artifacts/big.log")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "artifacts/big.log" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "download" })).toBeInTheDocument();
+  expect(screen.queryByText("no download here")).not.toBeInTheDocument();
+  expect(fetched).not.toHaveBeenCalled();
+});
+
 it("shows the output a link names in a collapsed list, served or download-only", async () => {
   const fetched = vi.fn();
   vi.stubGlobal("fetch", fetched);

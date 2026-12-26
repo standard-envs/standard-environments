@@ -501,14 +501,14 @@ def test_output_member_read_scrubbed_head_and_downloads(
     )
 
     monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 4)
-    assert "artifacts/text.txt" not in [e.name for e in ta._output_catalog(resolved)]
-    assert ta.open_artifact_download(resolved, "artifacts/text.txt") is None
+    assert "artifacts/bin.png" not in [e.name for e in ta._output_catalog(resolved)]
+    assert ta.open_artifact_download(resolved, "artifacts/bin.png") is None
 
 
 def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) -> None:
     """A file or member too large, a nested archive and an unreadable one are named."""
     monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
-    names = ["out.tar", "large.txt", "broken.tar", "over.tar"]
+    names = ["out.tar", "large.bin", "broken.tar", "over.tar"]
     manifest = [
         {"status": "ok", "type": "file", "destination": f"artifacts/{name}"}
         for name in names
@@ -526,7 +526,7 @@ def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) 
         {
             "job-1/trial-1/artifacts/manifest.json": json.dumps(manifest).encode(),
             "job-1/trial-1/artifacts/out.tar": tar_bytes,
-            "job-1/trial-1/artifacts/large.txt": b"x" * 9,
+            "job-1/trial-1/artifacts/large.bin": b"\x00" * 9,
             "job-1/trial-1/artifacts/broken.tar": b"not-a-tar",
             "job-1/trial-1/artifacts/over.tar": tar_bytes,
         },
@@ -537,7 +537,7 @@ def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) 
     rows = {row.name: row for row in ta.list_artifacts(resolved)}
     assert {name: (row.downloadable, row.size_bytes) for name, row in rows.items()} == {
         "artifacts/out.tar": (True, len(tar_bytes)),
-        "artifacts/large.txt": (False, 9),
+        "artifacts/large.bin": (False, 9),
         "artifacts/broken.tar": (False, 9),
         "artifacts/over.tar": (False, len(tar_bytes)),
     }
@@ -555,7 +555,7 @@ def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) 
     assert (
         ta.open_output_member_download(resolved, "artifacts/over.tar", "ok.txt") is None
     )
-    for name in ("artifacts/large.txt", "artifacts/over.tar"):
+    for name in ("artifacts/large.bin", "artifacts/over.tar"):
         assert ta.open_artifact_download(resolved, name) is None
         assert ta.read_artifact(resolved, name) is None
 
@@ -585,6 +585,67 @@ def test_outputs_name_a_local_file_past_the_read_limit(tmp_path: Path) -> None:
     for name in rows:
         assert ta.open_artifact_download(local, name) is None
         assert ta.read_artifact(local, name) is None
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["stored", "local"])
+def test_outputs_download_a_large_text_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored: bool
+) -> None:
+    """Text over the cap downloads as the run folder serves it, binary never does."""
+    monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    secret = TENANT_SECRET.encode()
+    files = {
+        # A suffix that says nothing: the list must sniff it, as the download does.
+        "large.data": b"report " + secret + b"\n",
+        "large.bin": b"\x00" + secret,
+        "large.dat": b"\x1f\x8b" + secret,
+        "small.log": b"ok\n",
+    }
+    records = [
+        {"status": "ok", "type": "file", "destination": f"artifacts/{name}"}
+        for name in files
+    ]
+    files["manifest.json"] = json.dumps(records).encode()
+    scrubber = Scrubber([TENANT_SECRET])
+    if stored:
+        resolved, _ = _stored_resolved(
+            "job-1/trial-1",
+            {f"job-1/trial-1/artifacts/{n}": data for n, data in files.items()},
+            scrubber=scrubber,
+        )
+    else:
+        trial_dir = tmp_path / "trial-1"
+        for name, data in files.items():
+            _write_private(trial_dir / "artifacts" / name, data)
+        resolved = ta.ResolvedTrialArtifacts(
+            uuid4(), trial_dir, tmp_path, "agent", scrubber=scrubber
+        )
+
+    rows = {
+        row.name: (row.downloadable, row.previewable)
+        for row in ta.list_artifacts(resolved)
+    }
+    assert rows == {
+        "artifacts/large.data": (True, False),
+        "artifacts/large.bin": (False, False),
+        "artifacts/large.dat": (False, False),
+        "artifacts/small.log": (True, True),
+    }
+
+    output = ta.open_artifact_download(resolved, "artifacts/large.data")
+    folder = ta.open_run_file_download(resolved, "trial-1/artifacts/large.data")
+    assert output is not None and folder is not None
+    body = "".join(cast(list[str], list(output.chunks)))
+    assert body == "".join(cast(list[str], list(folder.chunks)))
+    assert body.startswith("report ") and TENANT_SECRET not in body
+    assert (output.name, output.kind, output.filename) == (
+        "artifacts/large.data",
+        "output-file",
+        ta.download_filename(resolved.trial_id, "artifacts/large.data"),
+    )
+    assert ta.read_artifact(resolved, "artifacts/large.data") is None
+    for name in ("artifacts/large.bin", "artifacts/large.dat"):
+        assert ta.open_artifact_download(resolved, name) is None
 
 
 # -- Cluster 3: live control, agent file, and local/stored reward details ------
