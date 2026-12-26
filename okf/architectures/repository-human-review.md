@@ -237,13 +237,24 @@ task again until another run on it finishes. Review documents stay in the CAS af
 content-store sweep reclaims only purged runs and deleted analyses. An open reader is not
 pushed closed when access is revoked; its next request refuses.
 
+### Deletion
+
 Deleting the benchmark cascades its review history. Each sample's `slot_id` cascades from
 its slot, and the trigger `human_review_round_gone` deletes the whole round when any of
 its samples goes, since a frozen round can no longer show what it froze. So deleting a
 task version takes every round holding one of its runs, whichever version the round
-renders under, other versions' candidates and saved decisions included; the delete
-(`task_deletion.remove_version`, also used by draft deletion) then marks the task's
-other declared launches due, and the sweep prepares a new round from what remains.
+renders under, other versions' candidates and saved decisions included.
+
+Before removing pins, `task_deletion.remove_version` records the scopes where the
+version had a review snapshot. It marks the remaining reviewed versions of that
+family due in those scopes. A surviving group can also change scope when it loses
+its last draft binding or the first job used to infer a missing launch deployment.
+For each reviewed family still in a group that moved, the reset includes both the
+old and new scope, even if the removed pin had no review snapshot. The reset skips
+missing scope keys and clears `review_prepared_at` and `review_claim_token` on
+matching pins with a review snapshot. Each reset emits `owner_due_reset`, even
+for a stamp that was already null. Draft deletion uses the same version removal.
+
 Deleting a run group with its version or benchmark takes its rounds the same way.
 Unlinking a source leaves copied history intact.
 

@@ -203,181 +203,150 @@ def test_every_cascading_table_naming_a_person_is_classified() -> None:
     assert naming - classified == set()
 
 
-async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
-    """A surviving pin is reset only in a scope that held the deleted version."""
+async def _review_resets(monkeypatch, before, after):
+    """Return scope and family triples selected for reset across the real deletion."""
     from unittest.mock import AsyncMock, Mock
 
     from ge_api.services import task_deletion
 
-    benchmark_id = uuid4()
     session = AsyncMock()
-    scopes = Mock(
-        all=Mock(return_value=[(benchmark_id, "owner-1", False, "local", False)])
-    )
-    empty = Mock(all=Mock(return_value=[]))
-
-    def answer(statement, *_a, **_k):
-        """The scope read selects the benchmark first; the run read selects org."""
-        first = (
-            next(iter(statement.selected_columns), None)
-            if isinstance(statement, sa.Select)
-            else None
-        )
-        return (
-            scopes if getattr(first, "name", None) == "custom_benchmark_id" else empty
-        )
-
-    session.execute = AsyncMock(side_effect=answer)
     session.scalars.return_value = []
-    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
-    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
     task = Task(task_id=uuid4(), org="acme", name="report", version=2)
+    cleared = []
+    reads = []
+    resets = []
+    shrink = AsyncMock()
+
+    async def execute(statement):
+        """Serve one snapshot before shrink and surviving pins after the cascades."""
+        if isinstance(statement, sa.Delete):
+            cleared.append(getattr(statement.table, "name", None))
+        elif (
+            isinstance(statement, sa.Update)
+            and getattr(statement.table, "name", None) == "run_group_tasks"
+        ):
+            assert cleared == [model.__tablename__ for model in CLEARED]
+            resets.append(statement)
+        elif isinstance(statement, sa.Select) and "review_snapshot" in str(statement):
+            reads.append(statement)
+            if not shrink.await_count:
+                assert "review_snapshot" not in str(statement.whereclause)
+                return Mock(all=Mock(return_value=before))
+            assert cleared == [model.__tablename__ for model in CLEARED]
+            return Mock(all=Mock(return_value=after))
+        return Mock(all=Mock(return_value=[]))
+
+    session.execute = execute
+    monkeypatch.setattr(task_deletion, "_shrink_run_groups", shrink)
+    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
     await task_deletion.remove_version(session, task, [])
-    (reset,) = [
-        call.args[0]
-        for call in session.execute.await_args_list
-        if isinstance(call.args[0], sa.Update)
-        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
-    ]
-    compiled = " ".join(str(reset.compile()).split())
-    assert benchmark_id in reset.compile().params.values()
-    assert "NOT (run_groups.owner_only IS true" in compiled
-    assert "submitted_by" not in compiled
+    first = reads[0]
+    assert task.task_id in first.compile().params.values()
+    assert "run_groups.deployment IS NULL" in str(first)
+    assert "run_groups.custom_benchmark_id IS NOT NULL" in str(first)
+    assert "run_group_task_revisions" in str(first)
+    candidates = {group for group, _, _, check in before if check}
+    if candidates:
+        _, moved = reads
+        assert (
+            set(next(v for v in moved.compile().params.values() if isinstance(v, list)))
+            == candidates
+        )
+        filters = str(moved.whereclause)
+        assert "NOT (run_groups.owner_only IS true" in filters
+        assert "run_groups.deployment IS NULL" in filters
+        assert "review_snapshot IS NOT NULL" in filters
+    else:
+        assert len(reads) == 1
+    if not resets:
+        return set()
+    (reset,) = resets
+    sql = str(reset)
+    assert "review_snapshot IS NOT NULL" in sql
+    assert "run_group_task_revisions" in sql
+    assert "tasks.org, tasks.name" in sql
+    assert "run_groups.submitted_by" in sql
+    assert "run_groups.deployment" in sql
+    assert (
+        "ORDER BY run_group_tasks.group_id, run_group_tasks.ordinal FOR UPDATE" in sql
+    )
+    assert "review_prepared_at IS NOT NULL" not in sql
+    values = reset.compile().params
+    assert values["review_prepared_at"] is None
+    assert values["review_claim_token"] is None
+    arrays = [value for value in values.values() if isinstance(value, list)]
+    assert len(arrays) == 3
+    triples = list(zip(*arrays, strict=True))
+    assert triples and len(triples) == len(set(triples))
+    return set(triples)
+
+
+async def test_version_removal_rechecks_other_families_without_a_snapshot(monkeypatch):
+    """A draft on an unreviewed task can move another task's comparison."""
+    group = uuid4()
+    shared = f"benchmark:{uuid4()}"
+    old, new = shared + ":owner:me:deployment:local", shared + ":deployment:local"
+    before = [(group, old, False, True)]
+    after = [(group, new, "other", "summary")]
+    assert await _review_resets(monkeypatch, before, after) == {
+        (old, "other", "summary"),
+        (new, "other", "summary"),
+    }
 
 
 async def test_version_removal_rechecks_the_shared_scope_a_private_group_joins(
     monkeypatch,
 ):
-    """A private captured scope also resets the benchmark's shared groups."""
-    from unittest.mock import AsyncMock, Mock
-
-    from ge_api.services import task_deletion
-
-    benchmark_id = uuid4()
-    session = AsyncMock()
-    scopes = Mock(
-        all=Mock(return_value=[(benchmark_id, "owner-1", True, "local", True)])
-    )
-    empty = Mock(all=Mock(return_value=[]))
-
-    def answer(statement, *_a, **_k):
-        """The scope read selects the benchmark first; the run read selects org."""
-        first = (
-            next(iter(statement.selected_columns), None)
-            if isinstance(statement, sa.Select)
-            else None
-        )
-        return (
-            scopes if getattr(first, "name", None) == "custom_benchmark_id" else empty
-        )
-
-    session.execute = AsyncMock(side_effect=answer)
-    session.scalars.return_value = []
-    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
-    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
-    task = Task(task_id=uuid4(), org="acme", name="report", version=2)
-    await task_deletion.remove_version(session, task, [])
-    (reset,) = [
-        call.args[0]
-        for call in session.execute.await_args_list
-        if isinstance(call.args[0], sa.Update)
-        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
-    ]
-    compiled = " ".join(str(reset.compile()).split())
-    assert "submitted_by = :submitted_by_1" in compiled
-    assert "NOT (run_groups.owner_only IS true" in compiled
+    """One update includes the old comparison once, even when two versions move."""
+    group = uuid4()
+    shared = f"benchmark:{uuid4()}"
+    old, new = shared + ":owner:me:deployment:local", shared + ":deployment:local"
+    before = [(group, old, True, True), (uuid4(), new, False, False)]
+    after = [(group, new, "acme", "report")] * 2
+    assert await _review_resets(monkeypatch, before, after) == {
+        (old, "acme", "report"),
+        (new, "acme", "report"),
+    }
 
 
-async def test_version_removal_leaves_the_shared_scope_when_the_group_stays_private(
-    monkeypatch,
-):
-    """A group that stays private after the deletion resets no shared group."""
-    from unittest.mock import AsyncMock, Mock
+@pytest.mark.parametrize("private", [True, False])
+async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch, private):
+    """A deleted or still-private group cannot introduce a new shared comparison."""
+    owner = ":owner:me" if private else ""
+    key = f"benchmark:{uuid4()}{owner}:deployment:local"
+    before = [(uuid4(), key, True, private)]
+    assert await _review_resets(monkeypatch, before, []) == {(key, "acme", "report")}
 
-    from ge_api.services import task_deletion
 
-    benchmark_id = uuid4()
-    session = AsyncMock()
-    scopes = Mock(
-        all=Mock(return_value=[(benchmark_id, "owner-1", True, "local", False)])
-    )
-    empty = Mock(all=Mock(return_value=[]))
-
-    def answer(statement, *_a, **_k):
-        """The scope read selects the benchmark first; the run read selects org."""
-        first = (
-            next(iter(statement.selected_columns), None)
-            if isinstance(statement, sa.Select)
-            else None
-        )
-        return (
-            scopes if getattr(first, "name", None) == "custom_benchmark_id" else empty
-        )
-
-    session.execute = AsyncMock(side_effect=answer)
-    session.scalars.return_value = []
-    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
-    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
-    task = Task(task_id=uuid4(), org="acme", name="report", version=2)
-    await task_deletion.remove_version(session, task, [])
-    (reset,) = [
-        call.args[0]
-        for call in session.execute.await_args_list
-        if isinstance(call.args[0], sa.Update)
-        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
-    ]
-    compiled = " ".join(str(reset.compile()).split())
-    assert "NOT (run_groups.owner_only IS true" not in compiled
+async def test_version_removal_keeps_families_paired_with_their_deployment(monkeypatch):
+    """Legacy first-job changes move only the reviewed families of each group."""
+    a, b = uuid4(), uuid4()
+    old, new = "owner:me:deployment:local", "owner:me:deployment:remote"
+    before = [(a, old, False, True), (b, new, True, True)]
+    after = [(a, new, "other", "report"), (b, new, "other", "unchanged")]
+    assert await _review_resets(monkeypatch, before, after) == {
+        (old, "other", "report"),
+        (new, "other", "report"),
+        (new, "acme", "report"),
+    }
 
 
 async def test_version_removal_skips_the_reset_when_no_scope_held_it(monkeypatch):
-    """No captured pin of the deleted version means no surviving pin is reset."""
-    from unittest.mock import AsyncMock, Mock
-
-    from ge_api.services import task_deletion
-
-    session = AsyncMock()
-    session.scalars.return_value = []
-    session.execute.return_value = Mock(all=Mock(return_value=[]))
-    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
-    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
-    task = Task(task_id=uuid4(), org="acme", name="report", version=2)
-    await task_deletion.remove_version(session, task, [])
-    assert [
-        call.args[0]
-        for call in session.execute.await_args_list
-        if isinstance(call.args[0], sa.Update)
-        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
-    ] == []
+    """Empty, unreviewed and unrouteable pin sets leave stamps and claims alone."""
+    assert await _review_resets(monkeypatch, [], []) == set()
+    assert await _review_resets(monkeypatch, [(uuid4(), None, True, True)], []) == set()
+    key = "owner:me:deployment:local"
+    assert (
+        await _review_resets(monkeypatch, [(uuid4(), key, False, False)], []) == set()
+    )
 
 
 async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch):
     """Rearming surviving versions invalidates claims even for an already-null stamp."""
-    from unittest.mock import AsyncMock, Mock
-
-    from ge_api.services import task_deletion
-
-    session = AsyncMock()
-    empty = Mock(all=Mock(return_value=[]))
-    held_scope = Mock(
-        all=Mock(return_value=[(uuid4(), "owner-1", False, "local", False)])
-    )
-    answers = iter([empty, held_scope])
-    session.execute = AsyncMock(side_effect=lambda *_a, **_k: next(answers, empty))
-    session.scalars.return_value = []
-    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
-    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
-    task = Task(task_id=uuid4(), org="acme", name="report", version=1)
-    await task_deletion.remove_version(session, task, [])
-    (reset,) = [
-        call.args[0]
-        for call in session.execute.await_args_list
-        if isinstance(call.args[0], sa.Update)
-        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
-    ]
-    values = reset.compile().params
-    assert values["review_prepared_at"] is None
-    assert values["review_claim_token"] is None
+    key = "owner:me:deployment:local"
+    assert await _review_resets(monkeypatch, [(uuid4(), key, True, False)], []) == {
+        (key, "acme", "report")
+    }
 
 
 async def _removal(monkeypatch, unhidden: set[tuple[str, str]]) -> list[object]:

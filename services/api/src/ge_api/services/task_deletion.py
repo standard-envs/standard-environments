@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import Base
+from ge_api.db.base import Base, in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     Analysis,
     AnalysisSource,
@@ -22,7 +22,6 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupTask,
-    RunGroupTaskRevision,
     Task,
     Trial,
     ValidityGateRun,
@@ -33,8 +32,7 @@ from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.benchmark_access import private_group
 from ge_api.services.bundles import lock_task_identities
 from ge_api.services.fork_run_returns import undo_return
-from ge_api.services.human_review_access import lock_review_families, task_versions
-from ge_api.services.job_deployment import launch_deployment
+from ge_api.services.human_review_access import lock_review_families, scope_key
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
@@ -413,26 +411,53 @@ async def delete_task(
     return {"task_id": task_id, "deleted_job_ids": deleted}
 
 
-def _same_scope(
-    benchmark_id: UUID | None, owner: str | None, private: bool, deployment: str
-) -> sa.ColumnElement[bool]:
-    """The groups in one review scope, matched on indexed columns."""
-    same_deployment = launch_deployment() == deployment
-    if benchmark_id is None:
-        return sa.and_(
-            RunGroup.custom_benchmark_id.is_(None),
-            RunGroup.submitted_by == owner,
-            same_deployment,
+async def _reset_reviews(
+    session: AsyncSession,
+    affected: set[tuple[str, str, str]],
+    candidates: dict[UUID, str | None],
+) -> None:
+    """Mark reviewed versions due where a pin disappeared or a group changed scope."""
+    if candidates:
+        survivors = await session.execute(
+            sa.select(RunGroup.group_id, scope_key(), Task.org, Task.name)
+            .join_from(
+                RunGroup, RunGroupTask, RunGroupTask.group_id == RunGroup.group_id
+            )
+            .join(Task, Task.task_id == RunGroupTask.task_id)
+            .where(
+                RunGroup.group_id == sa.any_(uuid_array(candidates)),
+                sa.or_(~private_group(), RunGroup.deployment.is_(None)),
+                RunGroupTask.review_snapshot.is_not(None),
+            )
         )
-    on_benchmark = RunGroup.custom_benchmark_id == benchmark_id
-    if private:
-        return sa.and_(
-            on_benchmark,
-            RunGroup.submitted_by == owner,
-            private_group(),
-            same_deployment,
+        for group_id, current, org, name in survivors.all():
+            previous = candidates[group_id]
+            if previous != current:
+                affected.update(
+                    (key, org, name) for key in (previous, current) if key is not None
+                )
+    if not affected:
+        return
+
+    keys, orgs, names = map(text_array, zip(*affected, strict=True))
+    # Overlapping resets acquire the surviving pins in the worker's owner order.
+    pins = (
+        sa.select(RunGroupTask.group_id, RunGroupTask.ordinal)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .where(
+            RunGroupTask.review_snapshot.is_not(None),
+            in_arrays((scope_key(), Task.org, Task.name), keys, orgs, names),
         )
-    return sa.and_(on_benchmark, ~private_group(), same_deployment)
+        .order_by(RunGroupTask.group_id, RunGroupTask.ordinal)
+        .with_for_update(of=RunGroupTask)
+        .correlate(None)
+    )
+    await session.execute(
+        sa.update(RunGroupTask)
+        .where(sa.tuple_(RunGroupTask.group_id, RunGroupTask.ordinal).in_(pins))
+        .values(review_prepared_at=None, review_claim_token=None)
+    )
 
 
 async def remove_version(
@@ -467,58 +492,28 @@ async def remove_version(
             .order_by(CustomBenchmark.benchmark_id)
         )
     )
-    # Read before anything removes a pin: a group holding only this version is
-    # deleted below, and a draft revision that made one private cascades with it.
-    affected = (
-        await session.execute(
-            sa.select(
-                RunGroup.custom_benchmark_id,
-                RunGroup.submitted_by,
-                private_group().label("private"),
-                launch_deployment().label("deployment"),
-                # True when nothing else keeps the group private once this
-                # version's pin, and its draft revision, go.
-                sa.and_(
-                    RunGroup.owner_only.is_(False),
-                    ~sa.exists().where(
-                        RunGroupTaskRevision.group_id == RunGroup.group_id,
-                        RunGroupTaskRevision.task_id != task_id,
-                    ),
-                    sa.exists().where(
-                        RunGroupTaskRevision.group_id == RunGroup.group_id,
-                        RunGroupTaskRevision.task_id == task_id,
-                    ),
-                ).label("joins_shared"),
-            )
-            .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-            .where(
-                RunGroupTask.task_id == task_id,
-                RunGroupTask.review_snapshot.is_not(None),
-            )
-            .distinct()
-        )
-    ).all()
-    # A group this version made private joins the shared scope once its draft
-    # revision cascades away, so that scope's groups are selected too.
-    affected_groups = (
-        sa.select(RunGroup.group_id)
-        .where(
+    # A lone group's scope disappears with it. Even an unreviewed pin can take
+    # the last draft binding or the first job used for a legacy deployment.
+    pins = await session.execute(
+        sa.select(
+            RunGroup.group_id,
+            scope_key(),
+            RunGroupTask.review_snapshot.is_not(None),
             sa.or_(
-                *(
-                    _same_scope(benchmark_id, owner, private, deployment)
-                    for benchmark_id, owner, private, deployment, _ in affected
-                ),
-                *(
-                    _same_scope(benchmark_id, None, False, deployment)
-                    for benchmark_id, _, _, deployment, joins_shared in affected
-                    if joins_shared and benchmark_id is not None
-                ),
-            )
+                sa.and_(RunGroup.custom_benchmark_id.is_not(None), private_group()),
+                RunGroup.deployment.is_(None),
+            ),
         )
-        .distinct()
-        if affected
-        else None
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .where(RunGroupTask.task_id == task_id)
     )
+    affected = set()
+    candidates = {}
+    for group_id, key, captured, may_move in pins.all():
+        if captured and key is not None:
+            affected.add((key, *family))
+        if may_move:
+            candidates[group_id] = key
     await _shrink_run_groups(session, task_id)
     # Membership changed, as `set_member_order` and the other member paths record.
     await session.execute(
@@ -539,18 +534,7 @@ async def remove_version(
     # and the runs the archived benchmark showed go with the version either way.
     for model in CLEARED:
         await session.execute(sa.delete(model).where(model.task_id == task_id))
-    # The rounds that held this version left with its slots, so the surviving
-    # versions in those same review scopes compare again; other scopes did not.
-    if affected_groups is not None:
-        await session.execute(
-            sa.update(RunGroupTask)
-            .where(
-                RunGroupTask.group_id.in_(affected_groups),
-                RunGroupTask.task_id.in_(task_versions(family)),
-                RunGroupTask.review_snapshot.is_not(None),
-            )
-            .values(review_prepared_at=None, review_claim_token=None)
-        )
+    await _reset_reviews(session, affected, candidates)
     # The predecessor now points past this version, so one version stays current.
     # Review note (PR 892): the session synchronizes this update into cached rows, so
     # removing several versions newest-first still reads each successor as rewired

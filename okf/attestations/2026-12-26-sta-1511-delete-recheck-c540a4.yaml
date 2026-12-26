@@ -1,0 +1,48 @@
+- note: "okf/adrs/adr-0055-pending-human-review-selection.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:46:22.574814Z"
+  kind: reread
+  status: pass
+  method: "Checked the version deletion passages in ADR-0055, Repository human review and Run submission against remove_version, _reset_reviews, scope_key, DUE_RESET_TRIGGER and the family route in human_review_requests. Other sections were not reverified."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:46:22.574814Z"
+  kind: reread
+  status: pass
+  method: "Checked the version deletion passages in ADR-0055, Repository human review and Run submission against remove_version, _reset_reviews, scope_key, DUE_RESET_TRIGGER and the family route in human_review_requests. Other sections were not reverified."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:46:22.574814Z"
+  kind: reread
+  status: pass
+  method: "Checked the version deletion passages in ADR-0055, Repository human review and Run submission against remove_version, _reset_reviews, scope_key, DUE_RESET_TRIGGER and the family route in human_review_requests. Other sections were not reverified."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:47:00.651086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task_deletion, remove_version, owner_due_reset, review_prepared_at, review_claim_token and run-submission links. These notes were not read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:47:00.651086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task_deletion, remove_version, owner_due_reset, review_prepared_at, review_claim_token and run-submission links. These notes were not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:47:00.651086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task_deletion, remove_version, owner_due_reset, review_prepared_at, review_claim_token and run-submission links. These notes were not read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:47:00.651086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task_deletion, remove_version, owner_due_reset, review_prepared_at, review_claim_token and run-submission links. These notes were not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1511-delete-recheck"
+  at: "2026-12-26T08:47:00.651086Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task_deletion, remove_version, owner_due_reset, review_prepared_at, review_claim_token and run-submission links. These notes were not read in full."

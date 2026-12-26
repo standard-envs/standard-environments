@@ -2224,9 +2224,9 @@ from `tasks` and `run_groups` at any depth and fails on a table naming a person 
 is in neither. A job that also ran another task's trial refuses too, since run
 deletion purges whole jobs. Each owned run group pinning the version drops it from
 `selected_task_count` and `planned_trial_count`; a group whose only member it was is
-deleted. Human-review rounds holding one of its runs go with its slots, and the task's
-other declared launches are marked due so the review sweep prepares them a new round
-(`repository-human-review.md`). The confirm takes the task-identity lock, then the removed versions' review family keys
+deleted. Human-review rounds holding one of its runs go with its slots.
+[Repository human review](repository-human-review.md#deletion) describes which
+comparisons the deletion marks due. The confirm takes the task-identity lock, then the removed versions' review family keys
 (`human_review_access.lock_review_families`, STA-900), then the version's custom benchmarks `FOR UPDATE` in
 id order, then the `tasks` row and its run groups `FOR UPDATE` before its last check (a version
 save locks the identity before its benchmarks, and a launch holds its benchmark `FOR SHARE`
@@ -5769,7 +5769,7 @@ keep a review (`review_snapshot IS NOT NULL`) have their own partial index on `t
 `ix_run_group_tasks_reviewed`. The predicate applies to the reconcile's repair
 sweep, a round's other-submitter read (`_other_submitters` in `ge_worker/human_reviews.py`),
 the review inventory (`_inventory_rows` in `services/human_review_access.py`), and a task
-deletion that re-arms the versions left (`services/task_deletion.py`). Migration
+deletion's reset of affected comparisons (`services/task_deletion.py`). Migration
 `859b4c2e1f0a` (`STA-859B`, [ADR-0055](../adrs/adr-0055-pending-human-review-selection.md))
 adds nullable private `job_submissions.review_route_token` (rotated `BEFORE UPDATE` on
 deployment retag) and `run_group_tasks.review_claim_token`, private FK-free
@@ -5780,8 +5780,8 @@ reviewed owners once and expands requests into recipients on the current job dep
 The launch deployment still defines the comparison. Losing the last draft pin can move
 every reviewed family on a benchmark group to shared scope, even when the removed task
 had no review. The resolver includes the private peers left behind. Slice D moves
-their outstanding work with the current scope and family. Removing a task version
-clears both the surviving versions' preparation stamps and their claim tokens.
+their outstanding work with the current scope and family. Version removal clears
+preparation stamps and claim tokens for the affected comparisons described above.
 A worker checks the original claim and source job generations before crediting
 observed work, including a retry on a retained execution.
 

@@ -185,6 +185,10 @@ deferred settlement trigger pass**:
        `run_groups` (`UPDATE`/`DELETE`), `run_group_task_revisions` (even on non-reviewed tasks),
        and `tasks` (`UPDATE` of `org`/`name` and `DELETE`), run as single-table statement triggers.
 
+For version deletion, [repository human review](../architectures/repository-human-review.md#deletion)
+describes which comparisons receive `owner_due_reset` (STA-1511). The separate
+`task_removed` request still routes by task family across scopes.
+
 ### 4. Slice C (STA-859C) • Expand requests alongside the full selector
 
 Only the full selector claims owners. The reconcile reads its ordered, locked batch,
@@ -409,8 +413,6 @@ Alembic upgrade to `859b4c2e1f0a`, `downgrade` to `cbb7dcfb00ba`, and re-upgrade
   `current_execution_removed`, `round_removed`, preserving parent `OLD` scope and family fields);
   `tasks` delete with already-null `review_prepared_at = NULL` reset emitted `3` rows
   (`owner_removed`, `owner_due_reset`, `task_removed` preserving `task_org`/`task_name`);
-  since STA-1511 that reset covers only the review scopes that held the deleted version,
-  so a scope that never pinned it emits no `owner_due_reset`;
   `COPY` (2 finished, 1 pending) emitted `2` `job_finished`; `ON CONFLICT DO UPDATE` emitted `2`
   (`job_finished`, `job_retagged` with fresh token); bulk `UPDATE` of 5 retags emitted `5`
   `job_retagged` with `5` distinct tokens; `#4016` mixed concurrency (keyed writer + unkeyed
