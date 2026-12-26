@@ -114,8 +114,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   only once one is picked. Its effort list says what leaving it alone means (`startShRow`): Task default, with the
   package's effort, on the agent's own CLI, Harness default on another CLI until a login is picked, and otherwise it
   asks for one. With a login picked the list holds the levels that both the CLI and the model have, as the launch takes
-  no other, and is not shown for a proxy's model that lists none. On a key or a sign-in such a model leaves the CLI its
-  own levels, where it does not take them from the model.
+  no other, and is not shown for a model that lists none on a proxy or on another provider's API key. On a key or a
+  sign-in of the CLI's own provider such a model leaves the CLI its own levels, where it does not take them from the model.
   `startShRefusal` asks what the launch asks, the pick as it stands and then as its agent runs it. The form's Run waits
   while an agent with a login has no model, or its line is about its effort; the words stand beside Run after the
   agent's name. Its other lines, such as a model list that could not be read, hold nothing, because the launch reads

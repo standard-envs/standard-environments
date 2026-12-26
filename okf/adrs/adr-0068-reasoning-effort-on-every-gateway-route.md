@@ -41,7 +41,9 @@ own-key route showed "This harness cannot set reasoning effort on the selected r
    offers the harness's own list, with "Harness default" first. That covers a harness whose list
    is fixed (claude-code, opencode, pi). codex, antigravity-cli, grok-build and muse-code take
    their list from the model's row, so they still show no level there. The Harbor checks picker
-   and trial launches keep the rule above.
+   and trial launches keep the rule above. An agent of a package's own `start.sh` that stays on
+   its CLI keeps the package's level when none is picked, so its list starts with Task default
+   ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md), STA-1590).
 3. **Listing rows name their provider.** Every provider HTTP listing sets
    `CatalogModel.provider`, so the page can match an own-key model to the provider list. A list
    stored before 2026-12-19 names none, and `StoredAccountCatalogs.read` fills in the key's

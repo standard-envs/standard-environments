@@ -1,0 +1,118 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:00:44.603689Z"
+  kind: reread
+  status: pass
+  method: "Read the start_sh_picks paragraphs of 'A launch from the package's own start.sh' against start_sh_picks, _login_binding, _launcher_member and _own_key in team_submission.py, agent_login_env and _no_effort in start_env.py, provider_address and names_no_level in provider_support.py and the start_sh checks of JobSubmitRequest. The rest of the note was not re-read."
+  details: "Says how another provider's API key reaches an agent and which models are asked no effort."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:00:50.117491Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-140 (untouched seats, routes, offers_proxy) against team_cli_route, offers_proxy and supports_proxy in provider_support.py, _own_key in team_submission.py, list_agent_roster in agents.py and candidate_credentials_for_agent in credentials.py. The rest was not re-read."
+  details: "Run setup and the team panel show every proxy a launch takes; a kept command takes another provider's key."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:00.424454Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note; checked the picks paragraphs and the new section against start_sh_picks and _launcher_member in team_submission.py, agent_login_env in start_env.py, provider_address and names_no_level in provider_support.py and the apis field of provider_upstreams.py. 'Who grades' and 'Consequences' were read but not checked against code."
+  details: "New section: any harness on any login that can run it."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:08.130094Z"
+  kind: reread
+  status: pass
+  method: "Read the two start.sh bullets (Run the package's start.sh, What the team panel leaves out) against lib/start-sh-picks.ts, team-seat-picker.tsx, team-planner.tsx and the unpicked route of agent-selector.tsx. The rest was not re-read."
+  details: "Another provider's key on the card, and no effort for a model named under no_effort."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:15.582278Z"
+  kind: reread
+  status: pass
+  method: "Read 'Logins for a package's own start.sh' against agent_login_env in start_env.py. The worker's part and the rest of the note were not re-read."
+  details: "An agent's login may be another provider's API key, sent to that provider's address."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:21.703657Z"
+  kind: reread
+  status: pass
+  method: "Read the opening of 'Own-key routes for every upstream' against ProviderUpstream in provider_upstreams.py. The rest was not re-read."
+  details: "Names the apis field."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:27.905312Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI API proxy paragraph against list_agent_roster in agents.py and offers_proxy and supports_proxy in provider_support.py. The rest was not re-read."
+  details: "A run's row offers every proxy a launch takes; the analysis and refinement lists stay shorter."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:35.225436Z"
+  kind: reread
+  status: pass
+  method: "Read the Import from GitHub paragraphs against the guide's 'Pick its agents and judge' rows. The rest was not re-read."
+  details: "Names the two new rows."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:41.091113Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the Task default route against routeValue, withoutLogin and hasOwnKeyRoute in agent-selector.tsx. The rest was not re-read."
+  details: "Another provider's models are listed once its key is picked."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:45.530705Z"
+  kind: reread
+  status: pass
+  method: "Read the decision's six points; checked point 2 against offeredLaunchOptions in launch-options.ts and startShRow in start-sh-picks.ts. The rest was not checked against code."
+  details: "A start.sh agent on its own CLI keeps the package's level."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:49.586308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because team-planner.tsx and team-seat-picker.tsx changed. Searched for start.sh, own key, harness pick and proxy and read those lines (50-60, 90-107): they say that a start.sh run's picks go to the script and that a seat with no credential shows Task default, which still holds. The note was not re-read."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:01:55.041175Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because launch-options.ts changed, where only offeredLaunchOptions' required flag for a labelled effort did. Searched for launch-options, offersCompaction and start.sh: no line describes that flag. The note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:02:00.625606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md or provider_support.py changed. Searched for start_sh, start.sh, start-env, offers_proxy, provider_address, agent_logins, _own_key and team_cli_route: none is there. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:02:00.625606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md or provider_support.py changed. Searched for start_sh, start.sh, start-env, offers_proxy, provider_address, agent_logins, _own_key and team_cli_route: none is there. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:02:00.625606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md or provider_support.py changed. Searched for start_sh, start.sh, start-env, offers_proxy, provider_address, agent_logins, _own_key and team_cli_route: none is there. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:02:00.625606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md or provider_support.py changed. Searched for start_sh, start.sh, start-env, offers_proxy, provider_address, agent_logins, _own_key and team_cli_route: none is there. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:02:00.625606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md or provider_support.py changed. Searched for start_sh, start.sh, start-env, offers_proxy, provider_address, agent_logins, _own_key and team_cli_route: none is there. The notes were not re-read."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/sta-1590-team-picks-deepseek"
+  at: "2026-12-26T07:02:00.625606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md or provider_support.py changed. Searched for start_sh, start.sh, start-env, offers_proxy, provider_address, agent_logins, _own_key and team_cli_route: none is there. The notes were not re-read."
