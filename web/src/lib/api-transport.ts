@@ -401,8 +401,8 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** POST upload routes with no bridge body cap (archives, docs videos, and optional sandbox setups). */
-const UNLIMITED_POST_UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/];
+/** POST upload routes with no bridge body cap (archives, docs videos, sandbox setups, and carry-in files). */
+const UNLIMITED_POST_UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/, /^sandboxes\/[^/]+\/carry-in$/];
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, live workflow
  *  batches, harness, MCP server and sandbox setup archives, and documentation images and videos. */

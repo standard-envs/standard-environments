@@ -1,0 +1,19 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent6/sb-carry-in-web"
+  at: "2026-12-26T20:41:51.494169Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited bridge upload paragraph at this head against web/src/lib/api-transport.ts UNLIMITED_POST_UPLOAD_ROUTES and uploadBodyLimit (POSITIVE_INFINITY on POST carry-in for all three bridges), and web/src/lib/proxy-matcher.ts CORE_PROXY_EXCLUSIONS / proxy.ts matcher (skips the path regardless of method). The rest of the runbook was not re-read."
+  details: "The bridge upload list now names POST /sandboxes/{id}/carry-in, with no bridge body-size limit and proxy skip for all methods."
+- note: "okf/architectures/live-events.md"
+  by: "agent6/sb-carry-in-web"
+  at: "2026-12-26T20:41:54.167309Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched live-events.md body for carry-in, sandbox-setups, UNLIMITED_POST_UPLOAD_ROUTES, upload route, uploadBodyLimit and sandbox upload; only line 662 names sandboxes for GET /sandboxes/{id} live wakes, not the upload bridge. The note was not read whole."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent6/sb-carry-in-web"
+  at: "2026-12-26T20:41:58.202200Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched in-app-docs.md body for carry-in, sandbox-setups, UNLIMITED_POST_UPLOAD_ROUTES, upload route, uploadBodyLimit, proxy and api-transport; only its source list names web/src/proxy.test.ts and one sentence names the image upload route limit, neither describes the sandbox carry-in bridge path. The note was not read whole."

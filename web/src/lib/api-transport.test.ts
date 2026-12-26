@@ -1061,13 +1061,13 @@ it("forwards sandbox setup uploads of any declared size on every bridge and keep
     headers: { origin: configuration.origin, authorization: "Bearer ge-sk-0123456789ab.secret", ...(length ? { "content-length": String(bytes) } : {}) },
     body: length ? "x" : new Uint8Array(bytes),
   });
-  for (const path of [["sandbox-setups"], ["sandbox-setups", "s1", "revisions"]]) {
+  for (const path of [["sandbox-setups"], ["sandbox-setups", "s1", "revisions"], ["sandboxes", "s1", "carry-in"]]) {
     expect((await forwardApiKeyRequest(make(path, 4 * 1024 ** 3), path, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(201);
     expect((await forwardApiKeyRequest(make(path, 2 * 1024 * 1024, false), path, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(201);
     expect((await forwardAuthenticatedRequest(make(path, 4 * 1024 ** 3), path, configuration, "token", fetcher)).status).toBe(201);
     expect((await forwardDevHeaderRequest(make(path, 4 * 1024 ** 3), path, configuration, "dev-user", fetcher)).status).toBe(201);
   }
-  for (const sibling of [["sandbox-setups", "s1"], ["sandbox-setups", "s1", "revisions", "1"]]) {
+  for (const sibling of [["sandbox-setups", "s1"], ["sandbox-setups", "s1", "revisions", "1"], ["sandboxes"], ["sandboxes", "s1"], ["sandboxes", "s1", "carry-in", "extra"], ["sandboxes", "s1", "delete"]]) {
     expect((await forwardApiKeyRequest(make(sibling, 2 * 1024 * 1024), sibling, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(413);
     expect((await forwardAuthenticatedRequest(make(sibling, 258 * 1024 * 1024), sibling, configuration, "token", fetcher)).status).toBe(413);
     expect((await forwardDevHeaderRequest(make(sibling, 258 * 1024 * 1024), sibling, configuration, "dev-user", fetcher)).status).toBe(413);
