@@ -238,22 +238,6 @@ def superseded_among(
     )
 
 
-def replaced_by_retry_among(
-    candidate_jobs: sa.Select[tuple[Any]] | Collection[UUID],
-) -> sa.ColumnElement[bool]:
-    """`replaced_by_retry` scoped to retry chains reachable from *candidate_jobs*."""
-    regraded = sa.orm.aliased(Trial, name="regraded_trial")
-    regraded_run = (
-        sa.select(regraded.job_id)
-        .where(regraded.trial_id == JobSubmission.retry_of_trial_id)
-        .correlate(JobSubmission)
-        .scalar_subquery()
-    )
-    return sa.func.coalesce(regraded_run, JobSubmission.job_id).in_(
-        superseded_among(candidate_jobs)
-    )
-
-
 def replaced_by_retry() -> sa.ColumnElement[bool]:
     """A run a retry replaced, or a regrade of such a run (keyed, as rounds key it, by
     the job of the trial it regrades); graded-run counts and lists leave these out."""

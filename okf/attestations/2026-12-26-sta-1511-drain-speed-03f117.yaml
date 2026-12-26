@@ -106,3 +106,15 @@
   kind: reread
   status: pass
   method: "Re-read lines 225-248 after editing against score_projection.py (_project_only, _mark_and_dequeue_batch, single-savepoint _run_batch and per-family _project_and_mark fallback in _drain) and leaderboard_totals.py (_benchmarks_with_eligible_outcomes, store_owner_totals, store_task_totals). The rest of the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T11:35:28.071613Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 225-250 after editing against score_projection.py (_project_only, _mark_and_dequeue_batch with per-family mark_family_boards, single-savepoint _run_batch and per-family _project_and_mark fallback in _drain) and leaderboard_totals.py (_benchmarks_with_eligible_outcomes, store_owner_totals, store_task_totals). The rest of the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T11:35:29.283364Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 3020-3048 after removing unused replaced_by_retry_among against run_visibility.py (all_audience_graded_counts, _candidate_graded_counts_select, batch_task_graded_counts) and agent_receipts.py (superseded_among). The rest of the note was not re-read."

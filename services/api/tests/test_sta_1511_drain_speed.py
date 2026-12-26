@@ -484,6 +484,121 @@ async def test_mark_and_dequeue_batch_scopes_run_finished_to_closed_owners(
 
 
 @pytest.mark.asyncio
+async def test_mark_and_dequeue_batch_preserves_returned_fork_attribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-family batches mark per family so returned forks keep exact totals,
+    causes, and `run_finished` attribution."""
+    fork_fam = ("o", "fork")
+    parent_fam = ("o", "parent")
+    sibling_fam = ("o", "sibling")
+    closed_fam = ("o", "closed")
+    both_owner = ("dataset", uuid4())
+    parent_only_owner = ("dataset", uuid4())
+    closed_owner = ("dataset", uuid4())
+    run_id = uuid4()
+
+    plan_fork = score_projection._Plan(
+        rows=[SimpleNamespace(queue_id=1, drain_only=False, queued_at=None)],
+        holds=True,
+        removes=True,
+        marks_family=True,
+        marks={fork_fam},
+    )
+    plan_sibling = score_projection._Plan(
+        rows=[SimpleNamespace(queue_id=2, drain_only=False, queued_at=None)],
+        holds=True,
+        marks_family=True,
+        marks={sibling_fam},
+    )
+    plan_closed = score_projection._Plan(
+        rows=[SimpleNamespace(queue_id=3, drain_only=False, queued_at=None)],
+        holds=True,
+        closed={run_id},
+        marks_family=True,
+        marks={closed_fam},
+    )
+
+    holdings_by_owner = {
+        both_owner: {parent_fam, sibling_fam},
+        parent_only_owner: {parent_fam},
+        closed_owner: {closed_fam},
+    }
+
+    async def _fake_marks(_s, families, **_kw):
+        """Expand returned fork to its parent family and return matching owners."""
+        expanded = set(families)
+        if fork_fam in expanded:
+            expanded.add(parent_fam)
+        return {
+            owner: held & expanded
+            for owner, held in holdings_by_owner.items()
+            if held & expanded
+        }
+
+    captured_totals: dict[object, set[tuple[str, str]]] = {}
+
+    async def _capture_totals(_s, held, _scored):
+        """Record the exact owner-to-families mapping passed to `store_task_totals`."""
+        captured_totals.update({o: set(fams) for o, fams in held.items()})
+
+    asks: list[tuple[set[object], bool, dict[object, set[str]]]] = []
+
+    def _capture_rebuilds(
+        _s, owners, *, run_finished=False, cause=None, causes=None
+    ) -> None:
+        """Record each `request_rebuilds` owner set, flag, and cause map."""
+        asks.append(
+            (
+                set(owners),
+                bool(run_finished),
+                {o: set(c) for o, c in (causes or {}).items()},
+            )
+        )
+
+    monkeypatch.setattr(
+        publication_ranking, "refresh_publication_run_counts", AsyncMock()
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_task_counts", AsyncMock()
+    )
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", _fake_marks)
+    monkeypatch.setattr(leaderboard_totals, "store_task_totals", _capture_totals)
+    monkeypatch.setattr(analyze_rebuild, "request_rebuilds", _capture_rebuilds)
+    monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
+
+    tally = score_projection._Tally(
+        board=score_projection.DrainBoardTiming(lambda: 0.0),
+        line=score_projection._DrainLine(lambda: 0.0),
+    )
+    await score_projection._mark_and_dequeue_batch(
+        _fake_session(),
+        [
+            (fork_fam, plan_fork, None),
+            (sibling_fam, plan_sibling, None),
+            (closed_fam, plan_closed, None),
+        ],
+        tally,
+    )
+
+    assert captured_totals[both_owner] == {fork_fam, sibling_fam}
+    assert captured_totals[parent_only_owner] == {fork_fam}
+    assert captured_totals[closed_owner] == {closed_fam}
+
+    finished_seen = {o for owners, fin, _ in asks if fin for o in owners}
+    non_finished_seen = {o for owners, fin, _ in asks if not fin for o in owners}
+    assert finished_seen == {closed_owner}
+    assert non_finished_seen == {both_owner, parent_only_owner}
+    all_causes: dict[object, set[str]] = {}
+    for _, _, c_map in asks:
+        for owner, labels in c_map.items():
+            all_causes.setdefault(owner, set()).update(labels)
+    assert all_causes[parent_only_owner] == {"removal"}
+    assert all_causes[both_owner] == {"removal", "score_data"}
+    assert all_causes[closed_owner] == {"score_data"}
+
+
+@pytest.mark.asyncio
 async def test_drain_batch_rolls_back_projections_atomically_on_fallback_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
