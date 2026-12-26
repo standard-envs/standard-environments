@@ -615,7 +615,8 @@ waits for it, the names a picked login and judge are written
 under, which this guide alone lists, what the trial page shows of the judge and what Retry
 grading takes from it, and what is not offered. The `start_sh` request of
 `POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
-hold, and what may stand beside it. A change to `read_start_env`, `login_parts`,
+hold, what may stand beside it, and that a regrade checks the task's images first and what its 409
+names (`approved_source_images`, STA-1597). A change to that check, `read_start_env`, `login_parts`,
 `start_env_text`, `StartShLaunchRequest`, the checks beside it, `_start_sh_machine`,
 `start_sh_picks`, `agent_login_env`, `judge_login_env`, `start_sh_judge_env`,
 `start_sh_judge_login` or the page's

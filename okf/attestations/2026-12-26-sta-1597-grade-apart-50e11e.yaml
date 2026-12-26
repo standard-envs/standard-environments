@@ -1,0 +1,56 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:19.310663Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for start.sh, start_sh, admit_version, version_admission, replacement_images and retry_grading_job, and looked over its lines naming a regrade; none says where a start.sh run's regrade gets its images. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says every regrade of a start.sh run takes its images from the admission another version's regrade uses, and that a refused task is a 409 on the press."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:22.435024Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for start.sh, start_sh, admit_version, version_admission, replacement_images and retry_grading_job, and looked over its lines naming a regrade; none says where a start.sh run's regrade gets its images. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says every regrade of a start.sh run takes its images from the admission another version's regrade uses, and that a refused task is a 409 on the press."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:24.585960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for start.sh, start_sh, admit_version, version_admission, replacement_images and retry_grading_job, and looked over its lines naming a regrade; none says where a start.sh run's regrade gets its images. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says every regrade of a start.sh run takes its images from the admission another version's regrade uses, and that a refused task is a 409 on the press."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:28.208460Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for start.sh, start_sh, admit_version, version_admission, replacement_images and retry_grading_job, and looked over its lines naming a regrade; none says where a start.sh run's regrade gets its images. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says every regrade of a start.sh run takes its images from the admission another version's regrade uses, and that a refused task is a 409 on the press."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:31.771665Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for start.sh, start_sh, admit_version, version_admission, replacement_images and retry_grading_job, and looked over its lines naming a regrade; none says where a start.sh run's regrade gets its images. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says every regrade of a start.sh run takes its images from the admission another version's regrade uses, and that a refused task is a 409 on the press."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:34.145161Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade-images passage and the start.sh launch section against jobs.retry_grading_job, sandbox.version_admission and _resolve_sandbox; test_start_sh_judge.py passes. The rest of the note was not re-read."
+  details: "A regrade of a start.sh run is admitted for its images, on its own version too."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:37.047119Z"
+  kind: reread
+  status: pass
+  method: "Read the Import from GitHub passage against the guide's Regrade item and source_approval.approved_source_images. The rest of the note was not re-read."
+  details: "The guide's Regrade item now says the images are checked first and what the 409 names."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-grade-apart"
+  at: "2026-12-26T01:17:41.459914Z"
+  kind: reread
+  status: pass
+  method: "Read the Consequences list against jobs.retry_grading_job and sandbox._resolve_sandbox. The rest of the note was not re-read."
+  details: "The regrade consequence now says where its images come from."

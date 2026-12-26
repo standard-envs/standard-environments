@@ -330,7 +330,8 @@ OTHERS_RUN_OWN_VERSION = (
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
 RETAINED_AGENT_RESULT_MISSING = "retained trial has no successful agent result"
 VERSION_NEEDS_ADMISSION = (
-    "a regrade against another task version or lane needs lane admission"
+    "a regrade against another task version or lane, or of a start.sh run, "
+    "needs lane admission"
 )
 
 
@@ -2697,8 +2698,8 @@ async def retry_grading_job(
     an `additional` *purpose* grades beside the counted grade and never replaces it."""
     if purpose not in GRADING_PURPOSES:
         raise JobSubmissionRefused(f"unknown grading purpose {purpose}")
-    # Another version or lane is admitted like a fresh run, through *admit_version*
-    # (the route's `resolve_sandbox`); without it, only the own version and lane.
+    # Another version or lane, or a start.sh run, is admitted like a fresh run, through
+    # *admit_version* (the route's `resolve_sandbox`); without it, no such regrade.
     trial = await session.get(Trial, source_trial_id, populate_existing=True)
     if trial is None or not await may_grade(session, trial, principal, purpose):
         raise JobSubmissionRefused(f"no trial {source_trial_id}")
@@ -2896,7 +2897,14 @@ async def retry_grading_job(
         "sandbox_disk_gib": grading.sandbox_disk_gib,
         "sandbox_gpus": JobSandboxGpu.copies(grading.sandbox_gpus),
     }
-    if task.task_id != trial.task_id or switched:
+    # A start.sh launch froze no image for our grader. Its regrades drop the key, so the
+    # run that made the output says it, not the last grading.
+    admits = (
+        task.task_id != trial.task_id
+        or switched
+        or START_SH_KEY in source.harbor_job_config
+    )
+    if admits:
         if admit_version is None:
             raise JobSubmissionRefused(VERSION_NEEDS_ADMISSION)
         selection = {"provider": lane} if switched else source_lane_selection(grading)
@@ -3053,8 +3061,8 @@ async def retry_grading_job(
         organization_id = await admit_launch(
             session, user_id=submitted_by, organization_id=organization_id
         )
-    # Another version's or lane's images were admitted and probed just above.
-    if task.task_id == trial.task_id and not switched:
+    # An admission's images were probed just above.
+    if not admits:
         hold = replacement_hold(sandbox_images, hold)
     replacement_job_id = uuid4()
     gateway_route = (
