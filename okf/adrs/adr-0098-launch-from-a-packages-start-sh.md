@@ -123,6 +123,11 @@ are stored as they started. A grading takes the plan of the run it grades. A job
 stored version, or whose version cannot be read, gets no plan and shows none. Those agents
 still give the run no leaderboard configuration, which needs the frozen rows.
 
+What the launcher leaves behind is what any team run leaves: the same files, in the same
+places, read by the same code (`team_evidence.py`). Only the writer differs, since the
+launcher starts the agents. The Import from GitHub guide lists them, with what the page
+shows when an optional one is missing. Nothing is refused for a missing one.
+
 The names a login is written under are the same for every package. The Import from GitHub
 guide lists them for package authors. A launcher that does not read a name ignores that pick.
 

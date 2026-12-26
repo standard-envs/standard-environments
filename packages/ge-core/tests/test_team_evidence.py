@@ -1352,3 +1352,33 @@ def test_the_plan_takes_the_agents_a_launch_changed() -> None:
 def test_a_file_that_names_no_roster_plans_nothing(task: bytes) -> None:
     """An unreadable file or a member with no harness gives no plan, never a guess."""
     assert planned_roster(task) == {}
+
+
+@pytest.mark.parametrize(
+    ("record", "messages", "assigned", "count"),
+    [
+        ({}, ["dev"], True, 1),
+        ({}, ["reviewer"], False, 0),
+        ({"assigned": False}, ["dev"], False, 1),
+        ({}, None, False, None),
+    ],
+)
+def test_a_failed_start_reads_assigned_when_the_run_shows_it_had_work(
+    tmp_path: Path,
+    record: dict[str, Any],
+    messages: list[str] | None,
+    assigned: bool,
+    count: int | None,
+) -> None:
+    """A start error alone is no, a message to the agent yes; its own record wins."""
+    hub = tmp_path / "agent" / "hub"
+    seat = {"startup_error": "no sign-in", **record}
+    _write_json(hub / "lifecycle.json", {"seats": {"dev": seat}})
+    if messages is not None:
+        _write_json(hub / "messages.json", [{"from": "lead", "to": messages}])
+    (dev,) = [m for m in parse_team_evidence(tmp_path).members if m.seat_name == "dev"]
+    assert (dev.lifecycle_status, dev.assigned, dev.assignment_count) == (
+        "startup_failed",
+        assigned,
+        count,
+    )

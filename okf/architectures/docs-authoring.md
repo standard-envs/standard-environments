@@ -625,7 +625,10 @@ and what a regrade does. "Pick its agents and judge" follows: what the team pane
 picks change in the run's `task.toml`, the `cli` name a script finds there, when an agent needs an effort and Run start.sh
 waits for it, the names a picked login and judge are written
 under, which this guide alone lists, what the trial page shows of the judge and what Retry
-grading takes from it, and what is not offered. The `start_sh` request of
+grading takes from it, and what is not offered. "What a team's script reads and
+leaves" (STA-1590) lists the files the page reads of such a run, which are those of any team run, and
+what it shows without the optional ones. A change to what `parse_team_evidence` reads updates it, and
+`test_docs_seed_content.py` runs its example files through that reader. The `start_sh` request of
 `POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
 hold, what may stand beside it, and that a regrade of a run its script graded checks the task's images first and what its 409
 names (`approved_source_images`, STA-1597). A change to that check, `start_sh_grading`, `read_start_env`, `login_parts`,
