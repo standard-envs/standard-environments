@@ -128,20 +128,25 @@ async def _finalize_cancel(request: DatasetWorkflowInput) -> None:
     )
 
 
+async def _start_followup_child(request: DatasetWorkflowInput) -> None:
+    """Start the one follow-up child; a closed one can be started again."""
+    await workflow.start_child_workflow(
+        "DatasetCliRunFollowupWorkflow",
+        request.run_id,
+        id="dataset-cli-run-followup",
+        task_queue=workflow.info().task_queue,
+        parent_close_policy=ParentClosePolicy.ABANDON,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+    )
+
+
 async def _start_cli_run_followup(request: DatasetWorkflowInput) -> None:
     """Start the follow-up import once publication has finished. A start that
     fails, or a child that fails, leaves the completed publication succeeded."""
     if not workflow.patched("dataset-cli-run-followup-v1"):
         return
     try:
-        await workflow.start_child_workflow(
-            "DatasetCliRunFollowupWorkflow",
-            request.run_id,
-            id="dataset-cli-run-followup",
-            task_queue=workflow.info().task_queue,
-            parent_close_policy=ParentClosePolicy.ABANDON,
-            id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-        )
+        await _start_followup_child(request)
     except WorkflowAlreadyStartedError:
         await _ask_running_followup(request)
     except Exception as exc:
@@ -163,14 +168,7 @@ async def _ask_running_followup(request: DatasetWorkflowInput) -> None:
             )
             return
         try:
-            await workflow.start_child_workflow(
-                "DatasetCliRunFollowupWorkflow",
-                request.run_id,
-                id="dataset-cli-run-followup",
-                task_queue=workflow.info().task_queue,
-                parent_close_policy=ParentClosePolicy.ABANDON,
-                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-            )
+            await _start_followup_child(request)
         except Exception as start_exc:
             workflow.logger.warning(
                 "cli run follow-up did not start for %s: %s", request.run_id, start_exc

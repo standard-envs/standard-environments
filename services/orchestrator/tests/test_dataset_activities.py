@@ -3534,8 +3534,9 @@ async def test_a_cancelled_followup_kills_the_script_group(
     task = asyncio.create_task(
         environment.run(DatasetActivities(ApiSettings()).cli_run_followup, "run-1")
     )
-    while not child.exists():
-        await asyncio.sleep(0.01)
+    async with asyncio.timeout(5):
+        while not child.exists():
+            await asyncio.sleep(0.01)
     environment.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
