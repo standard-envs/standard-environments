@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0103-launcher-input-declaration.md"
+  by: "codex/sta-1687-launcher-input-declaration"
+  at: "2026-12-26T18:39:06.500896Z"
+  kind: reread
+  status: pass
+  method: "Read the archive writes in bundle_restore and fork_updates, index and draft constructors in bundles and review, the Task mapping, TaskRead and TaskDetail, the public member serializer and the Zero grant list. Focused pytest passed and the upgrade and downgrade were rendered by Alembic offline."
+  details: "Record one nullable, deferred task-version column and the exact archive requirement for future registration and preview."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1687-launcher-input-declaration"
+  at: "2026-12-26T18:39:10.464476Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against tasks.py and the archive replacement paths in bundle_restore.py and fork_updates.py. The storage adapter sections were not re-read."
+  details: "Link the launcher declaration on the version row to the exact CAS archive contract in ADR-0103."

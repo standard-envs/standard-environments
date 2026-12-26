@@ -2,16 +2,13 @@
 
 The bundle is never in Postgres. It is a content-addressed blob in object
 storage and `tasks` is the row that points at it: **one row per version,
-identified by digest.** Editing a task writes a new digest and a new row;
-nothing mutates in place. That single decision is where rl-studio's SCD-2
+identified by digest.** Editing Harbor-hashed content writes a new digest and
+a new row. That decision is where rl-studio's SCD-2
 versioning across ~65 tables went, along with the 100KB `custom_fields` cap and
 its S3-spill workaround.
 
-Everything here besides the digest is *promoted* metadata. The rule for adding a
-column: it must appear in a WHERE or an ORDER BY. Anything a human merely reads
-comes from the bundle, because a column that only feeds a detail page is a
-column that will eventually disagree with the bundle -- and the bundle is the
-truth.
+The index promotes bundle metadata used for querying. The row also holds
+platform-owned data tied to the version, including its launcher input declaration.
 
 Task state is `ReviewState` rather than a second enum: a task's lifecycle *is*
 the review pipeline, and two enums over one lifecycle drift (SPEC 7).
@@ -171,6 +168,10 @@ class Task(Base):
     #: storage. An address, not an identity. Nullable because a task can be
     #: indexed from a manifest before its archive is uploaded.
     archive_digest: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    #: Platform-owned declaration carrying the archive address it describes.
+    launcher_input_declaration: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, deferred=True
+    )
     #: Set only when review seals an immutable authored revision into this task.
     source_draft_revision_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
 
