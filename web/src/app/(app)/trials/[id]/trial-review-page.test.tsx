@@ -465,6 +465,22 @@ it("shows collapsed thinking rows and thinking tokens on TrialReview from the pr
   expect(screen.getByText("Double-check the spreadsheet formula.")).toBeInTheDocument();
 });
 
+it("lets its pane scroll the transcript, with no scroll box between them", async () => {
+  renderPage(TRIAL, hooks.transcriptFromAtif(TRIAL, {
+    schema_version: "ATIF-v1.7",
+    agent: { name: "claude-code" },
+    steps: [{ step_id: 1, source: "agent", message: "Checked formula." }],
+  }, "running"));
+
+  const step = await screen.findByText("Checked formula.");
+  expect(step.closest('[data-docs-target="trial-transcript"]')).not.toBeNull();
+  const between: string[] = [];
+  for (let node = step.parentElement; node && !node.matches('[data-docs-target="trial-transcript"]'); node = node.parentElement) {
+    between.push(node.className);
+  }
+  expect(between.filter((name) => /overflow(-y)?-(auto|scroll)/.test(name))).toEqual([]);
+});
+
 it("shows an import's points and label, and links an ungraded regrade to its original", async () => {
   renderPage(TRIAL, undefined, {
     imported: imported({ earned: null, available: null }),

@@ -467,8 +467,8 @@ why it ended, a failed seat and its messages, and who sees each; `read-a-trial-n
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an
 error with Retry, and keeps a known grade when only a regrade or the grading details cannot be read.
 Its `read-a-trial-traces-unread-p` paragraph says Traces shows a file list it cannot read as an error with Retry, and keeps one already shown.
-Its `read-a-trial-run-end` paragraph (2026-12-25) says what stays on screen when a run ends while its Transcript is read,
-where the workbench keeps a reader's place, when the saved steps replace the live ones, and that signing out or losing access removes them.
+Its `read-a-trial-run-end` paragraph (2026-12-25) says how Transcript follows a running run's newest step on the trial page and in the workbench (2026-12-26),
+what stays on screen when a run ends while its Transcript is read, where a reader is left, when the saved steps replace the live ones, and that signing out or losing access removes them.
 Since STA-1602 (2026-12-25) `read-a-trial-team-traces` also says `outputs=false` leaves the output files out of the list.
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-grades-void` paragraph says what a void trial's verifier
 panel shows, who sees the recorded failure text and how a criterion with no id is listed.

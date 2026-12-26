@@ -266,6 +266,8 @@ export interface ModuleHostProps {
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
   /** Called once every module the shown slot renders has drawn, including error cards and extra tabs. */
   onModuleDrawn?: () => void;
+  /** The page's own box scrolls this stack slot, so the slot makes no scroll box of its own. */
+  pageScrolls?: boolean;
 }
 
 export function ModuleHost({
@@ -282,6 +284,7 @@ export function ModuleHost({
   additionalTabs = [],
   below,
   onModuleDrawn,
+  pageScrolls,
 }: ModuleHostProps) {
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
@@ -401,7 +404,7 @@ export function ModuleHost({
           {toolbar}
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className={cn("min-h-0 flex-1", !pageScrolls && "overflow-y-auto")}>
         {slotConfig.instances.map((instance) => (
           <ModuleInstance
             key={instance.instanceId}

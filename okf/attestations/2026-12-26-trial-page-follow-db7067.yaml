@@ -1,0 +1,20 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/trial-page-follow"
+  at: "2026-12-26T07:23:00.881211Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences of Turns and following against web/src/lib/follow-end.ts (under, toEnd, followsAfterScroll, stayAtEnd), web/src/modules/transcript-viewer/module.tsx (the tail element and the five calls that pass it), web/src/modules/host.tsx (the stack wrapper) and trials/[id]/trial-review.tsx (the transcript slot). The rest of the note was not re-read."
+  details: "Following now ends at the transcript's own end, stops when a reader scrolls past it, and the trial page's pane scrolls the transcript."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/trial-page-follow"
+  at: "2026-12-26T07:23:07.617237Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against the read-a-trial-run-end paragraph of docs_seed/read-a-trial.json. The rest of the note was not re-read."
+  details: "The sentence now says the paragraph covers following a running run on both pages."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/trial-page-follow"
+  at: "2026-12-26T07:23:11.671073Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/modules/host.tsx changed. Searched the note for ModuleHost, host.tsx and scroll; its ModuleHost passage is about reopenKey and staysOpen, which the diff (a pageScrolls prop on the stack slot's wrapper) does not touch. The rest of the note was not read."

@@ -176,7 +176,7 @@ function scrollParent(node: HTMLElement | null): HTMLElement | null {
  * one click away, a thought, a paragraph of narration, a chunk of raw output.
  * Nothing collapses behind a count. Turn headers stick while you scroll and
  * the active turn carries the live dot; the view follows the tail while the
- * trial runs until you scroll up, and a pill brings you back.
+ * trial runs until you scroll away, and a pill brings you back.
  */
 export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const transcript = data.transcript;
@@ -211,6 +211,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
 
   const running = transcript.status === "running";
   const root = useRef<HTMLDivElement>(null);
+  // The followed end: below what the transcript shows and above its new-steps button, which comes and goes.
+  const tail = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const lastTop = useRef(Infinity);
   // A live step can come back under the same id with a longer result; the
@@ -229,7 +231,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     if (!scroller) return;
     /** Keep or drop following; a following reader has no unseen steps. */
     const onScroll = () => {
-      follow.current = followsAfterScroll(scroller, follow.current, lastTop);
+      follow.current = followsAfterScroll(scroller, follow.current, lastTop, tail.current);
       if (follow.current) setUnseen(0);
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
@@ -253,24 +255,24 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       // Opened mid-run: start at the tail, not at the oldest rows.
       mounted.current = true;
       const scroller = running ? scrollParent(root.current) : null;
-      if (scroller) toEnd(scroller, lastTop);
+      if (scroller) toEnd(scroller, lastTop, tail.current);
       return;
     }
     if (!ran.current) return;
     const scroller = scrollParent(root.current);
     // The run's end, and a step relabelled after it, change the height with nothing new to count.
-    if (follow.current && scroller) toEnd(scroller, lastTop);
+    if (follow.current && scroller) toEnd(scroller, lastTop, tail.current);
     else if (added > 0 || changed) setUnseen((count) => count + Math.max(added, 1));
   }, [steps, revision, running, run]);
 
   useEffect(/** Keep a view that has run on the end when its panel changes size; one opened ended stays put. */ () => {
     const scroller = scrollParent(root.current);
-    return stayAtEnd(scroller, /** Whether it ran and its reader still follows. */ () => ran.current && follow.current, lastTop);
+    return stayAtEnd(scroller, /** Whether it ran and its reader still follows. */ () => ran.current && follow.current, lastTop, tail.current);
   }, []);
 
   const jump = useCallback(() => {
     const scroller = scrollParent(root.current);
-    if (scroller) toEnd(scroller, lastTop);
+    if (scroller) toEnd(scroller, lastTop, tail.current);
     follow.current = true;
     setUnseen(0);
   }, []);
@@ -491,6 +493,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
           No steps recorded for this trial.
         </p>
       ) : null}
+
+      <div ref={tail} />
 
       {unseen > 0 ? (
         <button

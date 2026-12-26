@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
-import { sizeWatcher } from "@/lib/follow-end.test-support";
+import { boxLayout, sizeWatcher } from "@/lib/follow-end.test-support";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
 import type { ModuleCapabilities } from "../types";
@@ -28,6 +28,8 @@ import { outlineTrajectory, segmentTimeline } from "./trajectory-turns";
  */
 
 const CAPS: ModuleCapabilities = { canWrite: true, canReview: true, isAdmin: true, isOwner: true };
+
+afterEach(() => vi.restoreAllMocks());
 
 function config(overrides: Partial<TranscriptViewerConfig> = {}): TranscriptViewerConfig {
   return transcriptViewerConfigSchema.parse(overrides);
@@ -632,6 +634,7 @@ describe("turn-by-turn registers", () => {
       Object.defineProperty(panel, "clientHeight", { configurable: true, value: 400 });
     };
     size(400); // nothing to scroll yet at mount
+    boxLayout(panel);
     const rows = (n: number) =>
       Array.from({ length: n }, (_, i) =>
         step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
@@ -671,6 +674,7 @@ describe("turn-by-turn registers", () => {
         top = value;
       },
     });
+    boxLayout(panel);
     const rows = Array.from({ length: 30 }, (_, i) =>
       step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" }),
     );
@@ -1337,8 +1341,8 @@ function Commit({ seen, children }: { seen: () => void; children: ReactNode }) {
 describe("a reader at the newest step", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  /** A transcript 1000 px tall in its own 400 px panel, with each scroll made as a browser would. */
-  function openInPanel(status: Transcript["status"], committed?: (panel: HTMLElement) => void) {
+  /** A 400 px panel holding 1000 px, of which the last *below* px are under the transcript; scrolls as a browser would. */
+  function openInPanel(status: Transcript["status"], committed?: (panel: HTMLElement) => void, below = 0) {
     const size = { scrollHeight: 1000, clientHeight: 400 };
     const panel = document.createElement("div");
     panel.style.overflowY = "auto";
@@ -1346,6 +1350,7 @@ describe("a reader at the newest step", () => {
     for (const name of ["scrollHeight", "clientHeight"] as const) {
       Object.defineProperty(panel, name, { configurable: true, get: () => size[name] });
     }
+    boxLayout(panel, () => below);
     /** The viewer showing *count* tool steps, in state *now*; *final* labels the last as the answer. */
     const view = (count: number, now: Transcript["status"], final = false, shown: Partial<Transcript> = {}) => (
       <Commit seen={() => committed?.(panel)}>
@@ -1490,5 +1495,55 @@ describe("a reader at the newest step", () => {
     steps(4);
     expect(panel.scrollTop).toBe(1100);
     expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+  });
+
+  it("is put on the transcript's end, not the box's, when the box holds more under it", () => {
+    const { panel, size, steps } = openInPanel("running", undefined, 300);
+    expect(panel.scrollTop).toBe(300);
+    size.scrollHeight = 1200;
+    steps(2);
+    expect(panel.scrollTop).toBe(500);
+  });
+
+  it("is not pulled back once they scrolled past the transcript, and followed again from its end", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running", undefined, 300);
+    scrolled(600);
+    size.scrollHeight = 1200;
+    steps(2);
+    expect(panel.scrollTop).toBe(600);
+    scrolled(500);
+    size.scrollHeight = 1400;
+    steps(3);
+    expect(panel.scrollTop).toBe(700);
+  });
+
+  it("is put back on the transcript's end when a box holding more under it changes size", () => {
+    const resized = sizeWatcher();
+    const { panel, size } = openInPanel("running", undefined, 300);
+    size.clientHeight = 360;
+    resized(panel);
+    expect(panel.scrollTop).toBe(340);
+  });
+
+  it("is taken to the transcript's end, not the box's, by the new steps button", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running", undefined, 300);
+    // The button is 37 px tall: what holds it or comes after it ends that much lower while it shows.
+    boxLayout(panel, (element) => {
+      const button = [...panel.querySelectorAll("button")].find((one) => one.textContent?.includes("1 new step"));
+      return button && (element.contains(button) || button.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) ? 263 : 300;
+    });
+    scrolled(100);
+    size.scrollHeight = 1200;
+    steps(2);
+    fireEvent.click(screen.getByRole("button", { name: /1 new step/ }));
+    expect(panel.scrollTop).toBe(500);
+  });
+
+  it("is still followed at the top of a box whose transcript is shorter than what it shows", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running", undefined, 900);
+    scrolled(0);
+    size.scrollHeight = 1600;
+    steps(2);
+    expect(panel.scrollTop).toBe(300);
   });
 });

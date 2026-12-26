@@ -353,6 +353,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
               actions={actions}
               capabilities={capabilities}
               onModuleDrawn={noteTranscriptDrawn}
+              pageScrolls
             />
             </TranscriptReadContext.Provider>
           ) : transcriptRead?.isPending || transcriptRead?.error ? (

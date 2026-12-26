@@ -325,6 +325,17 @@ describe("ModuleInstance, end to end", () => {
 /* ── slots ────────────────────────────────────────────────────────────── */
 
 describe("ModuleHost", () => {
+  it("gives a stack slot its own scroll box, and none when the page scrolls it", () => {
+    const view = (pageScrolls?: boolean) => render(
+      <ModuleHost layout={trialReviewLayout} slot="transcript" resources={resources} actions={{}}
+        capabilities={CAPS.admin} pageScrolls={pageScrolls} />,
+    );
+    const own = view();
+    expect(own.container.querySelector(".overflow-y-auto")).not.toBeNull();
+    own.unmount();
+    expect(view(true).container.querySelector(".overflow-y-auto")).toBeNull();
+  });
+
   it("reports a slot the layout does not define", () => {
     render(
       <ModuleHost
