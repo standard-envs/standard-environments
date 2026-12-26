@@ -1454,6 +1454,17 @@ describe("a reader at the newest step", () => {
     expect(Boolean(screen.queryByText(/new step/))).toBe(counted);
   });
 
+  it.each([["ended", "complete"], ["still running", "running"]] as const)(
+    "counts nothing of another trial as new, one that has %s", (_name, now) => {
+      const { scrolled, steps } = openInPanel("running");
+      scrolled(600);
+      scrolled(100);
+      steps(3);
+      expect(screen.getByText(/2 new steps/)).toBeInTheDocument();
+      steps(5, now, false, { trialId: "trial-b" });
+      expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+    });
+
   it("is still followed when steps land before the scroll of the last write is read", () => {
     const { panel, size, scrolled, steps } = openInPanel("running");
     scrolled(600);

@@ -10,7 +10,8 @@ import { useWorkspace, type NavigationIntents } from "./hooks";
 import { trialDetail } from "./trial.test-support";
 import * as streamApi from "./trial-stream";
 import type { TrialStreamEvent } from "./trial-stream";
-import { installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { liveSubject } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 
 const JOB = "33333333-3333-4333-8333-333333333333";
 const OTHER_JOB = "44444444-4444-4444-8444-444444444444";
@@ -69,7 +70,7 @@ function storeRow(detail: Parameters<typeof trialDetail>[1] = {}) {
   return read;
 }
 
-interface Page { trialId: string | undefined; user: string | undefined; jobId: string | undefined; taskId: string }
+interface Page { trialId: string | undefined; user: string | undefined; jobId: string | undefined; taskId: string; severalTrials?: boolean }
 
 /** The task page's workspace as its trial id, viewer and job change; *shown* counts the steps of each commit. */
 function openPage(first: Partial<Page> = {}) {
@@ -79,7 +80,7 @@ function openPage(first: Partial<Page> = {}) {
   /** The live-events provider around the tab's query client. */
   const wrapper = ({ children }: { children: ReactNode }) => <LiveQueryProvider client={client}>{children}</LiveQueryProvider>;
   const hook = renderHook((props: Page) => {
-    const workspace = useWorkspace(props.taskId, props.trialId, intents, props.user, "preview", { jobId: props.jobId });
+    const workspace = useWorkspace(props.taskId, props.trialId, intents, props.user, "preview", { jobId: props.jobId, severalTrials: props.severalTrials });
     useLayoutEffect(/** Count only what reached the screen. */ () => { shown.push(workspace.resources.transcript?.steps.length ?? 0); });
     return workspace;
   }, { initialProps: page, wrapper });
@@ -349,4 +350,48 @@ describe("a run ending while the page follows its stream", () => {
     expect(Math.min(...shown.slice(mark))).toBe(3);
     expect(transcript()?.steps).toHaveLength(3);
   });
+
+  it("gives another trial of the job none when its row read fails before anything confirms it", async () => {
+    storeRow();
+    vi.spyOn(api, "fetchApiTrial").mockRejectedValue(new TypeError("Failed to fetch"));
+    const { show, transcript, hook } = await followed();
+    show({ trialId: OTHER_TRIAL });
+    await waitFor(() => expect(hook.result.current.transcriptRead?.error).toBeTruthy());
+    expect(transcript()?.steps ?? []).toHaveLength(0);
+  });
+
+  it("gives another trial of a job that lists two none while its row is still being read", async () => {
+    storeRow();
+    vi.spyOn(api, "fetchApiTrial").mockImplementation(() => new Promise(() => {}));
+    const { show, shown } = await followed({ severalTrials: true });
+    const mark = show({ trialId: OTHER_TRIAL });
+    expect(Math.max(...shown.slice(mark))).toBe(0);
+  });
+
+  it("keeps a job's two-trial stream for its own trial once that trial's row says so", async () => {
+    storeRow();
+    const { show, transcript } = await followed({ severalTrials: true });
+    show({ trialId: TRIAL });
+    await waitFor(() => expect(transcript()?.model).toBe("gpt-stored"));
+    await waitFor(() => expect(transcript()?.steps).toHaveLength(2));
+    expect(transcript()?.continues).toBe(REF);
+  });
+
+  it.each([["nothing else was re-read", false], ["the detail alone was already re-read", true]])(
+    "re-reads a running trial's row on the trial's event, so a finished run does not stay running: %s", async (_name, detailFirst) => {
+      let finished: string | null = null;
+      storeRow();
+      vi.spyOn(api, "fetchApiTrial").mockImplementation(async (trialId) =>
+        trialDetail(trialId, { job_id: JOB, trial_name: NAME, finished_at: finished }));
+      vi.spyOn(api, "fetchTranscript").mockImplementation(async (trialId, _user, row) => ({ ...fixtures.transcript, trialId,
+        status: row?.finished_at ? "complete" : "running", steps: [], finalAnswer: undefined, attemptFailure: null }));
+      const { transcript, client } = await followed({ trialId: TRIAL, jobId: undefined });
+      await waitFor(() => expect(transcript()?.status).toBe("running"));
+      finished = "2026-08-27T10:01:00Z";
+      // The workbench re-reads only the detail when its job ends.
+      if (detailFirst) await act(async () => { await client.invalidateQueries({ queryKey: ["trial", TRIAL, "dev-contributor", "detail"] }); });
+      await waitFor(() => expect(streamSubjects()).toContain(liveSubject.trial(TRIAL)));
+      await act(async () => { emitChange([liveSubject.trial(TRIAL)!]); });
+      await waitFor(() => expect(transcript()?.status).toBe("complete"));
+    });
 });

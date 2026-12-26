@@ -40,3 +40,10 @@
   status: pass
   method: "Read the sentences against useKeptStream's followedRef and the resources memo in web/src/data/hooks.ts, the trial_id the terminal frame publishes there, and the follow effect in web/src/modules/transcript-viewer/module.tsx. The rest of the note was not re-read."
   details: "The reference is on the rows while the page streams the run too, since the last frame already gives the stored id."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T03:26:36.016740Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against useKeptStream, rowMayBeStreamed and the transcript subscription in web/src/data/hooks.ts, the follow effect in web/src/modules/transcript-viewer/module.tsx, severalTrials in the task workbench.tsx, and live_trial_refs' call in services/api/src/ge_api/routers/jobs.py. The rest of the note was not re-read."
+  details: "An unread stored row is taken to be the stream's only for a job listing one trial and until a read fails, with the one-read window stated; another trial starts with no count; a queued or running row is re-read on its event."

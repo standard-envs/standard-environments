@@ -638,6 +638,30 @@ it("workbench keeps a run's streamed steps when it moves to the stored trial bef
   expect(screen.getByText(sent)).toBeInTheDocument();
 });
 
+it("workbench holds no streamed steps over to an unread trial of a job that lists two", async () => {
+  const ref = `${JOB_ID}:apex-trial`;
+  const sent = "a step only the stream has sent";
+  const { client, fetchJob } = await renderActiveWorkbench({
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: /** Send one step, then stay open. */ async (reference, onEvent) => {
+      await onEvent({ type: "state", data: { stream_ref: reference, trial_name: "apex-trial", agent_name: "codex",
+        model_name: null, state: "running", last_step_id: 0 } });
+      await onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: sent } });
+      return new Promise(() => undefined);
+    },
+    fetchImpl: /** Never answer the stored trial's row. */ async () => new Promise<Response>(() => undefined),
+  });
+  expect(await screen.findByText(sent)).toBeInTheDocument();
+
+  fetchJob.mockResolvedValue({ ...JOB, status: "running", trialIds: [TRIAL_ID, "another-trial"], liveTrialIds: [ref] });
+  await act(async () => {
+    await client.refetchQueries({ queryKey: queryKeys.job(JOB_ID, "dev-contributor") });
+  });
+
+  // The query client reports the new job a tick later.
+  await waitFor(() => expect(screen.queryByText(sent)).not.toBeInTheDocument());
+});
+
 it("workbench's grading retry chip follows the replacement job's changes until it lands, without a reload (round 2 finding 2)", async () => {
   // The page's own reads ask `?grading_actions=false`; the retry state asks the bare
   // /trials/{id}. The sequence below is keyed off whether the retry mutation fired.

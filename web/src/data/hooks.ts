@@ -1973,7 +1973,7 @@ export function useWorkspace(
   // A task that names a log streams it: its tab reads that stream while open (ADR-0097), so the page waits for the task.
   const streamsTranscript = !taskId || Boolean(taskData && !taskData.liveLog);
   const { liveTranscript, kept, followedRef } = useKeptStream(trialId, devUserId, streamsTranscript,
-    liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at, context?.jobId, recordedDetail);
+    liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at, context, recordedDetail);
   // Once the run has ended only a kept stream's steps are used: its loading and error states are dropped.
   const streaming = kept ? undefined : liveTranscript;
   const held = kept && liveTranscript.transcript?.steps.length ? liveTranscript.transcript : undefined;
@@ -1997,8 +1997,8 @@ export function useWorkspace(
     enabled: Boolean(recordedTrialId),
     gcTime: 5 * 60_000,
   });
-  // A queued trial re-reads when it starts, so the page leaves "queued" by itself.
-  useLiveSubjects([transcript.data === null && liveSubject.trial(recordedTrialId)], transcriptKey);
+  // A queued or running trial's row re-reads when the trial changes, so the page leaves that state by itself.
+  useLiveSubjects([(transcript.data === null || transcript.data?.status === "running") && liveSubject.trial(recordedTrialId)], transcriptKey);
   const preparedEnabled = Boolean(recordedTrialId && devUserId && api.isApiTrialId(recordedTrialId) &&
     transcript.data && transcript.data.status !== "queued" && transcript.data.status !== "running" && transcript.data.steps.length === 0 && !standsIn);
   const prepared = usePreparedDisplay(recordedTrialId, devUserId, preparedEnabled);
@@ -2329,10 +2329,12 @@ interface FollowedStream { readonly id: string; readonly user?: string; readonly
 
 type StoredTrial = Awaited<ReturnType<typeof api.fetchApiTrial>>;
 
-/** Whether job *jobId*'s stored trial *row*, or one not read yet, can be the trial stream *ref* ran. */
-function rowMayBeStreamed(ref: string, jobId: string | null | undefined, row: StoredTrial | undefined): boolean {
+/** Whether the page's stored trial is the one stream *ref* ran: its row says so, or is being read for a one-trial job. */
+function rowMayBeStreamed(ref: string, page: TranscriptContext | undefined,
+  { data, error }: { readonly data?: StoredTrial; readonly error: unknown }): boolean {
   // A two-VM lane stores the grader's name; the name the agent pushed under rides in the row.
-  return ref.startsWith(`${jobId}:`) && (!row || ref === `${row.job_id}:${row.agentTrialName ?? row.trial_name}`);
+  return ref.startsWith(`${page?.jobId}:`) &&
+    (data ? ref === `${data.job_id}:${data.agentTrialName ?? data.trial_name}` : !error && !page?.severalTrials);
 }
 
 /**
@@ -2344,7 +2346,7 @@ function useKeptStream(
   devUserId: string | undefined,
   streams: boolean,
   unfinished: boolean,
-  jobId: string | null | undefined,
+  page: TranscriptContext | undefined,
   row: { readonly data?: StoredTrial; readonly error: unknown },
 ): { liveTranscript: LiveTranscriptResult; kept?: string; followedRef?: string } {
   const [followed, setFollowed] = useState<FollowedStream>();
@@ -2353,7 +2355,7 @@ function useKeptStream(
   const wanted = streams && unfinished;
   if (wanted && !refused && trialId && stream?.id !== trialId) stream = { id: trialId, user: devUserId };
   const same = Boolean(streams && stream && trialId && (stream.id === trialId || stream.trial === trialId ||
-    !stream.trial && rowMayBeStreamed(stream.id, jobId, row.data)));
+    !stream.trial && rowMayBeStreamed(stream.id, page, row)));
   const kept = !wanted && same ? stream!.id : undefined;
   const source = kept ?? trialId;
   const liveTranscript = useLiveTranscript(source, devUserId, wanted || Boolean(kept));
@@ -2708,6 +2710,8 @@ export interface TranscriptContext {
   readonly terminalError?: string | null;
   /** The page's run: a stream that has named no stored trial is matched to one only within this job. */
   readonly jobId?: string | null;
+  /** The run lists more than one trial, so a stored row still being read is nobody's stream yet. */
+  readonly severalTrials?: boolean;
   /** False for partial previews or paged displays whose step sum is incomplete. */
   readonly sourceComplete?: boolean;
   /** True when steps come from a structured projector, skipping the raw fallback. */

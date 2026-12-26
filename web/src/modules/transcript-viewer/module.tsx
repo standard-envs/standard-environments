@@ -237,13 +237,17 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   }, []);
 
   useLayoutEffect(/** Follow what a run adds, in the commit: before the browser reports a scroll of its own. */ () => {
-    const added = steps.length - seen.current;
-    const changed = revision !== revised.current;
+    const another = watched.current !== run;
+    const added = another ? 0 : steps.length - seen.current;
+    const changed = !another && revision !== revised.current;
     seen.current = steps.length;
     revised.current = revision;
-    // Another trial shown in this view has not run here, whatever ran in it before.
-    if (watched.current !== run) ran.current = false;
     watched.current = run;
+    // Another trial shown in this view has not run here, and nothing in it is new, whatever ran before.
+    if (another) {
+      ran.current = false;
+      setUnseen(0);
+    }
     ran.current ||= running;
     if (!mounted.current) {
       // Opened mid-run: start at the tail, not at the oldest rows.
