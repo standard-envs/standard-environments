@@ -19,3 +19,15 @@
   status: pass
   method: "Reread run-outcome-classification.md lines 1812-1819 and task-qa.md lines 179-185 against web/src/data/runs-hooks.ts lines 116-159, web/src/components/four-row-scroll.tsx lines 51-56, and web/src/app/(app)/benchmarks/completed-runs-table.tsx lines 278-291; reread docs-authoring.md lines 68-78 against services/api/src/ge_api/docs_seed/runs.json block runs-row-updates-p-4 and the same table/hook code. Not reread: the rest of these notes or other code."
   details: "Run outcome note says a table reads summaries for its first four group rows (best trials and any expanded trials) before remaining deferred summaries; docs-authoring records the Runs guide sentence that Tokens and Cost for a table first four group rows fill first and remaining rows fill as reads finish; task-qa note records the shared FOUR_ROW_SCROLL_DEFAULT_ROWS export."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "deepseek-flash/sta-1351-fix-usage-wait"
+  at: "2026-12-26T07:50:46.586179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for FourRowScroll, four-row-scroll, default row count and visible row count; task-qa-comparisons.md lines 1-55 and benchmark-builder.md lines 1-35,250-265 mention Task QA only via link. Not read: the rest of either note. Named only because both list task-qa.md as a source after the task-qa note recorded the shared FourRowScroll default."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "deepseek-flash/sta-1351-fix-usage-wait"
+  at: "2026-12-26T07:50:46.586179Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for FourRowScroll, four-row-scroll, default row count and visible row count; task-qa-comparisons.md lines 1-55 and benchmark-builder.md lines 1-35,250-265 mention Task QA only via link. Not read: the rest of either note. Named only because both list task-qa.md as a source after the task-qa note recorded the shared FourRowScroll default."
