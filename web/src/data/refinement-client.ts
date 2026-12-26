@@ -198,6 +198,7 @@ const settingsSchema = z.object({
   settings: z.array(settingSchema),
   setting_texts: z.array(z.object({ lane: z.string().nullable(), field: z.string(), value: z.string() })),
   setting_defaults: z.array(z.object({ field: z.string(), value: z.string() })).optional().default([]),
+  setting_efforts: z.array(z.object({ value: z.string() })).optional(),
 });
 
 // The app's own read of a workflow's event log (ADR-0093): its rows, with what the service says came of each.
@@ -504,6 +505,8 @@ export interface RefinementSettings {
   readonly workflow: readonly RefinementSetting[];
   /** Empty when no lane was asked for. */
   readonly lane: readonly RefinementSetting[];
+  /** Engine-ordered efforts for the owner, or null when omitted by an older service. */
+  readonly efforts?: readonly string[] | null;
 }
 
 /** One combined agent setting from *settings*, reading either legacy `agent` or separate `cli`/`model`/`effort`. */
@@ -1180,7 +1183,11 @@ export function parseRefinementSettings(payload: unknown, lane?: string): Refine
         text: document.setting_texts.find((text) => text.lane === name && text.field === setting.name)?.value ?? null,
         defaultText: document.setting_defaults.find((item) => item.field === setting.name)?.value ?? null,
       }));
-  return { workflow: level(null), lane: lane ? level(lane) : [] };
+  return {
+    workflow: level(null),
+    lane: lane ? level(lane) : [],
+    efforts: document.setting_efforts ? document.setting_efforts.map((item) => item.value) : null,
+  };
 }
 
 /** The settings of *workflowId*, and those of *lane* when one is asked for. */
@@ -1188,6 +1195,23 @@ export async function fetchRefinementSettings(workflowId: string, lane?: string,
   const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/settings${query}`;
   return parseRefinementSettings(await datasetJson(path, signal), lane);
+}
+
+/** Body accepted by `POST /refinement/workflows/{workflow_id}/models`. */
+export interface RefinementModelChange {
+  readonly cli: string;
+  readonly model: string;
+  readonly efforts?: readonly string[];
+  readonly remove?: boolean;
+}
+
+/** Add a custom model to a CLI's list, or remove one added earlier; returns workflow settings only. */
+export async function saveRefinementModel(
+  workflowId: string,
+  body: RefinementModelChange,
+): Promise<RefinementSettings> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/models`;
+  return parseRefinementSettings(await datasetJson(path, undefined, false, "POST", body));
 }
 
 /** The service's records of every workflow the caller can read, without runs or rounds. */
