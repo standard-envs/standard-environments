@@ -13,6 +13,7 @@ from harbor.models.task.config import EnvironmentConfig, HealthcheckConfig
 from harbor.models.trial.paths import TrialPaths
 from harbor.trial.trial import Trial
 
+from ge_cli_core.credential_channel import SERVICE_CHANNEL_PATH_ENV
 from ge_core.harbor import source_environment
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
 from ge_core.harbor.start_report import read_start_report
@@ -389,6 +390,79 @@ async def test_a_declared_collector_keeps_its_exit_and_message(tmp_path, monkeyp
             "log": ["Missing x", *(f"log line {n}" for n in range(40))],
         }
     ]
+
+
+@pytest.mark.parametrize("indent", [None, 1], ids=["one-line", "many-lines"])
+@pytest.mark.parametrize("part", ["container", "failed-start", "startup", "collector"])
+async def test_a_judge_login_a_container_prints_is_masked_in_the_record(
+    tmp_path, monkeypatch, part, indent
+):
+    """Harbor's scrub compares raw text, so a JSON login escaped in the record or split
+    over its lines would stay; the rest of the output is kept."""
+    login = json.dumps({"tokens": {"refresh_token": "made-up-token"}}, indent=indent)
+    channel = tmp_path / "service-channel.json"
+    channel.write_text(
+        json.dumps(
+            {"env": {"CODEX_AUTH_JSON": login, "OPENAI_API_KEY": "1"}, "unset": []}
+        )
+    )
+    channel.chmod(0o600)
+    monkeypatch.setenv(SERVICE_CHANNEL_PATH_ENV, str(channel))
+    env = environment(tmp_path, COLLECT)
+    printed = f"line 1\n{login}\nline 3"
+    failed = ExecResult(stdout=printed, return_code=1)
+    listed = "" if part == "failed-start" else PS
+    answers = {
+        "ps": ExecResult(stdout=listed, return_code=0),
+        "logs": failed,
+        "exec": failed,
+    }
+    compose(monkeypatch, env, answers)
+    start = AsyncMock(side_effect=RuntimeError(printed))
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+
+    if part == "startup":
+        step = HealthcheckConfig(
+            command="true", retries=1, interval_sec=0, start_period_sec=0
+        )
+        with pytest.raises(HealthcheckError):
+            await env.run_healthcheck(step)
+        log = report(env)["startup"]["log"]
+    elif part == "collector":
+        await env.service_exec("sh /collect.sh", service="observer")
+        log = report(env)["collectors"][0]["log"]
+    else:
+        with pytest.raises(RuntimeError):
+            await env.start(False)
+        log = report(env)["containers"][-1]["log"]
+
+    # "1" is a flag to Harbor's scrub, not a secret.
+    assert log == ["line 1", "[REDACTED]", "line 3"]
+
+
+@pytest.mark.parametrize("part", ["startup", "collectors"])
+async def test_a_judge_login_in_a_commands_error_is_masked_in_the_record(
+    tmp_path, monkeypatch, part
+):
+    """Docker's error repeats what the command printed."""
+    login = json.dumps({"tokens": {"refresh_token": "made-up-token"}})
+    channel = tmp_path / "service-channel.json"
+    channel.write_text(json.dumps({"env": {"CODEX_AUTH_JSON": login}, "unset": []}))
+    channel.chmod(0o600)
+    monkeypatch.setenv(SERVICE_CHANNEL_PATH_ENV, str(channel))
+    env = environment(tmp_path, COLLECT)
+    ran = AsyncMock(side_effect=RuntimeError(f"failed: {login}"))
+    monkeypatch.setattr(env, "_run_docker_compose_command", ran)
+
+    with pytest.raises(RuntimeError):
+        if part == "startup":
+            await env.run_healthcheck(HealthcheckConfig(command="true", retries=1))
+        else:
+            await env.service_exec("sh /collect.sh", service="observer")
+
+    recorded = report(env)[part]
+    entry = recorded if part == "startup" else recorded[0]
+    assert entry["error"] == "failed: [REDACTED]"
 
 
 async def test_a_grader_built_from_the_same_folder_leaves_the_tasks_record(

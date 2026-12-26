@@ -4,7 +4,7 @@ record what the start did beside the trial (`start_report`)."""
 import asyncio
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -13,6 +13,8 @@ from harbor.constants import MAIN_SERVICE_NAME
 from harbor.environments.base import EnvironmentOptions, ExecResult
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import HealthcheckConfig
+from harbor.utils.env import is_bool_env_value, is_sensitive_env_key
+from harbor.utils.redaction import scrub_file_text
 
 from ge_cli_core.credential_channel import (
     SERVICE_CHANNEL_PATH_ENV,
@@ -144,6 +146,26 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 raise
             await self._note_containers()
 
+    def _masked(self, text: str) -> str:
+        """*text* without the judge's credentials, by Harbor's own rule for a log."""
+        # Harbor's scrub at the trial's end reads this report as written, where a JSON
+        # login is escaped and split over lines, so it no longer matches there.
+        secrets = {
+            value
+            for name, value in self._service_env.items()
+            if is_sensitive_env_key(name) and not is_bool_env_value(value)
+        }
+        ordered = sorted(secrets, key=len, reverse=True)
+        return scrub_file_text(Path("output.log"), text, ordered)
+
+    def _reason(self, error: BaseException) -> str:
+        """*error*'s message, or its type when it has none."""
+        return self._masked(str(error)) or type(error).__name__
+
+    def _output(self, chunks: Iterable[str]) -> list[str]:
+        """The whole of a command's output as the report's lines."""
+        return output_lines([self._masked("".join(chunks))])
+
     @contextmanager
     def _noted_start(self) -> Iterator[None]:
         """Hold one whole start, its image builds included, so that one which fails
@@ -152,7 +174,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
             yield
         except BaseException as exc:
             if "containers" not in self._start_report:
-                self._note(containers=[not_started(exc)])
+                self._note(containers=[not_started(self._reason(exc))])
             raise
 
     async def run_healthcheck(
@@ -171,8 +193,8 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 self._note(
                     startup={
                         "passed": False,
-                        "error": str(exc) or type(exc).__name__,
-                        "log": output_lines(lines),
+                        "error": self._reason(exc),
+                        "log": self._output(lines),
                     }
                 )
                 raise
@@ -191,8 +213,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
             try:
                 result = await super().service_exec(command, service=service, **kwargs)
             except BaseException as exc:
-                error = str(exc) or type(exc).__name__
-                self._note_collector({**entry, "error": error}, lines)
+                self._note_collector({**entry, "error": self._reason(exc)}, lines)
                 raise
         self._note_collector(
             {**entry, "exit_code": result.return_code, "error": None}, lines
@@ -215,7 +236,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
     def _note_collector(self, entry: dict[str, Any], lines: list[str]) -> None:
         """Add one collect hook's outcome to the report."""
         done = self._start_report.get("collectors", [])
-        self._note(collectors=[*done, {**entry, "log": output_lines(lines)}])
+        self._note(collectors=[*done, {**entry, "log": self._output(lines)}])
 
     async def _note_containers(self) -> None:
         """One `ps` after a start, with the whole log of each service not up."""
@@ -246,7 +267,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
                     # A time limit raises despite `check=False`; the row stays.
                     self.logger.warning("could not read a log", exc_info=True)
                     continue
-                container["log"] = output_lines([logs.stdout or ""])
+                container["log"] = self._output([logs.stdout or ""])
         except Exception:
             self.logger.warning("could not record the containers", exc_info=True)
             return

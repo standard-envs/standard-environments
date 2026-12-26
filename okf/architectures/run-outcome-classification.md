@@ -3314,6 +3314,11 @@ one is a grader's, and without the task's own there is no start at all. A file h
   its time limit included;
 - each declared `[[verifier.collect]]` command's exit or error and whole output.
 
+Before a file is written, each log, output and error in it is masked for the judge credentials the run's
+containers can get (`GuardedDockerEnvironment._masked`), with Harbor's own `scrub_file_text`. Harbor scrubs
+the trial folder too, when the trial ends, but it compares raw text, and a login that is JSON no longer
+matches once the report has escaped it and split it into lines.
+
 Only the task environment's start-up step is shown; a grader's own is not. Recording changes nothing
 Harbor raises or returns, and a failure to record is only logged.
 No log or output is shortened, in the record, the stored trial, the API's answers or on the page, where a

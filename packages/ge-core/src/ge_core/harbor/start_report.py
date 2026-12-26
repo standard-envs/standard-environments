@@ -83,7 +83,7 @@ def compose_containers(output: str) -> list[dict[str, Any]]:
     return found
 
 
-def not_started(error: BaseException) -> dict[str, Any]:
+def not_started(reason: str) -> dict[str, Any]:
     """The one row of a start that failed with no container listed, such as a build."""
     return {
         "service": "environment",
@@ -91,7 +91,7 @@ def not_started(error: BaseException) -> dict[str, Any]:
         "health": "",
         "exit_code": None,
         "up": False,
-        "log": output_lines([str(error) or type(error).__name__]),
+        "log": output_lines([reason]),
     }
 
 
