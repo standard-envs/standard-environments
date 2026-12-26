@@ -507,6 +507,11 @@ def _held(
         benchmark_reader_totals, "states_before", AsyncMock(return_value={})
     )
     monkeypatch.setattr(benchmark_reader_totals, "store_readers", AsyncMock())
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "_benchmarks_with_eligible_outcomes",
+        AsyncMock(side_effect=lambda _s, probe: set(probe)),
+    )
     return holdings, locked
 
 

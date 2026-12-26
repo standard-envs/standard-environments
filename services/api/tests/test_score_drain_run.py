@@ -220,6 +220,8 @@ class _Stages:
             (sp, "_decide", self.decide),
             (sp, "_mark_skipped", self.mark_skipped),
             (sp, "_project_and_mark", self.project),
+            (sp, "_project_only", self.project),
+            (sp, "_mark_and_dequeue_batch", AsyncMock()),
             (run_ends, "settled_runs", self.settled_runs),
             (run_ends, "run_families", self.run_families),
             (run_ends, "ask_settled_now", self.ask),

@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     LeaderboardTaskTotals,
     LeaderboardTotalsAudience,
     LeaderboardTotalsCreator,
+    RunGroup,
     ScoreRefreshQueue,
     Task,
     TaskRunReturn,
@@ -40,6 +41,7 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import group_evidence, private_group_scope
 from ge_api.services.leaderboard_scoring import ranked_samples
 from ge_api.services.lock_order import held_owners, lock_owners
+from ge_api.services.run_group_membership import group_job_membership
 
 logger = logging.getLogger(__name__)
 
@@ -674,8 +676,66 @@ async def private_families(
     return found
 
 
+async def _benchmarks_with_eligible_outcomes(
+    session: AsyncSession,
+    benchmark_families: Mapping[UUID, Collection[Family] | None],
+) -> set[UUID]:
+    """Benchmarks in *benchmark_families* holding any eligible `TrialOutcome` on a
+    launched job of their scope (guaranteed superset of `group_evidence`)."""
+    if not benchmark_families:
+        return set()
+    whole = sorted(b for b, fams in benchmark_families.items() if fams is None)
+    narrowed = [
+        (b, org, name)
+        for b, fams in sorted(benchmark_families.items())
+        if fams is not None
+        for org, name in sorted(fams)
+    ]
+    all_ids = sorted(set(whole) | {b for b, _, _ in narrowed})
+    if not all_ids:
+        return set()
+    groups = sa.select(RunGroup.group_id).where(
+        RunGroup.custom_benchmark_id == sa.any_(uuid_array(all_ids))
+    )
+    launched = group_job_membership(group_ids=groups)
+    base = (
+        sa.select(RunGroup.custom_benchmark_id)
+        .select_from(RunGroup)
+        .join(launched, launched.c.group_id == RunGroup.group_id)
+        .join(
+            TrialOutcome,
+            sa.and_(
+                TrialOutcome.root_agent_job_id == launched.c.job_id,
+                TrialOutcome.eligible,
+            ),
+        )
+    )
+    arms: list[sa.Select[tuple[UUID | None]]] = []
+    if whole:
+        arms.append(
+            base.where(RunGroup.custom_benchmark_id == sa.any_(uuid_array(whole)))
+        )
+    if narrowed:
+        arms.append(
+            base.join(Task, Task.task_id == launched.c.task_id).where(
+                in_arrays(
+                    (RunGroup.custom_benchmark_id, Task.org, Task.name),
+                    uuid_array(b for b, _, _ in narrowed),
+                    text_array(org for _, org, _ in narrowed),
+                    text_array(name for _, _, name in narrowed),
+                )
+            )
+        )
+    query = arms[0].distinct() if len(arms) == 1 else sa.union(*arms)
+    return {b for b in (await session.scalars(query)).all() if b is not None}
+
+
 async def store_owner_totals(
-    session: AsyncSession, owner: Owner, families: Collection[Family] | None
+    session: AsyncSession,
+    owner: Owner,
+    families: Collection[Family] | None,
+    *,
+    skip_insert: bool = False,
 ) -> bool:
     """Rewrite *owner*'s totals of *families*, every family when None, in one delete and
     a read of its scope; returns whether that read held an attempt to store."""
@@ -689,6 +749,8 @@ async def store_owner_totals(
         keys = text_array(family_key(*family) for family in sorted(families))
         held.append(LeaderboardTaskTotals.task_key == sa.any_(keys))
     await session.execute(sa.delete(LeaderboardTaskTotals).where(*held))
+    if skip_insert:
+        return False
     # Review finding (#3077, a member edit leaves these stale) does not hold: the
     # scope reads the benchmark's run groups, never its member list, and `_holdings`
     # names a benchmark by its run groups too, so the drain keeps every family.
@@ -776,7 +838,25 @@ async def store_task_totals(
     # hold: their readers can hold rows the owner lacks and no owner write moves its
     # generation, so a skipped narrowed write leaves a covered manifest on stale rows.
     before = await readers.states_before(session, holders)
-    rewritten: dict[UUID, bool] = {}
+    rewritten: dict[UUID, bool] = {
+        owner[1]: owner not in stored for owner in owners if owner[0] == "benchmark"
+    }
+    writes = readers.reader_writes(before, holders, rewritten)
+    probe: dict[UUID, set[Family] | None] = {}
+    for owner in owners:
+        if owner[0] == "benchmark":
+            probe[owner[1]] = (
+                set(filled.get(owner[:2], ())) if owner in stored else None
+            )
+    for benchmark_id, write_fams in writes.items():
+        if write_fams is None or probe.get(benchmark_id, set()) is None:
+            probe[benchmark_id] = None
+        else:
+            existing_fams = probe.get(benchmark_id)
+            probe[benchmark_id] = (existing_fams or set()) | set(write_fams)
+    active_benchmarks = (
+        await _benchmarks_with_eligible_outcomes(session, probe) if probe else set()
+    )
     # Review finding (PR 3077, bound this per-owner loop) stands as decided: the drain
     # already locks, reads and asks a rebuild of each owner here (`mark_family_boards`);
     # this adds one delete and one family-narrowed insert each, `totals_ms` times it,
@@ -786,17 +866,28 @@ async def store_task_totals(
         # Review finding (#3118, an empty owner is read whole each time) does not hold:
         # a whole store leaves an owner rowless only when its scope has no attempt, so
         # that read returns nothing; asking first (`_storable`) costs each drain a read.
-        await store_owner_totals(session, owner, families if owner in stored else None)
-        if owner[0] == "benchmark":
-            rewritten[owner[1]] = owner not in stored
+        target = families if owner in stored else None
+        if owner[0] == "benchmark" and owner[1] not in active_benchmarks:
+            await store_owner_totals(session, owner, target, skip_insert=True)
+        else:
+            await store_owner_totals(session, owner, target)
     # A holder whose state was never read may be covered, so if left it is uncovered.
-    writes = readers.reader_writes(before, holders, rewritten)
-    await readers.store_readers(
-        session,
-        writes,
-        unread=holders.keys() - before.keys(),
-        first_coverage=readers.first_coverage_writes(before, writes),
-    )
+    empty_benchmarks = writes.keys() - active_benchmarks
+    if empty_benchmarks:
+        await readers.store_readers(
+            session,
+            writes,
+            unread=holders.keys() - before.keys(),
+            first_coverage=readers.first_coverage_writes(before, writes),
+            empty_benchmarks=empty_benchmarks,
+        )
+    else:
+        await readers.store_readers(
+            session,
+            writes,
+            unread=holders.keys() - before.keys(),
+            first_coverage=readers.first_coverage_writes(before, writes),
+        )
     wanted = {
         owner_id: {*filled.get(("dataset", owner_id), ()), *pools.get(owner_id, ())}
         for _, owner_id, _ in creators

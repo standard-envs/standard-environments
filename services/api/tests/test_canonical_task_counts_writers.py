@@ -767,7 +767,10 @@ async def test_benchmark_share_grant_and_revoke_queue_families(
     )
     queue.assert_awaited_once_with(session, bid)
 
+    fams = [("org", "task")]
+    resolve = AsyncMock(return_value=fams)
     invalidate = AsyncMock(return_value=1)
+    monkeypatch.setattr(canonical_task_counts, "benchmark_families", resolve)
     monkeypatch.setattr(
         canonical_task_counts, "invalidate_viewer_overrides", invalidate
     )
@@ -781,8 +784,9 @@ async def test_benchmark_share_grant_and_revoke_queue_families(
     await custom_benchmarks_router.remove_benchmark_share(
         bid, "guest", Principal(user_id="owner", role=Role.CONTRIBUTOR), session
     )
-    invalidate.assert_awaited_with(session, "guest", benchmark_id=bid)
-    queue.assert_awaited_with(session, bid)
+    resolve.assert_awaited_once_with(session, bid)
+    invalidate.assert_awaited_with(session, "guest", families=fams)
+    queue.assert_awaited_with(session, bid, families=fams)
 
 
 @pytest.mark.asyncio

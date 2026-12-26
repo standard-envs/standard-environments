@@ -1456,13 +1456,15 @@ async def remove_benchmark_share(
     )
     if removed is not None:
         from ge_api.services.canonical_task_counts import (
+            benchmark_families,
             invalidate_viewer_overrides,
             queue_benchmark_families,
         )
         from ge_api.services.live_changes import notify_comparison_definition
 
-        await invalidate_viewer_overrides(session, removed, benchmark_id=benchmark_id)
-        await queue_benchmark_families(session, benchmark_id)
+        families = await benchmark_families(session, benchmark_id)
+        await invalidate_viewer_overrides(session, removed, families=families)
+        await queue_benchmark_families(session, benchmark_id, families=families)
         await notify_comparison_definition(session, benchmark_id, recipients=(removed,))
     await session.commit()
 

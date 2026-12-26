@@ -107,6 +107,9 @@ record holds the parts later PRs build on.
    after them. The write is whole when the owner was rewritten whole, or when the readers were
    uncovered and the owner was rewritten. It covers only the drain's families when the readers
    were covered. A holder that was neither covered nor rewritten is left to the start pass.
+   Since STA-1511, `store_task_totals` prechecks `_benchmarks_with_eligible_outcomes` and
+   passes zero-outcome benchmarks via `store_readers(..., empty_benchmarks=...)`, which
+   still deletes stale reader rows and updates the manifest while skipping `reader_totals`.
    Deleting a benchmark deletes its audience rows right after its totals, in the deletion
    transaction and again in the post-commit re-drop.
 8. **A failed reader write is recovered, not lost.** Each benchmark's reader write runs in its

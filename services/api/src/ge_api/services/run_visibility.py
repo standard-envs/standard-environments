@@ -6,7 +6,7 @@ same audience rule without creating a runs <-> dataset_reads import cycle.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
@@ -35,7 +35,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.jobs import HARBOR_RUN_KIND as HARBOR_RUN_KIND
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
-from ge_api.services.agent_receipts import replaced_by_retry
+from ge_api.services.agent_receipts import replaced_by_retry, superseded_among
 from ge_api.services.benchmark_access import (
     CandidateJobIds,
     _shared_job_ids,
@@ -56,6 +56,7 @@ from ge_api.services.trial_policy import (
     listed_graded_rules,
 )
 from ge_api.services.visibility import (
+    _trial_readable_with,
     job_evidence_allowed,
     public_task_trial_clause,
     ran_a_draft,
@@ -817,10 +818,258 @@ async def task_graded_counts(
     )
 
 
+async def all_audience_graded_counts(
+    session: AsyncSession,
+    families: Iterable[tuple[str, str]],
+) -> tuple[
+    dict[tuple[str, str], tuple[int, int]],
+    dict[tuple[str, str], tuple[int, int]],
+    dict[tuple[str, str], tuple[int, int]],
+    dict[tuple[str, str], list[UUID]],
+]:
+    """Compute `public`, `signed_in`, and `evidence` counts plus all unpurged
+    non-superseded candidate jobs (including private/owner-only) in one query."""
+    ordered = sorted(set(families))
+    if not ordered:
+        return {}, {}, {}, {}
+    orgs = text_array(org for org, _ in ordered)
+    names = text_array(name for _, name in ordered)
+    version = aliased(Task)
+    raw_arms: list[sa.Select[Any]] = []
+    for is_completed, rule in zip((True, False), listed_graded_rules(), strict=True):
+        graded = (
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            rule,
+            JobSubmission.purged_at.is_(None),
+        )
+        raw_arms.append(
+            sa.select(
+                version.org.label("org"),
+                version.name.label("name"),
+                JobSubmission.job_id.label("job_id"),
+                sa.literal(is_completed).label("is_completed"),
+            )
+            .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
+            .where(in_arrays((version.org, version.name), orgs, names), *graded)
+        )
+        raw_arms.append(
+            sa.select(
+                TaskRunReturn.parent_org.label("org"),
+                TaskRunReturn.parent_name.label("name"),
+                JobSubmission.job_id.label("job_id"),
+                sa.literal(is_completed).label("is_completed"),
+            )
+            .join_from(
+                TaskRunReturn,
+                JobSubmission,
+                JobSubmission.task_id == TaskRunReturn.fork_task_id,
+            )
+            .where(
+                in_arrays(
+                    (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
+                ),
+                *graded,
+            )
+        )
+    raw_jobs = sa.union_all(*raw_arms).cte("audience_raw_jobs")
+    raw_ids = sa.select(raw_jobs.c.job_id).distinct()
+    superseded = superseded_among(raw_ids).cte("audience_superseded")
+    shared = _shared_job_ids(
+        None,
+        benchmark_id=sa.null(),
+        families=ordered,
+        candidate_job_ids=raw_ids,
+        only_candidates=True,
+    ).cte("audience_shared_jobs")
+    regraded = aliased(Trial, name="audience_regraded_trial")
+    ev_allowed = job_evidence_allowed(None)
+    is_shared = shared.c.job_id.is_not(None)
+    is_public = sa.and_(
+        raw_jobs.c.is_completed,
+        visitor_task_clause(),
+        ev_allowed,
+        *_not_unreviewed_or_draft(),
+    )
+    is_signed_in = sa.and_(
+        raw_jobs.c.is_completed,
+        ev_allowed,
+        sa.or_(_public_task_runs(), is_shared),
+    )
+    live_jobs = (
+        sa.select(
+            raw_jobs.c.org,
+            raw_jobs.c.name,
+            raw_jobs.c.job_id,
+            is_public.label("is_public"),
+            is_signed_in.label("is_signed_in"),
+            ev_allowed.label("is_evidence"),
+            is_shared.label("is_shared"),
+        )
+        .select_from(raw_jobs)
+        .join(JobSubmission, JobSubmission.job_id == raw_jobs.c.job_id)
+        .outerjoin(regraded, regraded.trial_id == JobSubmission.retry_of_trial_id)
+        .outerjoin(shared, shared.c.job_id == raw_jobs.c.job_id)
+        .where(
+            sa.func.coalesce(regraded.job_id, JobSubmission.job_id).not_in(
+                sa.select(superseded.c.job_id)
+            )
+        )
+        .cte("audience_live_jobs")
+    )
+    trial_ev = trial_evidence_allowed(None)
+    pub_trial = public_task_trial_clause()
+    trials = (
+        sa.select(
+            Trial.job_id,
+            sa.func.count(Trial.trial_id).label("total_trials"),
+            sa.func.count(Trial.trial_id).filter(pub_trial).label("public_trials"),
+            sa.func.count(Trial.trial_id)
+            .filter(sa.and_(trial_ev, pub_trial))
+            .label("signed_in_public_trials"),
+            sa.func.count(Trial.trial_id).filter(trial_ev).label("evidence_trials"),
+        )
+        .where(
+            Trial.job_id.in_(sa.select(live_jobs.c.job_id)),
+            authoritative_trial(Trial),
+            counted_trial(Trial),
+        )
+        .group_by(Trial.job_id)
+        .subquery("audience_trial_counts")
+    )
+    signed_in_trials = sa.case(
+        (live_jobs.c.is_shared, sa.func.coalesce(trials.c.evidence_trials, 0)),
+        else_=sa.func.coalesce(trials.c.signed_in_public_trials, 0),
+    )
+    stmt = (
+        sa.select(
+            live_jobs.c.org,
+            live_jobs.c.name,
+            live_jobs.c.job_id,
+            live_jobs.c.is_public,
+            live_jobs.c.is_signed_in,
+            live_jobs.c.is_evidence,
+            sa.func.coalesce(trials.c.public_trials, 0),
+            signed_in_trials,
+            sa.func.coalesce(trials.c.evidence_trials, 0),
+            sa.func.coalesce(trials.c.total_trials, 0),
+        )
+        .select_from(live_jobs)
+        .outerjoin(trials, trials.c.job_id == live_jobs.c.job_id)
+    )
+    async with plan_as(session, "force_custom_plan"):
+        rows = (await session.execute(stmt)).all()
+    public: dict[tuple[str, str], tuple[int, int]] = {}
+    signed_in: dict[tuple[str, str], tuple[int, int]] = {}
+    evidence: dict[tuple[str, str], tuple[int, int]] = {}
+    totals: dict[tuple[str, str], tuple[int, int]] = {}
+    all_candidates: dict[tuple[str, str], list[UUID]] = {}
+    for org, name, job_id, pub, si, ev, pub_t, si_t, ev_t, tot_t in rows:
+        fam = (org, name)
+        all_candidates.setdefault(fam, []).append(job_id)
+        tr, tt = totals.get(fam, (0, 0))
+        totals[fam] = (tr + 1, tt + int(tot_t or 0))
+        if pub:
+            r, t = public.get(fam, (0, 0))
+            public[fam] = (r + 1, t + int(pub_t or 0))
+        if si:
+            r, t = signed_in.get(fam, (0, 0))
+            signed_in[fam] = (r + 1, t + int(si_t or 0))
+        if ev:
+            r, t = evidence.get(fam, (0, 0))
+            evidence[fam] = (r + 1, t + int(ev_t or 0))
+    # Any family whose signed-in baseline already equals all unpurged graded jobs &
+    # counted trials can produce zero viewer overrides (signed_in <= viewer <= total).
+    override_candidates = {
+        fam: jids
+        for fam, jids in all_candidates.items()
+        if signed_in.get(fam, (0, 0)) != totals.get(fam, (0, 0))
+    }
+    return public, signed_in, evidence, override_candidates
+
+
+def _candidate_graded_counts_select(
+    candidate_rows: Any,
+    candidate_ids: Any,
+    principal: Principal,
+    *,
+    viewer_id: str | None = None,
+    cte_prefix: str = "",
+) -> sa.Select[Any]:
+    """Build viewer-scoped graded counts over pre-filtered *candidate_rows*, sharing
+    one candidate-scoped `_shared_job_ids` CTE between job and trial visibility."""
+    if principal.is_admin:
+        job_clause = job_evidence_allowed(principal)
+        trial_clause = trial_evidence_allowed(principal)
+    else:
+        cand_shared = _shared_job_ids(
+            principal,
+            candidate_job_ids=candidate_ids,
+            only_candidates=True,
+        ).cte(f"{cte_prefix}cand_shared")
+        shared_ids = sa.select(cand_shared.c.job_id)
+        job_clause = _job_visible_with(
+            principal,
+            job_evidence_allowed(principal),
+            JobSubmission.job_id.in_(shared_ids),
+            candidate_job_ids=candidate_ids,
+        )
+        trial_clause = _trial_readable_with(
+            principal,
+            trial_evidence_allowed(principal),
+            Trial.job_id.in_(shared_ids),
+            candidate_job_ids=candidate_ids,
+        )
+    jobs = (
+        sa.select(
+            candidate_rows.c.org,
+            candidate_rows.c.name,
+            candidate_rows.c.job_id,
+        )
+        .select_from(candidate_rows)
+        .join(JobSubmission, JobSubmission.job_id == candidate_rows.c.job_id)
+        .where(JobSubmission.purged_at.is_(None), job_clause)
+        .cte(f"{cte_prefix}cand_graded_jobs")
+    )
+    family = (jobs.c.org, jobs.c.name)
+    runs = (
+        sa.select(*family, sa.func.count(jobs.c.job_id).label("counted"))
+        .group_by(*family)
+        .subquery(f"{cte_prefix}cand_graded_runs")
+    )
+    trials = (
+        sa.select(*family, sa.func.count(Trial.trial_id).label("counted"))
+        .join_from(jobs, Trial, Trial.job_id == jobs.c.job_id)
+        .where(
+            authoritative_trial(Trial),
+            counted_trial(Trial),
+            trial_clause,
+        )
+        .group_by(*family)
+        .subquery(f"{cte_prefix}cand_graded_trials")
+    )
+    cols: list[Any] = (
+        [sa.literal(viewer_id).label("viewer_id")] if viewer_id is not None else []
+    )
+    cols.extend(
+        [
+            runs.c.org,
+            runs.c.name,
+            runs.c.counted,
+            sa.func.coalesce(trials.c.counted, 0),
+        ]
+    )
+    return sa.select(*cols).outerjoin(
+        trials,
+        sa.and_(trials.c.org == runs.c.org, trials.c.name == runs.c.name),
+    )
+
+
 async def batch_task_graded_counts(
     session: AsyncSession,
     principals: Sequence[Principal],
     tasks: Iterable[_TaskFamily],
+    *,
+    candidate_jobs: Mapping[tuple[str, str], Sequence[UUID]] | None = None,
 ) -> dict[str, dict[tuple[str, str], tuple[int, int]]]:
     """Compute `task_graded_counts` for all *principals* in one database query."""
     families = sorted({(task.org, task.name) for task in tasks})
@@ -828,6 +1077,54 @@ async def batch_task_graded_counts(
         p.user_id: {} for p in principals
     }
     if not families or not principals:
+        return out
+    if candidate_jobs is not None:
+        pairs = [
+            (org, name, job_id)
+            for org, name in families
+            for job_id in candidate_jobs.get((org, name), ())
+        ]
+        if not pairs:
+            return out
+        cand_rows = (
+            sa.func.unnest(
+                text_array(org for org, _, _ in pairs),
+                text_array(name for _, name, _ in pairs),
+                uuid_array(job_id for _, _, job_id in pairs),
+            )
+            .table_valued("org", "name", "job_id")
+            .render_derived()
+        )
+        cand_cte = sa.select(cand_rows.c.org, cand_rows.c.name, cand_rows.c.job_id).cte(
+            "batch_candidate_jobs"
+        )
+        cand_ids = sa.select(cand_cte.c.job_id).distinct()
+        if len(principals) == 1:
+            p = principals[0]
+            stmt = _candidate_graded_counts_select(cand_cte, cand_ids, p)
+            async with plan_as(session, "force_custom_plan"):
+                rows = (await session.execute(stmt)).all()
+            out[p.user_id] = {
+                (org, name): (run_count, trial_count)
+                for org, name, run_count, trial_count in rows
+            }
+            return out
+        union_stmt = sa.union_all(
+            *(
+                _candidate_graded_counts_select(
+                    cand_cte,
+                    cand_ids,
+                    p,
+                    viewer_id=p.user_id,
+                    cte_prefix=f"v{idx}_",
+                )
+                for idx, p in enumerate(principals)
+            )
+        )
+        async with plan_as(session, "force_custom_plan"):
+            rows = (await session.execute(union_stmt)).all()
+        for viewer_id, org, name, run_count, trial_count in rows:
+            out.setdefault(viewer_id, {})[(org, name)] = (run_count, trial_count)
         return out
     if len(principals) == 1:
         p = principals[0]
@@ -839,7 +1136,7 @@ async def batch_task_graded_counts(
         text_array(org for org, _ in families),
         text_array(name for _, name in families),
     )
-    stmt = sa.union_all(
+    fallback_stmt = sa.union_all(
         *(
             _graded_counts_select(
                 families,
@@ -853,8 +1150,8 @@ async def batch_task_graded_counts(
         )
     )
     async with plan_as(session, "force_custom_plan"):
-        rows = await session.execute(stmt)
-    for viewer_id, org, name, run_count, trial_count in rows.all():
+        rows = (await session.execute(fallback_stmt)).all()
+    for viewer_id, org, name, run_count, trial_count in rows:
         out.setdefault(viewer_id, {})[(org, name)] = (run_count, trial_count)
     return out
 
