@@ -412,7 +412,9 @@ which part of it (`key` or `address`), or a plain value (`StartEnv` in
 `ge_core/models/start_env.py`). The job row and the phase manifest hold ids and plain
 values, never a secret. A login picked in the team panel is such an id too: submit writes an
 agent's (`agent_login_env`), and the page the judge's, from the entries the API offers
-(`judge_login_env`). The worker's `resolve_start_env` reads each id through
+(`judge_login_env`). An agent's may be an API key of another provider than its CLI's own
+(STA-1590, 2026-12-26). The machine then sends that key to its provider's own address, with no
+gateway key of ours in its place. The worker's `resolve_start_env` reads each id through
 `_runnable_secret` for the person who submitted the job, so someone else's id, a
 removed login and a revoked or expired one raise `TaskSecretMissing` naming the line.
 `login_parts` says what a login can fill: an API proxy its address and its key, another

@@ -122,10 +122,14 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   that list itself. An agent on the package's own login is not judged. A harness or judge picked before the
   option went on keeps the login shown beside it, also one the ordinary panel filled in by itself. A harness the viewer
   has no login for is unavailable, as in an ordinary launch. The panel hides what the launcher could not use:
-  - every launch option but effort, and every route our own gateway serves (`startShRow`), so a harness whose only model
-    list is that gateway's, such as pi for the owner, offers no model. An agent put on such a route before the option
-    went on shows Task default;
-  - for an agent, each login `GET /tasks/{id}/start-env` does not list for its CLI (`agent_logins`);
+  - every launch option but effort, and the models our own gateway serves on the owner's keys or a self-hosted server
+    (`startShRow`), so a harness whose only model list is that gateway's, such as pi for the owner, offers no model until
+    a key is picked. An agent put on such a route before the option went on shows what the package says;
+  - for an agent, each login `GET /tasks/{id}/start-env` does not list for its CLI (`agent_logins`). Another provider's
+    API key it does list keeps its own route on the card (STA-1590). Its models show once it is picked, and going back
+    to Task default drops them;
+  - the effort of a model the same answer names under `no_effort` for that harness, unless the agent is on its own CLI and
+    its command has a place for one;
   - each judge only our gateway serves (`graderCanCall`): one that needs no saved login, or whose route prefix holds
     a `/`, as the gateway's own do;
   - for the judge, each login the same answer does not list (`judge_logins`), because the stored task's verifier network

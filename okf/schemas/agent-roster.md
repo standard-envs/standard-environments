@@ -280,11 +280,14 @@ a trial's gateway proof adds none. No CLI a plugin runs is read as an
 OpenRouter harness there: one with a gateway route lists the key as an own-key route, and a save
 refuses it for one that takes a sign-in only (grok-build, antigravity-cli) (STA-1471). A CLI API proxy appears as a native credential
 choice with its saved model list. It can coexist with the provider's other
-sign-ins. Claude Code offers the Anthropic proxy and Antigravity CLI offers the
-Antigravity proxy, including Claude IDs that Antigravity owns. A provider
-without a dedicated CLI, such as DeepSeek, also appears on compatible
-native clients that use its protocol. Generic clients retain explicit
-provider choices. The roster and analysis picker use `offers_proxy`.
+sign-ins. A harness's row offers every proxy a launch of it takes, whichever
+provider it was saved for (`supports_proxy`; STA-1590, 2026-12-26): Claude Code
+lists an Anthropic proxy and a DeepSeek one. A proxy of another provider is never
+picked by itself. The run analysis and refinement lists stay shorter
+(`offers_proxy`): there Claude Code offers the Anthropic proxy and Antigravity CLI
+the Antigravity one, including Claude IDs that Antigravity owns. A provider without
+a CLI of its own, such as DeepSeek, is there on the CLIs that use its protocol, and
+a CLI made for several providers lists them all.
 The selector labels the credential and shows only known capabilities.
 A Codex listing includes visible models only. ID-only listings omit image,
 audio and realtime endpoints identified by the proxy catalog filter.

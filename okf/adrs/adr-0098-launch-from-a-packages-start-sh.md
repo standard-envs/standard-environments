@@ -29,6 +29,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1565"
   - "https://linear.app/standard-environments/issue/STA-1585"
+  - "https://linear.app/standard-environments/issue/STA-1590"
   - "https://linear.app/standard-environments/issue/STA-1597"
 ---
 
@@ -122,6 +123,29 @@ its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes th
 are stored as they started. A grading takes the plan of the run it grades. A job that names no one
 stored version, or whose version cannot be read, gets no plan and shows none. Those agents
 still give the run no leaderboard configuration, which needs the frozen rows.
+
+### Any harness on any login that can run it (2026-12-26, STA-1590)
+
+The principal asked for any combination of harness, model, effort and login. An agent's
+login can be a sign-in token, an API proxy, or an API key, its CLI's own provider's or
+another's. Our gateway is not in the script's path, so a key of another provider goes to
+that provider itself:
+
+- **Address.** Each provider's row (`ProviderUpstream.apis`) names the APIs the provider
+  answers and the path of each. The agent gets the address for the one its CLI calls
+  (`provider_address`). DeepSeek answers Claude Code under `/anthropic`. A CLI whose API the
+  row does not name is not offered the key. That is why Antigravity takes no key but
+  Google's.
+- **Header.** `bearer`, as for a proxy.
+- **Model.** The provider's own name for it, without the prefix our gateway adds.
+
+The request marks such a key with `gateway: "litellm"`, as an ordinary launch does, and
+is checked against the key's model list in the same way. It creates no gateway route.
+
+A CLI that takes the effort in the model's name may have no name with one for a model:
+Antigravity has them for Gemini and GPT-OSS alone. Such an agent is started on the plain
+name with no effort, and none is asked for, unless the package's command has a place of
+its own for it (`names_no_level`).
 
 The names a login is written under are the same for every package. The Import from GitHub
 guide lists them for package authors. A launcher that does not read a name ignores that pick.

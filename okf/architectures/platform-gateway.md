@@ -1162,6 +1162,8 @@ supplies it; current catalog prices are not substituted for historical charges.
 `PROVIDER_UPSTREAMS` (`ge_cli_core/models/provider_upstreams.py`) holds one row per vault
 provider the gateway can call: LiteLLM provider, `api_base`, listing path, cache-marker
 globs and OpenRouter author namespace. The platform table and the own-key rows both read it.
+Its `apis` names the APIs the provider answers itself, for an agent of a package's own
+`start.sh`, which calls it with no gateway (STA-1590).
 An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 (`litellm_byok_provider`); the `anthropic` row is new, listing through `AnthropicModelsCatalog`.
 - **Gateway only.** An own-key route always goes through the gateway, for its virtual key and

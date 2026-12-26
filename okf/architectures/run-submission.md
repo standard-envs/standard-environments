@@ -6170,6 +6170,16 @@ an effort, and the package names none. An agent with no login picked runs on the
 so none is chosen for it. A lineup that makes more than one team is a 409 too. The job still
 has no lineup row.
 
+Two more rules hold there since STA-1590 (2026-12-26). An agent can run on an API key of a
+provider other than its CLI's own (the `byok` route). `agent_login_env` then writes that
+provider's address for the API the CLI calls (`provider_address`, from `ProviderUpstream.apis`)
+and `bearer`, and `start_sh_picks` takes our gateway's prefix off the model. A pick with a
+harness marks such a key with `gateway: "litellm"`; without a `credential_id` that mark is a
+422. And no effort is asked of a model that Antigravity has no name with one for
+(`names_no_level`), and one sent all the same is left out, unless the agent is on its own CLI
+and its command has a place for it. `GET /tasks/{task_id}/start-env` lists those models per
+login as `no_effort`, when the login is an API proxy whose list gives them levels.
+
 ## Multi-agent team submission (2026-12-08, STA-571)
 
 `POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` support for `team-agent` is deferred to the run-group/UI phase):

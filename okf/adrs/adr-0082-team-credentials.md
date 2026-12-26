@@ -102,10 +102,15 @@ A new harness or provider row needs no team edit.
 | `byok` | A key of a provider the gateway serves, when the harness has a gateway channel | The platform gateway |
 | `direct` | An OpenRouter key, when no route above fits and the harness runs OpenRouter models on its own | OpenRouter |
 
-`offers_proxy` only decides which proxies a picker shows. An ordinary launch
-accepts the others, so a seat does too: Claude Code on an OpenAI proxy, for
-example. Nothing at launch proves that such a proxy serves that CLI. If it does
-not, the run fails, as an ordinary run would.
+The cards of Run setup and of the team panel show every proxy a launch takes: Claude Code
+on a DeepSeek proxy, for example (STA-1590, 2026-12-26). `supports_proxy` answers for the
+card and for the launch. Nothing at launch proves that such a proxy serves that CLI. If it
+does not, the run fails. `offers_proxy` keeps a shorter list for run analysis and workflow
+refinement.
+
+A `byok` key named for a seat that keeps the task's command is taken too (`_own_key`,
+STA-1590). Harbor's rule for a CLI's own sign-in refused it, though the same key was taken
+when the harness was picked by name.
 
 On `direct` the CLI holds the key itself, because it takes no other address.
 Junie is the one harness on it today. The rule names no harness: it asks
