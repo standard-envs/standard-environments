@@ -386,7 +386,12 @@ async def _read_scrubber_materials(
             await before_io()
     saved = _saved_keys(store)
     materials.extend(
-        await current_secrets(session, saved, cast(list[UserCredential], list(targets)))
+        await current_secrets(
+            session,
+            saved,
+            cast(list[UserCredential], list(targets)),
+            before_io=before_io,
+        )
     )
     return scrubber_for_materials(materials)
 
@@ -624,6 +629,7 @@ async def _build_default_run_scrubber(
                     session,
                     saved,
                     cast(list[UserCredential], list(fallback_targets)),
+                    before_io=before_io,
                 )
                 scrubber, fingerprint = scrubber_for_materials(materials)
                 built.append(scrubber)

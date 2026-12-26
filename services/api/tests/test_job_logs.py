@@ -2834,3 +2834,134 @@ async def test_load_job_log_redaction_refs_uses_one_query_and_enforces_checks():
             SimpleNamespace(get=AsyncMock(side_effect=SecretNotFound("ref-1"))),
             ["ref-1"],
         )
+
+
+@pytest.mark.anyio
+async def test_replaced_secret_recloses_connection_before_replacement_vault_read(
+    monkeypatch,
+):
+    """A SecretNotFound replacement lookup re-runs `before_io` before vault I/O."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import credentials, job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    job_id = uuid4()
+    new_secret = _opaque("replaced")
+    old_cred = SimpleNamespace(
+        credential_id=uuid4(), user_id="owner", secret_ref="old-ref", revoked_at=None
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: None,
+        source_agent_job_id=None,
+    )
+    events: list[str] = []
+
+    async def get(model, key, *, populate_existing=False, options=()):
+        """Serve the mocked job row."""
+        return job if model is JobSubmission else None
+
+    async def scalar(_query):
+        """Record the replacement-ref DB query and return the new ref."""
+        events.append("db:replace")
+        return "new-ref"
+
+    async def list_creds(_session, *, user_id, include_revoked=False):
+        """Return one saved credential pointing to the old deleted ref."""
+        events.append("db:list_credentials")
+        return [old_cred]
+
+    async def before_io():
+        """Record each release of the DB connection."""
+        events.append("close")
+
+    async def vault(ref: str) -> str:
+        """Miss on the old ref and return the replacement secret."""
+        events.append(f"vault:{ref}")
+        if ref == "old-ref":
+            raise SecretNotFound(ref)
+        return new_secret
+
+    monkeypatch.setattr(credentials, "list_credentials", list_creds)
+    session = SimpleNamespace(get=get, scalar=scalar, execute=_empty_execute())
+
+    built = await job_logs.build_run_scrubber_with_fingerprint(
+        session, SimpleNamespace(get=vault), job_id, before_io=before_io
+    )
+
+    assert built is not None
+    assert new_secret not in built[0](f"leaked {new_secret}")
+    replace_idx = events.index("db:replace")
+    new_vault_idx = events.index("vault:new-ref")
+    assert any(
+        e == "close" and replace_idx < i < new_vault_idx for i, e in enumerate(events)
+    ), events
+
+
+@pytest.mark.anyio
+async def test_missing_source_replaced_secret_recloses_before_replacement_vault_read(
+    monkeypatch,
+):
+    """Missing-source fallback re-runs `before_io` after `_replacing_secret` queries."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import credentials, job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    job_id, source_id = uuid4(), uuid4()
+    new_secret = _opaque("missing-src-replaced")
+    old_cred = SimpleNamespace(
+        credential_id=uuid4(), user_id="owner", secret_ref="old-ref", revoked_at=None
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: None,
+        source_agent_job_id=source_id,
+    )
+    events: list[str] = []
+
+    async def get(model, key, *, populate_existing=False, options=()):
+        """Serve the regrade job and report its source job missing."""
+        if model is JobSubmission and key == job_id:
+            return job
+        return None
+
+    async def scalar(_query):
+        """Record the replacement lookup and return the new ref."""
+        events.append("db:replace")
+        return "new-ref"
+
+    async def list_creds(_session, *, user_id, include_revoked=False):
+        """Return one stale saved credential for the owner."""
+        return [old_cred]
+
+    async def before_io():
+        """Record each release of the DB connection."""
+        events.append("close")
+
+    async def vault(ref: str) -> str:
+        """Miss on the old ref and serve the replacement secret."""
+        events.append(f"vault:{ref}")
+        if ref == "old-ref":
+            raise SecretNotFound(ref)
+        return new_secret
+
+    monkeypatch.setattr(credentials, "list_credentials", list_creds)
+    session = SimpleNamespace(get=get, scalar=scalar, execute=_empty_execute())
+
+    built = await job_logs.build_run_scrubber_with_fingerprint(
+        session, SimpleNamespace(get=vault), job_id, before_io=before_io
+    )
+
+    assert built is not None
+    assert new_secret not in built[0](f"leaked {new_secret}")
+    replace_idx = events.index("db:replace")
+    new_vault_idx = events.index("vault:new-ref")
+    assert any(
+        e == "close" and replace_idx < i < new_vault_idx for i, e in enumerate(events)
+    ), events
