@@ -16,6 +16,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1631"
   - "https://linear.app/standard-environments/issue/STA-1641"
   - "https://linear.app/standard-environments/issue/STA-1651"
+  - "https://linear.app/standard-environments/issue/STA-1653"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -77,6 +78,11 @@ list in Evaluations → Refinements. The service selects the groups, text, round
 and plan to open. The app combines batches by the supplied card timestamp. When
 the service announces a workflow change, the app checks the viewer's listed-workflow
 access before sending a card-list notice on the existing stream (decisions 2–3).
+
+[STA-1653](https://linear.app/standard-environments/issue/STA-1653) uses the signed
+round document for the plan page's saved details and report index. The service
+selects the display text and supplies counts when the newest version has visible
+text (decisions 2–3).
 
 ## Context
 

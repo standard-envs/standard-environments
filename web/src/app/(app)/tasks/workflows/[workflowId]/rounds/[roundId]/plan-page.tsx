@@ -1,16 +1,17 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
 import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
-import { RoundChip } from "@/components/workflow-round";
+import { RoundChip, RoundSteps } from "@/components/workflow-round";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchRoundPlan, type PlanVersion, refinementKeys, type RoundPlan, withoutPresses } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useTypedComments } from "@/lib/plan-draft";
-import { formatRelative } from "@/lib/utils";
+import { formatRelative, formatViewerTimestamp } from "@/lib/utils";
+import { keyRefusal } from "@/lib/zero-revocation-gate";
 
 import { workflowHref } from "../../../workflow-addresses";
 import { WorkflowFolder } from "../../workflow-page";
@@ -61,10 +62,14 @@ function RoundView({
   failed: React.ReactNode;
 }) {
   const { userId, workflowId, roundId } = place;
+  const client = useQueryClient();
   const key = refinementKeys.round(userId, workflowId, roundId);
+  const refused = keyRefusal(client, key);
   const starts = useSwitchedOn("workflow-refinement", owned);
   const round = useQuery({
     queryKey: key,
+    // A successful read lifts a refusal even when its data matches a late comment reply.
+    notifyOnChangeProps: refused ? "all" : undefined,
     queryFn: ({ signal }) => fetchRoundPlan(workflowId, roundId, signal),
     // Review note: comments and edits go too, as decided: they are only for a revision or a build, which are jobs.
     select: starts ? undefined : withoutPresses,
@@ -75,13 +80,14 @@ function RoundView({
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId)], key);
   /** Read the round again. */
   const retry = () => void round.refetch();
-  const status = round.error instanceof DatasetRequestError ? round.error.status : undefined;
-  const data = status === 404 ? undefined : round.data;
+  const error = round.error ?? refused;
+  const status = error instanceof DatasetRequestError ? error.status : undefined;
+  const data = refused ? undefined : round.data;
 
   let body;
   if (status === 404) body = <Failure text="This plan was not found." />;
   else if (!data) {
-    body = round.isError ? (
+    body = error ? (
       <Failure text={status === 503 ? UNAVAILABLE : "Could not load this plan."} onRetry={retry} />
     ) : (
       <p role="status" className="font-mono text-[11px] text-faint">Loading plan…</p>
@@ -105,10 +111,42 @@ function RoundView({
       <div className="space-y-3 p-4">
         {failed}
         {data && round.isError ? <Failure text="Could not refresh this plan." onRetry={retry} /> : null}
+        {data ? <RoundDetails data={data} /> : null}
         {data ? <PlanGroup workflowId={workflowId} round={data} /> : null}
         {body}
       </div>
     </div>
+  );
+}
+
+/** The selected round's saved facts, including its steps until the Build card shows them. */
+function RoundDetails({ data }: { data: RoundPlan }) {
+  const facts = [
+    ["Plan ID", data.id],
+    ["Work run", data.workRun],
+    ["Session tree", data.tree],
+    ["Input run", data.inputRun],
+  ];
+  return (
+    <section aria-label="Round details" className="surface-card space-y-2 p-4">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        {data.title && <h2 className="break-words text-sm font-semibold text-ink">{data.title}</h2>}
+        {data.number !== undefined && <span className="section-label">Round {data.number}</span>}
+        {data.createdAt && (
+          <time className="text-[11px] text-muted" dateTime={data.createdAt}>Started {formatViewerTimestamp(data.createdAt)}</time>
+        )}
+      </div>
+      {data.goal && <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">{data.goal}</p>}
+      <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[11px]">
+        {facts.map(([label, value]) => value && (
+          <div key={label} className="min-w-0">
+            <dt className="text-muted">{label}</dt>
+            <dd className="break-all font-mono">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {data.approved === null && <RoundSteps stages={data.stages} />}
+    </section>
   );
 }
 
@@ -134,6 +172,7 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
   const earlier = data.versions.filter((version) => version.version < shown.version && version.text !== null);
   const older = against === "nothing" ? undefined : (earlier.find((version) => version.version === against) ?? earlier.at(-1));
   const latest = shown === newest;
+  const index = latest && shown.text !== null ? data.reportIndex : undefined;
   let mode: CommentMode = "read";
   if (latest && data.commentAction) mode = data.commentAction.enabled ? "write" : "closed";
   const unsent = data.comments.filter((comment) => comment.state === "draft");
@@ -214,8 +253,13 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
           setAgainst(version);
         }}
       >
+        {index && (
+          <p className="font-mono text-[11px] text-muted">
+            Report index · {index.entries} {index.entries === 1 ? "entry" : "entries"} · {counted(index.items, "item")} · {index.missing} missing
+          </p>
+        )}
         {shown.text === null ? (
-          <p className="text-[12.5px] text-muted">{shown.withheld}</p>
+          <p className="text-[12.5px] text-muted">{shown.withheld ?? "Plan text unavailable."}</p>
         ) : (
           <PlanPoints
             place={place}

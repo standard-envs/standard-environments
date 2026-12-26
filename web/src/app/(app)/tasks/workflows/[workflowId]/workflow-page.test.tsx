@@ -8,6 +8,7 @@ import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } 
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import * as pluginHooks from "@/data/plugin-cards-hooks";
 import { recordsOf, refinementKeys } from "@/data/refinement-client";
 import * as plugins from "@/data/plugin-settings-client";
 import * as tracesApi from "@/data/traces-client";
@@ -313,6 +314,66 @@ it.each([
   const { container } = renderPage();
   await screen.findByText(words);
   expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
+});
+
+it.each([401, 403, 404])("hides the workflow and stops following plugins after %i until the folder read succeeds", async (status) => {
+  const { folder } = app({ setUp: false });
+  const follow = vi.spyOn(pluginHooks, "useFollowPlugins");
+  const { client } = liveWrapper();
+  service();
+  renderPage(client);
+  const key = tracesApi.traceKeys.folder(USER, WF);
+  const title = { level: 1, name: "Refactors" };
+  expect(await screen.findByRole("heading", title)).toBeVisible();
+  const previous = client.getQueryData(key);
+  expect(follow).toHaveBeenLastCalledWith(true);
+  folder.mockRejectedValueOnce(new DatasetRequestError("Denied", status));
+  act(() => emitChange([`trace_folder:${WF}`]));
+  const refusal = status === 404 ? "This workflow was not found." : "You don't have access to this workflow.";
+  expect(await screen.findByText(refusal)).toBeVisible();
+  expect(screen.queryByRole("heading", title)).toBeNull();
+  expect(follow).toHaveBeenLastCalledWith(false);
+  act(() => { client.setQueryData(key, previous); });
+  await waitFor(() => expect(client.getQueryState(key)?.status).toBe("success"));
+  expect(screen.queryByRole("heading", title)).toBeNull();
+  folder.mockRejectedValueOnce(new DatasetRequestError("Unavailable", 503));
+  act(() => emitChange([`trace_folder:${WF}`]));
+  expect(await screen.findByText("Could not load this workflow.")).toBeVisible();
+  expect(screen.queryByRole("heading", title)).toBeNull();
+  expect(follow).toHaveBeenLastCalledWith(false);
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("heading", title)).toBeVisible();
+  expect(follow).toHaveBeenLastCalledWith(true);
+});
+
+it("restores a folder when a successful read matches a late cache update", async () => {
+  const { folder } = app({ setUp: false });
+  const { client } = liveWrapper();
+  service();
+  renderPage(client);
+  const key = tracesApi.traceKeys.folder(USER, WF);
+  const title = { level: 1, name: "Refactors" };
+  expect(await screen.findByRole("heading", title)).toBeVisible();
+  const previous = client.getQueryData(key);
+  folder.mockRejectedValueOnce(new DatasetRequestError("Denied", 404));
+  act(() => emitChange([`trace_folder:${WF}`]));
+  expect(await screen.findByText("This workflow was not found.")).toBeVisible();
+  act(() => { client.setQueryData(key, previous); });
+  await waitFor(() => expect(client.getQueryState(key)?.status).toBe("success"));
+  expect(screen.queryByRole("heading", title)).toBeNull();
+  act(() => emitChange([`trace_folder:${WF}`]));
+  expect(await screen.findByRole("heading", title)).toBeVisible();
+});
+
+it("retains the authorized workflow across a transient folder failure", async () => {
+  const { folder } = app({ setUp: false });
+  service();
+  renderPage();
+  const heading = await screen.findByRole("heading", { level: 1, name: "Refactors" });
+  folder.mockRejectedValueOnce(new DatasetRequestError("Unavailable", 503));
+  act(() => emitChange([`trace_folder:${WF}`]));
+  expect(await screen.findByText("Could not load this workflow.")).toBeVisible();
+  expect(heading).toBeVisible();
 });
 
 it("offers Retry when the app's read fails, and shows the workflow once it answers", async () => {

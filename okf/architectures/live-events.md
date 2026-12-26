@@ -1152,6 +1152,12 @@ guarded changes during frame batching, identity retry and stream retirement. Aft
 scope notice or a recovered gap, the page withholds card responses from reads begun
 before that revision. It displays cards from the current workflow list after both reads succeed.
 
+The workflow pages listen for `trace_folder:<workflow>` and the plan page also
+listens for `refinement:<workflow>:<round>` (STA-1653). A 401, 403 or 404 hides
+the workflow or plan under that viewer's query key until a successful read of
+the same key. A late comment reply or a 503 cannot lift the refusal. A failed
+refresh with a 503 alone keeps the previous result visible.
+
 A further change opens a replacement even if the current stream has sent
 neither an id nor `ready`. In that case the tab cannot request retirement.
 At the next `ready` it re-reads the subjects shared with the last ready set

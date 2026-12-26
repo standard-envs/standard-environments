@@ -208,19 +208,30 @@ export interface EventSearch {
   readonly to: string;
 }
 
-// One round with its plan, its comments and their words. A version or an answer the service keeps back says why.
+const detailId = z.string().regex(/^[a-z0-9][a-z0-9_.-]*$/u);
+const countSchema = z.number().int().nonnegative();
+const reportIndexSchema = z.object({ entries: countSchema, items: countSchema, missing: countSchema });
+
+// One round with its plan, its comments and their words. Older records omit both detail lists.
 const roundDocumentSchema = z.object({
-  rounds: z.array(z.object({
-    ...runFields, kind: z.string(), group: z.number().nullable(), sources: z.array(z.object({ ...runFields, round: z.string() })),
-    status: z.string(), failure: noteSchema, actions: z.array(actionSchema),
-    stages: z.array(stageSchema),
+  details: z.array(z.object({
+    round: z.string(), number: z.number().int().positive().optional(), tree: detailId.optional(),
+    work_run: detailId.optional(), input_run: detailId.optional(), report_index: reportIndexSchema.optional(),
+  })).optional(),
+  detail_texts: z.array(z.object({ round: z.string(), title: z.string().optional(), goal: z.string().optional() })).optional(),
+  rounds: z.array(roundSchema.omit({ agent: true, retry_of: true }).extend({
+    id: detailId,
+    created_at: roundSchema.shape.created_at.refine(
+      /** The viewer's timestamp formatter needs a valid date. */ (value) => value === null || Number.isFinite(Date.parse(value)),
+    ).optional(),
     // Left out when nothing says which files of the round are kept. Review note: the record format gives
     // the service no null here or for `files`, and requires `stages`.
     kept: z.object({ branch: z.boolean(), patch: z.boolean() }).optional(),
   })),
-  pull_requests: z.array(z.object({ state: z.string(), url: z.string().nullable(), files: z.array(z.string()).optional() })).optional(),
+  pull_requests: z.array(z.object({ round: z.string(), state: z.string(), url: z.string().nullable(), files: z.array(z.string()).optional() })).optional(),
   plans: z.array(
     z.object({
+      round: z.string(),
       versions: z.array(z.object({ version: z.number(), source: z.string(), at: z.string().nullable(), withheld: noteSchema })),
       approved: z.number().nullable(),
       problem: noteSchema,
@@ -228,11 +239,11 @@ const roundDocumentSchema = z.object({
     }),
   ),
   plan_texts: z.array(
-    z.object({ version: z.number(), text: z.string(), points: z.array(z.object({ item: z.string(), line: z.number() })) }),
+    z.object({ round: z.string(), version: z.number(), text: z.string(), points: z.array(z.object({ item: z.string(), line: z.number() })) }),
   ),
-  comments: z.array(z.object({ id: z.string(), state: z.string(), withheld: noteSchema })),
+  comments: z.array(z.object({ round: z.string(), id: z.string(), state: z.string(), withheld: noteSchema })),
   comment_texts: z.array(
-    z.object({ id: z.string(), item: z.string().nullable(), text: z.string(), answer: z.string().nullable() }),
+    z.object({ round: z.string(), id: z.string(), item: z.string().nullable(), text: z.string(), answer: z.string().nullable() }),
   ),
 });
 
@@ -265,6 +276,15 @@ export interface PlanComment {
 
 /** What the page of one round shows. */
 export interface RoundPlan {
+  readonly id: string;
+  readonly createdAt: string | null;
+  readonly number: number | undefined;
+  readonly tree: string | undefined;
+  readonly workRun: string | undefined;
+  readonly inputRun: string | undefined;
+  readonly title: string | undefined;
+  readonly goal: string | undefined;
+  readonly reportIndex: z.infer<typeof reportIndexSchema> | undefined;
   readonly lane: string | null;
   readonly run: string | null;
   /** A master's page says its group and the rounds it planned from; an earlier master among them has no lane. */
@@ -296,15 +316,28 @@ export interface RoundPlan {
 }
 
 /** The document of one round as the page keeps it. */
-function roundPlanOf(payload: unknown): RoundPlan {
+function roundPlanOf(payload: unknown, workflowId: string, roundId: string): RoundPlan {
   const document = roundDocumentSchema.parse(payload);
   const [round] = document.rounds;
-  if (!round) throw new Error("The answer holds no round.");
-  const [plan] = document.plans;
-  // Review note: the first is the only one. A round's document lists one pull request at most, with an
-  // address only when it was opened.
-  const pull = document.pull_requests?.[0];
+  if (document.rounds.length !== 1 || round.id !== roundId || round.workflow !== workflowId) {
+    throw new Error("The answer does not match the requested round.");
+  }
+  /** Keep each dependent record with the opened round. */
+  const matches = (row: { round: string }) => row.round === roundId;
+  const detail = document.details?.find(matches);
+  const words = document.detail_texts?.find(matches);
+  const plan = document.plans.find(matches);
+  const pull = document.pull_requests?.find(matches);
   return {
+    id: round.id,
+    createdAt: round.created_at ?? null,
+    number: detail?.number,
+    tree: detail?.tree,
+    workRun: detail?.work_run,
+    inputRun: detail?.input_run,
+    title: words?.title,
+    goal: words?.goal,
+    reportIndex: detail?.report_index,
     lane: round.lane,
     run: round.run_name ?? round.run,
     kind: round.kind,
@@ -313,7 +346,7 @@ function roundPlanOf(payload: unknown): RoundPlan {
     status: round.status,
     failure: reasonOf(round.failure),
     versions: (plan?.versions ?? []).map((version) => {
-      const stored = document.plan_texts.find((each) => each.version === version.version);
+      const stored = version.withheld ? undefined : document.plan_texts.find((each) => matches(each) && each.version === version.version);
       return {
         version: version.version,
         source: version.source,
@@ -335,8 +368,8 @@ function roundPlanOf(payload: unknown): RoundPlan {
     retryPullRequest: actionOf(round.actions, "retry_pull_request"),
     pullRequest: pull ? { state: pull.state, url: pull.url, files: pull.files ?? [] } : null,
     kept: round.kept ?? null,
-    comments: document.comments.flatMap((comment) => {
-      const words = document.comment_texts.find((each) => each.id === comment.id);
+    comments: document.comments.filter(matches).flatMap((comment) => {
+      const words = document.comment_texts.find((each) => matches(each) && each.id === comment.id);
       return words
         ? [{ id: comment.id, state: comment.state, item: words.item, text: words.text, answer: words.answer, withheld: comment.withheld?.summary ?? null }]
         : [];
@@ -351,14 +384,14 @@ function roundPath(workflowId: string, roundId: string): string {
 
 /** One round's plan and comments. */
 export async function fetchRoundPlan(workflowId: string, roundId: string, signal?: AbortSignal): Promise<RoundPlan> {
-  return roundPlanOf(await datasetJson(roundPath(workflowId, roundId), signal));
+  return roundPlanOf(await datasetJson(roundPath(workflowId, roundId), signal), workflowId, roundId);
 }
 
 /** Keep *text* as the draft comment on the point *item*; "" removes it. The answer is the round's own read. */
 export async function savePlanComment(workflowId: string, roundId: string, item: string, text: string): Promise<RoundPlan> {
   // Written out, as the REST inventory reads a route's caller from the path's own text.
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/comments`;
-  return roundPlanOf(await datasetJson(path, undefined, false, "POST", { item, text }));
+  return roundPlanOf(await datasetJson(path, undefined, false, "POST", { item, text }), workflowId, roundId);
 }
 
 /** A plan's text as a page sends it: *version* is the one it was made from. */

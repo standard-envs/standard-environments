@@ -966,6 +966,14 @@ shows why the service keeps a version or an answer back. Words typed and not sav
 in the browser's storage under the user, the round and the point until they are saved,
 discarded or seen on an approved plan.
 
+For lane, custom and master plans (STA-1653), the page checks the workflow and round
+IDs on both the read and the comment reply. It joins `details` and `detail_texts` by
+round ID. The service supplies the visible title and goal and limits draft goals to the
+owner. The page shows the round's steps before approval and moves them to **Build**
+after approval. In reading mode it shows the supplied `report_index` counts, including
+zeros, when the selected version is the newest and has readable text. A withheld
+version stays hidden even if an older version has text.
+
 The plan page's other presses are the owner's too (STA-1422): `POST .../rounds/{round}/revise`
 with no body, `.../plan` with `{plan, version}`, `.../approve` with `{version}`, and `plan`
 when the text was edited there, and `.../send` with an edited `plan` and its `version`, or

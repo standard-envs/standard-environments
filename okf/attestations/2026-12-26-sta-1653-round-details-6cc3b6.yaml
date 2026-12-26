@@ -1,0 +1,34 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1653-round-details"
+  at: "2026-12-26T12:32:34.804092Z"
+  kind: reread
+  status: pass
+  method: "Compared the plan sections with the round read and comment decoder, signed record fields, plan page, workflow wrapper, query refusal tracking, live subjects and Tasks guide. Deployed behavior was not checked."
+  details: "The plan page reads saved round details and the report index. The workflow and plan hide cached data after access refusals until a successful read."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1653-round-details"
+  at: "2026-12-26T12:32:34.804092Z"
+  kind: reread
+  status: pass
+  method: "Compared the plan sections with the round read and comment decoder, signed record fields, plan page, workflow wrapper, query refusal tracking, live subjects and Tasks guide. Deployed behavior was not checked."
+  details: "The plan page reads saved round details and the report index. The workflow and plan hide cached data after access refusals until a successful read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1653-round-details"
+  at: "2026-12-26T12:32:34.804092Z"
+  kind: reread
+  status: pass
+  method: "Compared the plan sections with the round read and comment decoder, signed record fields, plan page, workflow wrapper, query refusal tracking, live subjects and Tasks guide. Deployed behavior was not checked."
+  details: "The plan page reads saved round details and the report index. The workflow and plan hide cached data after access refusals until a successful read."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1653-round-details"
+  at: "2026-12-26T12:32:34.804092Z"
+  kind: reread
+  status: pass
+  method: "Compared the plan sections with the round read and comment decoder, signed record fields, plan page, workflow wrapper, query refusal tracking, live subjects and Tasks guide. Deployed behavior was not checked."
+  details: "The plan page reads saved round details and the report index. The workflow and plan hide cached data after access refusals until a successful read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1653-round-details"
+  at: "2026-12-26T12:32:36.308999Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live subjects, workflow and refinement references and checked the Live subjects section. It covers docs and docs_drafts. The live-events change describes workflow and round reads. Did not reread documentation persistence code or its tests."
