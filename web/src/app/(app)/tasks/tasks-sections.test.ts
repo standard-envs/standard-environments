@@ -23,6 +23,7 @@ describe("tasks sections", () => {
     for (const section of TASKS_SECTIONS) {
       expect(tasksSectionFrom(section.id)).toBe(section.id);
     }
+    expect(tasksSectionFrom("refinement-sessions")).toBe("refinements");
     expect(tasksSectionFrom(undefined)).toBe(DEFAULT_TASKS_SECTION);
     expect(tasksSectionFrom("unknown")).toBe("benchmarks");
   });
@@ -59,6 +60,8 @@ describe("tasks sections", () => {
     expect(tasksSectionHref("evals", "drafts")).toBe("/tasks?section=evals");
     expect(tasksSectionHref("workflows")).toBe("/tasks?section=workflows");
     expect(tasksSectionHref("workflows", "shared")).toBe("/tasks?section=workflows");
+    expect(tasksSectionHref("refinements")).toBe("/tasks?section=refinements");
+    expect(tasksSectionHref("refinements", "shared")).toBe("/tasks?section=refinements");
   });
 
   it("preserves unrelated query parameters when mirroring sub-tab switches in the URL", () => {

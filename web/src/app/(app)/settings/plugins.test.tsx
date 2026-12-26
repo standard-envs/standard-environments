@@ -8,6 +8,9 @@ import * as api from "@/data/client";
 import * as namesApi from "@/data/person-names-client";
 import { answerNames } from "@/data/person-names.test-support";
 import * as pluginsApi from "@/data/plugin-settings-client";
+import * as refinementSessionsApi from "@/data/refinement-sessions-client";
+import * as workflowRunsApi from "@/data/workflow-runs-client";
+import { makeRun, RUN_ID, WORKFLOW_ID } from "@/data/workflow-runs.test-support";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
 import * as identityStore from "@/lib/identity-store";
@@ -69,6 +72,7 @@ beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchPluginConversations").mockResolvedValue([]);
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockResolvedValue(NO_CHECKER);
+  vi.spyOn(refinementSessionsApi, "fetchRefinementSessions").mockResolvedValue({ collecting: false, workflow_id: null });
   // The names request has its own fetch-level test; here it answers, as the endpoint does, only for the ids asked.
   vi.spyOn(namesApi, "fetchPersonNames").mockImplementation(answerNames(new Map([
     ["dev-contributor", { name: "Dev Contributor", role: "contributor" }],
@@ -2601,4 +2605,51 @@ it.each(markCases("settings-plugins"))("sends $marks page_load with $state", asy
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+it("shows Refinement sessions and Collect sessions on Workflow refinement to owners alone", async () => {
+  const user = userEvent.setup();
+  const card: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "workflow-refinement",
+    title: "Workflow refinement",
+    launch: "admins",
+    external: true,
+    ownPicks: true,
+    clis: ["antigravity-cli"],
+    roles: [{
+      role: "agent", clis: ["antigravity-cli"], agent: null, model: null,
+      credentialId: null, agentOptions: {}, pickedModel: null,
+    }],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([card, UNSET]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  vi.spyOn(workflowRunsApi, "fetchWorkflowRuns").mockResolvedValue([makeRun({ name: "refine 1", lane: "dave · Refactors" })]);
+  const readSessions = vi.spyOn(refinementSessionsApi, "fetchRefinementSessions").mockResolvedValue({ collecting: false, workflow_id: null });
+  const turnSessions = vi.spyOn(refinementSessionsApi, "turnRefinementSessions").mockResolvedValue({ collecting: true, workflow_id: WORKFLOW_ID });
+
+  identityStore.setIdentity(identityStore.PRESETS.dev);
+  nav.go("/settings?section=plugins&plugin=workflow-refinement");
+  const view = renderPage();
+  await screen.findByRole("form", { name: "Workflow refinement settings" });
+  expect(screen.queryByRole("region", { name: "Refinement sessions" })).toBeNull();
+  expect(readSessions).not.toHaveBeenCalled();
+
+  act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
+  const section = await screen.findByRole("region", { name: "Refinement sessions" });
+  const collect = await within(section).findByRole("checkbox", { name: "Collect sessions" });
+  expect(collect).not.toBeChecked();
+  await user.click(collect);
+  expect(turnSessions.mock.calls[0]?.[0]).toBe(true);
+  expect(await within(section).findByRole("link", { name: "refine 1" })).toHaveAttribute(
+    "href", `/tasks/refinement-sessions/${WORKFLOW_ID}/runs/${RUN_ID}`,
+  );
+  expect(collect).toBeChecked();
+  expect(within(section).queryAllByRole("button")).toEqual([]);
+
+  act(() => nav.go("/settings?section=plugins&plugin=run-analysis"));
+  await screen.findByRole("form", { name: "Run analysis settings" });
+  expect(screen.queryByRole("region", { name: "Refinement sessions" })).toBeNull();
+  view.unmount();
 });
