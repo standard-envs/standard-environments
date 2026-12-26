@@ -34,7 +34,7 @@ from test_internal_refinement import (
     _asked,
     _code,
 )
-from test_refinement_access import App
+from test_refinement_access import SOURCE, App
 from test_refinement_access import app as app  # noqa: F401 -- fixture
 from test_refinement_runs import ENDED, FOLDER, LANE, _delete_workflow, _run
 
@@ -45,6 +45,7 @@ from ge_api.db.tables import (
     TraceFolderShare,
     UserCredential,
     WorkflowDatabase,
+    WorkflowLaneRepository,
 )
 from ge_api.db.tables.credentials import UserTailnet
 from ge_api.main import _validation_error_without_echo
@@ -249,6 +250,16 @@ class World:
             ),
             TraceFolderShare(folder_id=WORKFLOW, user_id="sharee"),
             _run(1, folder=FOLDER),
+            *(
+                WorkflowLaneRepository(
+                    workflow_id=WORKFLOW,
+                    lane=lane,
+                    source_id=SOURCE,
+                    folder="",
+                    linked_at=NOW,
+                )
+                for lane in (LANE, "zebra", "quiet")
+            ),
         )
         self.vault = app.secrets = Vault(folder / "vault", self.store)
         #: What each try was made with, whether the app held a connection meanwhile,
