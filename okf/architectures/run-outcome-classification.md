@@ -3074,7 +3074,9 @@ published, and the web app needs none: a comparable import that succeeded with a
 `MAX_INGEST_JSON_BYTES`, skipping unfetched manifest files), and `result.json`
 `agent_result.metadata.team.seats`. With hub/trace evidence observed, silent seats classify as
 `"unassigned"` (`assigned = false`, `assignment_count = 0`; else `"unknown"`), distinct from
-`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. A seat's `observed_reasoning` is the level its
+`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. A recorded `assigned` wins; else an
+`"unassigned"` seat reads false, and any other, a failed start included, reads true when it got or sent a message,
+took a step, called a model or left a trace, and a failed start with none of those reads false (STA-1590). A seat's `observed_reasoning` is the level its
 trace names in `agent.extra`, else each level its CLI's own session log states (`effort_log_fields`, read at ingestion from
 the seat's folder when it has a trace), else its `lifecycle.json` record's, else its `result.json` record's, under `reasoning`,
 `effort` or `reasoning_effort` (STA-1591). Several levels are stored as `high, low`. An imported run's logs are not read

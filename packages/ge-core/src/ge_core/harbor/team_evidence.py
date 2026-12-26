@@ -620,7 +620,7 @@ def _parse_agent_folder(
             worked.add(seat)
         if isinstance(raw_asgn, bool):
             assigned: bool | None = raw_asgn
-        elif status in ("unassigned", "startup_failed"):
+        elif status == "unassigned" or (status == "startup_failed" and not active):
             assigned = False
         else:
             assigned = True if active else (False if msg_present else None)
