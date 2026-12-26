@@ -13,14 +13,15 @@ import sqlalchemy as sa
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CostAttribution, JobModelRoute, Trial
+from ge_api.db.tables import CostAttribution, JobModelRoute, Trial, TrialTeamMember
 from ge_api.services.results import (
     atif_count,
     atif_number,
     collect_atif_final_metrics,
 )
 from ge_api.services.retained_job_metrics import settled_cost
-from ge_core.harbor.team_evidence import is_team_trial_payload, parse_team_evidence
+from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.team_evidence import parse_team_evidence
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     checked_cache_writes,
@@ -180,18 +181,31 @@ async def backfill_cost_metrics(
         statement = statement.limit(limit)
     trials = list(await session.scalars(statement))
     report = CostMetricsBackfillReport(scanned=len(trials))
+    non_harness = [t.trial_id for t in trials if t.agent_name != TEAM_HARNESS]
+    with_members = (
+        set(
+            await session.scalars(
+                sa.select(TrialTeamMember.trial_id)
+                .where(TrialTeamMember.trial_id.in_(non_harness))
+                .distinct()
+            )
+        )
+        if non_harness
+        else set()
+    )
 
     for trial in trials:
         trial_dir = _local_trial_dir(trial.trial_uri)
         if trial_dir is None:
             report.skipped_unreadable += 1
             continue
-        metrics = collect_atif_final_metrics(trial_dir)
+        is_team = trial.agent_name == TEAM_HARNESS or trial.trial_id in with_members
+        metrics = collect_atif_final_metrics(trial_dir, team=is_team)
         if metrics is None:
             report.skipped_unreadable += 1
             continue
         cost = atif_number(metrics, "total_cost_usd")
-        if is_team_trial_payload(trial.harbor_payload, agent_name=trial.agent_name):
+        if is_team:
             # A seat that worked and left no trace is missing from the traces' sum.
             usage = parse_team_evidence(trial_dir, trial.harbor_payload).usage
             retained = trial.harbor_payload.get(RETAINED_METRICS_KEY) or {}

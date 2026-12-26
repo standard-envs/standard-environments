@@ -109,3 +109,115 @@ def _trial(trial_id: UUID, trial_dir: Path) -> Trial:
         credential_source=CredentialSource.UNKNOWN,
         harbor_payload={},
     )
+
+
+async def test_cost_backfill_uses_persisted_team_members_for_regrade_and_distrust(
+    tmp_path: Path,
+) -> None:
+    """Cost backfill follows persisted `TrialTeamMember` rows, not raw payload."""
+    from types import SimpleNamespace
+    from typing import cast
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
+
+    # 1. Regrade without seat metadata in result.json/payload, with persisted seat.
+    regrade_dir = tmp_path / "custom_regrade"
+    for seat, cost in (("alpha", 0.12), ("beta", 0.08)):
+        p = regrade_dir / "agent" / seat / "trajectory.json"
+        p.parent.mkdir(parents=True)
+        p.write_text(
+            json.dumps(
+                {
+                    "schema_version": "ATIF-v1.7",
+                    "agent": {"name": "codex", "version": "0.1.0", "model_name": "m"},
+                    "steps": [],
+                    "final_metrics": {
+                        "total_prompt_tokens": 100,
+                        "total_cached_tokens": 0,
+                        "total_completion_tokens": 20,
+                        "total_cost_usd": cost,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+    (regrade_dir / "result.json").write_text(
+        json.dumps(
+            {
+                "agent_info": {"name": "custom-swarm", "version": "1.0.0"},
+                "agent_result": None,
+                "config": {"source_trial": {"path": "jobs/src/t0"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    regrade_trial = Trial(
+        trial_id=COSTED_ID,
+        trial_name="custom_regrade",
+        trial_uri=regrade_dir.as_uri(),
+        task_name="acme/team",
+        agent_name="custom-swarm",
+        cost_usd=None,
+        cost_measurement_source=None,
+        n_input_tokens=None,
+        n_cache_tokens=None,
+        n_output_tokens=None,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"config": {"source_trial": {"path": "jobs/src/t0"}}},
+    )
+    session = SimpleNamespace(
+        scalars=AsyncMock(side_effect=[[regrade_trial], [COSTED_ID]]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    report = await backfill_cost_metrics(
+        cast(AsyncSession, session), agent_name="custom-swarm"
+    )
+    assert report.updated == 1
+    assert regrade_trial.cost_usd == 0.2
+    # Team tokens remain as ingest stored them (not overwritten by ATIF metrics).
+    assert regrade_trial.n_input_tokens is None
+
+    # 2. Distrusted sidecars: raw payload has seats, 0 persisted TrialTeamMember rows.
+    distrust_dir = tmp_path / "custom_distrust"
+    dp = distrust_dir / "agent" / "alpha" / "trajectory.json"
+    dp.parent.mkdir(parents=True)
+    dp.write_text(
+        json.dumps(
+            {
+                "schema_version": "ATIF-v1.7",
+                "final_metrics": {"total_cost_usd": 0.5},
+            }
+        ),
+        encoding="utf-8",
+    )
+    raw_seats = {"agent_result": {"metadata": {"team": {"seats": {"alpha": {}}}}}}
+    (distrust_dir / "result.json").write_text(
+        json.dumps({"agent_info": {"name": "custom-swarm"}, **raw_seats}),
+        encoding="utf-8",
+    )
+    distrust_trial = Trial(
+        trial_id=UUID("22222222-2222-4333-8444-555555555555"),
+        trial_name="custom_distrust",
+        trial_uri=distrust_dir.as_uri(),
+        task_name="acme/team",
+        agent_name="custom-swarm",
+        cost_usd=None,
+        cost_measurement_source=None,
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload=raw_seats,
+    )
+    distrust_session = SimpleNamespace(
+        scalars=AsyncMock(side_effect=[[distrust_trial], []]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    distrust_report = await backfill_cost_metrics(
+        cast(AsyncSession, distrust_session), agent_name="custom-swarm"
+    )
+    assert distrust_report.updated == 0
+    assert distrust_report.skipped_unreadable == 1
+    assert distrust_trial.cost_usd is None

@@ -172,7 +172,11 @@ def _team_result_seats(trial_dir: TaskPath) -> tuple[bool, set[str]]:
 
 
 def _team_seat_directories(
-    trial_dir: TaskPath, root: TaskPath, step_seats: set[str] | None = None
+    trial_dir: TaskPath,
+    root: TaskPath,
+    step_seats: set[str] | None = None,
+    *,
+    force_team: bool = False,
 ) -> list[TaskPath]:
     """Return sorted `agent/<seat>` dirs for expected/present team traces, bounded.
     *step_seats* are the traced seats of the team step whose `agent/` *root* is."""
@@ -182,7 +186,7 @@ def _team_seat_directories(
     is_team, names = (
         _team_result_seats(trial_dir) if step_seats is None else (True, step_seats)
     )
-    if not is_team:
+    if not (is_team or force_team):
         return []
     for count, entry in enumerate(_session_children(root)):
         if count >= _MAX_RETAINED_STEP_ENTRIES:
@@ -203,7 +207,9 @@ def _team_seat_directories(
     )
 
 
-def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
+def _agent_directories(
+    trial_dir: TaskPath, *, team: bool | None = None
+) -> list[TaskPath]:
     """Bound expected step agents before choosing team seat dirs or root fallback."""
     if isinstance(trial_dir, Path) and trial_dir.is_symlink():
         return []
@@ -226,7 +232,10 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     if steps:
         skipped = _steps_without_agent(trial_dir)
         agents = [step / "agent" for step in steps if step.name not in skipped]
-        if (result := _team_result(trial_dir)) is None:
+        if team is False:
+            return agents
+        result = _team_result(trial_dir)
+        if result is None and team is not True:
             return agents
         records = step_records(result)
         found: list[TaskPath] = []
@@ -243,7 +252,9 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
         return [root]
     if not root.is_dir():
         return []
-    team_seats = _team_seat_directories(trial_dir, root)
+    if team is False:
+        return [root]
+    team_seats = _team_seat_directories(trial_dir, root, force_team=team is True)
     return team_seats if team_seats else [root]
 
 
@@ -563,23 +574,30 @@ def _collect_agent_metadata(
 
 
 def _collect_retained_agent_evidence(
-    trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
+    trial_dir: TaskPath,
+    *,
+    session_budget: _RetainedSessionBudget | None = None,
+    team: bool | None = None,
 ) -> _RetainedAgents:
     """Enumerate each expected agent once for ingestion's retained projections."""
-    agents = _agent_directories(trial_dir)
+    agents = _agent_directories(trial_dir, team=team)
     return _collect_agent_metadata(
         agents, _atif_documents(agents), session_budget=session_budget
     )
 
 
-def collect_retained_agent_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
+def collect_retained_agent_metrics(
+    trial_dir: TaskPath, *, team: bool | None = None
+) -> dict[str, Any] | None:
     """Collect all expected trajectories with honest per-field coverage."""
-    return _collect_retained_agent_evidence(trial_dir).summary
+    return _collect_retained_agent_evidence(trial_dir, team=team).summary
 
 
-def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
+def collect_atif_final_metrics(
+    trial_dir: TaskPath, *, team: bool | None = None
+) -> dict[str, Any] | None:
     """Sum a metric only when every expected agent trajectory supplies it."""
-    summary = collect_retained_agent_metrics(trial_dir)
+    summary = collect_retained_agent_metrics(trial_dir, team=team)
     return complete_metrics(summary) or None if summary else None
 
 
