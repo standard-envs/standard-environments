@@ -41,6 +41,7 @@ DEPLOYABLE = (
     "infra/beast/",
     "scripts/release_healer.py",
     "okf/research/gateway-smokes.json",
+    "sandbox_image/shell.digest",
 )
 #: Paths Deploy's gateway job applies with Terraform (infra/litellm/gcp mounts them).
 GATEWAY_TREES = ("infra/litellm/",)

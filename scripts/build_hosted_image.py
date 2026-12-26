@@ -546,6 +546,7 @@ def _stage_app(
             "services/api/scripts",
             "services/api/migrations",
             "okf/research/gateway-smokes.json",
+            "sandbox_image/shell.digest",
             *plugin_paths(),
         )
         return
@@ -555,6 +556,7 @@ def _stage_app(
         "services/api/scripts",
         "services/api/alembic.ini",
         "okf/research/gateway-smokes.json",
+        "sandbox_image/shell.digest",
         *plugin_paths(),
     )
     if hosted.allow_dirty:

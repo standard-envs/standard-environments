@@ -643,6 +643,14 @@ def test_bun_version_is_deployable() -> None:
     assert mod.deployable([".bun-version"]) == [".bun-version"]
 
 
+def test_the_sandbox_shell_digest_is_deployable() -> None:
+    """A shell pin bump must trigger Build images and Deploy."""
+    mod = _load()
+    assert mod.deployable(["sandbox_image/shell.digest"]) == [
+        "sandbox_image/shell.digest"
+    ]
+
+
 def _staged(path: str, staged: list[str]) -> bool:
     """Whether a repo path (an import may omit its extension) lies in a staged path."""
     return any(

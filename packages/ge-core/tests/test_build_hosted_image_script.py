@@ -826,6 +826,35 @@ def test_reuse_stops_when_the_registry_fails_for_another_reason(monkeypatch) -> 
         )
 
 
+def test_the_control_plane_image_ships_the_sandbox_shell_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both staging paths put the shell pin under app/, which lands at /app."""
+    script = _load()
+    pin = (SCRIPTS.parent / "sandbox_image" / "shell.digest").read_bytes()
+
+    script._stage_app(tmp_path)
+    staged = tmp_path / "app" / "sandbox_image" / "shell.digest"
+    assert staged.read_bytes() == pin
+
+    def assemble(hosted: object, name: str, app: Path, *extra: str) -> None:
+        """Stand in for the private migration assembler."""
+        assert name == "assemble_migrations.py"
+        assert extra
+        (app / "services" / "api" / "migrations").mkdir(parents=True)
+
+    monkeypatch.setattr(script, "_run_hosted_script", assemble)
+    paired = tmp_path / "paired"
+    script._stage_app(
+        paired,
+        hosted=script.HostedPair(tmp_path / ".hosted", "a" * 40, "production"),
+    )
+    assert (paired / "app" / "sandbox_image" / "shell.digest").read_bytes() == pin
+
+    dockerfile = (SCRIPTS.parent / "images" / "control-plane" / "Dockerfile").read_text()
+    assert "COPY app /app" in dockerfile
+
+
 def test_the_image_ships_the_gateway_smoke_ledger_where_settings_find_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
