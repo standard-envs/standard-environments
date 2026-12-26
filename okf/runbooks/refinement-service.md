@@ -73,7 +73,11 @@ The address goes in last, because it is what turns the pages on.
 Evals needs a service that has the eval routes (STA-1411). With an older one, Evals under
 Evaluations stays blank and an eval's page reads "Eval not found."
 An eval's reasons and task files, and Accept, Take and Drop, need a service that has those routes
-(STA-1452).
+(STA-1452). Before enabling the STA-1659 browser sender, deploy the app API that
+accepts `repository_id` and returns it with the workflow or lane token. Both the
+current and previous (rollback) service revisions and their job engines must support
+the ID. Let queued decisions from before ID support finish first. Older clients
+can still send a name alone and cannot distinguish a same-name replacement.
 The map of a map-only eval needs a service with that route (STA-1442). With an older one, the eval's
 page reads "Could not load the map."
 

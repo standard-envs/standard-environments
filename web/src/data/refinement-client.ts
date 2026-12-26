@@ -1560,7 +1560,9 @@ export async function fetchTaskFile(evalId: string, taskId: string, file: string
   return taskFileSchema.parse(await datasetJson(`${path}?${query}`, signal));
 }
 
-const evalTargetSchema = z.object({ repository: z.string(), visibility: z.string() });
+const evalTargetSchema = z.object({
+  repository: z.string().min(1), repository_id: z.number().int().positive(), visibility: z.string(),
+});
 
 /** The repository an eval's task would go to now, and whether it is public. */
 export type EvalTarget = z.infer<typeof evalTargetSchema>;
@@ -1571,10 +1573,17 @@ export async function fetchEvalTarget(evalId: string, signal?: AbortSignal): Pro
   return evalTargetSchema.parse(await datasetJson(path, signal));
 }
 
-/** Decide on a task, with the repository the person was shown; a drop names none. */
-export async function decideEvalTask(evalId: string, taskId: string, action: DecisionAction, repository?: string): Promise<void> {
+/** A publication needs the target shown at confirmation. Drop has no destination. */
+export type EvalChoice = { action: "drop" } | { action: Exclude<DecisionAction, "drop">; target: EvalTarget };
+
+/** Send the decision with the confirmed name and ID for Accept and Take. */
+export async function decideEvalTask(evalId: string, taskId: string, choice: EvalChoice): Promise<void> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/tasks/${encodeURIComponent(taskId)}/decision`;
-  await datasetJson(path, undefined, false, "POST", { action, repository });
+  const { action } = choice;
+  const body = action === "drop" ? { action } : {
+    action, repository: choice.target.repository, repository_id: choice.target.repository_id,
+  };
+  await datasetJson(path, undefined, false, "POST", body);
 }
 
 const formNoteSchema = z.object({ summary: z.string() }).nullable();
