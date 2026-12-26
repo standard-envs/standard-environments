@@ -1675,9 +1675,10 @@ async def test_record_version_sql_and_reader_agree_on_persisted_members(
     monkeypatch,
 ):
     """SQL backfill, `_record_at`, and `save_trial_records` share one rule."""
+    import sqlalchemy as sa
     from sqlalchemy.dialects import postgresql
 
-    from ge_api.services import trace_metrics
+    from ge_api.services.trial_artifacts import trial_has_team_members_sql
 
     captured_sql: list[str] = []
 
@@ -1685,10 +1686,12 @@ async def test_record_version_sql_and_reader_agree_on_persisted_members(
         """Capture the enclosing stale-trial SQL and yield zero rows."""
 
         async def __aiter__(self):
+            """Yield no rows after stream capture."""
             if False:
                 yield None
 
     async def capture_stream(query):
+        """Compile and record *query* under the PostgreSQL dialect."""
         captured_sql.append(
             str(
                 query.compile(
@@ -1715,7 +1718,57 @@ async def test_record_version_sql_and_reader_agree_on_persisted_members(
     inner = exists_clause[: exists_clause.index(")") + 1]
     assert "FROM trial_team_members, trials" not in inner
     assert "FROM trials, trial_team_members" not in inner
-    assert trace_metrics is not None
+
+    # Explicit correlation applies to `Trial.trial_id` (InstrumentedAttribute) too.
+    correlated_expr = trial_has_team_members_sql(Trial.trial_id)
+    assert Trial.__table__ in correlated_expr.element._correlate
+    nested = sa.select(Trial.trial_id).where(
+        sa.exists(
+            sa.select(TrialRecord.record_id).where(
+                TrialRecord.trial_id == Trial.trial_id,
+                TrialRecord.extractor_version
+                == trial_records._extractor_version_sql(
+                    Trial.trial_id, Trial.agent_name
+                ),
+            )
+        )
+    )
+    nested_sql = str(
+        nested.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    nested_exists = nested_sql[nested_sql.index("FROM trial_team_members") :]
+    assert "FROM trial_team_members, trials" not in nested_exists
+    assert "FROM trials, trial_team_members" not in nested_exists
+
+    # Stale stored v3 record: `stored_only=True` selects it when members exist.
+    stale_trial, stale_job = _trial_and_job()
+    stale_trial.agent_name = "custom-swarm"
+    stale_row = SimpleNamespace(
+        trial_id=stale_trial.trial_id,
+        artifacts_digest=stale_trial.artifacts_digest,
+        output_dir=stale_job.output_dir,
+        finished_at=stale_trial.finished_at,
+        harbor_payload=stale_trial.harbor_payload,
+        # Outer join yields NULL when stored v3 fails `extractor_version == 4`.
+        source_revision=None,
+        scrub_version=None,
+    )
+    stale_ids = await trials_missing_records(
+        _session(stream=AsyncMock(return_value=_Stream([stale_row]))),
+        stored_only=True,
+    )
+    assert stale_ids == [stale_trial.trial_id]
+    # Direct reader returns None for the stale v3 record; rebuild writes v4.
+    assert (
+        await trial_records._record_at(
+            _session(scalar=AsyncMock(return_value=None)),
+            stale_trial,
+            source_revision(stale_trial, stale_job),
+        )
+        is None
+    )
 
     # Pure mirror & save_trial_records / _record_at agreement across all 7 matrix cases.
     cases = [

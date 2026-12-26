@@ -221,3 +221,32 @@ async def test_cost_backfill_uses_persisted_team_members_for_regrade_and_distrus
     assert distrust_report.updated == 0
     assert distrust_report.skipped_unreadable == 1
     assert distrust_trial.cost_usd is None
+
+
+async def test_trials_with_team_members_uses_single_any_array_bind_past_32767() -> None:
+    """Batch membership queries bind one UUID array even past asyncpg's 32767 limit."""
+    from types import SimpleNamespace
+    from typing import Any, cast
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.services.trial_artifacts import trials_with_team_members
+
+    many_ids = [UUID(int=i + 1) for i in range(32_768)]
+    captured: list[Any] = []
+
+    async def capture_scalars(stmt: Any) -> list[UUID]:
+        """Record the compiled SQLAlchemy query and return the first id."""
+        captured.append(stmt)
+        return [many_ids[0]]
+
+    session = SimpleNamespace(scalars=AsyncMock(side_effect=capture_scalars))
+    found = await trials_with_team_members(cast(AsyncSession, session), many_ids)
+    assert found == {many_ids[0]}
+    assert len(captured) == 1
+    compiled = captured[0].compile(dialect=postgresql.dialect())
+    assert "ANY (" in str(compiled)
+    assert len(compiled.params) == 1
+    assert len(next(iter(compiled.params.values()))) == 32_768

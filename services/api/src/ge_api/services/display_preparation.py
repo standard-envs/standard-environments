@@ -17,7 +17,6 @@ from ge_api.db.tables import (
     TaskDisplayProjection,
     Trial,
     TrialDisplayProjection,
-    TrialTeamMember,
 )
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.task_display import (
@@ -29,7 +28,7 @@ from ge_api.services.task_display import (
 )
 from ge_api.services.task_workspace import _produce_projection
 from ge_api.services.trace_metrics import finished_trial
-from ge_api.services.trial_artifacts import trial_is_team
+from ge_api.services.trial_artifacts import trial_is_team, trials_with_team_members
 from ge_api.services.trial_display import (
     DEFAULT_ARTIFACT,
     MAX_PREPARATION_ATTEMPTS,
@@ -93,17 +92,7 @@ async def backfill_display_jobs(
         await session.scalars(trial_query.order_by(Trial.trial_id).limit(limit))
     )
     non_harness = [t.trial_id for t in trials if t.agent_name != TEAM_HARNESS]
-    with_members = (
-        set(
-            await session.scalars(
-                sa.select(TrialTeamMember.trial_id)
-                .where(TrialTeamMember.trial_id.in_(non_harness))
-                .distinct()
-            )
-        )
-        if non_harness
-        else set()
-    )
+    with_members = await trials_with_team_members(session, non_harness)
     for trial in trials:
         job = await session.get(JobSubmission, trial.job_id)
         cached_trial = await session.get(

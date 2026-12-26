@@ -3241,7 +3241,8 @@ coverage as a total. `_project_team_run` stores the sum of the trials'
 totals on the job when it read every trial and each has one, and no total otherwise.
 `backfill_cost_metrics` selects team trace discovery (`collect_atif_final_metrics(..., team=is_team)`)
 and cost settlement from `trial.agent_name == "team-harness"` or batched persisted `TrialTeamMember`
-rows, and leaves a team trial's tokens as ingest stored them.
+rows (`trial_artifacts.trials_with_team_members` via one `uuid_array` `ANY` bind), and leaves a team
+trial's tokens as ingest stored them.
 Importing an uploaded run's same files again applies this rule to its stored trial, run and cost record
 (`reread_team_tokens`, called by `task_history._fill_team_totals`, STA-1592). The trial keeps its cost.
 Three limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the

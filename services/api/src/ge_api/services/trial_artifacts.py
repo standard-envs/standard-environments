@@ -47,7 +47,15 @@ import tarfile
 import threading
 from bisect import insort
 from collections import deque
-from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -62,6 +70,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial, TrialTeamMember
 from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.job_logs import (
@@ -793,7 +802,7 @@ def trial_has_team_members_sql(
 ) -> sa.ColumnElement[bool]:
     """Whether *trial_id* has `TrialTeamMember` rows, correlated to `Trial`."""
     stmt = sa.exists().where(TrialTeamMember.trial_id == trial_id)
-    return stmt.correlate(Trial) if isinstance(trial_id, sa.ColumnElement) else stmt
+    return stmt.correlate(Trial) if not isinstance(trial_id, UUID) else stmt
 
 
 async def trial_is_team(session: AsyncSession, trial: Trial) -> bool:
@@ -802,6 +811,21 @@ async def trial_is_team(session: AsyncSession, trial: Trial) -> bool:
         return True
     return bool(
         await session.scalar(sa.select(trial_has_team_members_sql(trial.trial_id)))
+    )
+
+
+async def trials_with_team_members(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """Subset of *trial_ids* with persisted `TrialTeamMember` rows, in one bind."""
+    if not trial_ids:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(TrialTeamMember.trial_id)
+            .where(TrialTeamMember.trial_id == sa.any_(uuid_array(trial_ids)))
+            .distinct()
+        )
     )
 
 
@@ -828,7 +852,7 @@ async def _locate_job_trial(
     def _with_team(
         resolved: ResolvedTrialArtifacts | None,
     ) -> ResolvedTrialArtifacts | None:
-        """Preserve object identity unless a non-`team-harness` trial has team seats."""
+        """Set `team_members_enabled` on *resolved* when this trial has team traces."""
         if resolved is None or not team_enabled or resolved.team_members_enabled:
             return resolved
         return replace(resolved, team_members_enabled=True)

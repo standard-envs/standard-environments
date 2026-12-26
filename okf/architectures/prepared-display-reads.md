@@ -112,10 +112,12 @@ file checks. A root alias needs only the first step. Report listings stream
 local directories or match registered filenames in the stored manifest. A team-only source revision
 lets backfill discover members of older trials: `team-members-v1`, or `v2` when the stored result
 has step records, applied when `trial.agent_name == "team-harness"` or persisted `TrialTeamMember`
-rows exist (`trial_is_team`; `display_preparation.backfill_display_jobs` batches the
-`TrialTeamMember.trial_id` lookup across non-`team-harness` trials on each page), so of the trials
-already prepared only a team trial with steps is prepared again, when someone opens it or an
-operator backfills it (2026-12-24, STA-1673). A preserved root stays readable
+rows exist (`trial_is_team`; `display_preparation.backfill_display_jobs` batches non-`team-harness`
+ids through `trial_artifacts.trials_with_team_members` with one `uuid_array` `ANY` bind). That
+revisits previously prepared `team-harness` trials with steps and previously prepared
+custom-launcher trials with persisted `TrialTeamMember` rows (single-step or multi-step) when
+opened or backfilled, while single-agent trials without persisted seats keep their revision
+(2026-12-24, STA-1673). A preserved root stays readable
 while a request for a missing member queues preparation. Once the root is current,
 a missing member returns `artifact_absent` when no preparation is active.
 Live runs keep their streaming path, and a page that followed one makes no prepared read for its stored trial
