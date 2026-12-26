@@ -1723,19 +1723,22 @@ def test_sandboxes_guide_names_no_price_machine_type_region_or_private_name():
 
 
 def test_the_team_files_in_the_import_guide_are_ones_the_site_reads(tmp_path):
-    """The guide's two example files, read as a trial's, name every optional fact."""
+    """The guide's example files, read as a trial's, give every optional fact."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "import-from-github")
     hub = tmp_path / "agent" / "hub"
     hub.mkdir(parents=True)
     for block in walk_blocks(guide["blocks"]):
-        for name in ("lifecycle", "messages"):
+        for name in ("lifecycle", "messages", "usage"):
             if block["id"] == f"import-from-github-start-sh-leaves-{name}":
                 (hub / f"{name}.json").write_text(block["content"][0]["text"])
+    team = parse_team_evidence(tmp_path)
     assert [
         (m.seat_name, m.role, m.observed_reasoning, m.lifecycle_status)
-        + (m.assignment_count,)
-        for m in parse_team_evidence(tmp_path).members
+        + (m.assignment_count, m.n_input_tokens, m.n_output_tokens, m.cost_usd)
+        for m in team.members
     ] == [
-        ("dev", "writer", "low", "completed", 2),
-        ("lead", "lead", "high", "completed", 1),
+        ("dev", "writer", "low", "completed", 2, 4000, 200, 0.02),
+        ("lead", "lead", "high", "completed", 1, 9000, 500, 0.05),
     ]
+    assert team.usage is not None
+    assert (team.usage.cost_usd, team.usage.covers_trial) == (0.07, True)
