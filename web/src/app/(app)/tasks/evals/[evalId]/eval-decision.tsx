@@ -10,7 +10,9 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import {
   decideEvalTask,
   type DecisionAction,
+  type EvalChoice,
   type EvalDecision,
+  type EvalTarget,
   type EvalTask,
   fetchEvalTarget,
   refinementKeys,
@@ -25,14 +27,22 @@ export const DANGER = "button-secondary border-err/50 bg-err-dim hover:border-er
 
 const UNDER_WAY: Readonly<Record<string, string>> = { accept: "Opening the pull request…", take: "Pushing the branch…" };
 
-/** The task's pull request: the decision's own, else the newest one its pushes opened. */
-function pullRequestOf(decision: EvalDecision): string | null {
-  return safeHttpsUrl(decision.pull_request ?? decision.shared.findLast((push) => push.pull_request !== null)?.pull_request);
+/** A pending or failed decision can still carry an earlier pull request in its own field. */
+function pullRequestsOf(decision: EvalDecision) {
+  const direct = safeHttpsUrl(decision.pull_request);
+  const current = decision.state === "made" && decision.action === "accept" ? direct : null;
+  const earlier = new Set<string>();
+  for (const push of decision.shared.toReversed()) {
+    const link = safeHttpsUrl(push.pull_request);
+    if (link && link !== current) earlier.add(link);
+  }
+  if (direct && !current) earlier.add(direct);
+  return { current, earlier: [...earlier] };
 }
 
-/** How far a decision got, in words and color, with the pull request the task has. */
+/** Show the decision's status separately from earlier pull requests. */
 function Decided({ decision }: { decision: EvalDecision }) {
-  const link = pullRequestOf(decision);
+  const { current, earlier } = pullRequestsOf(decision);
   let words = plain(decision.state);
   let color = "text-muted";
   if (decision.state === "started") {
@@ -54,15 +64,19 @@ function Decided({ decision }: { decision: EvalDecision }) {
     words = "Dropped";
   }
   return (
-    <p role="status" className={cn("break-words text-[12px]", color)}>
-      {words}
-      {link !== null ? (
-        <>
-          {" "}
-          <a className="text-accent underline" href={link} target="_blank" rel="noreferrer">Pull request</a>
-        </>
-      ) : null}
-    </p>
+    <>
+      <p role="status" className={cn("break-words text-[12px]", color)}>
+        {words}
+        {current && (
+          <>{" "}<a className="text-accent underline" href={current} target="_blank" rel="noreferrer">Pull request</a></>
+        )}
+      </p>
+      {earlier.map((link) => (
+        <a key={link} className="block w-fit text-[12px] text-accent underline" href={link} title={link} target="_blank" rel="noreferrer">
+          Earlier pull request
+        </a>
+      ))}
+    </>
   );
 }
 
@@ -79,8 +93,7 @@ export function TaskDecision({ userId, evalId, task, team, unfinished }: {
   const client = useQueryClient();
   const press = useMutation({
     /** Send the decision; a drop names no repository. */
-    mutationFn: ({ action, repository }: { action: DecisionAction; repository?: string }) =>
-      decideEvalTask(evalId, task.id, action, repository),
+    mutationFn: (choice: EvalChoice) => decideEvalTask(evalId, task.id, choice),
     /** Stays "Sending…" until the eval is read again, however the press was answered. */
     onSettled: () => client.invalidateQueries({ queryKey: refinementKeys.eval(userId, evalId) }),
   });
@@ -99,9 +112,9 @@ export function TaskDecision({ userId, evalId, task, team, unfinished }: {
         team={team}
         unfinished={unfinished}
         onBack={() => setConfirming(null)}
-        onSend={(repository) => {
+        onSend={(choice) => {
           setConfirming(null);
-          press.mutate({ action: confirming, repository });
+          press.mutate(choice);
         }}
       />
     );
@@ -146,36 +159,40 @@ function Confirm({ userId, evalId, task, action, team, unfinished, onBack, onSen
   team: boolean;
   unfinished: boolean;
   onBack: () => void;
-  onSend: (repository?: string) => void;
+  onSend: (choice: EvalChoice) => void;
 }) {
   const publishes = action !== "drop";
   const target = useQuery({
     queryKey: refinementKeys.target(userId, evalId, task.id),
     queryFn: ({ signal }) => fetchEvalTarget(evalId, signal),
     enabled: publishes,
-    // What the person reads is what is sent: it is not read again while they decide, and not kept after.
+    refetchOnMount: "always",
     staleTime: Infinity,
     gcTime: 0,
     // A refusal is final, and a failure has its own Retry button.
     retry: false,
   });
+  const [shown, setShown] = useState<EvalTarget>();
   const back = <button type="button" className="button-secondary" onClick={onBack}>Back</button>;
 
   if (!publishes) {
+    const links = task.decision && pullRequestsOf(task.decision);
     return (
       <div className="space-y-1 text-[12px]">
         <p className="text-muted">
-          Sets it aside. Nothing is pushed.{task.decision !== null && pullRequestOf(task.decision) !== null ? " The pull request stays open." : null}
+          Sets it aside. Nothing is pushed.{links && (links.current || links.earlier.length > 0) ? " The pull request stays open." : null}
         </p>
         <div className="flex flex-wrap gap-2">
           {back}
-          <button type="button" className={DANGER} onClick={() => onSend()}>Drop task</button>
+          <button type="button" className={DANGER} onClick={() => onSend({ action })}>Drop task</button>
         </div>
       </div>
     );
   }
 
-  const found = target.data;
+  // A later success cannot switch the displayed target. A failure withdraws it until Retry succeeds.
+  const found = target.isSuccess && target.isFetchedAfterMount ? shown ?? target.data : undefined;
+  if (found !== shown) setShown(found);
   if (!found) {
     const refused = target.error instanceof DatasetRequestError && target.error.status === 409;
     return (
@@ -199,6 +216,7 @@ function Confirm({ userId, evalId, task, action, team, unfinished, onBack, onSen
         {action === "accept"
           ? `Opens a pull request on ${where} with this task, its gate report and its scores.`
           : `Pushes this task to a branch on ${where}. No pull request.`}
+        {` Repository ID ${found.repository_id}.`}
         {team ? " The opening message is part of the task." : null} It takes a few minutes.
       </p>
       {unfinished ? <p className="text-err">The team run didn&apos;t finish and has no score.</p> : null}
@@ -206,7 +224,7 @@ function Confirm({ userId, evalId, task, action, team, unfinished, onBack, onSen
       <MachineCost what={action === "accept" ? "Opening the pull request" : "Pushing the branch"} model={false} />
       <div className="flex flex-wrap gap-2">
         {back}
-        <button type="button" className="button-secondary" onClick={() => onSend(found.repository)}>
+        <button type="button" className="button-secondary" onClick={() => onSend({ action, target: found })}>
           {action === "accept" ? "Open pull request" : "Push branch"}
         </button>
       </div>

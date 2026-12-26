@@ -48,7 +48,9 @@ claim for it names the person looking as the owner and no workflow. Both pages r
 the person's `refinement_evals` notice arrives. STA-1397 draws each gate round's checks, scores
 and team run on that page, from the same read. It also reads each round's reasons and each task's
 files, and takes the owner's Accept, Take or Drop of a task, which the service carries out. The
-app sends the decision with the repository the page showed. The service names a repository only to
+app sends the name and GitHub ID shown for Accept and Take so a same-name replacement
+can be distinguished ([STA-1659](https://linear.app/standard-environments/issue/STA-1659)).
+Drop needs neither. The service names a repository only to
 a claim that names the eval's workflow, and no record says which that is, so the app names the
 caller's own, one claim's worth at a time, until the service knows the eval's.
 Since STA-1401 the app also asks GitHub how a
