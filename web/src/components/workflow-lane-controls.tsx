@@ -82,7 +82,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   runs: readonly WorkflowRun[];
   records: WorkflowRecords;
   owned: boolean;
-  /** Whether the workflow has a linked repository. */
+  /** Whether this lane has a linked repository. */
   linked: boolean;
   /** Custom title element (for example, a link to level 3); defaults to a plain heading. */
   title?: ReactNode;

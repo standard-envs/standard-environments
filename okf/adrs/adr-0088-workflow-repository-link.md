@@ -39,8 +39,9 @@ decision 6 says. Updated on 2026-12-26 for
 [STA-1635](https://linear.app/standard-environments/issue/STA-1635) (part of
 [STA-1619](https://linear.app/standard-environments/issue/STA-1619)) to add explicit
 per-lane link storage (`workflow_lane_repositories`) and exact-scope lookup behind the
-existing services. STA-1637 wires the API and admission. STA-1638 and STA-1639 carry
-the scope through the hosted adapter and the UI.
+existing services. STA-1637 wires the API, admission, custom-start form and repository
+status messages. STA-1638 carries the scope through the hosted adapter and STA-1639
+adds the lane link controls.
 
 ## Context
 
@@ -76,6 +77,9 @@ files a workflow's rounds are about.
    connection's id (`source_id`) goes to the owner only. The folder detail sends
    `refinement.repository` for the workflow-wide link and `refinement.lane_repositories`
    keyed by lane. The owner can add `?lane=<name>` to both repository mutation routes.
+   Custom Start shows the selected run's lane repository, including for a restored
+   selection. Workflow and lane pages and custom requests use the exact lane for
+   repository status messages. The master uses the workflow link.
 4. **Saving does not ask GitHub.** It checks the owner and the folder's form: every
    part has a name, and none is `.` or `..`. The branch moves after saving anyway, so
    whether the folder exists is a question for the round.

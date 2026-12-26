@@ -850,7 +850,14 @@ The browser sends an id for this opening of the form, the lane, the run's folder
 `goal`, `wrong` and `notes`. The app adds the run's id and times and its lane's linked
 GitHub repository ID and folder. A missing lane link answers 409 even when the workflow-wide
 link exists. The app stores none of the text. The workflow's page lists them under Custom refinements and
-`/tasks/workflows/{id}/refine` is the form, which keeps what was typed in the tab.
+`/tasks/workflows/{id}/refine` is the form, which keeps what was typed in the tab. The form
+looks up the selected run's exact lane in `lane_repositories` from the current folder
+read, including when a restored selection is outside the loaded runs. Start needs that
+link, a selected run and either a goal or what went wrong. The repository row shows the
+link's name and folder, or `None linked` when there is no link for the selected lane.
+Repository reasons in workflow lane rows, opened lane runs and custom requests use the
+relevant lane. The master uses the workflow-wide link. A linked scope shows the reason
+the service returned.
 
 Workflows navigate across four addresses (STA-1612): the list on `/tasks?section=workflows`
 summarizes each workflow from `GET /workflows/{id}/lanes` (`useWorkflowLanes`, re-read on

@@ -7,6 +7,7 @@ import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, UNAVAILABLE, useWorkflowRecords } from "@/components/workflow-refinement";
 import { useRunPages } from "@/components/workflow-runs";
 import type { WorkflowRecords } from "@/data/refinement-client";
+import { repositoryForLane } from "@/data/traces-client";
 
 import { tasksSectionHref } from "../../../../tasks-sections";
 import { workflowHref, workflowSettingsHref } from "../../../workflow-addresses";
@@ -56,7 +57,7 @@ export function WorkflowLaneView({
                   lane={lane}
                   userId={userId}
                   owned={owned}
-                  linked={Boolean(folder.refinement?.repository)}
+                  linked={Boolean(repositoryForLane(folder.refinement, lane))}
                 />
               ) : (
                 <LaneRunList

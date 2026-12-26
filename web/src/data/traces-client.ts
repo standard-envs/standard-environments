@@ -68,10 +68,21 @@ const linkedRepositorySchema = z.object({
   // The owner's own connection; null for anyone the workflow is shared with.
   source_id: z.string().nullable(),
 });
+
+// Keep permitted lane names such as __proto__ as data in the map.
+const laneRepositoriesSchema = z
+  .custom<Record<string, unknown>>((value) => value !== null && typeof value === "object" && !Array.isArray(value))
+  .transform((value) => Object.entries(value))
+  .pipe(z.array(z.tuple([z.string(), linkedRepositorySchema])))
+  .transform((entries) => new Map(entries));
+
 const folderDetailSchema = folderSchema.extend({
   groups: z.array(groupSchema),
   // Null, or absent from an older API, where refinement is not set up; then nothing shows.
-  refinement: z.object({ repository: linkedRepositorySchema.nullable() }).nullish(),
+  refinement: z.object({
+    repository: linkedRepositorySchema.nullable(),
+    lane_repositories: laneRepositoriesSchema.optional(),
+  }).nullish(),
 });
 const groupDetailWireSchema = groupSchema.extend({ lanes: z.array(z.unknown()) });
 
@@ -107,6 +118,11 @@ export type TraceGroup = z.infer<typeof groupSchema>;
 export type LinkedRepository = z.infer<typeof linkedRepositorySchema>;
 export type TraceFolderDetail = z.infer<typeof folderDetailSchema>;
 export type TraceGroupDetail = TraceGroup & { lanes: TraceLane[] };
+
+/** The repository linked to the exact saved lane name. */
+export function repositoryForLane(refinement: TraceFolderDetail["refinement"], lane: string): LinkedRepository | null {
+  return refinement?.lane_repositories?.get(lane) ?? null;
+}
 
 /** Query keys for the caller's trace folders, one folder, one group and one lane's playback. */
 export const traceKeys = {

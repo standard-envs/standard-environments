@@ -68,3 +68,24 @@
   status: unknown
   method: "Dependency-only: Compared the generated OpenAPI diff and searched these notes for WorkflowRefinementRead, CustomRefinement, EvalDecision, repository mutation paths, eval decision paths, lane_repositories and trace-folder paths. Read no other sections."
   details: "OpenAPI changes are confined to exact-scope repository links, custom starts and the eval decision ID."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "codex/sta-1637-exact-scope-repository"
+  at: "2026-12-26T14:22:17.051415Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against the trace-folder lane link projection, exact app admission and the refine, workflow, lane and custom request readers. Checked Tasks guide text against the selected lane form. Other sections were not reread."
+  details: "Use the selected lane link in readiness and repository reasons and the workflow link for masters."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1637-exact-scope-repository"
+  at: "2026-12-26T14:22:17.051415Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against the trace-folder lane link projection, exact app admission and the refine, workflow, lane and custom request readers. Checked Tasks guide text against the selected lane form. Other sections were not reread."
+  details: "Use the selected lane link in readiness and repository reasons and the workflow link for masters."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1637-exact-scope-repository"
+  at: "2026-12-26T14:22:17.051415Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections against the trace-folder lane link projection, exact app admission and the refine, workflow, lane and custom request readers. Checked Tasks guide text against the selected lane form. Other sections were not reread."
+  details: "Use the selected lane link in readiness and repository reasons and the workflow link for masters."

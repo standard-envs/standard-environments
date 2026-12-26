@@ -246,6 +246,7 @@ shape, workflow visibility, shared card fields, and the empty, unconfigured and 
 Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403) says who can start
 a refinement from a run, what to fill in and what keeps Start off, what starting one is charged
 to, that it stops at its plan, what a row shows and offers, and who can read the typed text.
+STA-1637 describes the form's selected lane repository and the warning when that lane has no link.
 STA-1442 adds what the map of a map-only eval shows.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
