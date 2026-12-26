@@ -24,6 +24,35 @@ import type { TranscriptReadState } from "@/lib/transcript-read";
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
+const lazyHolds = vi.hoisted(() => ({
+  transcript: undefined as { promise: Promise<void>; released: boolean } | undefined,
+  verifier: undefined as { promise: Promise<void>; released: boolean } | undefined,
+}));
+
+vi.mock("@/modules/transcript-viewer/module", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/modules/transcript-viewer/module")>();
+  const Actual = actual.default;
+  /** Hold the transcript viewer while a test's chunk gate is pending. */
+  function HeldTranscript(props: Parameters<typeof Actual>[0]) {
+    const hold = lazyHolds.transcript;
+    if (hold && !hold.released) throw hold.promise;
+    return <Actual {...props} />;
+  }
+  return { ...actual, default: HeldTranscript };
+});
+
+vi.mock("@/modules/verifier-panel/module", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/modules/verifier-panel/module")>();
+  const Actual = actual.default;
+  /** Hold the verifier panel while a test's chunk gate is pending. */
+  function HeldVerifier(props: Parameters<typeof Actual>[0]) {
+    const hold = lazyHolds.verifier;
+    if (hold && !hold.released) throw hold.promise;
+    return <Actual {...props} />;
+  }
+  return { ...actual, default: HeldVerifier };
+});
+
 const TRIAL = "47601005-1236-4425-9c77-c713e1f56d09";
 const SOURCE = "96dc37c7-3887-40ce-af12-b36b12301553";
 
@@ -58,6 +87,8 @@ const trialReads = () => vi.mocked(api.fetchApiTrial).mock.calls.map(([, , optio
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  lazyHolds.transcript = undefined;
+  lazyHolds.verifier = undefined;
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
@@ -110,6 +141,18 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
     </QueryClientProvider>,
   );
   return { ...page, queries };
+}
+
+/** Hold one lazy module's draw until the returned release runs. */
+function holdModule(slot: "transcript" | "verifier") {
+  const gate = Promise.withResolvers<void>();
+  lazyHolds[slot] = { promise: gate.promise, released: false };
+  return () => {
+    const hold = lazyHolds[slot];
+    if (!hold) return;
+    hold.released = true;
+    gate.resolve();
+  };
 }
 
 /** Resolve once *client*'s launch options query has an answer, on the cache's own notification, then let React hear it. */
@@ -728,4 +771,39 @@ it("sends its own page_load for a second trial reached without a reload", async 
 
   await loadsSent(2);
   expect(loads().map((load) => load.path)).toEqual([`/trials/${TRIAL}`, `/trials/${SOURCE}`]);
+});
+
+it("waits for the transcript module to draw before sending page_load", async () => {
+  const release = holdModule("transcript");
+  visitFresh(`/trials/${TRIAL}`);
+  renderRead(readState({ hasMore: true, loadedSteps: 1, totalSteps: 40 }), recorded("First recorded step."));
+  await screen.findByText("Not graded");
+  await screen.findByText("loading module…");
+  expect(loads()).toHaveLength(0);
+  act(() => release());
+  expect(await screen.findByText("First recorded step.")).toBeInTheDocument();
+  await loadsSent(1);
+  expect(loads()).toHaveLength(1);
+});
+
+it("waits for the verifier module to draw before sending page_load", async () => {
+  const release = holdModule("verifier");
+  visitFresh(`/trials/${TRIAL}`);
+  renderPage(
+    TRIAL,
+    recorded("Recorded step."),
+    {},
+    null,
+    (input: URL | RequestInfo) => Promise.resolve(
+      rewardsRead(String(input), [{ dimension: "reward", value: 1, status: "scored" }]) ?? new Response("{}", { status: 404 }),
+    ),
+    readState(),
+  );
+  expect(await screen.findByText("Recorded step.")).toBeInTheDocument();
+  await screen.findByText("loading module…");
+  expect(loads()).toHaveLength(0);
+  act(() => release());
+  expect(await screen.findByLabelText("trial reward")).toHaveTextContent("1.00");
+  await loadsSent(1);
+  expect(loads()).toHaveLength(1);
 });

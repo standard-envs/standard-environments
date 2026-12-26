@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { beacons } from "@/test/beacons";
+import { resetVisibility, showDocument } from "@/test/visibility";
 
 /** A fresh copy of the module, since its clock is the page's own and a test must start without one. */
 async function freshModule() {
@@ -254,6 +255,78 @@ describe("afterContent", () => {
     const late = vi.fn();
     afterContent(late);
     expect(late).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a hidden tab", () => {
+  afterEach(() => { resetVisibility(); });
+
+  it("sends no page_load when started hidden and later shown", async () => {
+    showDocument("hidden");
+    const { markContent, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    markContent();
+    showDocument("visible");
+    expect(beacons()).toHaveLength(0);
+  });
+
+  it("sends no page_load when started hidden and marked only after shown", async () => {
+    showDocument("hidden");
+    const { markContent, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    showDocument("visible");
+    markContent();
+    expect(beacons()).toHaveLength(0);
+  });
+
+  it("sends no page_load when hidden mid-load and shown", async () => {
+    const { markContent, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    showDocument("hidden");
+    showDocument("visible");
+    markContent();
+    expect(beacons()).toHaveLength(0);
+  });
+
+  it("reports a later visible soft navigation after a hidden view", async () => {
+    showDocument("hidden");
+    const { markContent, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    markContent();
+    showDocument("visible");
+    visit("/settings");
+    startNavigation();
+    markContent();
+    expect(beacons()).toHaveLength(1);
+    expect(beacons()[0]).toMatchObject({ kind: "load", path: "/settings", nav: "soft" });
+  });
+
+  it("reports a normal visible load once", async () => {
+    showDocument("visible");
+    const { markContent, startNavigation } = await freshModule();
+    visit("/runs");
+    startNavigation();
+    markContent();
+    expect(beacons()).toHaveLength(1);
+    expect(beacons()[0]).toMatchObject({ kind: "load", path: "/runs", nav: "hard" });
+  });
+
+  it("runs afterContent for a hidden tab without sending a page_load", async () => {
+    showDocument("hidden");
+    const { afterContent, markContent, startNavigation } = await freshModule();
+    visit("/benchmarks/custom/held");
+    startNavigation();
+    const then = vi.fn();
+    afterContent(then);
+    markContent();
+    expect(then).toHaveBeenCalledOnce();
+    expect(beacons()).toHaveLength(0);
+    showDocument("visible");
+    expect(beacons()).toHaveLength(0);
   });
 });
 

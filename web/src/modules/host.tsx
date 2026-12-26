@@ -20,7 +20,7 @@
  * empty state that someone "fixes" with an import.
  */
 
-import { Component, Suspense, useMemo, useState, type ReactNode } from "react";
+import { Component, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -59,7 +59,7 @@ function ModuleSkeleton() {
 }
 
 class ModuleBoundary extends Component<
-  { moduleId: string; children: ReactNode },
+  { moduleId: string; onModuleDrawn?: () => void; children: ReactNode },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null };
@@ -71,14 +71,23 @@ class ModuleBoundary extends Component<
   render() {
     if (this.state.error) {
       return (
-        <ModuleError
-          title={`Module "${this.props.moduleId}" crashed`}
-          detail={this.state.error.message}
-        />
+        <>
+          <ModuleError
+            title={`Module "${this.props.moduleId}" crashed`}
+            detail={this.state.error.message}
+          />
+          <Drawn onDrawn={this.props.onModuleDrawn} />
+        </>
       );
     }
     return this.props.children;
   }
+}
+
+/** Notify the page once the module or its fallback card commits; Suspense holds it until lazy code draws. */
+function Drawn({ onDrawn }: { onDrawn?: () => void }) {
+  useEffect(() => { onDrawn?.(); }, [onDrawn]);
+  return null;
 }
 
 /* ── projection ───────────────────────────────────────────────────────── */
@@ -138,6 +147,7 @@ interface InstanceProps {
   actions: ActionEnvelope;
   capabilities: ModuleCapabilities;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
+  onModuleDrawn?: (instanceId: string) => void;
 }
 
 export function ModuleInstance({
@@ -146,6 +156,7 @@ export function ModuleInstance({
   actions,
   capabilities,
   missingResourceFallback,
+  onModuleDrawn,
 }: InstanceProps) {
   const manifest = MODULE_REGISTRY[instance.moduleId];
 
@@ -155,25 +166,36 @@ export function ModuleInstance({
     () => (manifest ? projectActions(manifest.writes, actions, capabilities) : {}),
     [manifest, actions, capabilities],
   );
+  const noteDrawn = useCallback(
+    () => onModuleDrawn?.(instance.instanceId),
+    [instance.instanceId, onModuleDrawn],
+  );
 
+  const drawn = <Drawn onDrawn={onModuleDrawn ? noteDrawn : undefined} />;
   if (!manifest) {
     return (
-      <ModuleError
-        title="Unknown module"
-        detail={`Layout references "${instance.moduleId}", which is not in the registry.`}
-      />
+      <>
+        <ModuleError
+          title="Unknown module"
+          detail={`Layout references "${instance.moduleId}", which is not in the registry.`}
+        />
+        {drawn}
+      </>
     );
   }
 
   const parsed = manifest.configSchema.safeParse(instance.config);
   if (!parsed.success) {
     return (
-      <ModuleError
-        title={`Invalid config for "${manifest.id}"`}
-        detail={parsed.error.issues
-          .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
-          .join("; ")}
-      />
+      <>
+        <ModuleError
+          title={`Invalid config for "${manifest.id}"`}
+          detail={parsed.error.issues
+            .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+            .join("; ")}
+        />
+        {drawn}
+      </>
     );
   }
 
@@ -182,27 +204,33 @@ export function ModuleInstance({
     // `undefined` means the surface did not claim this absence; falling
     // through to ModuleError keeps it from rendering as empty space.
     const fallback = missingResourceFallback?.(projected.missing);
-    if (fallback !== undefined) return fallback;
+    if (fallback !== undefined) return <>{fallback}{drawn}</>;
     return (
-      <ModuleError
-        title={`Unsatisfied data requirement in "${manifest.id}"`}
-        detail={`This host did not supply: ${projected.missing.join(", ")}. Modules cannot fetch their own data — either the host must provide it, or the module's manifest is wrong.`}
-      />
+      <>
+        <ModuleError
+          title={`Unsatisfied data requirement in "${manifest.id}"`}
+          detail={`This host did not supply: ${projected.missing.join(", ")}. Modules cannot fetch their own data — either the host must provide it, or the module's manifest is wrong.`}
+        />
+        {drawn}
+      </>
     );
   }
 
   const LazyModule = MODULE_COMPONENTS[manifest.id];
   if (!LazyModule) {
     return (
-      <ModuleError
-        title={`Module "${manifest.id}" has no component`}
-        detail="Registered manifest with no lazy component — the registry is out of sync."
-      />
+      <>
+        <ModuleError
+          title={`Module "${manifest.id}" has no component`}
+          detail="Registered manifest with no lazy component — the registry is out of sync."
+        />
+        {drawn}
+      </>
     );
   }
 
   return (
-    <ModuleBoundary moduleId={manifest.id}>
+    <ModuleBoundary moduleId={manifest.id} onModuleDrawn={noteDrawn}>
       <Suspense fallback={<ModuleSkeleton />}>
         <LazyModule
           instanceId={instance.instanceId}
@@ -211,6 +239,7 @@ export function ModuleInstance({
           actions={projectedActions}
           capabilities={capabilities}
         />
+        <Drawn onDrawn={noteDrawn} />
       </Suspense>
     </ModuleBoundary>
   );
@@ -235,6 +264,8 @@ export interface ModuleHostProps {
   /** Content the host puts under a module in its own tab, by instance id. */
   below?: Readonly<Record<string, ReactNode>>;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
+  /** Called once every module the shown slot renders has drawn, including error cards and extra tabs. */
+  onModuleDrawn?: () => void;
 }
 
 export function ModuleHost({
@@ -250,10 +281,40 @@ export function ModuleHost({
   reopenKey,
   additionalTabs = [],
   below,
+  onModuleDrawn,
 }: ModuleHostProps) {
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
   const [openedFor, setOpenedFor] = useState(reopenKey);
+  const tabIds = slotConfig?.presentation === "tabs"
+    ? [...slotConfig.instances.map((instance) => instance.instanceId), ...additionalTabs.map((tab) => tab.id)]
+    : [];
+  const activeTabId = slotConfig?.presentation === "tabs"
+    ? (selectedTab && tabIds.includes(selectedTab) ? selectedTab : tabIds[0] ?? "")
+    : undefined;
+  const requiredIds = !slotConfig
+    ? []
+    : slotConfig.presentation === "stack"
+      ? slotConfig.instances.map((instance) => instance.instanceId)
+      : activeTabId ? [activeTabId] : [];
+  const instanceKey = slotConfig
+    ? slotConfig.instances.map((instance) => `${instance.instanceId}:${instance.moduleId}`).join(",")
+    : "missing";
+  const drawnKey = `${layout.id}\u0000${slot}\u0000${instanceKey}\u0000${activeTabId ?? ""}`;
+  const [drawn, setDrawn] = useState<{ key: string; ids: ReadonlySet<string> }>(() => ({ key: drawnKey, ids: new Set() }));
+  const drawnIds = drawn.key === drawnKey ? drawn.ids : new Set<string>();
+  /** Count each drawn instance for the current layout and notify once every required module has drawn. */
+  const noteModuleDrawn = useCallback((instanceId: string) => {
+    setDrawn((current) => {
+      const ids = current.key === drawnKey ? current.ids : new Set<string>();
+      if (ids.has(instanceId)) return current.key === drawnKey ? current : { key: drawnKey, ids };
+      return { key: drawnKey, ids: new Set(ids).add(instanceId) };
+    });
+  }, [drawnKey]);
+  const allDrawn = requiredIds.every((id) => drawnIds.has(id));
+  useEffect(() => {
+    if (allDrawn) onModuleDrawn?.();
+  }, [allDrawn, drawnKey, onModuleDrawn]);
   if (openedFor !== reopenKey) {
     setOpenedFor(reopenKey);
     if (!additionalTabs.some((tab) => tab.id === selectedTab && tab.staysOpen)) setSelectedTab(initialTabId);
@@ -322,7 +383,9 @@ export function ModuleHost({
             actions={actions}
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
+            onModuleDrawn={noteModuleDrawn}
           /> : extra?.content}
+          {moduleInstance ? null : <Drawn onDrawn={() => noteModuleDrawn(active.id)} />}
           {below?.[active.id]}
         </div>
       </div>
@@ -347,6 +410,7 @@ export function ModuleHost({
             actions={actions}
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
+            onModuleDrawn={noteModuleDrawn}
           />
         ))}
       </div>

@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import {
@@ -32,10 +33,17 @@ import {
   WorkflowRunView,
 } from "./workflow-run";
 
+const hostDrawn = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
+
 vi.mock("@/modules/host", () => ({
   /** Stand in for TranscriptViewer: print status, structured step kinds and messages. */
-  ModuleHost: ({ slot, resources }: ModuleHostProps) => {
+  ModuleHost: ({ slot, resources, onModuleDrawn }: ModuleHostProps) => {
     const transcript = resources.transcript;
+    useEffect(() => {
+      if (!onModuleDrawn) return;
+      if (hostDrawn.gate) void hostDrawn.gate.then(onModuleDrawn);
+      else onModuleDrawn();
+    }, [onModuleDrawn]);
     return (
       <output
         aria-label={`${slot} viewer`}
@@ -76,6 +84,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  hostDrawn.gate = undefined;
 });
 
 it("picks newest running lane by default, else first lead when all ended", () => {
@@ -939,6 +948,22 @@ it.each(markCases("workflow-run"))("sends $marks page_load with $state", async (
   await MARK_STATES[state]();
   if (marks) await loadsSent(marks);
   expect(loads()).toHaveLength(marks);
+});
+
+it("waits for the transcript module to draw before sending page_load", async () => {
+  const gate = Promise.withResolvers<void>();
+  hostDrawn.gate = gate.promise;
+  visitFresh(`/tasks/workflows/${WORKFLOW_ID}/runs/${RUN_ID}`);
+  const sse = await openLane();
+  act(() => sse.push(sseFrame("step", makeStep(1, "hello world", "agent"), 1)));
+  await screen.findByRole("status", { name: "transcript viewer" });
+  expect(loads()).toHaveLength(0);
+  await act(async () => {
+    gate.resolve();
+    await gate.promise;
+  });
+  await loadsSent(1);
+  expect(loads()).toHaveLength(1);
 });
 
 it("links a collected run back to Workflow refinement under Settings Plugins", async () => {

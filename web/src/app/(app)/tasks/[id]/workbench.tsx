@@ -347,8 +347,27 @@ export function Workbench({
   const gateOfferable =
     task?.gate.some((check) => check.offerable) ?? false;
 
+  const drawKey = `${taskId}:${activeTrial ?? ""}`;
+  const [drawn, setDrawn] = useState<{ key: string; author: boolean; criteria: boolean; run: boolean }>();
+  const drawnFor = drawn?.key === drawKey ? drawn : undefined;
+  /** Note one workbench content module drew for this task run, resetting another run's flags. */
+  const markDrawn = useCallback((slot: "author" | "criteria" | "run") => {
+    setDrawn((current) => {
+      const base = current?.key === drawKey ? current : { key: drawKey, author: false, criteria: false, run: false };
+      return base[slot] ? base : { ...base, [slot]: true };
+    });
+  }, [drawKey]);
+  /** Stable per-slot callbacks so each ModuleHost signals once for this task run. */
+  const noteAuthorDrawn = useCallback(() => markDrawn("author"), [markDrawn]);
+  const noteCriteriaDrawn = useCallback(() => markDrawn("criteria"), [markDrawn]);
+  const noteRunDrawn = useCallback(() => markDrawn("run"), [markDrawn]);
+  const runModuleShown = !showRunSetup && Boolean(activeTrial);
   // The `files` and `runs` sections read apart from the workspace; opened on one, the page is timed by it.
-  useMarkContent(!error && !isLoading && !!task && openView !== "files" && openView !== "runs");
+  useMarkContent(
+    !error && !isLoading && !!task && openView !== "files" && openView !== "runs" &&
+    Boolean(drawnFor?.author) && (!workbenchLayout.slots.criteria || Boolean(drawnFor?.criteria)) &&
+    (!runModuleShown || Boolean(drawnFor?.run)),
+  );
 
   if (error) {
     return (
@@ -565,11 +584,13 @@ export function Workbench({
                   sets, so an edited generated version could not run before this removal either. */}
               {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}
               <ModuleHost
+                key={`${taskId}:author`}
                 layout={workbenchLayout}
                 slot="author"
                 resources={resources}
                 actions={actions}
                 capabilities={definitionCapabilities}
+                onModuleDrawn={noteAuthorDrawn}
               />
               {task.tags?.length ? (
                 <details className="px-3 pb-3">
@@ -585,11 +606,13 @@ export function Workbench({
             {workbenchLayout.slots.criteria ? (
               <TaskPageSection id="criteria" label="Criteria" root={definitionPane} focused={openView === "criteria"}>
                 <ModuleHost
+                  key={`${taskId}:criteria`}
                   layout={workbenchLayout}
                   slot="criteria"
                   resources={resources}
                   actions={actions}
                   capabilities={definitionCapabilities}
+                  onModuleDrawn={noteCriteriaDrawn}
                 />
               </TaskPageSection>
             ) : null}
@@ -685,6 +708,7 @@ export function Workbench({
               actions={actions}
               capabilities={capabilities}
               className="min-h-0 flex-1"
+              onModuleDrawn={noteRunDrawn}
               missingResourceFallback={(missing) => (
                 <RunDataPending missing={missing} trialId={retainedTrial} userId={identity.userId} transcriptRead={transcriptRead} jobError={run.job?.lastError} />
               )}

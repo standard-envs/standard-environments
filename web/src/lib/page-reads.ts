@@ -7,9 +7,10 @@ import registry from "./page-reads.json";
 export type FallbackReason = keyof typeof registry.reasons;
 
 /** One page view's clock: where the page is, when it began, and what it has already reported. */
-type Navigation = { key: string; path: string; view: string | null; nav: "hard" | "soft"; origin: number; firstRowsAt?: number; marked: boolean; reported: Set<string> };
+type Navigation = { key: string; path: string; view: string | null; nav: "hard" | "soft"; origin: number; firstRowsAt?: number; marked: boolean; wasHidden: boolean; reported: Set<string> };
 
 let navigation: Navigation | undefined;
+let stopVisibility: (() => void) | undefined;
 // Zero's own milestones belong to the client, not to a page, so a soft navigation finds them already passed.
 let tokenAt: number | undefined;
 let connectedAt: number | undefined;
@@ -25,6 +26,17 @@ function send(body: object): void {
   } catch { console.warn("Page-read report could not be sent."); }
 }
 
+/** Watch for the tab hiding before this view marks, so its later `page_load` stays suppressed. */
+function watchHidden(nav: Navigation): void {
+  stopVisibility?.();
+  stopVisibility = undefined;
+  if (typeof document === "undefined") return;
+  /** Mark the view as seen while hidden before its content mark. */
+  const onChange = () => { if (document.visibilityState === "hidden" && !nav.marked) nav.wasHidden = true; };
+  document.addEventListener("visibilitychange", onChange);
+  stopVisibility = () => document.removeEventListener("visibilitychange", onChange);
+}
+
 let seen: string | undefined;
 
 /** Begin a page view when the document's path or view differs from the one timed; a sort or an offset is not one. */
@@ -37,7 +49,9 @@ export function startNavigation(): void {
   if (navigation?.key === key) return;
   // A hard load counts from the browser's own start (`performance.now()` is zero there).
   // Review finding shown invalid: pages outside the shell (`/`, `/auth/*`, `/blog/*`) reach app pages only through server redirects, so the first call is always a document load.
-  navigation = { key, path: label.page, view: label.view, nav: navigation ? "soft" : "hard", origin: navigation ? performance.now() : 0, marked: false, reported: new Set() };
+  const wasHidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+  navigation = { key, path: label.page, view: label.view, nav: navigation ? "soft" : "hard", origin: navigation ? performance.now() : 0, marked: false, wasHidden, reported: new Set() };
+  watchHidden(navigation);
 }
 
 /** The page view in progress, begun now if the address has moved on, as a view switch moves it before the shell notices. */
@@ -75,12 +89,17 @@ export function afterContent(then: () => void): () => void {
   return () => void afterMark.delete(then);
 }
 
-/** The page's primary data is on screen: send its `page_load` once, and ignore later calls until the next page view. */
+/** Mark content once; send its `page_load` unless the view was hidden, and keep afterContent work. */
 export function markContent(): void {
   const nav = current();
   if (!nav || nav.marked) return;
   nav.marked = true;
-  send({ kind: "load", path: nav.path, view: nav.view, nav: nav.nav, contentMs: since(nav, performance.now()), tokenMs: since(nav, tokenAt), connectedMs: since(nav, connectedAt), firstRowsMs: since(nav, nav.firstRowsAt) });
+  stopVisibility?.();
+  stopVisibility = undefined;
+  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+  if (!nav.wasHidden && !hidden) {
+    send({ kind: "load", path: nav.path, view: nav.view, nav: nav.nav, contentMs: since(nav, performance.now()), tokenMs: since(nav, tokenAt), connectedMs: since(nav, connectedAt), firstRowsMs: since(nav, nav.firstRowsAt) });
+  }
   for (const then of afterMark) then();
   afterMark.clear();
 }

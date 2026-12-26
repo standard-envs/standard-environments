@@ -179,17 +179,37 @@ export function TrialReview({ trialId }: { trialId: string }) {
     enabled: apiTrial,
   });
 
+  const [drawn, setDrawn] = useState<{ trialId: string; transcript: boolean; verifier: boolean; grading: boolean }>();
+  const drawnFor = drawn?.trialId === trialId ? drawn : undefined;
+  /** Note that one content module has drawn for this trial, resetting an earlier trial's flags. */
+  const markDrawn = useCallback((slot: "transcript" | "verifier" | "grading") => {
+    setDrawn((current) => {
+      const base = current?.trialId === trialId ? current : { trialId, transcript: false, verifier: false, grading: false };
+      return base[slot] ? base : { ...base, [slot]: true };
+    });
+  }, [trialId]);
+  /** Stable per-slot callbacks so each ModuleHost signals once for the current trial. */
+  const noteTranscriptDrawn = useCallback(() => markDrawn("transcript"), [markDrawn]);
+  const noteVerifierDrawn = useCallback(() => markDrawn("verifier"), [markDrawn]);
+  const noteGradingDrawn = useCallback(() => markDrawn("grading"), [markDrawn]);
+
   // Only a task that will not load leaves nothing to render around. Every other failure
   // is an absent panel, below, and a failed re-read keeps the page it already loaded.
   // Review finding (a lost trial stays on the page) shown invalid: `dropRefusedRows` clears
   // `association.data` on a 403 or 404, so that error shows here.
   const loadError = error ?? (association.data ? null : association.error);
+  const transcript = resources.transcript;
+  const verifierData = verifier.data ?? null;
+  const transcriptDrawn = !transcript || Boolean(drawnFor?.transcript);
+  const verdictDrawn = !apiTrial || !verifierData || Boolean(drawnFor?.verifier);
+  const gradingDrawn = apiTrial || Boolean(drawnFor?.grading);
   // The page's content is its header, the transcript's first steps (or that there are none) and the verdict.
   // Review finding (a failed verdict read sends nothing) shown invalid: a failed read is
   // timed only where what it had read stays drawn.
   useMarkContent(
     !loadError && !isLoading && !(apiTrial && association.isPending) &&
     !transcriptRead?.isPending && (!transcriptRead?.error || Boolean(resources.transcript?.steps.length)) &&
+    transcriptDrawn && verdictDrawn && gradingDrawn &&
     (!apiTrial || queryView(verifier, { keepsData: true }) === "content"),
   );
   if (loadError) {
@@ -202,9 +222,6 @@ export function TrialReview({ trialId }: { trialId: string }) {
   if (isLoading || (apiTrial && association.isPending)) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;
   }
-
-  const transcript = resources.transcript;
-  const verifierData = verifier.data ?? null;
   /** A verifier refusal that blames the task's own reference solution says what that means. */
   const referenceMeaning = referenceFailureMeaning(
     verifierData?.attemptFailure?.message,
@@ -329,11 +346,13 @@ export function TrialReview({ trialId }: { trialId: string }) {
           {transcript ? (
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
+              key={`${trialId}:transcript`}
               layout={trialReviewLayout}
               slot="transcript"
               resources={resources}
               actions={actions}
               capabilities={capabilities}
+              onModuleDrawn={noteTranscriptDrawn}
             />
             </TranscriptReadContext.Provider>
           ) : transcriptRead?.isPending || transcriptRead?.error ? (
@@ -408,6 +427,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
               {verifierData ? (
                 <>
                   <ModuleHost
+                    key={`${trialId}:verifier`}
                     layout={trialReviewLayout}
                     slot="verifier"
                     // `validityGate` is null on purpose: `showGate` is false in
@@ -416,6 +436,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                     resources={{ ...resources, verifier: verifierData, validityGate: null }}
                     actions={actions}
                     capabilities={capabilities}
+                    onModuleDrawn={noteVerifierDrawn}
                   />
                   <TrialGradings trialId={trialId} devUserId={identity.userId} />
                 </>
@@ -447,12 +468,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
             </>
           ) : (
             <ModuleHost
+              key={`${trialId}:grading`}
               layout={trialReviewLayout}
               slot="grading"
               resources={resources}
               actions={actions}
               capabilities={capabilities}
               className="h-full"
+              onModuleDrawn={noteGradingDrawn}
             />
           )}
         </div>
