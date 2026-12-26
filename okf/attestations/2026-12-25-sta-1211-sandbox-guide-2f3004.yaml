@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the paragraph added at the end of this note. Checked the command and option names it lists (create, run, inspect, ls, ttl, rm, ssh, exec, files, secret, network, privileged) against the se sandbox help text and cli/src/ge_cli/_sandbox.py, and the manifest fields against packages/ge-cli-core sandbox_manifest.py. Read import_guides (services/api/src/ge_api/services/docs_seed.py:225-265) for the Import sentence. Not checked: the in-app editor's Update and publish flow, which the paragraph no longer describes. The expiry and save sentence rests on the private main reads made earlier (sizes.py, launch.py, api.py) and was not reread here. The rest of the note was not reread."
   details: "Narrowed after the checker's note 127: removed the Update and publish sentence; added exec, files, secret, network."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/STA-1211"
+  at: "2026-12-26T03:08:42.619337Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 727-742 after the last edit; checked the Agent Control Plane paragraph's coverage list against the guide's 182 blocks in services/api/src/ge_api/docs_seed/sandboxes.json and the registered se sandbox commands in cli/src/ge_cli/_sandbox.py; searched the guide text for MCP tab, schedule CLI, carry-in and ports (no hits). Not read: the rest of this note; the site pages' code was not re-walked, and those page descriptions rest on the private main 3db80a2 reads in the Stop 2 file."
+  details: "Broadened the Agent Control Plane paragraph to cover check, attach, stop, resume, cp, setup, mcp, build, on_timeout, triggers that launch, the Schedules tab, and the MCP CLI commands; replaced the leave-out list with schedule CLI commands, the MCP tab page, ports, setup editing and carry-in."

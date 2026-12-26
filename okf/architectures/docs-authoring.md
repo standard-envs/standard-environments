@@ -731,11 +731,12 @@ The CLI, Repositories and Custom benchmarks guides cover historical job
 discovery, duplicate handling, version labels and the private trial links.
 
 The Agent Control Plane guide (`sandboxes`, `docs_seed/sandboxes.json`, position 10)
-covers what a sandbox is, its sizes, the `se sandbox` create, run, inspect, ls, ttl, rm,
-ssh, exec, files, secret, network and privileged options, and its expiry and save
-behavior, the site's launch form, browser terminal, triggers, Setups tab and builds, and
-lost-machine row, as the CLI, the sandbox routes and the pages do today. It names no
-price, machine type, region, private repository or ticket, and leaves out stop, resume,
-attach, on_timeout, schedules, MCP servers inside a sandbox, ports, making or editing a
-setup on the site, and triggers that launch. Import adds it as a private draft
-(`import_guides` in services/api/src/ge_api/services/docs_seed.py).
+covers what a sandbox is, its sizes, the `se sandbox` check, create, run, attach,
+inspect, ls, ttl, stop, resume, cp, rm, ssh, exec, files, secret, setup, mcp and build
+commands, the network and privileged options, the `on_timeout` choice and expiry and
+save behavior, the site's launch form, browser terminal, triggers, Schedules tab, Setups
+tab and builds, and lost-machine row, as the CLI, the sandbox routes and the pages do
+today. It names no price, machine type, region, private repository or ticket, and
+leaves out schedule CLI commands, the MCP tab page, ports, making or editing a setup on
+the site, and carry-in. Import adds it as a private draft (`import_guides` in
+services/api/src/ge_api/services/docs_seed.py).
