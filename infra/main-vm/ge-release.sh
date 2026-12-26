@@ -174,10 +174,11 @@ ready_line() {
 # Wait up to $3 seconds (one past a spent deadline, as timeout 0 never ends) for service $1's container $2
 # to log its ready line. Its log stream ends if it exits first (moby monitor.go Reset).
 logged() {
-  local started rc=1 seconds=$(($3 > 0 ? $3 : 1)) dir pid
+  local started rc=1 seconds=$(($3 > 0 ? $3 : 1)) dir pid parent
   started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$2")" || return 1
   # Through a fifo, as bash before 4.4 sets no $! for <(...); the follower's own pid stops it once grep has the line.
-  dir="$(mktemp -d)" || return 1
+  parent="$(dirname "${LOCK}")" || return 1
+  dir="$(mktemp -d "${parent}/ge-release.XXXXXX")" || return 1
   mkfifo "${dir}/logs" || { rm -rf "${dir}"; return 1; }
   timeout "${seconds}" docker logs --follow --since "${started#* }" "$2" >"${dir}/logs" 2>&1 &
   pid=$!
