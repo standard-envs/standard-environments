@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { IdentityProvider } from "@/lib/identity";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { StartShSetup } from "./start-sh-setup";
 import { TeamSetup } from "./team-planner";
 
@@ -563,15 +564,19 @@ function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: b
   return { endpoints, calls, hooks, rotateAlias, findRow };
 }
 
+const OWNER_IDENTITY = { userId: USER_ID, displayName: "Owner", role: "dev" as const, canReview: false };
+
 /** Render `TeamSetup` inside a fresh `LiveQueryProvider` for the given team tasks. */
 function renderTeam(tasks = [{ id: TASK_1, title: "Team One", version: 1, tags: ["team-harness"] }]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   render(
-    <LiveQueryProvider client={client}>
-      <TeamSetup tasks={tasks} devUserId={USER_ID} source={{ kind: "custom", id: "55555555-5555-4555-8555-555555555555" }}>
-        <button>Ordinary</button>
-      </TeamSetup>
-    </LiveQueryProvider>,
+    <IdentityProvider initialIdentity={OWNER_IDENTITY}>
+      <LiveQueryProvider client={client}>
+        <TeamSetup tasks={tasks} devUserId={USER_ID} source={{ kind: "custom", id: "55555555-5555-4555-8555-555555555555" }}>
+          <button>Ordinary</button>
+        </TeamSetup>
+      </LiveQueryProvider>
+    </IdentityProvider>,
   );
   return client;
 }
@@ -836,10 +841,20 @@ it("rekeys a rotated alias during launch, clears preview confirmation, and refus
   fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
   await screen.findByRole("region", { name: "Trial preview" });
   fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  await waitFor(() => {
+    expect(server.calls.some((c) => c.method === "POST" && c.path.endsWith("/load"))).toBe(true);
+    expect(streamSubjects()).toContain(`endpoints:${USER_ID}`);
+    expect(screen.getByText("A self-hosted model is reloading; wait for it to finish before launching.")).toBeVisible();
+  });
+  await act(async () => {
+    markReady();
+    emitChange([`endpoints:${USER_ID}`]);
+  });
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Model variant updated. Review the refreshed selection and retry launch.");
   expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
   expect(screen.getByRole("region", { name: "Shared model settings" })).toHaveTextContent(ALIAS_1_V2);
+  expect(screen.getByRole("region", { name: "Shared model settings" })).not.toHaveTextContent(new RegExp(`\\b${ALIAS_1}\\b(?!-v2)`));
   expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeDisabled();
 });
 
@@ -893,6 +908,15 @@ it("includes a selected self-hosted judge in shared controls and keeps its alias
   const judgeForm = within(panel).getAllByRole("form")[1];
   fireEvent.change(within(judgeForm).getByLabelText("Context length"), { target: { value: "65536" } });
   fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  await waitFor(() => {
+    expect(server.calls.some((c) => c.method === "POST" && c.path === `/settings/endpoints/${EP_2}/models/${ALIAS_2}/load`)).toBe(true);
+    expect(streamSubjects()).toContain(`endpoints:${USER_ID}`);
+    expect(screen.getByText("A self-hosted model is reloading; wait for it to finish before launching.")).toBeVisible();
+  });
+  await act(async () => {
+    markReady();
+    emitChange([`endpoints:${USER_ID}`]);
+  });
   expect(await screen.findByRole("alert")).toHaveTextContent("Model variant updated");
   expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
   expect(screen.getByRole("region", { name: "Shared model settings" })).toHaveTextContent(`${ALIAS_2}-v2`);

@@ -190,9 +190,9 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
   });
 
   it("refuses launch while the chosen Studio model is reloading (PR 409 round 4)", () => {
-    expect(
-      studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set([ALIAS])),
-    ).toBe(STUDIO_RELOAD_REFUSAL);
+    const refusal = studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set([ALIAS]));
+    expect(refusal).toMatch(/reloading/i);
+    expect(refusal).toBe(STUDIO_RELOAD_REFUSAL);
     expect(
       studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set(["other"])),
     ).toBeNull();
