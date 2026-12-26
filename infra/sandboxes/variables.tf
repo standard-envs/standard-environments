@@ -39,16 +39,43 @@ variable "sandbox_egress_alarm_bytes" {
   sensitive   = true
 }
 
-variable "gateway_outside_port" {
-  description = "Where the gateway machine takes requests from the load balancer."
-  type        = number
-  default     = 8080
+variable "deployer_account" {
+  description = "Email of the release workflow's deployer service account."
+  type        = string
 }
 
-variable "gateway_inside_port" {
-  description = "Where the gateway machine takes requests from sandboxes."
-  type        = number
-  default     = 8443
+variable "gateway_enabled" {
+  description = "Create the sandbox gateway template, load balancer, certificate, DNS and deployer grants."
+  type        = bool
+  default     = false
+}
+
+variable "gateway_zone" {
+  description = "Zone hosting the unmanaged sandbox gateway instance group inside var.region."
+  type        = string
+  default     = "us-east1-b"
+  validation {
+    condition     = trimspace(var.gateway_zone) != ""
+    error_message = "gateway_zone must be non-empty."
+  }
+}
+
+variable "gateway_domain" {
+  description = "Public HTTPS hostname served by the sandbox gateway load balancer."
+  type        = string
+  default     = ""
+}
+
+variable "gateway_audience" {
+  description = "Public web origin used as the gateway's Google ID token audience."
+  type        = string
+  default     = ""
+}
+
+variable "gateway_internal_seed_ip" {
+  description = "Unused address in the gateway subnet for the initial private DNS record."
+  type        = string
+  default     = "10.125.16.10"
 }
 
 # As in infra/gcpbatch: each deployment pulls its own subscription (events.tf).

@@ -1,0 +1,587 @@
+"""Unit tests for scripts/deploy_sandbox_gateway.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "deploy_sandbox_gateway.py"
+REPO = "us-east1-docker.pkg.dev/test-project/sandbox-gateway"
+IMAGE = f"{REPO}/sandbox-gateway@sha256:" + "a" * 64
+OTHER_IMAGE = f"{REPO}/sandbox-gateway@sha256:" + "b" * 64
+AUDIENCE = "https://app.example.com"
+
+
+def _load():
+    """Load scripts/deploy_sandbox_gateway.py without running its CLI."""
+    spec = importlib.util.spec_from_file_location("deploy_sandbox_gateway", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _proc(
+    args: list[str], returncode: int = 0, stdout: str = "", stderr: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Build a synthetic CompletedProcess for the fake command runner."""
+    return subprocess.CompletedProcess(
+        args, returncode=returncode, stdout=stdout, stderr=stderr
+    )
+
+
+def _fake_runner(
+    *,
+    wait_codes: list[int] | None = None,
+    health_code: str = "200",
+    identity_rc: int = 0,
+    identity_out: str = "ok\n",
+    boot_code: str = "401",
+    dns_readback: list[str] | None = None,
+    existing_instances: list[dict[str, str]] | None = None,
+):
+    """Return a runner recording gcloud calls and stdin scripts."""
+    calls: list[tuple[list[str], str | None]] = []
+    waits = list(wait_codes if wait_codes is not None else [0])
+    wait_idx = 0
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Dispatch fake gcloud responses in the order a rollout issues them."""
+        nonlocal wait_idx
+        calls.append((args, input_text))
+        if args[:3] == ["gcloud", "compute", "instance-templates"]:
+            return _proc(
+                args,
+                stdout=json.dumps(
+                    {
+                        "properties": {
+                            "metadata": {
+                                "items": [
+                                    {"key": "se-gateway-audience", "value": AUDIENCE}
+                                ]
+                            }
+                        }
+                    }
+                ),
+            )
+        if args[:3] == ["gcloud", "compute", "instances"] and args[3] == "describe":
+            return _proc(
+                args,
+                stdout=json.dumps(
+                    {"networkInterfaces": [{"networkIP": "10.125.16.42"}]}
+                ),
+            )
+        if args[:3] == ["gcloud", "compute", "instances"] and args[3] == "list":
+            rows = existing_instances or []
+            return _proc(args, stdout=json.dumps(rows))
+        if args[:3] == ["gcloud", "compute", "ssh"]:
+            cmd = next(
+                a.removeprefix("--command=") for a in args if a.startswith("--command=")
+            )
+            if "/admin/wait-healthy" in cmd:
+                rc = waits[min(wait_idx, len(waits) - 1)]
+                wait_idx += 1
+                return _proc(args, returncode=rc)
+            if "/healthz" in cmd:
+                return _proc(args, stdout=health_code)
+            if cmd == "python3 -":
+                return _proc(args, returncode=identity_rc, stdout=identity_out)
+            if "/v1/boot" in cmd:
+                return _proc(args, stdout=boot_code)
+            return _proc(args)
+        if args[:3] == ["gcloud", "dns", "record-sets"] and args[3] == "describe":
+            rrdatas = ["10.125.16.42"] if dns_readback is None else dns_readback
+            return _proc(args, stdout=json.dumps({"rrdatas": rrdatas}))
+        return _proc(args)
+
+    return run, calls
+
+
+def _deploy_kwargs(run: Any, **overrides: Any) -> dict[str, Any]:
+    """Return baseline arguments for deploy()."""
+    base: dict[str, Any] = {
+        "project": "sandboxes-test",
+        "zone": "us-east1-b",
+        "template": "se-gateway-tpl-1",
+        "group": "se-gateway-us-east1-b",
+        "dns_zone": "se-sandboxes-internal",
+        "dns_name": "gateway.se-sandboxes.internal.",
+        "image": IMAGE,
+        "repository": REPO,
+        "audience": AUDIENCE,
+        "run": run,
+        "monotonic": iter([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 1000.0]).__next__,
+        "sleeper": lambda _: None,
+        "now": datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC),
+    }
+    base.update(overrides)
+    return base
+
+
+def test_unchanged_digest_skips_deploy_without_gcloud_calls() -> None:
+    """An unchanged digest makes no cloud call."""
+    mod = _load()
+    run, calls = _fake_runner()
+
+    result = mod.deploy(**_deploy_kwargs(run, last_digest=IMAGE))
+
+    assert result is None
+    assert calls == []
+
+
+def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() -> None:
+    """Signal older gateways only after health, identity, boot and DNS readback."""
+    mod = _load()
+    existing = [
+        {"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"},
+        {"name": "se-gateway-us-east1-b-dead", "status": "TERMINATED"},
+    ]
+    run, calls = _fake_runner(existing_instances=existing, wait_codes=[1, 0])
+
+    new_name = mod.deploy(**_deploy_kwargs(run))
+
+    assert new_name is not None
+    assert new_name.startswith("se-gateway-us-east1-b-")
+    assert not new_name.startswith("se-sbx-")
+    summary = [" ".join(args[:4]) for args, _ in calls]
+    dns_update_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if a[:4] == ["gcloud", "dns", "record-sets", "update"]
+    )
+    dns_desc_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if a[:4] == ["gcloud", "dns", "record-sets", "describe"]
+    )
+    create_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if a[:4] == ["gcloud", "compute", "instances", "create"]
+    )
+    add_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "add-instances"]
+    )
+    wait_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if any("/admin/wait-healthy" in x for x in a)
+    )
+    health_idx = next(
+        i for i, (a, _) in enumerate(calls) if any("/healthz" in x for x in a)
+    )
+    id_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if any(x == "--command=python3 -" for x in a)
+    )
+    boot_idx = next(
+        i for i, (a, _) in enumerate(calls) if any("/v1/boot" in x for x in a)
+    )
+    usr1_idx = next(i for i, (a, _) in enumerate(calls) if any("USR1" in x for x in a))
+    del_idx = next(
+        i
+        for i, (a, _) in enumerate(calls)
+        if a[:4] == ["gcloud", "compute", "instances", "delete"]
+    )
+    assert (
+        create_idx
+        < health_idx
+        < id_idx
+        < boot_idx
+        < add_idx
+        < wait_idx
+        < dns_update_idx
+        < dns_desc_idx
+        < usr1_idx
+    )
+    assert "se-gateway-us-east1-b-old1" in calls[usr1_idx][0]
+    assert (
+        "--command=sudo -n docker kill --signal=USR1 sandbox-gateway"
+        in calls[usr1_idx][0]
+    )
+    assert "se-gateway-us-east1-b-dead" in calls[del_idx][0]
+    assert "gcloud compute instances create" in summary
+    # Token is never put on command lines or printed by the probe script.
+    script = calls[id_idx][1]
+    assert script is not None
+    assert "access-changes" in script
+    assert "print(token" not in script
+    assert "Bearer" in script
+    assert not any("Bearer" in arg for arg in calls[id_idx][0])
+
+
+@pytest.mark.parametrize(
+    ("label", "runner_kwargs", "expect_joined"),
+    [
+        ("draining-healthz", {"health_code": "503"}, False),
+        ("identity-401", {"identity_rc": 1, "identity_out": "status=401\n"}, False),
+        ("identity-403", {"identity_rc": 1, "identity_out": "status=403\n"}, False),
+        ("boot-503", {"boot_code": "503"}, False),
+        ("wait-timeout", {"wait_codes": [1, 1, 1]}, True),
+    ],
+)
+def test_failed_check_removes_only_new_instance_and_keeps_dns_and_old(
+    label: str, runner_kwargs: dict[str, Any], expect_joined: bool
+) -> None:
+    """Any failed pre-cutover check deletes only the replacement VM."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    run, calls = _fake_runner(existing_instances=existing, **runner_kwargs)
+    ticks = iter([0.0, 1.0, 2.0, 601.0, 602.0])
+
+    with pytest.raises(mod.DeployError):
+        mod.deploy(
+            **_deploy_kwargs(
+                run,
+                wait_timeout_seconds=600,
+                monotonic=ticks.__next__,
+            )
+        )
+
+    assert not any(a[:3] == ["gcloud", "dns", "record-sets"] for a, _ in calls), label
+    assert not any("USR1" in x for a, _ in calls for x in a), label
+    joined = any(
+        a[:5] == ["gcloud", "compute", "instance-groups", "unmanaged", "add-instances"]
+        for a, _ in calls
+    )
+    removed = any(
+        a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "remove-instances"]
+        for a, _ in calls
+    )
+    assert joined is expect_joined, label
+    assert removed is expect_joined, label
+    deletes = [
+        a for a, _ in calls if a[:4] == ["gcloud", "compute", "instances", "delete"]
+    ]
+    assert len(deletes) == 1, label
+    assert deletes[0][4].startswith("se-gateway-us-east1-b-aaaaaaaa-"), label
+    assert "se-gateway-us-east1-b-old1" not in deletes[0], label
+
+
+def test_dns_readback_mismatch_cleans_up_new_instance_and_keeps_old() -> None:
+    """When DNS still points elsewhere after re-read, remove and delete the new VM."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    run, calls = _fake_runner(
+        existing_instances=existing, dns_readback=["10.125.16.99"]
+    )
+
+    with pytest.raises(mod.DeployError, match="resolved to"):
+        mod.deploy(**_deploy_kwargs(run))
+
+    assert any(
+        a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "remove-instances"]
+        for a, _ in calls
+    )
+    deletes = [
+        a for a, _ in calls if a[:4] == ["gcloud", "compute", "instances", "delete"]
+    ]
+    assert len(deletes) == 1
+    assert deletes[0][4].startswith("se-gateway-us-east1-b-aaaaaaaa-")
+    assert not any("USR1" in x for a, _ in calls for x in a)
+
+
+def test_dns_update_error_when_reread_shows_new_ip_retires_old() -> None:
+    """If DNS already holds the new IP on re-read, keep the new VM and retire old."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    base_run, calls = _fake_runner(
+        existing_instances=existing, dns_readback=["10.125.16.42"]
+    )
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail dns update while subsequent describe shows the new IP landed."""
+        if args[:4] == ["gcloud", "dns", "record-sets", "update"]:
+            calls.append((args, input_text))
+            raise subprocess.CalledProcessError(1, args, stderr="transient timeout")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    name = mod.deploy(**_deploy_kwargs(run))
+
+    assert name is not None
+    assert not any(
+        a[:4] == ["gcloud", "compute", "instances", "delete"] for a, _ in calls
+    )
+    assert any("USR1" in x for a, _ in calls for x in a)
+
+
+def test_dns_error_when_reread_fails_deletes_nothing_and_names_vm_and_record() -> None:
+    """When DNS cannot be re-read after failure, keep the VM and name both."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    base_run, calls = _fake_runner(existing_instances=existing)
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail both dns update and describe."""
+        if args[:3] == ["gcloud", "dns", "record-sets"]:
+            calls.append((args, input_text))
+            raise subprocess.CalledProcessError(1, args, stderr="dns unavailable")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    with pytest.raises(mod.DeployError) as exc_info:
+        mod.deploy(**_deploy_kwargs(run))
+
+    msg = str(exc_info.value)
+    assert "se-gateway-us-east1-b-aaaaaaaa-" in msg
+    assert "gateway.se-sandboxes.internal." in msg
+    assert not any(
+        a[:5]
+        == ["gcloud", "compute", "instance-groups", "unmanaged", "remove-instances"]
+        for a, _ in calls
+    )
+    assert not any(
+        a[:4] == ["gcloud", "compute", "instances", "delete"] for a, _ in calls
+    )
+    assert not any("USR1" in x for a, _ in calls for x in a)
+
+
+def test_rejects_unpinned_or_wrong_repository_image() -> None:
+    """Only a sha256 digest in the gateway's repository is accepted."""
+    mod = _load()
+    run, calls = _fake_runner()
+
+    with pytest.raises(mod.DeployError):
+        mod.deploy(**_deploy_kwargs(run, image=f"{REPO}/sandbox-gateway:latest"))
+    with pytest.raises(mod.DeployError):
+        mod.deploy(
+            **_deploy_kwargs(
+                run,
+                image="us-east1-docker.pkg.dev/other/ge/sandbox-gateway@sha256:"
+                + "a" * 64,
+            )
+        )
+    assert calls == []
+
+
+def test_resolves_newest_template_when_not_pinned() -> None:
+    """Omitting template resolves the newest se-gateway- template at rollout time."""
+    mod = _load()
+    base_run, calls = _fake_runner()
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Answer instance-templates list with the newest rotated template name."""
+        if args[:4] == ["gcloud", "compute", "instance-templates", "list"]:
+            calls.append((args, input_text))
+            return _proc(args, stdout="se-gateway-tpl-2\n")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    name = mod.deploy(**_deploy_kwargs(run, template=""))
+
+    assert name is not None
+    create_call = next(
+        a for a, _ in calls if a[:4] == ["gcloud", "compute", "instances", "create"]
+    )
+    assert "--source-instance-template=se-gateway-tpl-2" in create_call
+
+
+def test_post_cutover_retire_failure_warns_without_failing_deploy(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failing SIGUSR1 on an older VM warns instead of failing the rollout."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    base_run, _ = _fake_runner(existing_instances=existing)
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail the SIGUSR1 docker kill call while keeping cutover healthy."""
+        if args[:3] == ["gcloud", "compute", "ssh"] and any("USR1" in x for x in args):
+            return _proc(args, returncode=1, stderr="No such container")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    name = mod.deploy(**_deploy_kwargs(run))
+
+    assert name is not None
+    assert "could not signal se-gateway-us-east1-b-old1" in capsys.readouterr().err
+
+
+def test_rollback_cleanup_failure_does_not_mask_original_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A failing rollback delete logs a warning and re-raises the real DeployError."""
+    mod = _load()
+    base_run, _ = _fake_runner(health_code="503")
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail cleanup delete after the /healthz check already failed."""
+        if args[:4] == ["gcloud", "compute", "instances", "delete"]:
+            return _proc(args, returncode=1, stderr="transient 503")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    with pytest.raises(mod.DeployError, match="503"):
+        mod.deploy(
+            **_deploy_kwargs(
+                run,
+                wait_timeout_seconds=600,
+                monotonic=iter([0.0, 1.0, 601.0]).__next__,
+            )
+        )
+
+    assert "cleanup delete" in capsys.readouterr().err
+
+
+def test_post_cutover_list_failure_warns_without_failing_deploy(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A transient instances list failure after DNS cutover warns only."""
+    mod = _load()
+    base_run, _ = _fake_runner()
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Fail instances list after DNS has already moved to the new VM."""
+        if args[:4] == ["gcloud", "compute", "instances", "list"]:
+            return _proc(args, returncode=1, stderr="transient list error")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    name = mod.deploy(**_deploy_kwargs(run))
+
+    assert name is not None
+    assert "could not list older gateways" in capsys.readouterr().err
+
+
+def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
+    """Both retry waits pass a bounded timeout and report stderr on timeout."""
+    mod = _load()
+    seen_timeouts: list[float | None] = []
+    base_run, _ = _fake_runner()
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Record retry timeouts and return stderr on /admin/wait-healthy."""
+        cmd = next(
+            (a.removeprefix("--command=") for a in args if a.startswith("--command=")),
+            "",
+        )
+        if "/healthz" in cmd:
+            seen_timeouts.append(timeout)
+            return _proc(args, stdout="200")
+        if "/admin/wait-healthy" in cmd:
+            seen_timeouts.append(timeout)
+            return _proc(args, returncode=255, stderr="ssh handshake failed")
+        return base_run(args, input_text=input_text, check=check, timeout=timeout)
+
+    with pytest.raises(mod.DeployError, match="ssh handshake failed"):
+        mod.deploy(
+            **_deploy_kwargs(
+                run,
+                wait_timeout_seconds=120,
+                monotonic=iter([0.0, 10.0, 20.0, 130.0]).__next__,
+            )
+        )
+
+    assert len(seen_timeouts) == 2
+    assert all(t is not None and 0 < t <= 90.0 for t in seen_timeouts)
+
+
+def test_default_ports_match_terraform_locals() -> None:
+    """Keep deploy script port defaults locked to infra/sandboxes/gateway.tf locals."""
+    import inspect
+    import re
+
+    mod = _load()
+    infra = Path(__file__).resolve().parents[3] / "infra" / "sandboxes"
+    gateway_tf = (infra / "gateway.tf").read_text()
+    variables_tf = (infra / "variables.tf").read_text()
+    assert 'variable "gateway_inside_port"' not in variables_tf
+    assert 'variable "gateway_outside_port"' not in variables_tf
+    inside_match = re.search(r"\bgateway_inside_port\s*=\s*(\d+)", gateway_tf)
+    outside_match = re.search(r"\bgateway_outside_port\s*=\s*(\d+)", gateway_tf)
+    assert inside_match and outside_match
+    expected_inside = int(inside_match.group(1))
+    expected_outside = int(outside_match.group(1))
+    params = inspect.signature(mod.deploy).parameters
+    assert params["inside_port"].default == expected_inside
+    assert params["outside_port"].default == expected_outside
+    captured: dict[str, Any] = {}
+
+    def fake_deploy(**kwargs: Any) -> str | None:
+        """Capture parsed CLI arguments without running a rollout."""
+        captured.update(kwargs)
+        return None
+
+    original_deploy = mod.deploy
+    mod.deploy = fake_deploy
+    try:
+        rc = mod.main(
+            [
+                "--project",
+                "p",
+                "--zone",
+                "us-east1-b",
+                "--group",
+                "g",
+                "--dns-zone",
+                "dz",
+                "--dns-name",
+                "gw.internal.",
+                "--image",
+                IMAGE,
+                "--repository",
+                REPO,
+                "--audience",
+                AUDIENCE,
+            ]
+        )
+    finally:
+        mod.deploy = original_deploy
+    assert rc == 0
+    assert captured["inside_port"] == expected_inside
+    assert captured["outside_port"] == expected_outside

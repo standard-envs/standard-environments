@@ -191,13 +191,32 @@ def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> Non
     """Each Deploy job runs on beast, and each that releases uses `production`."""
     jobs = _workflow()["jobs"]
 
-    assert set(jobs) == {"pending", "build", "apply", "billing", "gateway", "terraform"}
+    assert set(jobs) == {
+        "pending",
+        "build",
+        "apply",
+        "billing",
+        "gateway",
+        "terraform",
+        "sandbox-gateway",
+    }
     for name, job in jobs.items():
         assert job["runs-on"] == ["self-hosted", "beast"], name
     assert jobs["build"]["environment"] == "production"
     assert jobs["apply"]["environment"] == "production"
     assert jobs["billing"]["environment"] == "production"
     assert jobs["gateway"]["environment"] == "production"
+    assert jobs["sandbox-gateway"]["environment"] == "production"
+    assert jobs["sandbox-gateway"]["concurrency"] == {
+        "group": "sandbox-gateway-apply",
+        "cancel-in-progress": False,
+    }
+    assert jobs["sandbox-gateway"]["needs"] == [
+        "pending",
+        "build",
+        "apply",
+        "terraform",
+    ]
 
 
 def test_deploys_run_after_migrations_one_at_a_time_and_can_be_paused() -> None:
@@ -780,20 +799,213 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
         '"$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true*'
         in (check["run"])
     )
-    # Every job that names an environment: build and apply gate on deploy, gateway and
-    # terraform also on noop, billing rides build. A new one fails this list.
+    # Every job that names an environment: build and apply gate on deploy, gateway,
+    # terraform and sandbox-gateway also on noop, billing rides build.
     assert {name for name, job in jobs.items() if "environment" in job} == {
         "build",
         "apply",
         "billing",
         "gateway",
         "terraform",
+        "sandbox-gateway",
     }
-    for name in ("gateway", "terraform"):
+    for name in ("gateway", "terraform", "sandbox-gateway"):
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
+    assert "vars.SANDBOX_GATEWAY_PROJECT != ''" in jobs["sandbox-gateway"]["if"]
+    assert "needs.apply.outputs.superseded" not in jobs["sandbox-gateway"]["if"]
+    assert "github.event_name == 'workflow_dispatch'" in jobs["sandbox-gateway"]["if"]
+    assert (
+        jobs["sandbox-gateway"]["env"]["ROLLBACK"]
+        == "${{ needs.pending.outputs.rollback }}"
+    )
+    assert (
+        jobs["sandbox-gateway"]["env"]["BUILT"]
+        == "${{ needs.build.outputs.payload || needs.pending.outputs.selected }}"
+    )
+    assert "superseded" not in jobs["apply"].get("outputs", {})
+    assert not any(s.get("id") == "supersession" for s in jobs["apply"]["steps"])
+    gw_steps = jobs["sandbox-gateway"]["steps"]
+    assert "actions/checkout" in gw_steps[0].get("uses", "")
+    assert gw_steps[1] == jobs["billing"]["steps"][1]
+    assert gw_steps[1]["if"] == "github.event_name == 'workflow_run'"
     for name in ("build", "apply"):
         assert "needs.pending.outputs.deploy == 'true'" in jobs[name]["if"], name
     assert jobs["billing"]["needs"] == ["pending", "build"]
+
+
+@pytest.mark.parametrize(
+    ("rollback_payload", "last_digest", "expect_rollout"),
+    [
+        (
+            '{"sandbox_gateway":"r/sandbox-gateway@sha256:' + "a" * 64 + '"}',
+            "r/sandbox-gateway@sha256:" + "b" * 64,
+            "true",
+        ),
+        (
+            '{"sandbox_gateway":"r/sandbox-gateway@sha256:' + "a" * 64 + '"}',
+            "r/sandbox-gateway@sha256:" + "a" * 64,
+            "false",
+        ),
+        ('{"commit":"abc"}', "r/sandbox-gateway@sha256:" + "b" * 64, "false"),
+    ],
+)
+def test_sandbox_gateway_rollback_selects_recorded_digest(
+    tmp_path: Path,
+    rollback_payload: str,
+    last_digest: str,
+    expect_rollout: str,
+) -> None:
+    """Rollback uses pending.rollback: another digest rolls out; same or none skips."""
+    step = next(
+        s
+        for s in _workflow()["jobs"]["sandbox-gateway"]["steps"]
+        if s.get("id") == "decide"
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stub = bin_dir / "last-release.sh"
+    stub.write_text(f"#!/usr/bin/env bash\necho '{last_digest}'\n")
+    stub.chmod(0o755)
+    (tmp_path / "infra" / "main-vm").mkdir(parents=True)
+    target = tmp_path / "infra" / "main-vm" / "last-release.sh"
+    target.write_text(stub.read_text())
+    target.chmod(0o755)
+    output = tmp_path / "output"
+    output.write_text("")
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "EVENT": "workflow_dispatch",
+            "ROLLBACK": rollback_payload,
+            "BUILT": "",
+            "SELECTED": "",
+            "GITHUB_OUTPUT": str(output),
+        },
+    )
+    assert done.returncode == 0, done.stderr
+    lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert lines["rollout"] == expect_rollout
+
+
+@pytest.mark.parametrize(
+    ("event", "commit_role", "main_last_role", "gw_last_role", "expect_rollout"),
+    [
+        # Newer gateway-only release succeeded; older arrives, apply skipped in both.
+        ("workflow_run", "older", "", "newer", "false"),
+        # Newer main release succeeded; older arrives with apply skipped.
+        ("workflow_run", "older", "newer", "", "false"),
+        # Newer gateway-only release after an older one still rolls out.
+        ("workflow_run", "newer", "", "older", "true"),
+        # Dispatch rollback intentionally moves back to an older commit.
+        ("workflow_dispatch", "older", "newer", "newer", "true"),
+        # Empty BUILT with matching main release must not crash *skip-superseded.
+        ("workflow_run", "newer", "newer", "older", "true"),
+    ],
+)
+def test_sandbox_gateway_skips_superseded_and_preserves_rollback(
+    tmp_path: Path,
+    event: str,
+    commit_role: str,
+    main_last_role: str,
+    gw_last_role: str,
+    expect_rollout: str,
+) -> None:
+    """Skip older workflow_run releases (main or gateway); keep dispatch rollbacks."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = ["git", "-C", str(repo)]
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+    subprocess.run([*git, "init", "-q"], check=True, env=git_env)
+    subprocess.run(
+        [*git, "commit", "-q", "--allow-empty", "-m", "older"], check=True, env=git_env
+    )
+    older = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    subprocess.run(
+        [*git, "commit", "-q", "--allow-empty", "-m", "newer"], check=True, env=git_env
+    )
+    newer = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    shas = {"": "", "older": older, "newer": newer}
+
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "deploy_decide.py").write_text(
+        (ROOT / "scripts" / "deploy_decide.py").read_text()
+    )
+    (repo / "infra" / "main-vm").mkdir(parents=True)
+    last_release = repo / "infra" / "main-vm" / "last-release.sh"
+    digest_a = "r/sandbox-gateway@sha256:" + "a" * 64
+    digest_b = "r/sandbox-gateway@sha256:" + "b" * 64
+    last_release.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "$1" in\n'
+        f"  sha|newest-sha) echo '{shas[main_last_role]}' ;;\n"
+        "  last-payload|newest-payload) echo '{}' ;;\n"
+        f"  sandbox-gateway-sha) echo '{shas[gw_last_role]}' ;;\n"
+        f"  sandbox-gateway-digest) echo '{digest_b}' ;;\n"
+        "  *) exit 1 ;;\n"
+        "esac\n"
+    )
+    last_release.chmod(0o755)
+
+    steps = _workflow()["jobs"]["sandbox-gateway"]["steps"]
+    skip = next(
+        (
+            s
+            for s in steps
+            if s.get("name") == "Skip a release a newer release already carries"
+        ),
+        None,
+    )
+    decide = next(s for s in steps if s.get("id") == "decide")
+    github_env = tmp_path / "github_env"
+    github_env.write_text("")
+    github_output = tmp_path / "github_output"
+    github_output.write_text("")
+    payload = f'{{"sandbox_gateway":"{digest_a}"}}'
+    built = "" if (commit_role == "newer" and main_last_role == "newer") else payload
+    run_env = {
+        **os.environ,
+        "COMMIT": shas[commit_role],
+        "BUILT": built if event == "workflow_run" else "",
+        "SELECTED": payload if (event == "workflow_run" and not built) else "",
+        "ROLLBACK": payload if event == "workflow_dispatch" else "",
+        "EVENT": event,
+        "PAUSED": "false",
+        "GITHUB_ENV": str(github_env),
+        "GITHUB_OUTPUT": str(github_output),
+    }
+    if skip is not None and event == "workflow_run":
+        done = subprocess.run(
+            ["bash", "-c", skip["run"]],
+            cwd=repo,
+            text=True,
+            capture_output=True,
+            env=run_env,
+        )
+        assert done.returncode == 0, done.stderr
+        for line in github_env.read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                run_env[k] = v
+    done = subprocess.run(
+        ["bash", "-c", decide["run"]],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        env=run_env,
+    )
+    assert done.returncode == 0, done.stderr
+    lines = dict(line.split("=", 1) for line in github_output.read_text().splitlines())
+    assert lines["rollout"] == expect_rollout
 
 
 def test_a_tick_skips_only_an_apply_that_succeeded_at_the_same_commit() -> None:
@@ -816,6 +1028,7 @@ case "${1:-}" in
   gateway-sha) echo "${GATEWAY_SHA-cccccccccccccccccccccccccccccccccccccccc}" ;;
   terraform-failed) echo "${TERRAFORM_FAILED:-}" ;;
   gateway-failed) echo "${GATEWAY_FAILED:-}" ;;
+  sandbox-gateway-digest) echo "${SANDBOX_GATEWAY_DIGEST:-}" ;;
   *) echo "usage: last-release.sh sha | pending-args | terraform-failed" >&2; exit 2 ;;
 esac
 """

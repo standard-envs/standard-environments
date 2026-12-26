@@ -17,3 +17,27 @@ output "sandbox_events_subscriptions" {
 output "sandbox_build_log_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.sandbox_build_logs : deployment => sub.id }
 }
+output "gateway_public_address" {
+  value = var.gateway_enabled ? google_compute_global_address.gateway["enabled"].address : null
+}
+output "gateway_domain" {
+  value = var.gateway_enabled ? var.gateway_domain : null
+}
+output "gateway_audience" {
+  value = var.gateway_enabled ? var.gateway_audience : null
+}
+output "gateway_internal_address" {
+  value = var.gateway_enabled ? "gateway.se-sandboxes.internal:${local.gateway_inside_port}" : null
+}
+output "gateway_instance_template" {
+  value = var.gateway_enabled ? google_compute_instance_template.gateway["enabled"].name : null
+}
+output "gateway_instance_group" {
+  value = var.gateway_enabled ? google_compute_instance_group.gateway["enabled"].name : null
+}
+output "gateway_dns_zone" {
+  value = var.gateway_enabled ? google_dns_managed_zone.sandboxes_internal["enabled"].name : null
+}
+output "gateway_dns_name" {
+  value = var.gateway_enabled ? google_dns_record_set.gateway["enabled"].name : null
+}

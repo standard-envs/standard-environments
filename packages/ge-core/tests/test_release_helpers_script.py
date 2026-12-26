@@ -874,6 +874,40 @@ def test_production_release_readers_ignore_database_migration_deployments(
     assert _last(github, "schema-sha").stdout.strip() == mig
 
 
+def test_sandbox_gateway_digest_returns_newest_successful_image(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """sandbox-gateway-digest returns payload.image of the newest successful rollout."""
+    repo = "repos/davidbzyk/general-environments"
+    digest = (
+        "us-east1-docker.pkg.dev/p/sandbox-gateway/sandbox-gateway@sha256:" + "d" * 64
+    )
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {
+                "id": 51,
+                "sha": "e" * 40,
+                "environment": "production",
+                "task": "sandbox-gateway-release",
+            },
+            {
+                "id": 50,
+                "sha": "f" * 40,
+                "environment": "production",
+                "task": "sandbox-gateway-release",
+            },
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/51/statuses", [{"state": "failure"}])
+    _api(tmp_path, f"{repo}/deployments/50/statuses", [{"state": "success"}])
+    _api(tmp_path, f"{repo}/deployments/50", {"id": 50, "payload": {"image": digest}})
+
+    assert _last(github, "sandbox-gateway-digest").stdout.strip() == digest
+    assert _last(github, "sandbox-gateway-sha").stdout.strip() == "f" * 40
+
+
 def test_a_failed_terraform_attempt_names_its_commit_so_a_tick_reapplies_it(
     github: dict[str, str], tmp_path: Path
 ) -> None:
