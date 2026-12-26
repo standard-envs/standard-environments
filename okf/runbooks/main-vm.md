@@ -192,7 +192,8 @@ The control-plane digest can repeat across releases when Build reuses unchanged 
 content. `ge-release.sh` still attempts the explicit `api` and `web` swaps on each
 apply. Workers use ordinary Compose reconciliation: a repeated digest and unchanged
 resolved config need no worker recreation. Since 2026-11-02, `api` and `web` are
-replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
+replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded
+and its routes and agent classes are built ("The API's early builds" below),
 and the web through the image's `reuse-port.cjs` preload, which also attaches `SIGTERM`/`SIGINT`
 handlers once per HTTP server at `listen` time so idle, 0-byte, partial-header, and upgraded
 sockets are destroyed at once and each socket's active (including pipelined) responses drain
@@ -230,6 +231,20 @@ The compose file gives the three Temporal worker containers
 drain plus its shutdown, so a step in flight can finish instead of being killed at Docker's 10 s
 default (2026-11-02). A stage cut anyway retries: `plugin_run_stage` has no attempt cap
 ([temporal-orchestration](../architectures/temporal-orchestration.md)).
+
+**The API's early builds** (2026-12-24, STA-1573, [ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)).
+Before it takes its port, a new `api` container logs one line for each of two builds:
+`early build step=routes built=<n> seconds=<s>` and `early build step=agents built=<n> seconds=<s>`.
+`early build failed step=<name>` stops nothing: the first request builds that part instead. An
+agent class that cannot be imported gives no such line: it keeps its row, with its error, and counts
+in `built`.
+They use up part of the 120 s. The slowest of 389 API starts from 2026-12-11 to 2026-12-24 took
+57 s from container to serving (median 25 s); with the builds about 90 s is expected for such a
+start and 37 s for a normal one, both estimates. Past 120 s the release recreates the container,
+as above, and the API is away for one whole start. **The way back:** if the first release's two
+lines add up to more than 25 s, or a start takes over 90 s, take the `agents` build out of
+`_build_early` in `ge_api/serve.py` and keep `routes`. Put the measured seconds here in place of
+the estimates.
 
 Once `healthy_within` passes and before reporting `healthy` (and before `docker image prune -af`),
 `ge-release.sh` runs one non-gating catalog publication step in the unique running `api` container

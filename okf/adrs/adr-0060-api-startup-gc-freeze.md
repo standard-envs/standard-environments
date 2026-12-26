@@ -1,11 +1,11 @@
 ---
 type: adr
 title: "ADR-0060: Freeze API startup heap in _GracefulServer.startup"
-description: "Call gc.collect() and gc.freeze() in ge_api.serve._GracefulServer.startup after uvicorn finishes lifespan initialization so generation-2 GC passes skip the ~1.9M-block startup graph."
+description: "Call gc.collect() and gc.freeze() in ge_api.serve._GracefulServer.startup after uvicorn finishes lifespan initialization so generation-2 GC passes skip the ~1.9M-block startup graph, and build the routes and agent classes before the port is taken."
 resource: "services/api/src/ge_api/serve.py"
 tags: [adr, api, gc, performance, uvicorn]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-26"
 sources:
   - "services/api/src/ge_api/serve.py"
   - "services/api/src/ge_api/main.py"
@@ -48,7 +48,16 @@ recorded `357` `gc_full_pass` events across API containers:
    in `finally:` or freeze each test's app graph permanently across hundreds of `lifespan()` runs.
    Putting `gc.freeze()` in `_GracefulServer.startup` limits freezing to the production server
    entrypoint (`ge_api.serve`).
-3. **API-only scope (Code rule 8 parity).**
+3. **Build before the port what the first requests would wait for (2026-12-24, STA-1573).**
+   `ge_api.serve.main` calls `_build_early` between `config.load()` and `bind_shared`. It builds
+   the routes of every included router (`fastapi.routing.iter_route_contexts`), which FastAPI
+   otherwise builds on the event loop when a request first walks past them, and Harbor's agent
+   classes (`native_agent_definitions()`). Both depend on the code alone, no stored row, and both
+   end up in the frozen heap. Each build logs `early build step=<routes|agents> built=<n>
+   seconds=<s>`. One that raises logs `early build failed step=<name>` and is left to the first
+   request; the start goes on. A thread was not chosen: `site_counts` already imports the classes
+   in one after the start, and `/agents` still waited for its import lock.
+4. **API-only scope (Code rule 8 parity).**
    Workers (`ge_worker`, `ge_orchestrator`) and `ge_gateway_runtime` are excluded from this change:
    none of them installs `time_loop_steps`, logs `gc_full_pass`/`loop_slow_step`, or serves the
    API's live HTTP/SSE event loop (`ge_gateway_runtime` also omits `ge_core`, `sqlalchemy`, and
@@ -65,6 +74,15 @@ recorded `357` `gc_full_pass` events across API containers:
   that is later replaced at runtime (for example, a replaced cache, settings object, or pool)
   stays immune to cyclic GC until process exit. Container RSS should be checked alongside
   `gc_full_pass` after release.
+- **First requests (2026-12-24, scratch database, invented data).** First `/agents` of a process
+  2.0-6.1 s before and 0.16-0.33 s after (eight starts each); first `/github/review-runners`
+  0.40-0.57 s before and 6-12 ms after (four each). The routes took 0.6-1.5 s there and the agent
+  classes 1.9-4.5 s, and the process was ready 2.5 and 3.3 s later (two runs, medians of ten
+  starts each). Production's figure is not measured yet: the `early build` lines show it after
+  the release, and the runbook says when the agent build comes out again.
+- **A start with no old copy beside it is away longer by the builds.** `ge-release.sh` keeps the
+  old copy serving until the new one listens, which held for all 389 API starts from 2026-12-11
+  to 2026-12-24; a crash restart or a VM boot has no old copy.
 - **One-time post-listen startup stall:** `uvicorn.Server.startup` creates the `SO_REUSEPORT`
   listening socket before returning, so the synchronous `gc.collect()` right after
   `super().startup()` runs once before `Server.main_loop()` starts serving and can delay early

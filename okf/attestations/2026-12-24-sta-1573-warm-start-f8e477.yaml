@@ -1,0 +1,54 @@
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:23.833431Z"
+  kind: reread
+  status: pass
+  method: "Read decision 3 and the two new consequences after their last edit against serve._build_early and _build_routes, FastAPI 0.163.2's _IncludedRouter.effective_candidates, harbor_roster.native_agent_definitions, site_counts' thread, and the bench on commit 4a15fa5f81. The rest of the ADR was read before the edit, its production figures not checked."
+  details: "The builds before the port, their cost, and a start with no old copy."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:26.156638Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the startup freeze after the edit against serve.main and serve._build_early. The rest of the note was not read."
+  details: "Routes and agent classes are built before the port is taken."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:28.520418Z"
+  kind: reread
+  status: pass
+  method: "Read the release passage on SO_REUSEPORT and the new paragraph on the early builds after their last edit against serve._build_early and ge-release.sh swap and healthy_within; the start times come from one 14-day log read. The rest of the note was not read."
+  details: "The two log lines, the margin against 120 s, and when the agent build comes out again."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:30.783455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed. Searched both for serve.py, ge_api.serve, early build, startup, gc.freeze, agent class and first request: no match; each only lists gcp-control-plane.md as a source. Neither note was read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:17:30.783455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed. Searched both for serve.py, ge_api.serve, early build, startup, gc.freeze, agent class and first request: no match; each only lists gcp-control-plane.md as a source. Neither note was read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:23:07.960564Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the early builds again after its last edit against serve._build_early, _build_routes and _build_agents and harbor_roster._load_native_agent_definitions. The rest of the note was not read."
+  details: "A class that cannot be imported counts in built and gives no failed line."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "claude/sta-1573-warm-start"
+  at: "2026-12-24T21:37:26.668727Z"
+  kind: reread
+  status: pass
+  method: "Read the consequence on first requests again after its last edit against two bench runs of the start command (scratch, commits 4a15fa5f81 and c26291fd35). The rest of the ADR was not read again."
+  details: "Figures from both runs."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "agy/sta-1573-warm-start"
+  at: "2026-12-26T02:38:20.149076Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0060-api-startup-gc-freeze.md lines 1-92 in full against services/api/src/ge_api/serve.py, harbor_roster.py, site_counts.py, FastAPI 0.163.2 iter_route_contexts, infra/main-vm/ge-release.sh, and the 4-process local proof run on a41ce6a81; 2026-12-16/17 and 2026-12-24 historical production figures were not re-queried."
+  details: "Updated frontmatter timestamp to 2026-12-26 to match rebased serve.py mtime for FRS-003 freshness."

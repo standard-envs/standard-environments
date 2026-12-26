@@ -637,6 +637,9 @@ To remove the startup object graph from those full collections, `_GracefulServer
 `uvicorn.Server.startup` finishes lifespan initialization ([ADR-0060](../adrs/adr-0060-api-startup-gc-freeze.md)).
 No `gc.unfreeze()` runs on shutdown because the container process exits, and keeping the freeze
 in `serve.py` avoids undoing `conftest.py`'s test-collection freeze during `lifespan` tests.
+Since 2026-12-24 (STA-1573) `ge_api.serve` also builds the API's routes and Harbor's agent
+classes before it takes the port (`_build_early`, ADR-0060), so no first request builds them on
+the event loop. A build that fails is logged and left to that request.
 Workers (`ge_worker`, `ge_orchestrator`) and `ge_gateway_runtime` are not changed because they
 do not run `time_loop_steps` or serve the API's HTTP and SSE loop, and have no measured
 worker GC baseline.
