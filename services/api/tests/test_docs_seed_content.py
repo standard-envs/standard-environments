@@ -1160,20 +1160,22 @@ def test_credentials_guide_describes_linear_service_credentials():
     linear_note = _inline(
         _block("settings-credentials", "settings-credentials-linear-key")["content"]
     )
+    assert "Enter printable ASCII without spaces." in linear_note
+    assert "checks your Linear account without following redirects." in linear_note
+    assert "401 or 403 means Linear rejected the key." in linear_note
+    assert "GraphQL errors or outages, try again later." in linear_note
+    assert "Failed checks leave saved keys unchanged." in linear_note
     assert (
-        "never run models, start machines, act as a default, or enter job"
+        "cannot run models, start machines, become defaults or enter jobs."
         in linear_note
     )
-    assert "read-only viewer check without following redirects" in linear_note
-    assert "existing vault stays unchanged" in linear_note
-    assert "try again later" in linear_note
-    assert "Linear doesn't report usage." in linear_note
+    assert "Check usage is unavailable." in linear_note
     pricing = _inline(
         _block("settings-credentials", "settings-credentials-add-a-credential-p-2")[
             "content"
         ]
     )
-    assert "each eligible provider has one default" in pricing
+    assert "Each eligible provider can have one default." in pricing
 
 
 def test_run_setup_explains_comparisons_without_live_releases():
