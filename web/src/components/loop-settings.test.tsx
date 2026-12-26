@@ -3527,6 +3527,7 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
     refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) },
   });
   const view = render(<LoopSettingsCard folder={linkedFolder} userId={USER} />, { wrapper: Wrapper });
+  toggle();
   const wfTarget = await screen.findByRole("group", { name: "Target" });
   await user.click(within(wfTarget).getByRole("button", { name: "Change" }));
   expect(within(wfTarget).getByRole("button", { name: "Cancel" })).toBeVisible();
@@ -3535,6 +3536,8 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
   const laneSection = await screen.findByRole("region", { name: "Loop settings for mac" });
   expect(within(laneSection).getByText(/Target acme\/lane-repo \/ skills/)).toBeVisible();
   expect(within(laneSection).queryByText(/acme\/workflow-repo/)).toBeNull();
+  expect(laneSection.querySelector("details")).not.toHaveAttribute("open");
+  toggle("Loop settings for mac");
   const laneTarget = within(laneSection).getByRole("group", { name: "Target" });
   expect(within(laneTarget).getByText("acme/lane-repo · skills")).toBeVisible();
   expect(within(laneTarget).queryByRole("button")).toBeNull();
@@ -3549,6 +3552,8 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
   );
   const sharedSection = await screen.findByRole("region", { name: "Loop settings for mac" });
   expect(await within(sharedSection).findByText(/Target acme\/lane-repo · stops at/)).toBeVisible();
+  expect(sharedSection.querySelector("details")).not.toHaveAttribute("open");
+  toggle("Loop settings for mac");
   const sharedTarget = within(sharedSection).getByRole("group", { name: "Target" });
   expect(within(sharedTarget).getByText("acme/lane-repo · whole repository")).toBeVisible();
   expect(within(sharedTarget).queryByRole("button")).toBeNull();
@@ -3558,6 +3563,7 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
   stubService(serviceDoc({ lane: "linux" }));
   renderCard({ refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) } }, "linux");
   const unlinkedSection = await screen.findByRole("region", { name: "Loop settings for linux" });
+  expect(unlinkedSection.querySelector("details")).toHaveAttribute("open");
   expect(within(unlinkedSection).getByText(/No target: runs wait/)).toBeVisible();
   expect(within(unlinkedSection).getByText("None linked for this lane.")).toBeVisible();
   expect(within(unlinkedSection).queryByText(/acme\/workflow-repo|acme\/lane-repo/)).toBeNull();
