@@ -75,6 +75,7 @@ Its `runs-p` paragraph says a task page's run rows appear and take a regrade wit
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
 The Runs guide says a failed workbench recheck shows its message once, and that the message is gone when the group is opened again after the read succeeds.
+Its `runs-row-updates-p-4` paragraph says Tokens and Cost for a table's first four group rows fill first, and the remaining rows fill as their reads finish.
 The Workbench guide explains when a batched rubric with separate evidence files needs a CLI judge and why its source stays read-only.
 Its Criteria section explains how to distinguish read-only rows with the same ID by their source paths and where to check a Python syntax error.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,

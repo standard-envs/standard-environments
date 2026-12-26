@@ -48,9 +48,12 @@ function gridHeight(container: HTMLElement | null, rows: readonly HTMLElement[],
   );
 }
 
+/** Default visible row count shared with callers that prioritize rows for reading. */
+export const FOUR_ROW_SCROLL_DEFAULT_ROWS = 4;
+
 /** Bound a table or list viewport to its header and first *rows* rows (four unless named),
  * including wrapped content. */
-export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelector, rowHeight, grid = false, rows: shown = 4 }: {
+export function FourRowScroll({ children, label, viewportRef, onScroll, rowSelector, rowHeight, grid = false, rows: shown = FOUR_ROW_SCROLL_DEFAULT_ROWS }: {
   children: ReactNode;
   label: string;
   viewportRef?: RefObject<HTMLDivElement | null>;

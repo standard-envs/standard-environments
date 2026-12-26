@@ -6,6 +6,7 @@ import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import { RowLink } from "@/components/ui/row-link";
+import { FOUR_ROW_SCROLL_DEFAULT_ROWS } from "@/components/four-row-scroll";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { taskPageHref } from "@/lib/task-links";
@@ -273,17 +274,21 @@ export function CompletedRunsTable({
     const loaded = total ? null : bestLoadedTrial(members);
     return [key, total ? { id: total.bestTrialId, reward: total.bestReward } : { id: loaded?.id ?? null, reward: loaded?.reward ?? null }];
   }));
-  const bestTrialIds = groups.flatMap(([key, members]) => {
+  const bestTrialIdsByGroup = new Map(groups.map(([key, members]) => {
     const id = bestByGroup.get(key)?.id;
     const owner = id ? members.find((member) => member.trialIds.includes(id)) : undefined;
     // The best trial may sit on a run not loaded yet; its summary is read by id.
-    return id && (!owner || (owner.trialSummariesDeferred && !owner.trialSummaries?.[id])) ? [id] : [];
-  });
-  const expandedTrialIds = groups.flatMap(([key, members]) => expanded.has(key)
+    return [key, id && (!owner || (owner.trialSummariesDeferred && !owner.trialSummaries?.[id])) ? [id] : []] as const;
+  }));
+  const expandedTrialIdsByGroup = new Map(groups.map(([key, members]) => [key, expanded.has(key)
     ? members.filter((member) => member.trialSummariesDeferred).flatMap((member) => member.trialIds.filter((id) => !member.trialSummaries?.[id]))
-    : []);
+    : []] as const));
+  const bestTrialIds = groups.flatMap(([key]) => bestTrialIdsByGroup.get(key) ?? []);
+  const expandedTrialIds = groups.flatMap(([key]) => expandedTrialIdsByGroup.get(key) ?? []);
   const requestedTrialIds = [...new Set([...bestTrialIds, ...expandedTrialIds])];
-  const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : []);
+  const priorityTrialIds = groups.slice(0, FOUR_ROW_SCROLL_DEFAULT_ROWS)
+    .flatMap(([key]) => [...(bestTrialIdsByGroup.get(key) ?? []), ...(expandedTrialIdsByGroup.get(key) ?? [])]);
+  const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : [], active ? priorityTrialIds : []);
   const ladder = [...new Set([...totalByGroup.values()].flatMap((total) => Object.keys(total?.passAtK ?? {}).map(Number)))]
     .sort((a, b) => a - b);
   const rateStart = Math.min(passRateStart, Math.max(0, Math.floor((ladder.length - 1) / PASS_RATE_COLUMNS) * PASS_RATE_COLUMNS));

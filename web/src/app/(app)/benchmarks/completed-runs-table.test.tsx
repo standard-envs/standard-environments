@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { readFileSync } from "node:fs";
 import type { ReactElement } from "react";
@@ -618,6 +618,40 @@ it("offers all rounds for a paginated singleton and omits first-job aggregate to
   expect(within(aggregate).queryByText(/first upload/)).not.toBeInTheDocument();
   expect(screen.getByText("3 rounds")).not.toHaveAttribute("title");
   expect(screen.getByText("3 rounds")).not.toHaveAttribute("aria-label");
+});
+
+/** The first four visible group rows fill before the rest of a longer table is read. */
+it("reads the first four group rows before offscreen groups", async () => {
+  const configuration = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
+  const ids = Array.from({ length: 8 }, (_, index) => `best-${index}`);
+  const runs = ids.map((id, index) => run({
+    jobId: `job-${index}`, taskId: `task-${index}`, taskVersion: 1,
+    evaluationConfigurations: [{ ...configuration, digest: `digest-${index}` }],
+    trialIds: [id], trialRewards: { [id]: 1 }, trialSummariesDeferred: true,
+  }));
+  type Summary = NonNullable<Run["trialSummaries"]>[string];
+  const pending: { resolve: (value: Record<string, Summary>) => void; reject: (error: Error) => void }[] = [];
+  const load = vi.spyOn(runsApi, "fetchRunTrialSummaries").mockImplementation(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+  renderTable(<CompletedRunsTable ariaLabel="Visible summaries" runs={runs} groupRounds />);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  expect(load.mock.calls[0][0]).toEqual(ids.slice(0, 4));
+  const summary = (index: number): Summary => ({
+    started_at: null, finished_at: null, agent: "codex", agent_version: null, model: null,
+    reasoning_efforts: [], retained_metrics: null, n_input_tokens: 10, n_output_tokens: 5, cost_usd: index + 1,
+  });
+  await act(async () => pending[0].resolve(Object.fromEntries(ids.slice(0, 4).map((id, index) => [id, summary(index)]))));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(load.mock.calls[1][0]).toEqual(ids.slice(4));
+  const rows = screen.getByRole("table", { name: "Visible summaries" }).querySelectorAll<HTMLElement>("tbody tr");
+  for (const [index, row] of [...rows].slice(0, 4).entries()) {
+    expect(within(row).getByText(`$${index + 1}.00`)).toBeInTheDocument();
+  }
+  expect(screen.getAllByText("Loading usage…")).toHaveLength(8);
+  await act(async () => pending[1].resolve(Object.fromEntries(ids.slice(4).map((id, index) => [id, summary(index + 4)]))));
+  await waitFor(() => expect(screen.queryByText("Loading usage…")).not.toBeInTheDocument());
+  for (const [index, row] of [...rows].slice(4).entries()) {
+    expect(within(row).getByText(`$${index + 5}.00`)).toBeInTheDocument();
+  }
 });
 
 /** The best trial loads while collapsed; expansion requests the other trials. */
