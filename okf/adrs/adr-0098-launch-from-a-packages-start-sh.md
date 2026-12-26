@@ -127,8 +127,8 @@ Self-hosted judges are left out, as they take no login. Otherwise the script gra
 page offers what a script can take, asks for no login, and writes the judge to
 `start_sh.env`. The page cannot tell when the images or the Compose file make the launcher
 grade. The API then writes the picked login into `.env`. A sign-in that is a file does not
-fit there, and a judge only our gateway serves cannot be reached from there, so such a
-judge cannot run.
+fit there, nor does a Codex judge's API proxy, whose address needs `/v1` added. A judge only
+our gateway serves cannot be reached from there. None of these three judges can run then.
 
 [ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
 JSON or TOML roster files and prepare a private copy before package restoration.

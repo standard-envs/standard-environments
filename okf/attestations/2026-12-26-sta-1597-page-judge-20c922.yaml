@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: searched the note for llms; its one mention says the file is a hand-written description, which still holds. The rest was not read."
   details: "No note text changes: one sentence of llms.txt changed."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T06:04:59.187951Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the page's judge picker against start_env.judge_login_env, and printed the names gateway_channel_for gives a Claude and a Codex judge's proxy. The rest of the ADR was not re-read."
+  details: "Names the third pick that cannot run when the script grades: a Codex judge on an API proxy."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T06:05:03.952310Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on the Import from GitHub guide's start.sh sections against the guide's judge item. It says the guide covers the ordinary picker and what is not offered, not which picks fail. The rest of the note was not re-read."
+  details: "No note text changes: the guide's judge item names a third pick that works only when the platform grades."
