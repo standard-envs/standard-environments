@@ -34,9 +34,10 @@ bytes and format. A launcher that stages its own copy can omit an absent mirror.
 
 The reader resolves `cli`, `model` and `reasoning`, plus typed options when the caller
 supplies existing registry descriptors for the selected harness. It returns the exact
-locations of requested fields and records whether each value is present. This distinguishes
-absent values from null, false and zero. Missing or ambiguous selected rows, unreadable
-inputs, unequal mirrors and unbound or ill-typed fields fail the selection as a whole.
+locations of requested fields and records whether each value is present. A field declared
+in both the ordinary and native inputs has a separate result for each file. Value presence
+distinguishes absent values from null, false and zero. Missing or ambiguous selected rows,
+unreadable inputs, unequal mirrors and unbound or ill-typed fields fail the selection as a whole.
 Archive or version mismatch fails before file reads. A request with no selected fields
 returns an empty result. A selection without a declaration returns no native binding.
 

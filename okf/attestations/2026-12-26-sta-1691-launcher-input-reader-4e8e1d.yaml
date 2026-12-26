@@ -12,3 +12,10 @@
   status: pass
   method: "Read the new link and launcher boundary against launcher_inputs.py and the ordinary writer in start_sh.py. The grading, credentials and results sections were outside this reread."
   details: "Link the declaration reader from the existing package launcher contract."
+- note: "okf/adrs/adr-0104-read-declared-launcher-inputs.md"
+  by: "codex/sta-1691-launcher-input-reader"
+  at: "2026-12-26T20:24:08.617102Z"
+  kind: reread
+  status: pass
+  method: "Read the revised result-location paragraph against resolve_launcher_inputs and the selected ordinary and native source regression. Read the adjacent presence and failure wording against the two root tests."
+  details: "Describe the separate result for each declared input carrying the selected field."

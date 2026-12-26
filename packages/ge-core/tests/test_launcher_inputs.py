@@ -17,6 +17,7 @@ from ge_core.harbor.launcher_inputs import (
     resolve_launcher_inputs,
 )
 from ge_core.layer_manifest import tree_entries
+from ge_core.storage_stream import SMALL_OBJECT_BYTES
 from ge_core.task_tree import ManifestPath, ManifestTree
 
 _TASK = UUID(int=17)
@@ -441,3 +442,59 @@ def test_declaration_refuses_shared_mirror_path() -> None:
         LauncherInputDeclaration(
             task_id=_TASK, archive_digest=_ARCHIVE, inputs=(first, second)
         )
+
+
+def test_resolves_shared_field_in_ordinary_and_native_inputs(tmp_path: Path) -> None:
+    """One pick can require distinct locations in the ordinary and native rosters."""
+    _write_files(
+        tmp_path,
+        {
+            "task.toml": _TASK_TOML,
+            _NATIVE: b'{"workers":{"slot-a":{"model":"native"}}}',
+        },
+    )
+    ordinary = _source(
+        "task.toml",
+        roster=["metadata", "team", "members"],
+        name_key="name",
+        members={"blue": {"name": "blue", "fields": ["model"]}},
+    )
+    declaration = LauncherInputDeclaration(
+        task_id=_TASK, archive_digest=_ARCHIVE, inputs=(ordinary, _source())
+    )
+    result = resolve_launcher_inputs(
+        tmp_path,
+        declaration,
+        task_id=_TASK,
+        archive_digest=_ARCHIVE,
+        picks={"blue": MemberPick(frozenset({"model"}))},
+    )
+    assert result is not None
+    assert [(field.path, field.location, field.value) for field in result] == [
+        ("task.toml", ("metadata", "team", "members", 0, "model"), "shared"),
+        (_NATIVE, ("workers", "slot-a", "model"), "native"),
+    ]
+
+
+@pytest.mark.parametrize("manifest", [False, True], ids=["directory", "manifest"])
+def test_reader_accepts_input_already_available_above_fetch_default(
+    tmp_path: Path, manifest: bool
+) -> None:
+    """A verified view can already hold a roster above the default fetch size."""
+    raw = b'{"workers":{"slot-a":{"model":"shared"}}}' + b" " * SMALL_OBJECT_BYTES
+    files = {"task.toml": _TASK_TOML, _NATIVE: raw}
+    _write_files(tmp_path, files)
+    root = (
+        ManifestTree(tuple(tree_entries(tmp_path)), files).root
+        if manifest
+        else tmp_path
+    )
+    result = resolve_launcher_inputs(
+        root,
+        _declaration(_source()),
+        task_id=_TASK,
+        archive_digest=_ARCHIVE,
+        picks={"blue": MemberPick(frozenset({"model"}))},
+    )
+    assert result is not None and len(result) == 1
+    assert result[0].value == "shared"

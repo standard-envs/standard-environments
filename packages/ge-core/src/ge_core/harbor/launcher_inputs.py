@@ -24,7 +24,6 @@ from ge_cli_core.repo_manifest import relative_repo_path
 from ge_cli_core.team import workflow
 from ge_core.harbor.launch_options import LaunchOption, LaunchOptionKind, Scalar
 from ge_core.models.common import Digest
-from ge_core.storage_stream import SMALL_OBJECT_BYTES
 from ge_core.task_tree import LazyFiles, ManifestPath, NotFetched
 
 _TASK_FILE = "task.toml"
@@ -153,7 +152,7 @@ def _read(root: Path | ManifestPath, relative: str) -> bytes:
         if isinstance(path.tree.files, LazyFiles) or path.as_posix() in path.tree.edits:
             raise LauncherInputError(f"{relative}: expected prefetched archive bytes")
     try:
-        return read_confined_bytes(path, root=root, max_bytes=SMALL_OBJECT_BYTES)
+        return read_confined_bytes(path, root=root)
     except (OSError, NotFetched):
         raise LauncherInputError(
             f"{relative}: cannot read the archived input"
@@ -309,6 +308,8 @@ def resolve_launcher_inputs(
     for name, pick in selected.items():
         _named_row(members, "name", name, _TASK_FILE)
         kinds[name] = _field_types(name, pick, registry)
+    # A field can have distinct locations in the ordinary and native inputs.
+    # Each result names its input file and row so both locations are retained.
     resolved = tuple(
         field
         for source in declaration.inputs
