@@ -1527,8 +1527,7 @@ describe("a reader at the newest step", () => {
 
   it("is taken to the transcript's end, not the box's, by the new steps button", () => {
     const { panel, size, scrolled, steps } = openInPanel("running", undefined, 300);
-    // The button is 37 px tall: what holds it or comes after it ends that much lower while it shows.
-    boxLayout(panel, (element) => {
+    boxLayout(panel, /** The button is 37 px tall: what holds it or comes after it ends that much lower while it shows. */ (element) => {
       const button = [...panel.querySelectorAll("button")].find((one) => one.textContent?.includes("1 new step"));
       return button && (element.contains(button) || button.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) ? 263 : 300;
     });

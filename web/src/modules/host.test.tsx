@@ -326,6 +326,7 @@ describe("ModuleInstance, end to end", () => {
 
 describe("ModuleHost", () => {
   it("gives a stack slot its own scroll box, and none when the page scrolls it", () => {
+    /** The trial page's transcript slot, drawn with or without *pageScrolls*. */
     const view = (pageScrolls?: boolean) => render(
       <ModuleHost layout={trialReviewLayout} slot="transcript" resources={resources} actions={{}}
         capabilities={CAPS.admin} pageScrolls={pageScrolls} />,
