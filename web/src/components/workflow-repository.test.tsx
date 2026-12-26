@@ -41,7 +41,7 @@ function renderWorkflow({ refinement, owner = USER, sources = [source(EVALS, "ac
   const reads: Record<string, [number, unknown]> = {
     "/trace-folders": [200, [folder]],
     [`/trace-folders/${WORKFLOW}`]: [200, { ...folder, groups: [], refinement }],
-    [`/workflows/${WORKFLOW}/runs`]: [200, { runs: [] }],
+    [`/workflows/${WORKFLOW}/lanes`]: [200, { lanes: [] }],
     "/repo-sources": [200, sources],
     [`/repo-sources/${EVALS}/tree`]: tree,
     [`/repo-sources/${TOOLS}/tree`]: tree,
@@ -76,7 +76,7 @@ afterEach(() => {
 
 it.each([null, undefined])("draws nothing about repositories when refinement is %s", async (refinement) => {
   const { row } = renderWorkflow({ refinement });
-  expect(await within(await row()).findByText("No uploads yet.")).toBeInTheDocument();
+  expect(await within(await row()).findByText("No runs yet.")).toBeInTheDocument();
   expect(within(await row()).queryByText(/repository/i)).toBeNull();
 });
 
