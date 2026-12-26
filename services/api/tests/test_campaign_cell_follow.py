@@ -304,6 +304,85 @@ CANDIDATE_COLUMNS = (
 )
 
 
+PROBE = ("has_any_campaign", "has_live_campaign")
+REDUCED = ("campaign_id", "tile_id", "kind")
+
+
+async def test_empty_campaign_probe_skips_tile_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty campaign table skips tile reads and outside score construction."""
+    session = Reads({PROBE: [[(False, False)]]})
+    tiles = Mock(wraps=campaigns._event_score_tiles)
+    monkeypatch.setattr(campaigns, "_event_score_tiles", tiles)
+    result = await campaign_cells.read_follow_candidates(session, [uuid4()])
+    assert result == campaigns.FollowScoreCandidates(set(), {}, set(), set())
+    tiles.assert_not_called()
+    assert list(session.asked) == [PROBE]
+    assert ["filling", "open"] in bound(session.asked[PROBE][0])
+
+
+async def test_inactive_campaigns_keep_carries_and_comparisons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ended tiles and unpublished setups still follow without an outside score read."""
+    ended, pending = campaign_stub(library=False), campaign_stub(library=True)
+    task = uuid4()
+    session = Reads(
+        {
+            PROBE: [[(True, False)]],
+            REDUCED: [
+                [
+                    (ended.campaign_id, task, "ordinary"),
+                    (pending.campaign_id, task, "setup"),
+                    (ended.campaign_id, None, "comparison"),
+                ]
+            ],
+        }
+    )
+    tiles = Mock(wraps=campaigns._event_score_tiles)
+    monkeypatch.setattr(campaigns, "_event_score_tiles", tiles)
+    result = await campaign_cells.read_follow_candidates(
+        session, [], [("acme", "alpha")], withdrawing=True
+    )
+    assert result == campaigns.FollowScoreCandidates(
+        {(ended.campaign_id, task)}, {}, {pending.campaign_id}, {ended.campaign_id}
+    )
+    tiles.assert_not_called()
+    (reduced,) = session.asked[REDUCED]
+    assert ["filling", "open"] in bound(reduced)
+    assert "live" in bound(reduced)
+
+
+@pytest.mark.parametrize("ordinary", [False, True])
+async def test_a_new_live_campaign_replaces_reduced_candidates(ordinary: bool) -> None:
+    """A new live row triggers full discovery even without any ordinary matches."""
+    here = campaign_stub(library=False)
+    stale, task = uuid4(), uuid4()
+    rows: list[tuple[UUID, UUID | None, str]] = (
+        [(here.campaign_id, stale, "ordinary")] if ordinary else []
+    )
+    rows.append((here.campaign_id, None, "live"))
+    session = Reads(
+        {
+            PROBE: [[(True, False)]],
+            REDUCED: [rows],
+            CANDIDATE_COLUMNS: [
+                [CandidateRow(*score(here, task, uuid4()), "outside", 7)]
+            ],
+        }
+    )
+    result = await campaign_cells.read_follow_candidates(session, [uuid4()])
+    assert result == campaigns.FollowScoreCandidates(
+        set(), {(here.campaign_id, task): 7}, set(), set()
+    )
+    assert [len(session.asked[key]) for key in (PROBE, REDUCED, CANDIDATE_COLUMNS)] == [
+        1,
+        1,
+        1,
+    ]
+
+
 async def test_read_follow_candidates_classifies_matching_scores_and_targets() -> None:
     """One snapshot yields ordinary, Library, Community, setup and comparison keys."""
     here = campaign_stub(library=True)
@@ -315,6 +394,7 @@ async def test_read_follow_candidates_classifies_matching_scores_and_targets() -
     job_id = uuid4()
     session = Reads(
         {
+            PROBE: [[(True, True)]],
             CANDIDATE_COLUMNS: [
                 [
                     candidate(here, regular, "ordinary"),
@@ -326,7 +406,7 @@ async def test_read_follow_candidates_classifies_matching_scores_and_targets() -
                     ),
                     CandidateRow(*score(repeated, refused_task, uuid4()), "outside", 2),
                 ]
-            ]
+            ],
         }
     )
 

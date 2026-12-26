@@ -47,7 +47,7 @@ from ge_api.services.owned_run_deletion import (
     lock_job_identities,
     regrade_lineage,
 )
-from ge_api.services.run_groups import request_group_cancel
+from ge_api.services.run_groups import request_groups_cancel
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.run_purge import preview_job_ids
 from ge_api.services.task_access import is_published
@@ -384,8 +384,7 @@ async def delete_benchmark(
     # This commit's archive or delete rewrites the members' keys too; run groups lock
     # first, as `lock_versions` takes them before member rows.
     await lock_benchmark_writes(session, benchmark_id)
-    for group in groups:
-        await request_group_cancel(session, group)
+    await request_groups_cancel(session, groups)
     from ge_api.services.canonical_task_counts import queue_benchmark_families
 
     await queue_benchmark_families(session, benchmark_id)

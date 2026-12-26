@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import custom_benchmark_limits
+from ge_api.db.base import uuid_array
 from ge_api.db.batch_handle_sql import durable_batch_handle
 from ge_api.db.session import (
     ask_at_commit,
@@ -123,7 +124,7 @@ from ge_api.services.run_group_failures import (
     failure_trials,
 )
 from ge_api.services.run_group_lanes import team_lane_refusal
-from ge_api.services.run_group_settlement import unsettled
+from ge_api.services.run_group_settlement import unsettled_group_ids
 from ge_api.services.run_group_visibility import (
     _contributing_trial_ids,
     _group_list_audience,
@@ -2098,23 +2099,44 @@ async def request_group_cancel(
     The caller holds the group lock, authorizes the request and commits."""
     # The owner route selects grader cancellation by campaign membership. Only the
     # operator route sets include_running, and campaign end and deletion use defaults.
-    # Review (this asks for jobs the cancel did not touch) does not hold: the commit's
-    # ask re-reads the run under its lock, so a cancel and a last job committing
-    # together see it end, and a run still going asks for nothing.
-    # Read before the stamps below, which settle a failed job awaiting its retry.
-    jobs, was_open = await _lock_for_run_end(session, group)
+    await request_groups_cancel(
+        session,
+        [group],
+        include_running=include_running,
+        cancel_unstarted_graders=cancel_unstarted_graders,
+    )
+
+
+async def request_groups_cancel(
+    session: AsyncSession,
+    groups: Sequence[RunGroup],
+    *,
+    include_running: bool = False,
+    cancel_unstarted_graders: bool = False,
+) -> None:
+    """Cancel the caller's locked groups and register their commit work together."""
+    if not groups:
+        return
+    jobs = await _lock_for_run_end(session, groups)
+    # A cancel settles a failed job awaiting retry. Read its group before stamping.
+    open_groups = (
+        await unsettled_group_ids(session, {gid for gid, _ in jobs}) if jobs else set()
+    )
     requested_at = datetime.now(UTC)
-    wake_grader = group.cancel_requested_at is None and cancel_unstarted_graders
-    group_cancel_at = group.cancel_requested_at or requested_at
-    group.cancel_requested_at = group_cancel_at
+    wake_grader = False
+    by_id = {group.group_id: group for group in groups}
+    for group in groups:
+        if group.cancel_requested_at is None:
+            group.cancel_requested_at = requested_at
+            wake_grader = cancel_unstarted_graders
     unstarted = {
         job.job_id
-        for job in jobs
+        for _, job in jobs
         if job.status not in _TERMINAL and not _has_started(job)
     }
     batch_unstarted = {
         job.job_id
-        for job in jobs
+        for _, job in jobs
         if job.job_id in unstarted
         and job.environment == RunnerEnvironment.GCPBATCH.value
     }
@@ -2123,12 +2145,12 @@ async def request_group_cancel(
         # The grader must still get the worker's started check, never a force stamp.
         grading = await session.scalars(
             sa.select(JobSubmission.job_id).where(
-                JobSubmission.job_id.in_(batch_unstarted),
+                JobSubmission.job_id == sa.any_(uuid_array(batch_unstarted)),
                 durable_batch_handle()["phase"].astext == BatchPhase.GRADER.value,
             )
         )
         unstarted.difference_update(grading)
-    for job in jobs:
+    for group_id, job in jobs:
         failed = (
             job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED
         )
@@ -2148,38 +2170,36 @@ async def request_group_cancel(
             and job.cancel_requested_at is None
             and job.batch_grader_cancel_requested_at is None
         ):
-            job.batch_grader_cancel_requested_at = group_cancel_at
+            job.batch_grader_cancel_requested_at = by_id[group_id].cancel_requested_at
             wake_grader = True
     if wake_grader:
         wake_dispatcher_on_commit(session.sync_session)
-    if was_open:
-        # A run whose last open job awaited its retry ends here with no status change,
-        # so no drain sees it end; its commit asks, after every row its caller locks.
-        ask_at_commit(session, [job.job_id for job in jobs])
+    if open_groups:
+        # The commit rechecks each run under lock, including its settled siblings.
+        ask_at_commit(session, {job.job_id for gid, job in jobs if gid in open_groups})
 
 
 async def _lock_for_run_end(
-    session: AsyncSession, group: RunGroup
-) -> tuple[tuple[JobSubmission, ...], bool]:
-    """Lock the group's current jobs, after its row and before any board mark, as a
-    job's drain takes its row then the mark; returns them and whether one was open."""
-    current_job_ids = (
-        sa.select(RunGroupAttemptCurrentExecution.job_id)
-        .join(
-            RunGroupAttemptSlot,
-            RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
-        )
-        .where(RunGroupAttemptSlot.group_id == group.group_id)
+    session: AsyncSession, groups: Sequence[RunGroup]
+) -> Sequence[tuple[UUID, JobSubmission]]:
+    """Lock current jobs in job ID order after the group rows and before board marks."""
+    current = RunGroupAttemptCurrentExecution
+    slot = RunGroupAttemptSlot
+    pairs = (
+        sa.select(slot.group_id, current.job_id)
+        .join(current, current.slot_id == slot.slot_id)
+        .where(slot.group_id == sa.any_(uuid_array(group.group_id for group in groups)))
         .distinct()
+        .subquery()
     )
-    jobs = tuple(
-        await session.scalars(
-            sa.select(JobSubmission)
-            .where(JobSubmission.job_id.in_(current_job_ids))
-            .with_for_update(key_share=True)
-        )
+    locked = await session.execute(
+        sa.select(pairs.c.group_id, JobSubmission)
+        .options(sa.orm.raiseload("*"))
+        .join(JobSubmission, JobSubmission.job_id == pairs.c.job_id)
+        .order_by(JobSubmission.job_id)
+        .with_for_update(key_share=True, of=JobSubmission)
     )
-    return jobs, await unsettled(session, [group.group_id])
+    return locked.tuples().all()
 
 
 async def fail_fast_queued_run_group_siblings(

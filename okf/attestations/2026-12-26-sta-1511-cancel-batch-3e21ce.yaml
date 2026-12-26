@@ -1,0 +1,30 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1511-cancel-batch"
+  at: "2026-12-26T10:05:15.511229Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited cancellation passages in run-submission and custom-benchmarks against benchmark_deletion.delete_benchmark, campaigns._end, run_groups.request_groups_cancel and _lock_for_run_end, durable_batch_handle and run_group_settlement._unsettled_query. Did not review the rest of these notes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1511-cancel-batch"
+  at: "2026-12-26T10:05:15.511229Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited cancellation passages in run-submission and custom-benchmarks against benchmark_deletion.delete_benchmark, campaigns._end, run_groups.request_groups_cancel and _lock_for_run_end, durable_batch_handle and run_group_settlement._unsettled_query. Did not review the rest of these notes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1511-cancel-batch"
+  at: "2026-12-26T10:05:16.766666Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited follow and settlement passages against campaign_cells.read_follow_candidates and follow_queued_jobs, campaigns.follow_score_candidates, campaign_follow_asks, the score_projection follow and settlement calls, run_groups.request_groups_cancel and run_ends.ask_settled_now. Did not review the rest of these notes."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1511-cancel-batch"
+  at: "2026-12-26T10:05:16.766666Z"
+  kind: reread
+  status: pass
+  method: "Checked the edited follow and settlement passages against campaign_cells.read_follow_candidates and follow_queued_jobs, campaigns.follow_score_candidates, campaign_follow_asks, the score_projection follow and settlement calls, run_groups.request_groups_cancel and run_ends.ask_settled_now. Did not review the rest of these notes."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "codex/sta-1511-cancel-batch"
+  at: "2026-12-26T10:05:18.015712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for benchmark_deletion and deletion references and checked decision 7 against both cleanup sequences in benchmark_deletion.py. Did not review the full ADR."

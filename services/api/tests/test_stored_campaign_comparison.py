@@ -224,13 +224,15 @@ async def test_score_follow_marks_only_the_discovered_comparison():
     session.begin_nested = Mock(return_value=AsyncMock())
     candidates = Mock()
     candidates.all.return_value = [row]
-    session.execute.side_effect = [candidates, None]
+    probe = Mock()
+    probe.one.return_value = (True, True)
+    session.execute.side_effect = [probe, candidates, None]
 
     assert not await campaign_cells.follow_queued_jobs(session, {UUID(int=2)})
 
-    assert session.execute.await_count == 2
+    assert session.execute.await_count == 3
     mark = (
-        session.execute.await_args_list[1].args[0].compile(dialect=postgresql.dialect())
+        session.execute.await_args_list[2].args[0].compile(dialect=postgresql.dialect())
     )
     assert "pending =" in str(mark)
     assert [CAMPAIGN_ID] in mark.params.values()
@@ -245,7 +247,9 @@ async def test_known_comparison_is_cleared_when_a_later_follow_fails(monkeypatch
     candidates.all.return_value = [scored]
     session = AsyncMock()
     session.begin_nested = Mock(return_value=AsyncMock())
-    session.execute.side_effect = [candidates, None, None]
+    probe = Mock()
+    probe.one.return_value = (True, True)
+    session.execute.side_effect = [probe, candidates, None, None]
     apply = AsyncMock(side_effect=RuntimeError("lock"))
     monkeypatch.setattr(campaign_cells, "follow_jobs", apply)
 
@@ -254,12 +258,12 @@ async def test_known_comparison_is_cleared_when_a_later_follow_fails(monkeypatch
     )
 
     apply.assert_awaited_once()
-    assert session.execute.await_count == 3
+    assert session.execute.await_count == 4
     assert "INSERT INTO campaign_follow_asks" in str(
-        session.execute.await_args_list[1].args[0]
+        session.execute.await_args_list[2].args[0]
     )
     mark = (
-        session.execute.await_args_list[2].args[0].compile(dialect=postgresql.dialect())
+        session.execute.await_args_list[3].args[0].compile(dialect=postgresql.dialect())
     )
     assert "CASE WHEN true THEN NULL" in str(mark)
     assert [CAMPAIGN_ID] in mark.params.values()

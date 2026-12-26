@@ -19,10 +19,12 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from selected_reads_support import Reads, bound
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import make_transient_to_detached
+from sqlalchemy.orm import make_transient_to_detached, raiseload
 from test_run_group_skill_overlay_visibility import _patch_calc_helpers, _Result
 
+from ge_api.db.session import SETTLED_KEY
 from ge_api.db.tables import (
     JobCredential,
     JobEnv,
@@ -833,6 +835,118 @@ async def test_a_cap_of_three_admits_three_and_the_fourth_when_one_ends(
     assert second.reservations == {jobs[3].job_id: 1}
 
 
+async def test_cancel_empty_group_stamps_without_a_settlement_read() -> None:
+    """The job lock alone establishes that an empty group owes no settlement ask."""
+    group = RunGroup(group_id=uuid4())
+    session = Reads({}, scalars=[[]])
+    session.sync_session = SimpleNamespace(info={})
+    await run_groups.request_group_cancel(session, group)
+    assert group.cancel_requested_at is not None
+    assert session.sync_session.info == {}
+    assert sum(map(len, session.asked.values())) == 1
+
+
+@pytest.mark.parametrize("count", [0, 115])
+async def test_cancel_jobless_groups_together(count: int) -> None:
+    """An empty selection needs no read, a nonempty one locks jobs once."""
+    groups = [RunGroup(group_id=uuid4()) for _ in range(count)]
+    session = Reads({}, scalars=[[]])
+    session.sync_session = SimpleNamespace(info={})
+    await run_groups.request_groups_cancel(session, groups)
+    assert all(group.cancel_requested_at is not None for group in groups)
+    assert session.sync_session.info == {}
+    assert sum(map(len, session.asked.values())) == (1 if count else 0)
+    if groups:
+        (lock,) = session.asked[("group_id", "JobSubmission")]
+        assert set(bound(lock)[0]) == {group.group_id for group in groups}
+
+
+@pytest.mark.parametrize("operator", [False, True])
+async def test_cancel_asks_for_open_groups_and_preserves_grader_requests(
+    monkeypatch: pytest.MonkeyPatch, operator: bool
+) -> None:
+    """Ask for siblings in open groups and keep earlier cancellation stamps."""
+    old = datetime(2026, 12, 1, tzinfo=UTC)
+    first = RunGroup(group_id=uuid4(), paused_at=old)
+    second = RunGroup(group_id=uuid4(), cancel_requested_at=old)
+    settled = RunGroup(group_id=uuid4())
+    queued, sibling, grader, previous, failed = [
+        JobSubmission(job_id=uuid4(), status=status, environment="gcpbatch")
+        for status in (
+            RunStatus.PENDING,
+            RunStatus.SUCCEEDED,
+            RunStatus.RUNNING,
+            RunStatus.RUNNING,
+            RunStatus.FAILED,
+        )
+    ]
+    previous.batch_grader_cancel_requested_at = old
+    failed.cancel_requested_at = old
+    rows = [
+        (first.group_id, queued),
+        (first.group_id, sibling),
+        (second.group_id, grader),
+        (second.group_id, previous),
+        (settled.group_id, failed),
+    ]
+    session = Reads(
+        {
+            ("group_id", "JobSubmission"): [rows],
+            ("group_id",): [[first.group_id, second.group_id]],
+            ("job_id",): [[grader.job_id, previous.job_id]],
+        }
+    )
+    session.sync_session = SimpleNamespace(info={})
+    wake = MagicMock()
+    monkeypatch.setattr(run_groups, "wake_dispatcher_on_commit", wake)
+    ask = MagicMock(wraps=run_groups.ask_at_commit)
+    monkeypatch.setattr(run_groups, "ask_at_commit", ask)
+    await run_groups.request_groups_cancel(
+        session,
+        [first, second, settled],
+        include_running=operator,
+        cancel_unstarted_graders=not operator,
+    )
+    assert (
+        first.cancel_requested_at is not None
+        and settled.cancel_requested_at is not None
+    )
+    assert second.cancel_requested_at == failed.cancel_requested_at == old
+    assert queued.cancel_requested_at == first.cancel_requested_at
+    assert sibling.cancel_requested_at is None
+    assert previous.batch_grader_cancel_requested_at == old
+    assert (grader.cancel_requested_at is not None) == operator
+    assert (previous.cancel_requested_at is not None) == operator
+    assert grader.batch_grader_cancel_requested_at == (None if operator else old)
+    assert wake.call_count == (0 if operator else 1)
+    assert ask.call_count == 1
+    assert session.sync_session.info[SETTLED_KEY] == {
+        queued.job_id,
+        sibling.job_id,
+        grader.job_id,
+        previous.job_id,
+    }
+    (lock,) = session.asked[("group_id", "JobSubmission")]
+    # Several slots can share a job. Lock one row per group and job.
+    pairs = lock.selected_columns.group_id.table.element
+    assert pairs._distinct and list(pairs.selected_columns.keys()) == [
+        "group_id",
+        "job_id",
+    ]
+    assert tuple(col.key for col in lock._order_by_clauses) == ("job_id",)
+    assert lock._for_update_arg.key_share and not lock._for_update_arg.read
+    assert [table.name for table in lock._for_update_arg.of] == ["job_submissions"]
+    # The seven select-in relationships otherwise load after the job lock.
+    no_relations: Any = raiseload("*")
+    assert no_relations.strategy in [option.strategy for option in lock._with_options]
+    assert sum(map(len, session.asked.values())) == (2 if operator else 3)
+    if not operator:
+        (handles,) = session.asked[("job_id",)]
+        assert {queued.job_id, grader.job_id, previous.job_id} in [
+            set(value) for value in bound(handles) if isinstance(value, list)
+        ]
+
+
 async def test_cancel_stops_queued_slots_and_leaves_started_ones(
     monkeypatch: pytest.MonkeyPatch, grid: Any
 ) -> None:
@@ -842,10 +956,15 @@ async def test_cancel_stops_queued_slots_and_leaves_started_ones(
     for job in jobs[:3]:
         job.status = RunStatus.RUNNING
     monkeypatch.setattr(run_groups, "_has_started", lambda job: job.job_id in started)
-    monkeypatch.setattr(
-        run_groups, "_lock_for_run_end", AsyncMock(return_value=(tuple(jobs), False))
+    session = Reads(
+        {
+            ("group_id", "JobSubmission"): [[(group.group_id, job) for job in jobs]],
+            ("group_id",): [[group.group_id]],
+            ("job_id",): [[]],
+        }
     )
-    await run_groups.request_group_cancel(Recorder(), group)  # type: ignore[arg-type]
+    session.sync_session = SimpleNamespace(info={})
+    await run_groups.request_group_cancel(session, group)
     assert group.cancel_requested_at is not None
     assert [job.cancel_requested_at is not None for job in jobs] == [False] * 3 + [
         True

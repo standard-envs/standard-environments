@@ -151,9 +151,11 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         """Record the key share the caller's own read took."""
         session.log.append(("key share", list(campaign_ids)))
 
-    async def request_group_cancel(session: Reads, group: RunGroup) -> None:
-        """Record the group whose cancel an end asked for."""
-        session.log.append(("cancel", group.group_id))
+    async def request_groups_cancel(
+        session: Reads, groups: Collection[RunGroup]
+    ) -> None:
+        """Record the ordered batch of groups an end cancels."""
+        session.log.append(("cancel", [group.group_id for group in groups]))
 
     async def project_before_locks(session: Reads) -> None:
         """Record the projection an end runs before its locks."""
@@ -186,7 +188,7 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(Reads, "refresh", refresh)
     monkeypatch.setattr(campaigns, "returned_finished_tiles", returned_finished_tiles)
     monkeypatch.setattr(campaigns, "note_key_shares", note_key_shares)
-    monkeypatch.setattr(campaigns, "request_group_cancel", request_group_cancel)
+    monkeypatch.setattr(campaigns, "request_groups_cancel", request_groups_cancel)
     monkeypatch.setattr(campaigns, "lock_campaigns", lock_campaigns)
     monkeypatch.setattr(score_projection, "project_before_locks", project_before_locks)
     monkeypatch.setattr(custom_benchmarks, "follow_closed", follow_closed)
