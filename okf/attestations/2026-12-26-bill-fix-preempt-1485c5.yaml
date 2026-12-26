@@ -82,3 +82,31 @@
   status: unknown
   method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
   details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/adrs/adr-0039-compute-charges-post-to-ledger.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T02:15:39.659617Z"
+  kind: reread
+  status: pass
+  method: "Read all 4 ADRs in full (adr-0039: 1-52, adr-0041: 1-39, adr-0047: 1-58, adr-0048: 1-113) against the diff; record_close accounting seam, usage_close_pending recovery, Stripe delivery, and transfer metering are unchanged."
+  details: "Re-read for ge-okf freshness after Spot exit-50001 preemption metering edits to ge_worker/metering.py."
+- note: "okf/adrs/adr-0041-terminal-compute-usage-recovery.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T02:15:39.659617Z"
+  kind: reread
+  status: pass
+  method: "Read all 4 ADRs in full (adr-0039: 1-52, adr-0041: 1-39, adr-0047: 1-58, adr-0048: 1-113) against the diff; record_close accounting seam, usage_close_pending recovery, Stripe delivery, and transfer metering are unchanged."
+  details: "Re-read for ge-okf freshness after Spot exit-50001 preemption metering edits to ge_worker/metering.py."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T02:15:39.659617Z"
+  kind: reread
+  status: pass
+  method: "Read all 4 ADRs in full (adr-0039: 1-52, adr-0041: 1-39, adr-0047: 1-58, adr-0048: 1-113) against the diff; record_close accounting seam, usage_close_pending recovery, Stripe delivery, and transfer metering are unchanged."
+  details: "Re-read for ge-okf freshness after Spot exit-50001 preemption metering edits to ge_worker/metering.py."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T02:15:39.659617Z"
+  kind: reread
+  status: pass
+  method: "Read all 4 ADRs in full (adr-0039: 1-52, adr-0041: 1-39, adr-0047: 1-58, adr-0048: 1-113) against the diff; record_close accounting seam, usage_close_pending recovery, Stripe delivery, and transfer metering are unchanged."
+  details: "Re-read for ge-okf freshness after Spot exit-50001 preemption metering edits to ge_worker/metering.py."
