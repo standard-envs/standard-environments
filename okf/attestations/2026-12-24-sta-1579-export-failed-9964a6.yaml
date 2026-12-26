@@ -1,0 +1,84 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:37.694177Z"
+  kind: reread
+  status: pass
+  method: "Read the whole Export passage under Analyze after its last edit, having checked it against ExportControl in benchmark-analyze.tsx, loadRunTraces, runTracesQuery and refusedRun, and against _project_metrics, _read_bounded_trajectories and open_job_trial in the API. The rest of the note was not re-read."
+  details: "An export asks a failed trace read once more, says how many trials' traces could not be read, and reads only those at the next press (STA-1579)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:39.677422Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence and the added text of the analyze-metrics-export paragraph in docs_seed/analyze.json after their edits. The rest of the note was not re-read."
+  details: "The paragraph now also says what happens when a trace can't be read (STA-1579)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:41.628325Z"
+  kind: reread
+  status: pass
+  method: "Read the CSV export section from its first line through the requested-target paragraph after its last edit; the added sentence was checked against ExportControl, runTracesQuery and loadRunTraces. The rest of the note was not re-read."
+  details: "A failed trace read is asked once more and counted on the page (STA-1579)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:44.339514Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for export CSV/button/control, exports, ExportControl, trace metrics, trace read, loadRunTraces, refusedRun, trace_error, trace_status, runTracesQuery, run-observability and query-client, and read the matching lines only: none says what a failed trace read does. zero-display-sync's matches are TypeScript module exports. The notes were not re-read."
+  details: "Only the export's handling of a failed trace read changed (STA-1579)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:44.339514Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for export CSV/button/control, exports, ExportControl, trace metrics, trace read, loadRunTraces, refusedRun, trace_error, trace_status, runTracesQuery, run-observability and query-client, and read the matching lines only: none says what a failed trace read does. zero-display-sync's matches are TypeScript module exports. The notes were not re-read."
+  details: "Only the export's handling of a failed trace read changed (STA-1579)."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:44.339514Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for export CSV/button/control, exports, ExportControl, trace metrics, trace read, loadRunTraces, refusedRun, trace_error, trace_status, runTracesQuery, run-observability and query-client, and read the matching lines only: none says what a failed trace read does. zero-display-sync's matches are TypeScript module exports. The notes were not re-read."
+  details: "Only the export's handling of a failed trace read changed (STA-1579)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:46.313609Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for the same terms; read the two matching lines and the lines around the query-client retry rule. The change to query-client.ts only exports refusedRun. The note was not re-read."
+  details: "No query retry or refusal behaviour changed (STA-1579)."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:48.293809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for the same export and trace-read terms and found no matching line. The notes were not re-read."
+  details: "benchmark-analyze.tsx changed only in the export control (STA-1579)."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:48.293809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for the same export and trace-read terms and found no matching line. The notes were not re-read."
+  details: "benchmark-analyze.tsx changed only in the export control (STA-1579)."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/sta-1579-export-failed"
+  at: "2026-12-24T21:18:48.293809Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each for the same export and trace-read terms and found no matching line. The notes were not re-read."
+  details: "benchmark-analyze.tsx changed only in the export control (STA-1579)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1579-export-failed"
+  at: "2026-12-26T02:21:12.135359Z"
+  kind: reread
+  status: pass
+  method: "Read the export passage in UI lab consoles and the CSV export section through requested-target fields in ge-analyze-implementation; checked the changed statements against ExportControl, loadRunTraces and runTracesQuery. Other sections were not reread."
+  details: "The warning follows the exported lineup and board revision; a 401 is not retried."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-1579-export-failed"
+  at: "2026-12-26T02:21:12.135359Z"
+  kind: reread
+  status: pass
+  method: "Read the export passage in UI lab consoles and the CSV export section through requested-target fields in ge-analyze-implementation; checked the changed statements against ExportControl, loadRunTraces and runTracesQuery. Other sections were not reread."
+  details: "The warning follows the exported lineup and board revision; a 401 is not retried."

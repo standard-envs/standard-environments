@@ -817,7 +817,15 @@ reader and answers 413 past 50,000 entries or 32 MiB (`MAX_SNAPSHOT_ENTRIES`,
 `MAX_SNAPSHOT_BYTES`). Then, one group after another, it reads the trials' cached trace metrics
 through `GET /observability/trials/{id}/trace-metrics` (`loadRunTraces`); a trial whose projection
 is already available, or whose trace is unreadable, is skipped. The zip is built only after every
-group's trace reads finish, so a partial load cannot shorten an export. A finished trial whose
+group's trace reads finish, so a partial load cannot shorten an export.
+A trace read has failed when it gets no answer, an unreadable one, `pending` (the trial's source
+changed during the read) or an error status other than 403 and 404. It is asked once more, except
+after a 401, and each try takes one of the four places. The zip is still built, with that trial's
+trace figures empty, and `ExportControl` says how many trials' traces could not be read while the
+exported lineup and board revision remain selected. Such an
+answer is stale at once (`runTracesQuery`), so a press within five minutes reads only the failed
+traces; an answer without one is kept for five minutes. A 200 `unavailable` is not counted, though the server
+also answers it when its shared bucket faults or both trajectory read slots are busy. A finished trial whose
 trace exceeds the projection limits or is malformed, or whose native fold passes 64 MiB
 (`MAX_METRIC_FOLD_BYTES`), is cached as a refusal for that source revision, so a repeat read does
 not reread the artifact.

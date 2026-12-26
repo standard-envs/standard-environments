@@ -527,6 +527,7 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
   const [includeText, setIncludeText] = useState(false);
   const [passLine, setPassLine] = useState(String(DEFAULT_PASS_LINE));
   const exported = lineup.filter((c) => c.trial_ids?.length);
+  const selection = JSON.stringify([computedAt, exported.map((c) => [boardRowId(c), c.trial_ids])]);
   const exporter = useMutation({
     mutationFn: async () => {
       // The manifest and row order name the runs; a public board lists none, so it names trials only.
@@ -548,13 +549,17 @@ function ExportControl({ lineup, userId, computedAt }: { lineup: BoardConfigurat
       link.click();
       // Some browsers start the download after click() returns; revoking at once can cancel it.
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      // The trials whose trace figures the file lacks because the read failed.
+      return { selection, unread: new Set(reports.flatMap((r) => r.executions.filter((e) => e.trace_failed).map((e) => e.trial_id))).size };
     },
   });
+  const unread = exporter.data?.selection === selection ? exporter.data.unread : 0;
   return <>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeText} onChange={(e) => setIncludeText(e.target.checked)} />Include criterion text</label>
     <PassLineField value={passLine} onChange={setPassLine} className="text-sm" />
     <Button disabled={!exported.length || exporter.isPending} onClick={() => exporter.mutate()}>{exporter.isPending ? "Exporting…" : `Export CSV (${exported.length})`}</Button>
     {exporter.error ? <span role="alert" className="text-sm text-err">{exporter.error.message}</span> : null}
+    {unread ? <span role="alert" className="text-sm text-warn">{unread === 1 ? "1 trace could not be read. Export again to try it." : `${unread} traces could not be read. Export again to try them.`}</span> : null}
   </>;
 }
 

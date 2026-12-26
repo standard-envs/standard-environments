@@ -84,6 +84,96 @@ it.each(["pending", "unavailable"])("exposes retryable %s trace reads", async (s
   expect(row.metrics.cost_usd.value).toBe(.5);
 });
 
+/** A failed read is asked once more and marked; a refusal or a trace with no figures is an answer. */
+it.each<[string, () => Response | Promise<Response>, number, boolean]>([
+  ["no connection", () => Promise.reject(new TypeError("Failed to fetch")), 2, true],
+  ["a body that is no answer", () => new Response("<html>"), 2, true],
+  ["500", () => new Response("", { status: 500 }), 2, true],
+  ["503", () => new Response("", { status: 503 }), 2, true],
+  ["504", () => new Response("", { status: 504 }), 2, true],
+  ["429", () => new Response("", { status: 429 }), 2, true],
+  ["pending", () => Response.json({ state: "pending" }), 2, true],
+  ["401", () => new Response("", { status: 401 }), 1, true],
+  ["403", () => new Response("", { status: 403 }), 1, false],
+  ["404", () => new Response("", { status: 404 }), 1, false],
+  ["unavailable", () => Response.json({ state: "unavailable" }), 1, false],
+  ["over the size limit", () => Response.json({ state: "unavailable", reason: "projection_limit" }), 1, false],
+])("asks and marks a trace read answered with %s", async (_answer, respond, asks, failed) => {
+  const fetcher = vi.fn(async () => respond());
+  vi.stubGlobal("fetch", fetcher);
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(fetcher).toHaveBeenCalledTimes(asks);
+  expect(row.trace_failed).toBe(failed);
+});
+
+/** A second try that answers leaves no mark. */
+it("keeps the figures of a trace read that fails once", async () => {
+  const fetcher = vi.fn(async () => Response.json({ state: "available", projection })).mockResolvedValueOnce(new Response("", { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(row.trace_steps).toEqual(projection.trace_steps);
+  expect(row.trace_failed).toBe(false);
+});
+
+/** API-accepted null metadata must not hide a cold projection. */
+it("accepts an available projection whose optional metadata is null", async () => {
+  const fetcher = vi.fn(async () => Response.json({ state: "available", projection: { ...projection, trace_metadata: null } }));
+  vi.stubGlobal("fetch", fetcher);
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(row.trace_steps).toEqual(projection.trace_steps);
+  expect(row.trace_failed).toBe(false);
+});
+
+/** A warm snapshot uses the same projection contract as a cold read. */
+it("accepts null metadata on a warm snapshot projection", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const snapshot = { group: null, lineage: [], jobs: { job: { status: "succeeded", trial_ids: [id] } }, tasks: {},
+    projections: { [id]: { ...projection, trace_metadata: null } }, trials: { [id]: {
+      trial_id: id, task_id: "22222222-2222-4222-8222-222222222222", exception_type: null, started_at: null, finished_at: null,
+      cost_usd: .5, task_name: "org/name", agent_name: "codex", model_name: "model", rewards: [], criterion_results: [],
+    } } };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(snapshot)));
+  const row = (await fetchTrialSetObservability("round", [id], new AbortController().signal)).executions[0];
+  expect(row.trace_status).toBe("available");
+  expect(row.trace_steps).toEqual(projection.trace_steps);
+});
+
+/** An invalid first answer can recover without warning on its retry. */
+it("keeps an available projection that answers after an invalid one", async () => {
+  const fetcher = vi.fn(async () => Response.json({ state: "available", projection: { ...projection, trace_metadata: null } }))
+    .mockResolvedValueOnce(Response.json({ state: "available", projection: null }));
+  vi.stubGlobal("fetch", fetcher);
+  const row = (await loadRunTraces(report())).executions[0];
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(row.trace_steps).toEqual(projection.trace_steps);
+  expect(row.trace_failed).toBe(false);
+});
+
+/** A persistently invalid answer remains stale without rereading answered peers. */
+it("retries an invalid available projection and reads it again on the next export", async () => {
+  const { QueryClient } = await import("@tanstack/react-query");
+  const { runTracesQuery } = await import("./run-traces-query");
+  const client = new QueryClient(), indexed = report(2);
+  let invalid = true;
+  const fetcher = vi.fn(async (url: string) => Response.json(url.includes("trial-0")
+    ? { state: "available", projection: invalid ? null : projection }
+    : { state: "unavailable" }));
+  vi.stubGlobal("fetch", fetcher);
+  const query = () => runTracesQuery("owner", "run", "revision", indexed);
+  const first = await client.fetchQuery(query());
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(first.executions.map((row) => row.trace_failed)).toEqual([true, false]);
+  invalid = false;
+  fetcher.mockClear();
+  const second = await client.fetchQuery(query());
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0][0]).toContain("trial-0/trace-metrics");
+  expect(second.executions[0].trace_steps).toEqual(projection.trace_steps);
+  expect(second.executions[0].trace_failed).toBe(false);
+  client.clear();
+});
+
 /** Chart progress must not replace the complete report shared with exports. */
 it("keeps exports waiting for the complete report while chart progress is published", async () => {
   const { QueryClient } = await import("@tanstack/react-query");
