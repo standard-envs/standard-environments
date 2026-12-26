@@ -1450,8 +1450,7 @@ it.each([
   expect(asked).toEqual(["agent/trajectory.json"]);
 });
 
-/** A team run's API: the regrade fields come only on the read that asks for them, as the server sends them. */
-/** A team run's page whose two trial reads answer apart, with every trial read and list request noted. */
+/** A team run's API that notes each trial read and list request; only a full read has the regrade fields. */
 function teamRetryFetch(list?: () => Promise<Response>) {
   const { fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
   const reads: string[] = [];
