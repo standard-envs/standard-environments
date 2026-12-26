@@ -162,6 +162,43 @@ it("says that the stream paused, and that a log could not be read", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the live log: Trial stream request failed with HTTP 404");
 });
 
+it.each(["state", "step"])("keeps the degraded preview visible through a %s update", async (update) => {
+  vi.useFakeTimers();
+  try {
+    const { stream, more } = streaming();
+    render(<LiveLog {...props} />);
+    const send = stream.mock.calls[0]![1];
+    const paused: trialStream.LiveTrialState = {
+      stream_ref: LIVE, trial_name: "hello__abc1234", agent_name: "team-harness", model_name: null,
+      state: "degraded", last_step_id: 2, detail: "live preview paused", live_tier: "raw",
+      estimated_cost_usd: null, total_tokens: null, trial_id: null,
+    };
+    const line = "10:00:01  lead  checkpoint ok";
+    await act(async () => {
+      await more(step(1, line + "\n"), step(2, line + "\n"));
+      await send({ type: "state", data: paused });
+      await send({ type: "degraded", data: paused });
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("live preview paused");
+    if (update === "state") {
+      await act(async () => send({ type: "state", data: { ...paused, detail: "waiting for output" } }));
+      expect(shown()).toBe(line + line);
+      expect(screen.getByRole("status")).toHaveTextContent("waiting for output");
+    } else {
+      await act(() => more(step(3, "10:00:08  lead  more\n")));
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+      expect(shown()).toBe(line + line + "10:00:08  lead  more");
+      expect(screen.getByRole("status")).toHaveTextContent("live preview paused");
+    }
+    await act(async () => send({
+      type: "state", data: { ...paused, state: "running", detail: null, last_step_id: update === "step" ? 3 : 2 },
+    }));
+    expect(screen.queryByRole("status")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("moves on to a new live reference of the same run, and keeps its stream when the trial is stored", async () => {
   const next = `${LIVE.split(":")[0]}:hello__def5678`;
   const stream = vi.spyOn(trialStream, "streamTrial").mockImplementation(async (reference, onEvent) => {

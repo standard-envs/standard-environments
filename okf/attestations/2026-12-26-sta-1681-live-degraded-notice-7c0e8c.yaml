@@ -1,0 +1,24 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1681-live-degraded-notice"
+  at: "2026-12-26T23:46:54.389808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hooks.ts, useLiveTranscript, degraded, preview notices, live log and stream references. Checked the run outcome passages on tab selection and replay status against the diff. Did not reread the remaining sections."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1681-live-degraded-notice"
+  at: "2026-12-26T23:46:54.389808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hooks.ts, useLiveTranscript, degraded, preview notices, live log and stream references. Checked the run outcome passages on tab selection and replay status against the diff. Did not reread the remaining sections."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1681-live-degraded-notice"
+  at: "2026-12-26T23:46:54.389808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hooks.ts, useLiveTranscript, degraded, preview notices, live log and stream references. Checked the run outcome passages on tab selection and replay status against the diff. Did not reread the remaining sections."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1681-live-degraded-notice"
+  at: "2026-12-26T23:46:56.202337Z"
+  kind: reread
+  status: pass
+  method: "Read the degraded preview paragraph against useLiveTranscript and LiveLog. Replayed synthetic trial stream events in Vitest. Other console sections were outside this check."
