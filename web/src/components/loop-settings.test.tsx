@@ -2692,7 +2692,7 @@ it("carries pending CLI refusal, retirement before first POST, partial retiremen
 
   act(() => releaseCli());
   await waitFor(() =>
-    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Earlier agent change did not save; choose again."),
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI refused on old client."),
   );
   expect(screen.queryByRole("status")).toBeNull();
   expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "codex" } }]);
@@ -3054,11 +3054,12 @@ it("keeps refused automatic repair suppressed across ViewerQueryClient replaceme
     }),
   );
 
-  const tree2 = (identity: typeof ownerBase | typeof ownerPromoted) => (
+  const tree2 = (identity: { userId: string; displayName: string; role: "contributor" | "admin"; canReview: boolean }, withLane = false) => (
     <IdentityProvider initialIdentity={identity}>
       <ViewerQueryClient>
         <LiveEventsProvider>
           <LoopSettingsCard folder={folder({ folder_id: WF_R2, owner_id: ownerBase.userId })} userId={identity.userId} />
+          {withLane ? <LoopSettingsCard folder={folder({ folder_id: WF_R2, owner_id: ownerBase.userId })} userId={identity.userId} lane="mac" /> : null}
         </LiveEventsProvider>
       </ViewerQueryClient>
     </IdentityProvider>
@@ -3066,15 +3067,40 @@ it("keeps refused automatic repair suppressed across ViewerQueryClient replaceme
 
   const view2 = render(tree2(ownerBase));
   await waitFor(() => expect(posts).toEqual([{ path: `${SAVE_R2}/model`, body: { value: "gpt-6.2-sol" } }]));
-  view2.rerender(tree2(ownerPromoted));
-  await screen.findByRole("combobox", { name: "Model" });
+  view2.rerender(tree2(ownerPromoted, true));
+  const wfSection2 = await screen.findByRole("region", { name: "Loop settings" });
+  const laneSection2 = await screen.findByRole("region", { name: "Loop settings for mac" });
+  await within(wfSection2).findByRole("combobox", { name: "Model" });
   act(() => releaseModel());
-  await act(async () => { await Promise.resolve(); });
-  // Replacement client and a subsequent client replacement must not re-fire the refused auto-repair.
+  // Active replacement workflow scope surfaces the refusal; sibling lane scope stays isolated.
+  await waitFor(() => expect(within(wfSection2).getByRole("alert")).toHaveTextContent("Not saved: Retired repair refused."));
+  expect(within(laneSection2).queryByRole("alert")).toBeNull();
+  // A subsequent successful explicit selection on the replacement view clears the carried refusal.
+  refuseModel = false;
+  await user.selectOptions(within(wfSection2).getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(within(wfSection2).getByRole("status")).toHaveTextContent("Saved."));
+  expect(within(wfSection2).queryByRole("alert")).toBeNull();
+  expect(serverModel).toBe("gpt-6.2-mini");
+  // A subsequent client replacement must not re-fire auto-repair.
   view2.rerender(tree2(ownerAgain));
   await screen.findByRole("combobox", { name: "Model" });
   await act(async () => { await Promise.resolve(); });
-  expect(posts).toHaveLength(1);
+  expect(posts).toHaveLength(2);
+  view2.unmount();
+
+  // Case C: Account switch to a different viewer during a refused save never delivers the refusal across accounts.
+  const otherUser = { userId: "user-other-acct", displayName: "Other", role: "contributor" as const, canReview: false };
+  posts.length = 0;
+  serverModel = "claude-opus-5-5";
+  refuseModel = true;
+  holdModel = true;
+  const view3 = render(tree2(ownerBase));
+  await waitFor(() => expect(posts).toEqual([{ path: `${SAVE_R2}/model`, body: { value: "gpt-6.2-sol" } }]));
+  view3.rerender(tree2(otherUser));
+  await screen.findByRole("region", { name: "Loop settings" });
+  act(() => releaseModel());
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("preserves scoped pending agent across remounts and repeated edits without extra credential reads, isolates scopes, and skips stale effort on same-CLI model change", async () => {

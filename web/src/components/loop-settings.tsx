@@ -53,7 +53,7 @@ interface ScopeLifecycle {
   pendingAgentBatches: number;
   suppressedRepair: boolean;
   interrupted: boolean;
-  readonly views: Set<(interrupted: boolean) => void>;
+  readonly views: Set<(interrupted: boolean, refusal?: readonly [string, string]) => void>;
 }
 
 /** Per-QueryClient map of scope coordinators, isolated by viewer, workflow and lane. */
@@ -212,9 +212,15 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     const scope = coordinatorFor(client, scopeKey);
     scope.listeners.add(refreshStatus);
     const life = lifecycleFor(scopeKey);
-    /** Reread settings (cancelling any in-flight pre-commit GET) and surface an interrupted partial batch. */
-    const onLateCommit = (wasInterrupted: boolean) => {
+    /** Reread settings on late commit, or surface a refusal from a retired client on the active scope. */
+    const onLateCommit = (wasInterrupted: boolean, refusal?: readonly [string, string]) => {
       if (!viewerStillActive()) return;
+      if (refusal) {
+        const activeScope = coordinatorFor(client, scopeKey);
+        activeScope.failed[refusal[0]] = refusal[1];
+        notifyScope(activeScope, false);
+        return;
+      }
       if (wasInterrupted) setInterrupted(true);
       // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
       void client
@@ -316,7 +322,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       .then(async () => {
         let ok = true;
         let anySucceeded = false;
-        let refusedStep = false;
+        let refused: readonly [string, string] | null = null;
         let viewerSwitched = false;
         try {
           if (!viewerStillActive()) {
@@ -351,12 +357,15 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               batch?.uncompleted.delete(field);
             } else {
               ok = false;
-              refusedStep = true;
+              refused = [field, scope.failed[field]];
               break;
             }
           }
+          const viewerInactive = viewerSwitched || !viewerStillActive();
+          if (refused && viewerInactive && life.views.size > 0) {
+            for (const notify of life.views) notify(false, refused);
+          }
           if (anySucceeded) {
-            const viewerInactive = viewerSwitched || !viewerStillActive();
             const uncompleted = Boolean(batch && batch.uncompleted.size > 0);
             const partialSwitch = isAgent && viewerInactive && uncompleted;
             if (batch && partialSwitch) batch.interrupted = true;
@@ -378,7 +387,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
           if (batch) {
             if (life.pendingCli === batch) life.pendingCli = null;
             if (life.pendingModel === batch) life.pendingModel = null;
-            if (refusedStep && (batch.uncompleted.has("cli") || batch.uncompleted.has("model"))) {
+            if (refused && (batch.uncompleted.has("cli") || batch.uncompleted.has("model"))) {
               life.suppressedRepair = true;
             } else if (!viewerInactive && !batch.uncompleted.size && (writesModel || writesCli)) {
               life.suppressedRepair = false;
