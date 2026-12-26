@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import json
 import re
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -1451,6 +1452,70 @@ def stop(names: _NamesArgument, as_json: _EachJsonOption = False) -> None:
 def resume(names: _NamesArgument, as_json: _EachJsonOption = False) -> None:
     """Start each named sandbox."""
     _move(names, "resume", route="start", done="resumed", as_json=as_json)
+
+
+def _remote_side(side: str) -> str | None:
+    """The sandbox name in `NAME:PATH`, or `None` when *side* is a local path.
+
+    A side starting with `:` or with a `/` before the first colon is local, as
+    `scp` reads it, so `./a:b` names a local file whose name has a colon.
+    """
+    name, sep, _path = side.partition(":")
+    if not sep or not name or "/" in name:
+        return None
+    return name
+
+
+def _local_word(path: str) -> str:
+    """*path* as `scp` reads it: a leading `-` would be an option, so `./` first."""
+    return f"./{path}" if path.startswith("-") else path
+
+
+def _remote_word(sandbox_id: str, path: str, *, source: bool) -> str:
+    """`<id>.sandbox:<path>`, with `\\*?[` escaped in a source so the name is itself.
+
+    `scp` in SFTP mode expands `*?[` in a remote source, and reads a backslash
+    before one as the character itself.
+    """
+    if source:
+        path = re.sub(r"([\\*?[])", r"\\\1", path)
+    return f"{sandbox_id}.sandbox:{path}"
+
+
+@app.command("cp")
+def cp(
+    src: Annotated[str, typer.Argument(help="Source path, local or NAME:/path.")],
+    dst: Annotated[str, typer.Argument(help="Destination path, local or NAME:/path.")],
+) -> None:
+    """Copy a file or folder between here and a sandbox.
+
+    One side is NAME:/path; relative paths start in the sandbox work folder.
+    Links are followed; a local colon name is ./a:b; OpenSSH 8.7+ is needed.
+    """
+    with _errors():
+        ends = (_remote_side(src), _remote_side(dst))
+        if ends == (None, None):
+            raise _push.PushRefused("one side names a sandbox, as NAME:/path")
+        if None not in ends:
+            raise _push.PushRefused("copying between two sandboxes is not supported")
+        if src == "-" or dst == "-":
+            raise _push.PushRefused("copying from stdin or to stdout is not supported")
+        remote = src if ends[0] is not None else dst
+        row = find(_remote_side(remote) or "")
+        config = str(_sandbox_ssh.write_config())
+        words = [
+            _remote_word(row["sandbox_id"], src.split(":", 1)[1], source=True)
+            if ends[0] is not None
+            else _local_word(src),
+            _remote_word(row["sandbox_id"], dst.split(":", 1)[1], source=False)
+            if ends[1] is not None
+            else _local_word(dst),
+        ]
+        try:
+            code = subprocess.run(["scp", "-s", "-r", "-F", config, *words]).returncode
+        except FileNotFoundError:
+            raise _push.PushRefused("scp was not found on PATH") from None
+    raise typer.Exit(code)
 
 
 @app.command("exec")
