@@ -239,9 +239,9 @@ function stubService(doc: RawSettingsDoc, opts: { owner?: boolean; credentials?:
 }
 
 /** Render LoopSettingsCard inside the tab's live stream wrapper. */
-function renderCard(over: Partial<TraceFolderDetail> = {}, lane?: string) {
+function renderCard(over: Partial<TraceFolderDetail> = {}, lane?: string, userId = USER) {
   const { Wrapper, client } = liveWrapper();
-  return { ...render(<LoopSettingsCard folder={folder(over)} userId={USER} lane={lane} />, { wrapper: Wrapper }), client };
+  return { ...render(<LoopSettingsCard folder={folder(over)} userId={userId} lane={lane} />, { wrapper: Wrapper }), client };
 }
 
 beforeEach(() => {
@@ -2272,4 +2272,114 @@ it("pre-fills owner workflow defaults for number and Brief while keeping inherit
   const laneCompact = screen.getByRole("textbox", { name: "Compact at" });
   expect(laneCompact).toHaveValue("");
   expect(laneCompact).toHaveAttribute("placeholder", "Same as Rex lanes: 80");
+});
+
+it("keeps same-owner save refusals visible when details is closed during a debounced or in-flight edit and supports explicit retry", async () => {
+  const user = userEvent.setup();
+  const OWNER_CLOSED = "user-disclosure-owner";
+
+  // Case 1: Same owner types an invalid debounced Compact at edit, then closes <details> before debounce fires.
+  const made1 = stubService(serviceDoc());
+  made1.refusals["compact_at"] = { status: 422, detail: "Compact at is a percent of the context window, 1 to 100." };
+  const view1 = renderCard({ owner_id: OWNER_CLOSED }, undefined, OWNER_CLOSED);
+  const compact = await screen.findByRole("textbox", { name: "Compact at" });
+  const details1 = view1.container.querySelector("details")!;
+  expect(details1).toHaveAttribute("open");
+
+  vi.useFakeTimers();
+  fireEvent.change(compact, { target: { value: "999" } });
+  fireEvent.click(view1.container.querySelector("summary")!);
+  expect(details1).not.toHaveAttribute("open");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(700);
+  });
+  vi.useRealTimers();
+
+  // Refusal alert must be visible even while <details> stays closed, with no duplicate alert nodes.
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Not saved: Compact at is a percent of the context window, 1 to 100.",
+    ),
+  );
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(details1).not.toHaveAttribute("open");
+
+  // Reopen <details>: rejected draft is preserved, closing again keeps refusal visible, and explicit retry clears it.
+  fireEvent.click(view1.container.querySelector("summary")!);
+  expect(details1).toHaveAttribute("open");
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Compact at" })).toHaveValue("999");
+  fireEvent.click(view1.container.querySelector("summary")!);
+  expect(details1).not.toHaveAttribute("open");
+  expect(screen.getByRole("alert")).toBeVisible();
+  fireEvent.click(view1.container.querySelector("summary")!);
+  expect(details1).toHaveAttribute("open");
+
+  delete made1.refusals["compact_at"];
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByRole("textbox", { name: "Compact at" }), { target: { value: "75" } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(700);
+  });
+  vi.useRealTimers();
+
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made1.saves).toEqual([
+    { path: `${SAVE}/compact_at`, body: { value: "999" } },
+    { path: `${SAVE}/compact_at`, body: { value: "75" } },
+  ]);
+  view1.unmount();
+
+  // Case 2: Same owner triggers an in-flight CLI save, closes <details> before response, gets 422 refusal, then retries.
+  let releaseCli!: () => void;
+  let refuseFirstCli = true;
+  const made2 = stubService(serviceDoc());
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST" && refuseFirstCli) {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        made2.saves.push({ path, body });
+        await new Promise<void>((resolve) => {
+          releaseCli = resolve;
+        });
+        refuseFirstCli = false;
+        return new Response(JSON.stringify({ detail: "CLI change refused while closed." }), { status: 422 });
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  const view2 = renderCard({ owner_id: OWNER_CLOSED }, undefined, OWNER_CLOSED);
+  const cliSelect = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const details2 = view2.container.querySelector("details")!;
+  await user.selectOptions(cliSelect, "codex");
+  await waitFor(() => expect(made2.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+
+  fireEvent.click(view2.container.querySelector("summary")!);
+  expect(details2).not.toHaveAttribute("open");
+
+  act(() => releaseCli());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI change refused while closed."),
+  );
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(details2).not.toHaveAttribute("open");
+
+  // Reopen, explicitly retry CLI -> codex, and confirm clean recovery.
+  fireEvent.click(view2.container.querySelector("summary")!);
+  expect(details2).toHaveAttribute("open");
+  expect(screen.getByRole("alert")).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made2.saves).toEqual([
+    { path: `${SAVE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+    { path: `${SAVE}/effort`, body: { value: "" } },
+  ]);
 });

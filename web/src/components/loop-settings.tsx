@@ -498,6 +498,13 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   }
   if (!databasePlaced) flatRows.push(databaseRow);
 
+  const statusFailed = status.startsWith("Not saved:");
+  const statusAlert = statusFailed ? (
+    <p role="alert" className={open ? "mt-2 text-[11.5px] text-err" : "px-1 text-[11.5px] text-err"}>
+      {status}
+    </p>
+  ) : null;
+
   return (
     <div className="space-y-2">
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} aria-label={heading} className="surface-card">
@@ -516,16 +523,15 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
           {settings.isError ? <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} /> : null}
           {!settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
           <div className="divide-y divide-border-soft">{flatRows}</div>
-          {status ? (
-            <p
-              role={status.startsWith("Not saved:") ? "alert" : "status"}
-              className={`mt-2 text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
-            >
+          {status && !statusFailed ? (
+            <p role="status" className={`mt-2 text-[11.5px] ${status === "Saved." ? "text-ok" : "text-muted"}`}>
               {status}
             </p>
           ) : null}
+          {open ? statusAlert : null}
         </div>
       </details>
+      {!open ? statusAlert : null}
       {interrupted ? (
         <p role="alert" className="px-1 text-[11.5px] text-err">
           Not saved: {INTERRUPTED_NOTICE}

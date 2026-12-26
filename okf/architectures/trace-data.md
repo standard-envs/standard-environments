@@ -945,9 +945,10 @@ changed, it skips remaining dependent writes, sets the scope's `interrupted` fla
 auto-repair suppressed, notifies any remounted active owner view to open, cancel any in-flight
 settings GET (`cancelQueries(..., { silent: true })`) and invalidate so a pre-commit GET cannot
 overwrite the commit, or marks a non-retired client stale with `refetchType: "none"` without
-fetching under another account, rendering the interruption alert outside the collapsible details
-so it stays visible even for linked collapsed workflows until a later owner agent save succeeds; initialized open when that scope has no app-linked
-repository or an active interrupted save), drawing each setting from its record's type, label, help, placeholder
+fetching under another account, rendering the interruption alert outside the collapsible details and surfacing any active save
+refusal outside a closed details disclosure so errors stay visible even for collapsed workflows
+until resolved; initialized open when that scope has no app-linked repository or an active
+interrupted save), drawing each setting from its record's type, label, help, placeholder
 and choices, so a new setting of a known type needs no change here; someone who may only read
 gets no control and makes zero writes. Target uses app-owned repository links strictly at the
 requested scope (workflow shows `WorkflowRepository` embedded; a lane shows unlinked state with
