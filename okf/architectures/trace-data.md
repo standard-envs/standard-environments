@@ -838,7 +838,7 @@ disabled refinement controls when it is not. Each lane links to level 3,
 `GET /workflows/{id}/runs?lane=` a page at a time via `useRunPages` (re-read on
 `trace_folder:<id>` and, when `owned`, `gateway_calls:<user_id>`, matching
 [the runs list](#live-updates) with no `trace_run` subscription) and shows both running (`EndRun` for the
-owner, unchanged payload) and ended runs; when `folder.refinement` is set it joins each run
+owner, sending v1 `workflow.run.ended`) and ended runs; when `folder.refinement` is set it joins each run
 to `GET /refinement/workflows/{id}` by lane and run folder, keeps the unsent notice and run
 actions on ended runs only, and follows the owner/Plugins rules (STA-1440, ADR-0092). After a
 press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
@@ -1602,7 +1602,8 @@ rules for the sender:
 - **How:** `POST /workflows/{workflow_id}/end` with the workflow's key and
   `{"type": "workflow.run.ended", "version": 1, "lane": "...", "run": "..."}`. Without `lane`
   it is `default`. `se workflow done` sends the same from `se` 0.2.5 on, also when it had to
-  save the end and the hooks send it later. An older one sends a plain end.
+  save the end and the hooks send it later. An older one sends a plain end. The owner's
+  **End run** button sends the same body while signed in (no key call row is written).
 - **200** means recorded, not that a round started. The same `event_id` comes back each time.
   A null `event_id` means that no event was sent: `type` and `version` were missing.
 - **No answer or a 5xx:** send the same again. It never counts twice.
@@ -1867,12 +1868,16 @@ and held while hidden. A response that omits `estimated_cost_usd` or `gateway_co
 absent, so a page newer than its API shows the run instead of failing the read.
 
 **End run** is on each open row for the owner, and on the run page for the owner. It posts
-`{ "lane", "run" }` to `POST /workflows/{id}/end`. A sharee sees the runs and no button. The
-confirmation says it closes the run here and does not stop the agent: steps a session
-still sends are saved, and the run stays ended. `add_batch` clears
-`ended_at` only when a batch carries `reopen: true`, so a session that keeps sending without
-`reopen: true` leaves the run ended. Ending a run that already ended returns the first time,
-so it shows no error.
+`{ "type": "workflow.run.ended", "version": 1, "lane", "run" }` to
+`POST /workflows/{id}/end`, writing the run's one run-ended event (without a
+`workflow_run_event_calls` row, since the owner is signed in rather than using a key; when
+the lane is off, the refinement service starts nothing). A sharee sees the runs and no
+button. The confirmation says it closes the run here and does not stop the agent: steps a
+session still sends are saved, ending it can start refinement if the lane is on, and the run
+stays ended. `add_batch` clears `ended_at` only when a batch carries `reopen: true`, so a
+session that keeps sending without `reopen: true` leaves the run ended. Ending a run that
+already ended returns the first end time with no error, and records the run's one run-ended
+event if none was written yet (for example after a plain end or closing session).
 
 **Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
 run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so

@@ -5,6 +5,7 @@ import { liveSubject } from "@/lib/live-events";
 
 import { apiUrl } from "./test-support";
 import {
+  endWorkflowRun,
   fetchWorkflowLanes,
   fetchWorkflowRun,
   fetchWorkflowRuns,
@@ -161,6 +162,83 @@ describe("workflow run client", () => {
     await expect(fetchWorkflowLanes(WORKFLOW_ID)).rejects.toMatchObject({
       name: "DatasetRequestError",
       status: 404,
+    });
+  });
+
+  it("ends a run with the version 1 run-ended event and parses the receipt", async () => {
+    const receipt = {
+      run_id: RUN_ID,
+      ended_at: "2026-12-22T01:00:00Z",
+      event_id: "66666666-6666-4666-8666-666666666666",
+    };
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async () => Response.json(receipt, { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(endWorkflowRun(WORKFLOW_ID, "control plane%20team", "nightly")).resolves.toEqual({
+      run_id: RUN_ID,
+      ended_at: "2026-12-22T01:00:00Z",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(apiUrl(`/workflows/${WORKFLOW_ID}/end`));
+    expect(init?.method).toBe("POST");
+    expect(init?.headers).toEqual({ "Content-Type": "application/json" });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      type: "workflow.run.ended",
+      version: 1,
+      lane: "control plane%20team",
+      run: "nightly",
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        {
+          run_id: RUN_ID,
+          ended_at: "2026-12-22T01:00:00Z",
+          event_id: "77777777-7777-4777-8777-777777777777",
+        },
+        { status: 200 },
+      ),
+    );
+    await expect(endWorkflowRun(WORKFLOW_ID, "default", "nightly")).resolves.toEqual({
+      run_id: RUN_ID,
+      ended_at: "2026-12-22T01:00:00Z",
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      type: "workflow.run.ended",
+      version: 1,
+      lane: "default",
+      run: "nightly",
+    });
+  });
+
+  it("raises DatasetRequestError 404 on plain non-owner and structured unknown_run refusals", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ detail: "Run not found" }, { status: 404 }))
+      .mockResolvedValueOnce(
+        Response.json(
+          {
+            detail: {
+              code: "unknown_run",
+              message: "this workflow has no run of that name in that lane",
+            },
+          },
+          { status: 404 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(endWorkflowRun(WORKFLOW_ID, "mac", "nightly")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 404,
+      message: "Run not found",
+    });
+    await expect(endWorkflowRun(WORKFLOW_ID, "mac", "missing")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 404,
+      message: "Workflow run request failed with HTTP 404",
     });
   });
 
