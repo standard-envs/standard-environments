@@ -1738,7 +1738,9 @@ it("aborts unsent model/effort continuations on viewer switch while keeping same
   );
 
   const { Wrapper: WrapperA } = liveWrapper();
-  const viewA = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: WrapperA });
+  // The interrupted save survives unmount until this owner recovers it.
+  const interruptedOwner = "interrupted-owner";
+  const viewA = render(<LoopSettingsCard folder={folder({ owner_id: interruptedOwner })} userId={interruptedOwner} />, { wrapper: WrapperA });
   await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(madeA.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
 
@@ -3527,6 +3529,8 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
     refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) },
   });
   const view = render(<LoopSettingsCard folder={linkedFolder} userId={USER} />, { wrapper: Wrapper });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(view.container.querySelector("details")).not.toHaveAttribute("open");
   toggle();
   const wfTarget = await screen.findByRole("group", { name: "Target" });
   await user.click(within(wfTarget).getByRole("button", { name: "Change" }));
