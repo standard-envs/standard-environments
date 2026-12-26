@@ -2314,7 +2314,8 @@ the next one.
   (`useReportFallback`). The board already drawn stays, under its own time, until those figures arrive.
 - **Back to the live copy.** The page draws from the parts again once they hold the same statistics as
   the REST answer it drew (`sameStatistics`). That is also the way back after a rebuild that moved the
-  time and no part. The values that load later and the viewer's own counts are not compared. Parts of a
+  time and no part. On a first-view read the parts that load later (`cells`, `task_field`, `tool_names`)
+  are not compared, while two whole-board reads compare them; the viewer's own counts are never compared. Parts of a
   build older than the one the status names hold other statistics, so a live copy that catches up one
   build at a time is not drawn until the last one.
 - **Rows that name no board** (none is stored, or the API is older than the field), and rows whose

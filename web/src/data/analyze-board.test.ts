@@ -212,3 +212,17 @@ it("tells a board's first view from the live copy as the same statistics REST an
   expect(sameStatistics(opening, rest({ pairs: [] })), "THE_BOARDS_PAIRS").toBe(false);
   expect(sameStatistics(opening, rest({}, [{ ...pair, cases: [[0.8, 0.6]] }])), "THE_JUDGE_PAIRING").toBe(false);
 });
+
+it("compares per-task cells, task_field and tool_names for whole-board reads without first_view", () => {
+  const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 6 }, replicated: true, building: false };
+  const whole = boardFromParts(status as never, parts as never, null)!;
+  expect(whole.board.first_view).toBeUndefined();
+  expect(whole.board.cells.length).toBeGreaterThan(0);
+  const copy = (over: Partial<typeof whole.board> = {}) => ({ ...whole, board: { ...whole.board, ...over } });
+  expect(sameStatistics(whole, copy({ stats: { ...whole.board.stats, regrades: { regraded: 1, graded: 7 } } })), "VIEWER_COUNTS_IGNORED").toBe(true);
+  const [firstCell, ...restCells] = whole.board.cells;
+  expect(sameStatistics(whole, copy({ cells: [{ ...firstCell, mean: firstCell.mean + 0.1 }, ...restCells] })), "CHANGED_CELL").toBe(false);
+  const [firstField, ...restFields] = whole.board.task_field;
+  expect(sameStatistics(whole, copy({ task_field: [{ ...firstField, median: (firstField.median ?? 0) + 1 }, ...restFields] })), "CHANGED_TASK_FIELD").toBe(false);
+  expect(sameStatistics(whole, copy({ tool_names: [{ config: "c0", kind: "tool", name: "bash", calls: 1, trials: 1, traced: 1, per_trial: 1 }] })), "CHANGED_TOOL_NAMES").toBe(false);
+});

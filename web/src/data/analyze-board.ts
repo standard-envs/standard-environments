@@ -305,10 +305,11 @@ export const sharedStatus = (stored: unknown): BoardStatus | undefined => {
 export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus) => ({
   regrades, ...(judging === undefined ? {} : { judging }), ...(invented_claims === undefined ? {} : { invented_claims }) });
 
-/** Whether two reads of a board hold the same statistics; the task values that load later and the viewer's own counts are left out. */
+/** Whether two reads of a board hold the same statistics; a first view leaves out the parts that load later, and both leave out the viewer's own counts. */
 export const sameStatistics = (a: BoardRead, b: BoardRead): boolean => {
+  const later = Boolean(a.board.first_view || b.board.first_view);
   const [first, second] = [a, b].map(/** One read's statistics as text, its keys in one order. */ ({ board, judge }) => hashKey([{ ...board,
-    first_view: undefined, cells: undefined, task_field: undefined, tool_names: undefined, task_values: undefined,
+    first_view: undefined, ...(later ? { cells: undefined, task_field: undefined, tool_names: undefined } : {}), task_values: undefined,
     stats: { ...board.stats, regrades: undefined, judging: undefined, invented_claims: undefined } }, judge]));
   return first === second;
 };
