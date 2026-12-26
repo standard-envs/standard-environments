@@ -1528,3 +1528,18 @@ it("holds the Retry read for a team run known only by the trial read's harness, 
   listed.resolve(await fetchImpl("/artifacts"));
   expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
 });
+
+it("keeps Retry grading drawn while a team run's failed agent list is read again", async () => {
+  const again = Promise.withResolvers<Response>();
+  let refuse = true;
+  const { reads, impl } = teamRetryFetch(() => refuse ? Promise.resolve(new Response(null, { status: 503 })) : again.promise);
+  const user = userEvent.setup();
+  await renderActiveWorkbench({ transcript: { agent: "team-harness", model: null }, fetchImpl: impl });
+  await screen.findByRole("button", { name: "Retry grading" });
+
+  refuse = false;
+  const asked = reads.filter((read) => read === "list").length;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(reads.filter((read) => read === "list").length).toBeGreaterThan(asked));
+  expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
+});

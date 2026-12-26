@@ -244,7 +244,8 @@ export function Workbench({
   // The Retry control's slow read waits for a team's agent list; a failed run opens on Logs, which asks for no list.
   const listFirst = Boolean(retainedTrial && sourceJobTerminal && isTeamTrial && !runHasError);
   const teamList = useQuery({ ...teamTracesQuery(retainedTrial ?? "", identity.userId), enabled: listFirst });
-  const retryWaits = trialRead.isPending || listFirst && teamList.isPending;
+  // Fetched is answered or refused at least once, so a re-read after a failure never takes the control away.
+  const retryWaits = !trialRead.isFetched || listFirst && !teamList.isFetched;
   const startRun = useCallback(() => {
     if (taskRunRefusal) return;
     setConfiguring(false);
