@@ -209,9 +209,9 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
 
     from ge_api.services import task_deletion
 
-    held, spared = "benchmark:held:deployment:local", "benchmark:other:deployment:local"
+    held, spared = uuid4(), uuid4()
     session = AsyncMock()
-    session.scalars.side_effect = [[], [held]]
+    session.scalars.side_effect = [[], ["benchmark:held:deployment:local"], [held]]
     session.execute.return_value = Mock(all=Mock(return_value=[]))
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
@@ -223,9 +223,13 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
         if isinstance(call.args[0], sa.Update)
         and getattr(call.args[0].table, "name", None) == "run_group_tasks"
     ]
-    compiled = str(reset.compile(compile_kwargs={"literal_binds": True}))
-    assert held in compiled
-    assert spared not in compiled
+    bound = [
+        item
+        for value in reset.compile().params.values()
+        for item in (value if isinstance(value, list) else [value])
+    ]
+    assert held in bound
+    assert spared not in bound
 
 
 async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch):
@@ -235,7 +239,11 @@ async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch
     from ge_api.services import task_deletion
 
     session = AsyncMock()
-    session.scalars.side_effect = [[], ["benchmark:held:deployment:local"]]
+    session.scalars.side_effect = [
+        [],
+        ["benchmark:held:deployment:local"],
+        [uuid4()],
+    ]
     session.execute.return_value = Mock(all=Mock(return_value=[]))
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())

@@ -464,8 +464,9 @@ async def remove_version(
     # Review (PR 844) asked to refuse archived memberships: no route unarchives, so a
     # refusal would strand the version for good; the preview counts every membership,
     # and the runs the archived benchmark showed go with the version either way.
-    # Read before the pins go: a review scope needs re-checking only where this
-    # version was part of it, and the delete below removes the evidence.
+    # Read before the pins go: a group's review scope is what it is while this
+    # version's slot is in it, and the delete below can change it, since a draft
+    # revision that made the group private cascades away with the slot.
     affected_scopes = list(
         await session.scalars(
             sa.select(scope_key())
@@ -477,16 +478,28 @@ async def remove_version(
             .distinct()
         )
     )
+    # The groups too: after the delete a group's scope key can change, so the
+    # reset matches the groups captured now rather than a key read later.
+    affected_groups = (
+        list(
+            await session.scalars(
+                sa.select(RunGroup.group_id)
+                .where(scope_key().in_(affected_scopes))
+                .distinct()
+            )
+        )
+        if affected_scopes
+        else []
+    )
     for model in CLEARED:
         await session.execute(sa.delete(model).where(model.task_id == task_id))
     # The rounds that held this version left with its slots, so the surviving
     # versions in those same review scopes compare again; other scopes did not.
-    if affected_scopes:
-        in_scope = sa.select(RunGroup.group_id).where(scope_key().in_(affected_scopes))
+    if affected_groups:
         await session.execute(
             sa.update(RunGroupTask)
             .where(
-                RunGroupTask.group_id.in_(in_scope),
+                RunGroupTask.group_id.in_(affected_groups),
                 RunGroupTask.task_id.in_(task_versions(family)),
                 RunGroupTask.review_snapshot.is_not(None),
             )
