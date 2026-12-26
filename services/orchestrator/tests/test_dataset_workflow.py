@@ -169,7 +169,11 @@ async def _run_workflow(
         async with Worker(
             env.client,
             task_queue=task_queue,
-            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
+            workflows=[
+                DatasetPublishWorkflow,
+                RecordingImagesWorkflow,
+                RecordingFollowupWorkflow,
+            ],
             activities=activities.all(),
         ):
             handle = await env.client.start_workflow(
@@ -186,9 +190,8 @@ async def _run_workflow(
                 )
                 assert await child.result() == _definition().catalog_dataset_id
             elif check_no_image_child:
-                assert not _activity_events(
-                    await handle.fetch_history(),
-                    EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED,
+                assert not _child_starts(
+                    await handle.fetch_history(), "DatasetImagesWorkflow"
                 )
             return result
 
@@ -723,6 +726,11 @@ async def test_each_publication_revision_can_start_its_image_publish(
         started.append(id)
 
     monkeypatch.setattr(workflow, "patched", lambda _patch_id: True)
+    monkeypatch.setattr(
+        workflow,
+        "get_external_workflow_handle",
+        lambda _workflow_id: SimpleNamespace(signal=AsyncMock()),
+    )
     monkeypatch.setattr(workflow, "info", lambda: SimpleNamespace(task_queue="dataset"))
     monkeypatch.setattr(workflow, "execute_activity", AsyncMock(side_effect=execute))
     monkeypatch.setattr(workflow, "start_child_workflow", AsyncMock(side_effect=start))
@@ -730,7 +738,9 @@ async def test_each_publication_revision_can_start_its_image_publish(
     for _ in range(3):
         await DatasetPublishWorkflow().run(_workflow_input(auto_publish_images=True))
 
-    assert started == [
+    assert [
+        child_id for child_id in started if child_id.startswith("dataset-images/")
+    ] == [
         f"dataset-images/auto/{first_id}",
         f"dataset-images/auto/{second_id}",
     ]

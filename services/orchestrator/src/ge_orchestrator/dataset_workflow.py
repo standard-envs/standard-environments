@@ -29,6 +29,7 @@ _HEARTBEAT_TIMEOUT = timedelta(minutes=10)
 PULSED_ACTIVITIES = frozenset(
     {
         "dataset_prepare",
+        "dataset_cli_run_followup",
         "dataset_curate",
         "dataset_classify",
         "dataset_publish",

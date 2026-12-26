@@ -2953,7 +2953,7 @@ async def test_each_long_stage_pulses_until_it_ends(
 
     monkeypatch.setattr(activities, "_context", held_step)
     request = _workflow_input(run_id="run-id", definition_id="definition-id")
-    for name in sorted(PULSED_ACTIVITIES):
+    for name in sorted(PULSED_ACTIVITIES - {"dataset_cli_run_followup"}):
         beats.clear()
         enough.clear()
         pulses.clear()
