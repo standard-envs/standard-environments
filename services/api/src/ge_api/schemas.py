@@ -97,7 +97,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
-from ge_cli_core.team import TEAM_HARNESS, LineupChoices, SeatTarget
+from ge_cli_core.team import TEAM_HARNESS, LineupChoices, SeatOverride, SeatTarget
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import EFFORT_OPTION, GATEWAY_OPTION_PROVIDERS
@@ -1016,6 +1016,8 @@ class JobSubmitRequest(BaseModel):
             for agent, seat in (
                 self.team_lineup.seats.items() if self.team_lineup else ()
             ):
+                if isinstance(seat, SeatOverride):
+                    ignored.append(f"override of agent {agent!r}")
                 if isinstance(seat, SeatTarget):
                     named = seat.options.keys() - {EFFORT_OPTION}
                     named |= {

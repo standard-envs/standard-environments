@@ -13,7 +13,15 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from test_harness_route_matrix import registry_view  # noqa: F401
 from test_team_jobs import Launch, launch, listed  # noqa: F401
-from test_team_run_groups import LEAD_KEY, LOGIN, SAVED, TASK_ID, listing, saved
+from test_team_run_groups import (
+    LEAD_KEY,
+    LOGIN,
+    PI_PAIR,
+    SAVED,
+    TASK_ID,
+    listing,
+    saved,
+)
 
 from ge_api.routers import jobs as router
 from ge_api.schemas import JobSubmitRequest
@@ -583,3 +591,24 @@ def test_a_login_is_written_with_its_address_and_how_it_is_sent(
         "TEAM_SEAT_AGENT_1_B_KEY": part | {"part": "key"},
         "TEAM_SEAT_AGENT_1_B_AUTH": {"value": sent},
     }
+
+
+def test_package_keeps_its_profile_and_script_rules() -> None:
+    """Packages accept a profile but cannot target a script or take a named override."""
+    package = _body(literal_args=True).model_dump(mode="json")
+    plan = {
+        "profiles": {"fast": {"source": "blue", "model": "openai/new"}},
+        "mixed": [{"blue": "fast"}],
+    }
+    request = JobSubmitRequest.model_validate({**package, "team_lineup": plan})
+    [target], [team] = team_submission.plan_lineups(PI_PAIR, request, {})
+    assert target.seats[0].is_override
+    assert (
+        team["members"][0]["command"]
+        == "pi -m {model} --effort {reasoning} --fixture-flag keep"
+    )
+    scripted = _body({"watch": {"credential_id": str(LEAD_KEY)}})
+    with pytest.raises(ValueError, match="unknown or scripted seats"):
+        team_submission.plan_lineups(PI_PAIR, scripted, {})
+    with pytest.raises(ValidationError, match="start.sh never sees override"):
+        _body({"blue": {"override": {"model": "openai/new"}}})

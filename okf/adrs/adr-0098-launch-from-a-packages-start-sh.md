@@ -108,7 +108,9 @@ says what the platform checks on each call.
 
 The person picks this run's agents and judge in the task page's team panel, as for any
 team run. Submit takes `team_lineup` beside `start_sh` and turns each agent's pick into
-what a launcher already reads. A harness, model or effort becomes that agent's changed
+what a launcher already reads. The [ordinary team API's named override](adr-0063-team-evaluations.md#implementation-boundary)
+is outside this contract. A request with both `start_sh` and `seats.<name>.override`
+is refused. A harness, model or effort becomes that agent's changed
 fields in the job config's `start_sh.members`. An agent keeps the package's command only when
 the pick is the harness that its CLI and model mean, and a harness that shares its program's
 name with another is written by its own name. So Cursor picked for a Grok agent that the

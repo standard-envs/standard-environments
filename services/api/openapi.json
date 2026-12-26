@@ -17648,6 +17648,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/SeatTarget"
+                },
+                {
+                  "$ref": "#/components/schemas/SeatOverride"
                 }
               ]
             },
@@ -18133,6 +18136,36 @@
           "model_name"
         ],
         "title": "ModelChoice",
+        "type": "object"
+      },
+      "ModelFields": {
+        "additionalProperties": false,
+        "description": "Model and reasoning inputs a command can inherit independently.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          }
+        },
+        "title": "ModelFields",
         "type": "object"
       },
       "ModelSetMemberRead": {
@@ -30396,6 +30429,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/SeatTarget"
+                },
+                {
+                  "$ref": "#/components/schemas/SeatOverride"
                 }
               ]
             },
@@ -30482,6 +30518,32 @@
           }
         },
         "title": "SeatKey",
+        "type": "object"
+      },
+      "SeatOverride": {
+        "additionalProperties": false,
+        "description": "Change inputs on the named seat's own runtime with an optional saved key.",
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "override": {
+            "$ref": "#/components/schemas/ModelFields"
+          }
+        },
+        "required": [
+          "override"
+        ],
+        "title": "SeatOverride",
         "type": "object"
       },
       "SeatTarget": {

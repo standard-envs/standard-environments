@@ -1869,3 +1869,99 @@ def test_operator_spot_replacement_budget(stage: str) -> None:
             now=datetime.now(UTC),
         )
         assert decision.reason is expected
+
+
+PI_PAIR = b"""
+[[metadata.team.members]]
+name = "blue"
+cli = "pi"
+model = "openai/old"
+reasoning = "low"
+command = "pi -m {model} --effort {reasoning} --fixture-flag keep"
+prompt = "stay private"
+
+[[metadata.team.members]]
+name = "green"
+cli = "pi"
+model = "openai/old"
+reasoning = "low"
+command = "pi -m {model} --effort {reasoning} --fixture-flag keep"
+
+[[metadata.team.members]]
+name = "watch"
+cli = "script"
+command = "observe"
+"""
+GREEN_SWAP = {
+    "harness": "codex",
+    "provider_model_id": "sol",
+    "credential_id": str(WORKER_KEY),
+}
+
+
+@pytest.mark.parametrize(
+    "fields,model,effort",
+    [
+        ({"model": "openai/new"}, "openai/new", "low"),
+        ({"reasoning": "high"}, "openai/old", "high"),
+        ({"model": "openai/new", "reasoning": "high"}, "openai/new", "high"),
+    ],
+)
+def test_named_override_keeps_command_beside_catalog_swap(
+    fields: dict[str, str], model: str, effort: str
+) -> None:
+    """Blue keeps its Pi command and key while Green installs the selected Codex."""
+    pick = {"override": fields, "credential_id": str(SPARE_KEY)}
+    run = _body({"seats": {"blue": pick, "green": GREEN_SWAP}}).run
+    [target], [team] = team_submission.plan_lineups(PI_PAIR, run, {"codex": "9.9.9"})
+    blue, green, watch = team["members"]
+    assert blue == {
+        "name": "blue",
+        "cli": "pi",
+        "model": model,
+        "reasoning": effort,
+        "command": "pi -m {model} --effort {reasoning} --fixture-flag keep",
+        "prompt": "stay private",
+    }
+    assert green == {"name": "green", "cli": "codex", "model": "sol", "reasoning": None}
+    assert watch == {"name": "watch", "cli": "script", "command": "observe"}
+    assert run.seat_credential_ids == [SPARE_KEY, WORKER_KEY]
+    assert [
+        (s.credential_id, s.is_override, s.harness_version) for s in target.seats
+    ] == [
+        (SPARE_KEY, False, None),
+        (WORKER_KEY, True, "9.9.9"),
+        (None, False, None),
+    ]
+
+
+def test_named_override_hashes_intent_but_compares_effective_fields() -> None:
+    """A new key or restating low changes the request without splitting the cohort."""
+
+    def plan(**blue: Any) -> tuple[str, team_submission.TeamTarget]:
+        """Return caller identity and the group's planned target for one choice."""
+        seats = {"green": GREEN_SWAP, **({"blue": blue} if blue else {})}
+        body = _body({"seats": seats})
+        [target], _ = team_submission.plan_lineups(PI_PAIR, body.run, {})
+        return request_intent_digest(body), target
+
+    omitted, base = plan()
+    # Digests of the original catalog selection with and without its key at 9e0604d43.
+    assert base.lineup_digest == (
+        "sha256:b8f5b85bad5d2c6e1a725b695404ed2f1453e3b51f183fcf7c33e64f7cb3e755"
+    )
+    assert base.cohort_digest == (
+        "sha256:afffa86df06864cb065d7973f818608a26b066d8242b34f9630d7369c1e8d4a6"
+    )
+    login, original = plan(credential_id=str(SPARE_KEY))
+    explicit, low = plan(override={"reasoning": "low"})
+    changed, high = plan(override={"reasoning": "high"})
+    keyed, funded = plan(override={"reasoning": "high"}, credential_id=str(SPARE_KEY))
+    other, model = plan(override={"model": "openai/new"})
+    assert len({omitted, login, explicit, changed, keyed, other}) == 6
+    assert (
+        len({s.lineup_digest for s in (base, original, low, high, funded, model)}) == 6
+    )
+    assert base.cohort_digest == original.cohort_digest == low.cohort_digest
+    assert high.cohort_digest == funded.cohort_digest
+    assert len({s.cohort_digest for s in (base, high, model)}) == 3

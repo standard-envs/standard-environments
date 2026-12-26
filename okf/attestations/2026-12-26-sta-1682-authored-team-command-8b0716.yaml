@@ -1,0 +1,78 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:48:58.951150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed passages on seat choices, effort, cohort identity, package inputs and guide usage with LineupPlan, resolve_team_seat, plan_lineups, _freeze_seats, plan_version, JobSubmitRequest, cli.json and llms.txt. Did not reread unrelated sections."
+  details: "Document the named model and reasoning fields and how to keep or reset a command selection."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:48:58.951150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed passages on seat choices, effort, cohort identity, package inputs and guide usage with LineupPlan, resolve_team_seat, plan_lineups, _freeze_seats, plan_version, JobSubmitRequest, cli.json and llms.txt. Did not reread unrelated sections."
+  details: "Document the named model and reasoning fields and how to keep or reset a command selection."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:48:58.951150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed passages on seat choices, effort, cohort identity, package inputs and guide usage with LineupPlan, resolve_team_seat, plan_lineups, _freeze_seats, plan_version, JobSubmitRequest, cli.json and llms.txt. Did not reread unrelated sections."
+  details: "Document the named model and reasoning fields and how to keep or reset a command selection."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:48:58.951150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed passages on seat choices, effort, cohort identity, package inputs and guide usage with LineupPlan, resolve_team_seat, plan_lineups, _freeze_seats, plan_version, JobSubmitRequest, cli.json and llms.txt. Did not reread unrelated sections."
+  details: "Document the named model and reasoning fields and how to keep or reset a command selection."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:48:58.951150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed passages on seat choices, effort, cohort identity, package inputs and guide usage with LineupPlan, resolve_team_seat, plan_lineups, _freeze_seats, plan_version, JobSubmitRequest, cli.json and llms.txt. Did not reread unrelated sections."
+  details: "Document the named model and reasoning fields and how to keep or reset a command selection."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:48:58.951150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed passages on seat choices, effort, cohort identity, package inputs and guide usage with LineupPlan, resolve_team_seat, plan_lineups, _freeze_seats, plan_version, JobSubmitRequest, cli.json and llms.txt. Did not reread unrelated sections."
+  details: "Document the named model and reasoning fields and how to keep or reset a command selection."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:49:01.195995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_lineup, team-plan, team-run, seat choices, profile_credentials, seat_keys, team launch and related terms. Checked the nearby wheel and sizing references. Did not reread these notes in full."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:49:01.195995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_lineup, team-plan, team-run, seat choices, profile_credentials, seat_keys, team launch and related terms. Checked the nearby wheel and sizing references. Did not reread these notes in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:49:01.195995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_lineup, team-plan, team-run, seat choices, profile_credentials, seat_keys, team launch and related terms. Checked the nearby wheel and sizing references. Did not reread these notes in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:49:01.195995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_lineup, team-plan, team-run, seat choices, profile_credentials, seat_keys, team launch and related terms. Checked the nearby wheel and sizing references. Did not reread these notes in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:49:01.195995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_lineup, team-plan, team-run, seat choices, profile_credentials, seat_keys, team launch and related terms. Checked the nearby wheel and sizing references. Did not reread these notes in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T19:49:01.195995Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team_lineup, team-plan, team-run, seat choices, profile_credentials, seat_keys, team launch and related terms. Checked the nearby wheel and sizing references. Did not reread these notes in full."

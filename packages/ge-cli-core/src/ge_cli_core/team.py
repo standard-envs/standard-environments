@@ -83,12 +83,38 @@ class Axis(BaseModel, extra="forbid"):
     choices: list[str] = Field(min_length=1)
 
 
-class Profile(BaseModel, extra="forbid"):
+class ModelFields(BaseModel, extra="forbid"):
+    """Model and reasoning inputs a command can inherit independently."""
+
+    model: str | None = None
+    reasoning: str | None = None
+
+    def apply(self, member: dict[str, Any]) -> dict[str, Any]:
+        """Keep the source runtime except for explicitly named inputs."""
+        return {**member, **self.model_dump(exclude={"source"}, exclude_none=True)}
+
+
+class Profile(ModelFields):
     """Reuse a CLI and command with optional model and effort changes."""
 
     source: str
-    model: str | None = None
-    reasoning: str | None = None
+
+
+class SeatOverride(BaseModel, extra="forbid"):
+    """Change inputs on the named seat's own runtime with an optional saved key."""
+
+    override: ModelFields
+    credential_id: UUID | None = None
+
+    @field_validator("override")
+    @classmethod
+    def selected(cls, fields: ModelFields) -> ModelFields:
+        """An omitted field inherits, and resetting both removes the override."""
+        if fields.model is None and fields.reasoning is None:
+            raise ValueError("choose a model or reasoning effort")
+        if fields.model == "" or fields.reasoning == "":
+            raise ValueError("expected a nonempty model or reasoning effort")
+        return fields
 
 
 class SeatCredential(BaseModel, extra="forbid"):
@@ -116,10 +142,13 @@ class SeatTarget(BaseModel, extra="forbid"):
         }
 
 
+SeatChoice = SeatCredential | SeatTarget | SeatOverride
+
+
 class SeatChoices(BaseModel, extra="forbid"):
     """One configuration per named seat. Omitted seats keep their defaults."""
 
-    seats: dict[str, SeatCredential | SeatTarget] = Field(default_factory=dict)
+    seats: dict[str, SeatChoice] = Field(default_factory=dict)
 
 
 class LineupChoices(SeatChoices):
@@ -197,6 +226,13 @@ def used_reasoning(member: dict[str, Any]) -> str | None:
     return effort
 
 
+def planned_reasoning(member: dict[str, Any], choice: SeatChoice | None) -> str | None:
+    """Keep an explicit effort for admission even when the command omits it."""
+    if isinstance(choice, SeatOverride) and choice.override.reasoning is not None:
+        return choice.override.reasoning
+    return used_reasoning(member)
+
+
 def admitted_model(model: str, ran: str) -> tuple[str, str | None]:
     """The model that *ran* as *model* writes it, provider prefix kept, and the level
     written after it; a name listed whole has none."""
@@ -268,10 +304,7 @@ def _profiles(
             raise ValueError(
                 f"profile {label!r} must have a new name and reference an agent seat"
             )
-        profiles[label] = {
-            **profiles[profile.source],
-            **profile.model_dump(exclude={"source"}, exclude_none=True),
-        }
+        profiles[label] = profile.apply(profiles[profile.source])
     return profiles
 
 
@@ -342,6 +375,22 @@ class LineupPlan:
             raise ValueError(f"unknown or scripted seats: {sorted(unknown)}")
         if plan.seats and (plan.axes or plan.mixed or plan.uniform or plan.profiles):
             raise ValueError("use seat selections or a profile experiment separately")
+        # A cohort rebuild drops named keys and catalog compaction from this base.
+        fields = {
+            name: pick.override
+            for name, pick in plan.seats.items()
+            if isinstance(pick, SeatOverride)
+        }
+        if fields:
+            self.team = {
+                **team,
+                "members": [
+                    change.apply(member)
+                    if (change := fields.get(member["name"]))
+                    else member
+                    for member in members
+                ],
+            }
         self.bindings = plan.model_dump(
             mode="json", include={"seats"}, exclude_defaults=True, exclude_none=True
         ).get("seats", {})
