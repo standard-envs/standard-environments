@@ -97,3 +97,7 @@ Like `[[steps]]` and shared-verifier tasks (`two-vm-gcp-batch.md`), multi-sandbo
 ## Hosted team trials (2026-12-23, STA-1072)
 
 A `team-harness` trial with an [installed operator](adr-0080-hosted-team-harness-execution.md#implementation-boundary) also grades on its agent VM. Batch places no grader VM for it, and its secret carries both the seat grants and the judge credential. A later regrade places one verifier-only VM and receives the judge credential without seats.
+
+## A package's own start.sh (2026-12-25, STA-1597)
+
+A `gcpbatch` run of a package's `start.sh` is two-VM too: the launcher runs the agents on the first VM and our grader grades on the second. It grades on its agent VM only in the cases [ADR-0098](adr-0098-launch-from-a-packages-start-sh.md#who-grades-2026-12-25-sta-1597) lists.

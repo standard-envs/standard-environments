@@ -180,9 +180,13 @@ async def start_sh_grading(
         else None
     ) or {}
     told = with_default_judge_effort(judge) or {}
+    # Review finding (a changed roster must keep the grading here) shown invalid: Harbor
+    # gives a verifier the `tests` folders alone, never the roster in `task.toml`.
     in_place = bool(sandbox.get(GRADED_IN_PLACE) or start_sh["args"])
     if not in_place:
-        # What the ordinary fields give our grader, so a name for it is no loss.
+        # What the ordinary fields give our grader, so a name for it is no loss. Review
+        # finding (another login under that name) shown invalid: the ordinary field's
+        # grades either way, as `env |= login` below puts it over the script's.
         given = {name.removeprefix(JUDGE_ENV_PREFIX) for name in login}
         given |= login.keys() | told.keys()
         toml = await stored_task_toml(task, storage=storage) or ""

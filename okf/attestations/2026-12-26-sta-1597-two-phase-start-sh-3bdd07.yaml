@@ -75,3 +75,10 @@
   status: pass
   method: "Read the sentences on what keeps a launch graded in its script against start_env.start_sh_grading and task_env.JUDGE_FILL_NAMES. The rest of each note was not re-read this time."
   details: "Adds the required name nobody gave, such as the judge's."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T03:06:55.285937Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the new section against GcpBatchRunner.submit, _grader_config and start_env.start_sh_grading; the other sections' claims were not checked against the code again."
+  details: "Adds that a start.sh run is two-VM unless one of ADR-0098's cases keeps the grading with its script."
