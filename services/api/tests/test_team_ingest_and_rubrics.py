@@ -1182,9 +1182,7 @@ def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
                 }
             )
         )
-    summary, _efforts, _agent = (
-        retained_agent_metadata._collect_retained_agent_evidence(trial_dir)
-    )
+    summary, *_ = retained_agent_metadata._collect_retained_agent_evidence(trial_dir)
     assert summary is not None
     assert summary["total_trajectories"] == 2
     assert summary["known_prompt_tokens"] == 3000
@@ -1235,7 +1233,7 @@ def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
             )
         )
     )
-    partial_summary, _, _ = retained_agent_metadata._collect_retained_agent_evidence(
+    partial_summary, *_ = retained_agent_metadata._collect_retained_agent_evidence(
         partial_dir
     )
     assert partial_summary is not None
@@ -2870,12 +2868,21 @@ async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
 
 
 @pytest.mark.parametrize(
-    ("cli", "harness", "ran"),
-    [("claude", "claude-code", "high"), ("pi", "pi", "off")],
-    ids=["shared-level", "its-own-level"],
+    ("cli", "harness", "ran", "logged"),
+    [
+        ("claude", "claude-code", "high", False),
+        ("pi", "pi", "off", False),
+        ("claude", "claude-code", "high", True),
+    ],
+    ids=["shared-level", "its-own-level", "only-its-log-says"],
 )
 async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cli: str, harness: str, ran: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cli: str,
+    harness: str,
+    ran: str,
+    logged: bool,
 ) -> None:
     """An agent that ran below its plan keeps that level once its trace is gone."""
     job_id, trial_id = uuid4(), uuid4()
@@ -2904,8 +2911,13 @@ async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
         trial_id=trial_id, seats={"orchestrator": {"cli": cli, "exit": 0}}
     )
     result.write_text(json.dumps(payload))
-    agent = {"name": harness, "extra": {"reasoning_effort": ran}}
+    extra = {} if logged else {"reasoning_effort": ran}
+    agent = {"name": harness, "extra": extra}
     trace.write_text(json.dumps({"agent": agent, "steps": []}))
+    if logged:
+        log = trace.parent / "sessions" / "projects" / "-app" / "one.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps({"type": "assistant", "perTurnEffort": ran}))
     for _ in range(2):
         [read] = results._read_trial_results(tmp_path).candidates
         await results.ingest_trial_result(
@@ -2918,6 +2930,36 @@ async def test_a_replay_labels_a_lineup_by_the_agents_it_kept(
         trace.unlink(missing_ok=True)
 
     assert [call.args[3] for call in labelled.await_args_list] == [[ran], [ran]]
+
+
+async def test_an_agent_with_no_level_is_labelled_by_the_trials_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When only the plan is stored, a logged level stands in for the unset one."""
+    job_id = uuid4()
+    unset = JobTeamSeat(
+        job_id=job_id,
+        seat_name="orchestrator",
+        cli="claude",
+        model="claude-opus-5-5",
+        reasoning=None,
+        options={},
+        is_scripted=False,
+        is_override=False,
+    )
+    labelled = AsyncMock(return_value=False)
+    monkeypatch.setattr(results, "record_default_efforts", labelled)
+    for name in ("_intern_agent", "_intern_model", "notify_leaderboard_pages"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    await results.ingest_trial_result(
+        cast(AsyncSession, _MockIngestSession(job_seats=[unset])),
+        _team_payload(seats={"orchestrator": {"cli": "claude", "exit": 0}}),
+        job_id=job_id,
+        _evidence=results._TrialEvidence(reasoning_efforts=("high",)),
+        **_direct_ingest_kwargs(),
+    )
+
+    assert [call.args[3] for call in labelled.await_args_list] == [["high"]]
 
 
 async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_delete(

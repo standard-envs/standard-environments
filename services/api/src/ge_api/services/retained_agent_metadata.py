@@ -9,7 +9,7 @@ from collections.abc import Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
 from ge_cli_core.harbor.safe_read import (
@@ -90,8 +90,13 @@ class _EffortScan:
             if accepted is not None:
                 self.values[index].add(accepted)
 
+    def add(self, other: _EffortScan) -> None:
+        """Take what another folder's log of the same harness states, field by field."""
+        for values, more in zip(self.values, other.values, strict=True):
+            values |= more
+
     def decided(self) -> set[str]:
-        """The first field that states any level decides the trial; its values."""
+        """The first field that states any level decides; its values."""
         return next((values for values in self.values if values), set())
 
 
@@ -449,12 +454,23 @@ def _session_metrics(
     return result
 
 
+class _RetainedAgents(NamedTuple):
+    """What a trial's retained agent folders say, together and folder by folder."""
+
+    summary: dict[str, Any] | None
+    #: Every level the trial's agents ran at.
+    efforts: tuple[str, ...]
+    agent: Mapping[str, Any] | None
+    #: The levels each agent folder's own session log states.
+    logged: Mapping[TaskPath, tuple[str, ...]]
+
+
 def _collect_agent_metadata(
     agents: list[TaskPath],
     documents: Iterable[Mapping[str, Any] | None],
     *,
     session_budget: _RetainedSessionBudget | None = None,
-) -> tuple[dict[str, Any] | None, tuple[str, ...], Mapping[str, Any] | None]:
+) -> _RetainedAgents:
     """Stream bounded files into usage, effort and agent projections."""
     budget = (
         session_budget
@@ -463,6 +479,7 @@ def _collect_agent_metadata(
     )
     efforts: set[str] = set()
     scans: dict[str, _EffortScan] = {}
+    logged: dict[TaskPath, tuple[str, ...]] = {}
     projections: list[Mapping[str, Any] | None] = []
     metrics: list[dict[str, Any]] = []
     parsed = iter(documents)
@@ -499,14 +516,12 @@ def _collect_agent_metadata(
             if accepted is not None:
                 efforts.add(accepted)
             name = agent.get("name")
-            if isinstance(name, str) and name not in scans:
-                scan = _effort_scan(name)
-                if scan is not None:
-                    scans[name] = scan
-            if isinstance(name, str) and name in scans:
+            if isinstance(name, str) and (scan := _effort_scan(name)) is not None:
                 # Only Codex's session lines carry token totals; the rest add effort.
                 # A Harbor trial runs one agent, so no other CLI spends this budget.
-                usage = _session_metrics(path, session_budget=budget, scan=scans[name])
+                usage = _session_metrics(path, session_budget=budget, scan=scan)
+                logged[path] = tuple(sorted(scan.decided()))
+                scans.setdefault(name, scan).add(scan)
                 for field, value in usage.items():
                     if field == "extra":
                         measured["extra"] = {
@@ -522,7 +537,7 @@ def _collect_agent_metadata(
         metrics.append(measured)
         del document  # one parsed trajectory is held at a time
     if not agents:
-        return None, (), None
+        return _RetainedAgents(None, (), None, {})
     for scan in scans.values():
         efforts |= scan.decided()
     summary = summarize_trajectories(projections, metrics)
@@ -541,18 +556,19 @@ def _collect_agent_metadata(
         }
         for path, projection, measured in zip(agents, projections, metrics, strict=True)
     ]
-    return (
+    return _RetainedAgents(
         summary,
         tuple(sorted(efforts)),
         _consistent_trajectory_agent(
             [(projection or {}).get("agent") for projection in projections]
         ),
+        logged,
     )
 
 
 def _collect_retained_agent_evidence(
     trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
-) -> tuple[dict[str, Any] | None, tuple[str, ...], Mapping[str, Any] | None]:
+) -> _RetainedAgents:
     """Enumerate each expected agent once for ingestion's retained projections."""
     agents = _agent_directories(trial_dir)
     return _collect_agent_metadata(
@@ -562,7 +578,7 @@ def _collect_retained_agent_evidence(
 
 def collect_retained_agent_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
     """Collect all expected trajectories with honest per-field coverage."""
-    return _collect_retained_agent_evidence(trial_dir)[0]
+    return _collect_retained_agent_evidence(trial_dir).summary
 
 
 def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
@@ -573,17 +589,16 @@ def collect_atif_final_metrics(trial_dir: TaskPath) -> dict[str, Any] | None:
 
 def collect_reasoning_efforts(trial_dir: TaskPath) -> tuple[str, ...]:
     """Read explicit ATIF effort or Codex turn-context effort, never a default."""
-    return _collect_retained_agent_evidence(trial_dir)[1]
+    return _collect_retained_agent_evidence(trial_dir).efforts
 
 
 def collect_retained_agent_metadata(
     trial_dir: TaskPath, *, session_budget: _RetainedSessionBudget | None = None
 ) -> tuple[dict[str, Any] | None, tuple[str, ...]]:
     """Read each bounded trajectory once for ingestion's metrics and effort."""
-    summary, efforts, _agent = _collect_retained_agent_evidence(
-        trial_dir, session_budget=session_budget
-    )
-    return (complete_metrics(summary) or None if summary else None), efforts
+    read = _collect_retained_agent_evidence(trial_dir, session_budget=session_budget)
+    summary = read.summary
+    return (complete_metrics(summary) or None if summary else None), read.efforts
 
 
 def _collect_reasoning_efforts(
@@ -593,7 +608,9 @@ def _collect_reasoning_efforts(
     session_budget: _RetainedSessionBudget | None = None,
 ) -> tuple[str, ...]:
     """Read explicit effort from parsed trajectories and bounded Codex sessions."""
-    return _collect_agent_metadata(agents, documents, session_budget=session_budget)[1]
+    return _collect_agent_metadata(
+        agents, documents, session_budget=session_budget
+    ).efforts
 
 
 def _trajectory_agent(trial_dir: TaskPath) -> Mapping[str, Any] | None:

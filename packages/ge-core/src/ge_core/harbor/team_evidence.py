@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -38,6 +38,8 @@ _WORST_FIRST: tuple[LifecycleStatus, ...] = (
 )
 #: States of a seat that made no model call.
 NEVER_WORKED = frozenset({"unassigned", "startup_failed"})
+#: Between the levels of a seat that ran at more than one.
+LEVEL_SEPARATOR = ", "
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +117,12 @@ def _text(*values: object) -> str | None:
 def _effort(seat: Mapping[str, Any]) -> str | None:
     """The effort a seat's own record names, under any key a harness writes it."""
     return _text(*map(seat.get, ("reasoning", "effort", "reasoning_effort")))
+
+
+def _levels(*named: str | None) -> str | None:
+    """Every level that *named* holds, each once, as one seat's column keeps them."""
+    levels = (level for text in named if text for level in text.split(LEVEL_SEPARATOR))
+    return LEVEL_SEPARATOR.join(dict.fromkeys(levels)) or None
 
 
 def planned_roster(
@@ -463,7 +471,7 @@ def _merge_member(rows: Sequence[TeamMemberEvidence]) -> TeamMemberEvidence:
         last("observed_cli"),
         last("observed_model"),
         last("observed_version"),
-        last("observed_reasoning"),
+        _levels(*(row.observed_reasoning for row in rows)),
         min((row.lifecycle_status for row in rows), key=_WORST_FIRST.index),
         True if True in assigned else None if None in assigned else False,
         _int32(_total(rows, "assignment_count")),
@@ -513,9 +521,10 @@ def parse_team_evidence(
     result_payload: Mapping[str, Any] | None = None,
     *,
     planned_seats: Mapping[str, PlannedSeatSpec] | None = None,
+    logged: Mapping[TaskPath, Collection[str]] | None = None,
 ) -> TeamEvidence:
-    """Parse a trial's team files and result metadata, over every step it has. A step
-    that left neither team files nor seat records ran no team."""
+    """Parse a trial's team files and result metadata, over every step that ran a team;
+    *logged* has the levels that each seat folder's own session log states."""
     records = step_records(result_payload)
     # Harbor moves `agent/` into the step's folder when each step ends.
     folders: dict[str, TaskPath] = {}
@@ -537,13 +546,14 @@ def parse_team_evidence(
             record,
             planned_seats,
             seen,
+            logged or {},
         )
         if step.has_artifact_evidence or step.usage or result_team_seats(record):
             steps.append(step)
     if steps:
         return _merge_steps(steps)
     whole, _ = _parse_agent_folder(
-        trial_dir, "agent", result_payload, planned_seats, None
+        trial_dir, "agent", result_payload, planned_seats, None, logged or {}
     )
     return whole
 
@@ -554,6 +564,7 @@ def _parse_agent_folder(
     result_payload: Mapping[str, Any] | None,
     planned_seats: Mapping[str, PlannedSeatSpec] | None,
     seen: int | None,
+    logged: Mapping[TaskPath, Collection[str]],
 ) -> tuple[TeamEvidence, int | None]:
     """Parse one `agent/` folder's hub lifecycle/usage/messages and seat traces with
     its own result metadata, and return the last message number read."""
@@ -615,6 +626,9 @@ def _parse_agent_folder(
         cost, unpriced = _seat_cost(tf, us)
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
+        # The CLI's own word, then what its launcher passed on. A log needs its trace,
+        # which names the CLI that the log is read by.
+        said = LEVEL_SEPARATOR.join(logged.get(trajs[seat].parent, ())) if t else None
         members.append(
             TeamMemberEvidence(
                 seat,
@@ -625,7 +639,7 @@ def _parse_agent_folder(
                 _text(tf.get("cli"), life.get("cli"), res.get("cli")),
                 _text(tf.get("model"), life.get("model"), res.get("model")),
                 obs_ver,
-                tf.get("effort") or _effort(life) or _effort(res),
+                tf.get("effort") or said or _effort(life) or _effort(res),
                 status,
                 assigned,
                 cnt,

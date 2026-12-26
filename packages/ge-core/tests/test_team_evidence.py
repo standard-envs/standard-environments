@@ -1228,27 +1228,34 @@ def test_a_seat_records_the_effort_it_ran_at_beside_a_plan_that_differs(
 
 
 def test_a_seats_own_trace_says_the_effort_before_its_record(tmp_path: Path) -> None:
-    """The trace is the CLI's own word; the record is what the launcher passed it."""
+    """The trace and the session log are the CLI's own word; the record is what the
+    launcher passed it."""
     seats = {
         name: {"cli": "codex", "model": "gpt-6-luna", "reasoning": "xhigh"}
-        for name in ("logged", "silent")
+        for name in ("traced", "logged", "silent")
     }
     _write_json(tmp_path / "agent" / "hub" / "lifecycle.json", {"seats": seats})
-    for name, extra in (("logged", {"reasoning_effort": "high"}), ("silent", None)):
+    named = {"traced": {"reasoning_effort": "high"}, "logged": None, "silent": None}
+    for name, extra in named.items():
         trace = _trajectory(name, cli="codex", model="gpt-6-luna")
         trace["agent"]["extra"] = extra
         _write_json(tmp_path / "agent" / name / "trajectory.json", trace)
+    logged = {
+        tmp_path / "agent" / "traced": ("low",),
+        tmp_path / "agent" / "logged": ("low", "medium"),
+        tmp_path / "agent" / "silent": (),
+    }
     ran = {
         seat.seat_name: seat.observed_reasoning
-        for seat in parse_team_evidence(tmp_path, None).members
+        for seat in parse_team_evidence(tmp_path, None, logged=logged).members
     }
-    assert ran == {"logged": "high", "silent": "xhigh"}
+    assert ran == {"traced": "high", "logged": "low, medium", "silent": "xhigh"}
 
 
-def test_a_steps_seat_keeps_the_effort_its_latest_step_ran_at(tmp_path: Path) -> None:
-    """Folding a trial's steps into one row keeps the effort a seat ran at."""
+def test_a_steps_seat_keeps_each_effort_its_steps_ran_at(tmp_path: Path) -> None:
+    """Folding a trial's steps into one row keeps every effort a seat ran at, once."""
     records = []
-    for name, level in (("one", "high"), ("two", "max")):
+    for name, level in (("one", "high"), ("two", "max"), ("three", "high")):
         seats = {"lead": {"cli": "codex", "model": "gpt-6-luna", "reasoning": level}}
         _write_json(
             tmp_path / "steps" / name / "agent" / "hub" / "lifecycle.json",
@@ -1256,7 +1263,7 @@ def test_a_steps_seat_keeps_the_effort_its_latest_step_ran_at(tmp_path: Path) ->
         )
         records.append({"step_name": name})
     (lead,) = parse_team_evidence(tmp_path, {"step_results": records}).members
-    assert lead.observed_reasoning == "max"
+    assert lead.observed_reasoning == "high, max"
 
 
 _ROSTER = b"""

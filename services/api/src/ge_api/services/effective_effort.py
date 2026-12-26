@@ -21,6 +21,7 @@ from ge_api.services.evaluation_config import (
 )
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.harbor.team_evidence import LEVEL_SEPARATOR
 
 #: What every surface shows when a run left the level to the CLI and its log named none.
 DEFAULT_EFFORT_LABEL = "default effort"
@@ -52,21 +53,38 @@ TEAM_SEATS: sa.ScalarSelect[Any] = (
 )
 
 
-def team_levels(seats: Iterable[Sequence[str | None]] | None) -> list[str]:
-    """The levels of a team's agents, each as `SEAT_COLUMNS`: as it ran, else as
-    planned; a default only where the plan names none."""
-    levels = []
+def team_levels(
+    seats: Iterable[Sequence[str | None]] | None, logged: object
+) -> list[str]:
+    """The levels of a trial's agents, each as `SEAT_COLUMNS`: as it ran, else as
+    planned, else a default. *logged* is the trial's own `_ge_reasoning_efforts`."""
+    levels: list[str] = []
     for cli, planned, ran_cli, ran in seats or ():
         # A CLI can have levels no other has, so each value is judged by its own.
         known = (
-            explicit_reasoning_effort(harness=harness or TEAM_HARNESS, value=value)
-            for harness, value in ((ran_cli or cli, ran), (cli, planned))
+            [
+                level
+                for level in (named or "").split(LEVEL_SEPARATOR)
+                if explicit_reasoning_effort(
+                    harness=harness or TEAM_HARNESS, value=level
+                )
+            ]
+            for harness, named in ((ran_cli or cli, ran), (cli, planned))
         )
-        level = next(filter(None, known), None)
-        if level is None and planned is None and cli and cli != "script":
-            level = PROVIDER_DEFAULT
-        if level is not None and level not in levels:
-            levels.append(level)
+        own = next(filter(None, known), [])
+        # Review finding (default by the CLI that ran) shown invalid: an agent with no
+        # plan would claim a default nobody planned, and no script swaps for a model.
+        if not own and planned is None and cli and cli != "script":
+            own = [PROVIDER_DEFAULT]
+        levels += [level for level in own if level not in levels]
+    # A row stored before each agent had its log's level leaves that level over here.
+    rest = [
+        level
+        for level in (logged if isinstance(logged, (list, tuple)) else ())
+        if level not in levels
+    ]
+    if rest and (not levels or PROVIDER_DEFAULT in levels):
+        return [level for level in levels if level != PROVIDER_DEFAULT] + rest
     return levels
 
 

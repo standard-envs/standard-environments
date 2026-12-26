@@ -166,3 +166,17 @@
   status: pass
   method: "Read the whole note, and its Decision section against evaluation_config.py: ROUND_EXCLUDED_PATHS, ROUND_OPTIONAL_KEYS, round_identity_document and round_identity_digest, and that dataset_leaderboard.py reads the same registry. The sections on compaction and consequences were not checked against code."
   details: "evaluation_config.py gained has_own_effort, which only effort labels use; round identity did not change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T03:05:39.228419Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort against team_levels and its four callers (runs.py, trial_projection.py, results.py, completed_rounds.py), the sentences on observed_reasoning against _parse_agent_folder, _collect_agent_metadata and task_history._team_evidence, and the paragraph on steps against _merge_member. The rest of the note was not read."
+  details: "An agent's own session log states its level, a trial's logged levels stand in for a default, and steps keep each level."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T03:05:41.890974Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, _levels and the ingest label in results.py. The rest of the note was not read."
+  details: "An agent with several levels counts at each, and the trial's logged levels stand in for a default."

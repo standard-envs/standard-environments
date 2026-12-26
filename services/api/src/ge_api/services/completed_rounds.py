@@ -250,10 +250,8 @@ async def _rekey_recent_trials(session: AsyncSession) -> tuple[int, int]:
                 .values(config_digest=current)
             )
             # So did the levels its log or agents named, which label a default row.
-            levels = team_levels(seats) or logged
-            if isinstance(levels, list) and await record_observed_efforts(
-                session, current, levels
-            ):
+            levels = team_levels(seats, logged)
+            if levels and await record_observed_efforts(session, current, levels):
                 labelled.add(current)
     await notify_leaderboard_pages(session, configs=labelled)
     await session.commit()

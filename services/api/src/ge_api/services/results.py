@@ -819,7 +819,7 @@ def _read_trial_results(
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         if verifier_files or (agent_record is not None and agent_trial is not None):
-            retained_metrics, reasoning_efforts, trajectory_agent = (
+            retained_metrics, reasoning_efforts, trajectory_agent, logged = (
                 _collect_retained_agent_evidence(
                     agent_trial or result_path.parent, session_budget=session_budget
                 )
@@ -833,7 +833,7 @@ def _read_trial_results(
             team_payload = agent_record if agent_record is not None else payload
             if _is_team_payload(payload) or _is_team_payload(team_payload):
                 parsed_team = parse_team_evidence(
-                    agent_trial or result_path.parent, team_payload
+                    agent_trial or result_path.parent, team_payload, logged=logged
                 )
                 team_members = parsed_team.members
                 team_usage = parsed_team.usage
@@ -3553,7 +3553,7 @@ async def ingest_trial_result(
         stored_seats = await session.execute(
             sa.select(*SEAT_COLUMNS).where(TrialTeamMember.trial_id == trial_id)
         )
-        label_efforts = team_levels(stored_seats.all()) or efforts_ran
+        label_efforts = team_levels(stored_seats.all(), efforts_ran)
     if isinstance(evaluated, UnrecordedReason):
         # One warning per ingest of an unrecorded trial, so more of them after a
         # Harbor pin move show in the logs the same day.

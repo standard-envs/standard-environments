@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -14,9 +16,10 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.schemas import RunRead
-from ge_api.services import completed_rounds, run_list_rows, runs
+from ge_api.services import completed_rounds, results, run_list_rows, runs
 from ge_api.services.effective_effort import (
     TEAM_SEATS,
+    effective_effort,
     team_effort_label,
     team_levels,
 )
@@ -25,6 +28,7 @@ from ge_api.services.evaluation_config import (
     has_own_effort,
     reasoning_effort_kwarg,
 )
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, effort_log_field
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
@@ -53,6 +57,11 @@ SCRIPT = ["script", None, None, None]
         ([["codex", "sk-secret", None, None]], [], None),
         ([["codex", "high", "codex", "sk-secret"]], ["high"], "high"),
         ([["codex", None, "codex", "sk-secret"]], [PROVIDER_DEFAULT], "default effort"),
+        (
+            [["claude", "max", "claude", "high, low"]],
+            ["high", "low"],
+            "Mixed (high, low)",
+        ),
         (None, [], None),
     ],
     ids=[
@@ -71,6 +80,7 @@ SCRIPT = ["script", None, None, None]
         "a value that is no level",
         "ran at a value that is no level",
         "ran at no level, with none planned",
+        "ran at two levels",
         "no agents",
     ],
 )
@@ -78,7 +88,7 @@ def test_a_teams_levels_are_its_agents(
     seats: Any, levels: list[str], label: str | None
 ) -> None:
     """Each agent counts as it ran, else as planned; only an unset one is a default."""
-    assert team_levels(seats) == levels
+    assert team_levels(seats, None) == levels
     assert team_effort_label(levels) == label
 
 
@@ -106,11 +116,122 @@ def test_a_team_of_one_shows_what_its_harness_shows_alone(
     """Whether the plan, the agent's record or only its logs name the level."""
     agent = {"name": harness, "kwargs": {reasoning_effort_kwarg(harness): level}}
     assert runs.config_reasoning_efforts({"agents": [agent]}) == [level]
-    assert team_levels([[harness, level, None, None]]) == [level]
-    assert team_levels([[None, None, harness, level]]) == [level]
+    assert team_levels([[harness, level, None, None]], None) == [level]
+    assert team_levels([[None, None, harness, level]], None) == [level]
     assert runs._trial_reasoning_efforts(
         harness=TEAM_HARNESS, retained=[level], kwargs=None, seats=None
     ) == (level,)
+
+
+def _logs() -> list[tuple[str, str]]:
+    """Each CLI that states its level in its session log, with every field it uses."""
+    return [
+        (str(row.harness), field)
+        for row in MODEL_PROVIDERS.values()
+        for field in row.effort_log_fields
+    ]
+
+
+def _read(
+    root: Path, runner: str, agents: dict[str, tuple[str, str | None, list[Any]]]
+) -> Any:
+    """Read back a trial that *runner* ran, as ingest does. Each folder's agent has its
+    CLI, the level its launcher passed on, and its session log's lines."""
+    trial = root / "t1"
+    seats = {
+        Path(folder).name: {"cli": cli, "exit": 0, "reasoning": passed}
+        for folder, (cli, passed, _) in agents.items()
+    }
+    files: dict[str, Any] = {
+        "result.json": {
+            "id": str(uuid4()),
+            "agent_info": {"name": runner, "version": "1"},
+            "verifier_environment_mode": "shared",
+            "verifier_result": {"rewards": {"reward": 1}},
+        },
+        **(
+            {"agent/hub/lifecycle.json": {"seats": seats}}
+            if "agent" not in agents
+            else {}
+        ),
+    }
+    for folder, (cli, _, _) in agents.items():
+        files[f"{folder}/trajectory.json"] = {"agent": {"name": cli}, "steps": []}
+    for path, document in files.items():
+        (trial / path).parent.mkdir(parents=True, exist_ok=True)
+        (trial / path).write_text(json.dumps(document))
+    for folder, (_, _, lines) in agents.items():
+        log = trial / folder / "sessions" / "one.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    [read] = results._read_trial_results(root).candidates
+    return read.evidence
+
+
+def _stating(field: str, levels: list[str]) -> list[dict[str, Any]]:
+    """A log that states each of *levels* in turn, where the registry says it does."""
+    kind, path = effort_log_field(field)
+    lines = []
+    for level in levels:
+        line: Any = level
+        for key in reversed(path):
+            line = {key: line}
+        lines.append({"type": kind, **line})
+    return lines
+
+
+@pytest.mark.parametrize("levels", [["high"], ["high", "low"]], ids=["one", "two"])
+@pytest.mark.parametrize("planned", [None, "medium"], ids=["unset", "planned"])
+@pytest.mark.parametrize(("cli", "field"), _logs())
+def test_a_team_of_one_shows_what_its_clis_own_log_shows_alone(
+    tmp_path: Path, cli: str, field: str, planned: str | None, levels: list[str]
+) -> None:
+    """What the log says an agent ran at comes before its plan and what its launcher
+    passed on, for every CLI that logs a level."""
+    lines = _stating(field, levels)
+    alone = _read(tmp_path / "alone", cli, {"agent": (cli, None, lines)})
+    shown = runs._trial_reasoning_efforts(
+        harness=cli, retained=list(alone.reasoning_efforts), kwargs=None, seats=None
+    )
+    assert shown == tuple(levels)
+
+    team = _read(tmp_path / "team", TEAM_HARNESS, {"agent/lead": (cli, planned, lines)})
+    [lead] = team.team_members
+    row = [cli, planned, lead.observed_cli, lead.observed_reasoning]
+    retained = list(team.reasoning_efforts)
+    assert lead.observed_reasoning == ", ".join(levels)
+    assert (
+        runs._trial_reasoning_efforts(
+            harness=TEAM_HARNESS, retained=retained, kwargs=None, seats=[row]
+        )
+        == shown
+    )
+    assert team_effort_label(team_levels([row], retained)) == effective_effort(
+        PROVIDER_DEFAULT, shown
+    )
+
+
+def test_each_agent_gets_the_level_of_its_own_log(tmp_path: Path) -> None:
+    """One agent's level is never read as another's on its CLI; the trial has all."""
+    field = "turn_context:payload.effort"
+    team = _read(
+        tmp_path,
+        TEAM_HARNESS,
+        {
+            "agent/lowered": ("codex", "xhigh", _stating(field, ["high"])),
+            "agent/silent": ("codex", None, [{"type": "turn_context", "payload": {}}]),
+            "agent/passed": ("codex", "low", []),
+            "agent/raised": ("codex", "high", _stating(field, ["xhigh"])),
+        },
+    )
+    ran = {seat.seat_name: seat.observed_reasoning for seat in team.team_members}
+    assert ran == {
+        "lowered": "high",
+        "passed": "low",
+        "raised": "xhigh",
+        "silent": None,
+    }
+    assert team.reasoning_efforts == ("high", "xhigh")
 
 
 @pytest.mark.parametrize(
@@ -119,6 +240,9 @@ def test_a_team_of_one_shows_what_its_harness_shows_alone(
         (TEAM_HARNESS, [RAN, PLANNED], ["low"], ("high", "max")),
         (TEAM_HARNESS, None, ["low"], ("low",)),
         (TEAM_HARNESS, None, ["off", "high"], ("off", "high")),
+        (TEAM_HARNESS, [UNSET, PLANNED], ["max", "medium"], ("max", "medium")),
+        (TEAM_HARNESS, [UNSET, PLANNED], ["max"], (PROVIDER_DEFAULT, "max")),
+        (TEAM_HARNESS, [UNKNOWN], ["medium"], ("medium",)),
         ("pi", None, ["off"], ("off",)),
         ("codex", None, ["off", "high"], ("high",)),
         (TEAM_HARNESS, [UNKNOWN], None, ()),
@@ -131,8 +255,8 @@ def test_a_team_of_one_shows_what_its_harness_shows_alone(
 def test_a_trial_shows_a_default_only_where_one_agent_could_have_named_it(
     harness: str, seats: Any, retained: Any, shown: tuple[str, ...]
 ) -> None:
-    """A team with nothing known and a control run with no model show no level; any
-    other harness reads as before."""
+    """A team with nothing known and a control run show none. A logged level that no
+    agent accounts for is what one ran at whose row, stored earlier, only says unset."""
     assert (
         runs._trial_reasoning_efforts(
             harness=harness, retained=retained, kwargs=None, seats=seats
@@ -226,10 +350,12 @@ async def test_a_teams_levels_move_with_its_trials_configuration_key(
     rows: list[Any] = [
         (uuid4(), {}, "old", None, [RAN, PLANNED]),
         (uuid4(), {}, "old", ["low"], None),
+        (uuid4(), {}, "old", ["max", "medium"], [UNSET, PLANNED]),
+        (uuid4(), {}, "old", None, None),
     ]
     found = SimpleNamespace(tuples=MagicMock(return_value=rows))
     session = AsyncMock()
-    session.execute.side_effect = [found, *(AsyncMock() for _ in range(4))]
+    session.execute.side_effect = [found, *(AsyncMock() for _ in range(8))]
     stored = AsyncMock(return_value=False)
     monkeypatch.setattr(completed_rounds, "record_observed_efforts", stored)
     monkeypatch.setattr(completed_rounds, "round_identity_digest", lambda _: "new")
@@ -237,6 +363,10 @@ async def test_a_teams_levels_move_with_its_trials_configuration_key(
     monkeypatch.setattr(
         completed_rounds, "database_now", AsyncMock(return_value=datetime.now(UTC))
     )
-    assert await completed_rounds._rekey_recent_trials(session) == (2, 2)
+    assert await completed_rounds._rekey_recent_trials(session) == (4, 4)
     moved = [call.args[1:] for call in stored.await_args_list]
-    assert moved == [("new", ["high", "max"]), ("new", ["low"])]
+    assert moved == [
+        ("new", ["high", "max"]),
+        ("new", ["low"]),
+        ("new", ["max", "medium"]),
+    ]

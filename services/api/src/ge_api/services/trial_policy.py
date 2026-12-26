@@ -50,6 +50,8 @@ def grade_status_unscored(grade_status: str | None) -> bool:
 
 def recorded_agent() -> sa.ColumnElement[bool]:
     """A team agent its run left a record of, not one known only from its job's plan."""
+    # Review finding (count a version alone) shown invalid: both launchers record a CLI
+    # for every agent, and a hub record of only a version reads as never assigned.
     return sa.or_(
         TrialTeamMember.planned_cli.is_(None),
         TrialTeamMember.lifecycle_status != "unknown",

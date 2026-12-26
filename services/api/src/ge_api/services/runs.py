@@ -1337,16 +1337,15 @@ def _trial_reasoning_efforts(
     seats: Any,
     configured: object = None,
 ) -> tuple[str, ...]:
-    """Prefer a team's own agents, then validated retained efforts, then evaluated
-    identity and agent kwargs, which only a harness with one effort has."""
-    if levels := team_levels(seats):
-        return tuple(levels)
-    # Ingest keeps a team's logged levels only as each agent's own CLI names them.
+    """A team's own agents, else validated retained efforts, then evaluated identity
+    and agent kwargs, which only a harness with one effort has."""
+    if seats or harness == TEAM_HARNESS:
+        # Ingest keeps a team's logged levels only as each agent's own CLI names them.
+        return tuple(team_levels(seats, retained))
     efforts = [
         value
         for value in (retained if isinstance(retained, list) else [])
-        if harness == TEAM_HARNESS
-        or explicit_reasoning_effort(harness=harness, value=value) is not None
+        if explicit_reasoning_effort(harness=harness, value=value) is not None
     ]
     fallback = None
     if has_own_effort(harness):

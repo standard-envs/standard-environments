@@ -369,8 +369,11 @@ async def load_trial_detail(
             ]
         detail.team_members = members
         levels = team_levels(
-            [getattr(member, column.key) for column in SEAT_COLUMNS]
-            for member in members
+            (
+                [getattr(member, column.key) for column in SEAT_COLUMNS]
+                for member in members
+            ),
+            (trial.harbor_payload or {}).get(RETAINED_REASONING_EFFORTS_KEY),
         )
         # A team's harness is asked for no level, as its stored configuration says.
         detail.reasoning_effort = PROVIDER_DEFAULT if levels else None

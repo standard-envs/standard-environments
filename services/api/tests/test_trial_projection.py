@@ -765,6 +765,40 @@ async def test_a_teams_detail_shows_its_agents_efforts_not_the_harness_default(
     ]
 
 
+@pytest.mark.parametrize(
+    ("planned", "logged", "shown"),
+    [
+        ((None, None), ["high"], "high"),
+        (("claude", None), ["medium"], "medium"),
+        (("claude", "xhigh"), ["medium"], "xhigh"),
+        (("claude", None), None, "default effort"),
+    ],
+    ids=["no plan", "unset, stored earlier", "planned", "nothing logged"],
+)
+async def test_a_teams_detail_shows_the_logged_levels_its_lists_show(
+    planned: tuple[str | None, str | None], logged: list[str] | None, shown: str
+) -> None:
+    """The trial's own logs say what an agent with no level on its row ran at."""
+    payload = _effort_payload(None, _ge_reasoning_efforts=logged)
+    trial = _trial(
+        agent_name=TEAM_HARNESS,
+        harbor_payload=payload | {"agent_info": {"name": TEAM_HARNESS}},
+    )
+    member = TrialTeamMember(
+        trial_id=trial.trial_id,
+        seat_name="lead",
+        planned_cli=planned[0],
+        planned_reasoning=planned[1],
+        lifecycle_status="completed",
+    )
+    session = _detail_session(
+        trial, job=JobSubmission(job_id=trial.job_id), team_members=(member,)
+    )
+    detail = await _detail(session, trial, OWNER)
+    assert detail.effective_reasoning_effort == shown
+    assert detail.reasoning_effort == "provider_default"
+
+
 def _imported_job(trial: Trial, **history: Any) -> JobSubmission:
     """An imported job of *trial*, stored owner-only as the importer writes it."""
     source = history.pop("source", None)
