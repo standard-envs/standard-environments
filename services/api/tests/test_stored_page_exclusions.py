@@ -137,7 +137,11 @@ class Database:
         rows: list[Any] = []
         if "leaderboard_task_totals" in sql or "group_evidence" in sql:
             scoped = "owner" in compiled.params.values()
-            rows = self.counts if scoped else [*self.counts, *self.unseen]
+            source = self.counts if scoped else [*self.counts, *self.unseen]
+            rows = [
+                (*item, None) if "regraded_task_ids" in sql and len(item) == 4 else item
+                for item in source
+            ]
         elif "analyze_board_parts.digest" in sql:
             rows = [(p.part, p.digest, p.content) for p in self.parts.values()]
         elif "exclusions" in sql:
@@ -147,8 +151,12 @@ class Database:
                     board_id=row.board_id,
                     page_id=row.page_id,
                     exclusions=copy.deepcopy(row.page["exclusions"]),
+                    task_keys=list(row.page.get("task_keys") or ()),
                     named_run_group_ids=row.named_run_group_ids,
                     run_group_ids=row.run_group_ids,
+                    task_ids=row.task_ids,
+                    trial_ids=row.trial_ids,
+                    page_trial_ids=row.page_trial_ids,
                 )
                 for row in self.rows
             ]

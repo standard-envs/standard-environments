@@ -230,17 +230,47 @@ def stored_evidence(totals: sa.FromClause) -> sa.CTE:
     )
 
 
-def attempt_counts(totals: sa.FromClause) -> sa.Select[Any]:
-    """How many attempts *totals* rows hold per pool and family that ran, which a fork's
-    attempt in its parent's slot does not share with the row's `task_key`."""
+def attempt_counts(
+    totals: sa.FromClause, *, include_regrades: bool = False
+) -> sa.Select[Any]:
+    """Count attempts per pool and executed family, optionally collecting regrade
+    task ids (`ran_task_id != slot_task_id`) in the same pass."""
+    if not include_regrades:
+        attempt = (
+            sa.func.unnest(totals.c.task_orgs, totals.c.family_names)
+            .table_valued(sa.column("org", sa.Text), sa.column("name", sa.Text))
+            .render_derived(name="attempt")
+        )
+        keys = (totals.c.round_pool, attempt.c.org, attempt.c.name)
+        return (
+            sa.select(*keys, sa.func.count().label("attempts"))
+            .select_from(totals)
+            .join(attempt, sa.true())
+            .group_by(*keys)
+        )
     attempt = (
-        sa.func.unnest(totals.c.task_orgs, totals.c.family_names)
-        .table_valued(sa.column("org", sa.Text), sa.column("name", sa.Text))
+        sa.func.unnest(
+            totals.c.task_orgs,
+            totals.c.family_names,
+            totals.c.task_ids,
+            totals.c.ran_task_ids,
+        )
+        .table_valued(
+            sa.column("org", sa.Text),
+            sa.column("name", sa.Text),
+            sa.column("slot_task_id", sa.Uuid),
+            sa.column("ran_task_id", sa.Uuid),
+        )
         .render_derived(name="attempt")
     )
     keys = (totals.c.round_pool, attempt.c.org, attempt.c.name)
+    regraded = (
+        sa.func.array_agg(sa.distinct(attempt.c.ran_task_id))
+        .filter(attempt.c.ran_task_id != attempt.c.slot_task_id)
+        .label("regraded_task_ids")
+    )
     return (
-        sa.select(*keys, sa.func.count().label("attempts"))
+        sa.select(*keys, sa.func.count().label("attempts"), regraded)
         .select_from(totals)
         .join(attempt, sa.true())
         .group_by(*keys)
@@ -293,23 +323,110 @@ async def folded_totals(session: AsyncSession, owner: Owner) -> sa.Subquery | No
     return own.subquery("folded_totals")
 
 
-async def owner_attempts(session: AsyncSession, owner: Owner) -> sa.Select[Any] | None:
+async def owner_attempts(
+    session: AsyncSession, owner: Owner, *, include_regrades: bool = False
+) -> sa.Select[Any] | None:
     """`attempt_counts` of *owner*'s stored totals, or of its live evidence while it is
     unstored, as an owner with no eligible attempt always is; None once it left."""
     totals = await folded_totals(session, owner)
     if totals is not None:
-        return attempt_counts(totals)
+        return attempt_counts(totals, include_regrades=include_regrades)
     scope = await owner_scope(session, owner)
     if scope is None:
         return None
-    live = group_evidence(scope).c
+    evidence = group_evidence(scope)
+    live = evidence.c
     org, name = live.task_org, live.family_name
-    return sa.select(
-        live.round_pool,
-        org.label("org"),
-        name.label("name"),
-        sa.func.count().label("attempts"),
-    ).group_by(live.round_pool, org, name)
+    if not include_regrades:
+        return sa.select(
+            live.round_pool,
+            org.label("org"),
+            name.label("name"),
+            sa.func.count().label("attempts"),
+        ).group_by(live.round_pool, org, name)
+    regraded = (
+        sa.func.array_agg(sa.distinct(Trial.task_id))
+        .filter(Trial.task_id != live.task_id)
+        .label("regraded_task_ids")
+    )
+    return (
+        sa.select(
+            live.round_pool,
+            org.label("org"),
+            name.label("name"),
+            sa.func.count().label("attempts"),
+            regraded,
+        )
+        .select_from(evidence)
+        .join(Trial, Trial.trial_id == live.trial_id)
+        .group_by(live.round_pool, org, name)
+    )
+
+
+async def owner_regrade_tasks(
+    session: AsyncSession,
+    owner: Owner,
+    pools: Collection[str],
+    *,
+    stored: bool | None = None,
+    scope: RoundScope | None = None,
+) -> set[UUID]:
+    """Return executed task ids of regrades (`ran_task_id != slot_task_id`) in
+    *owner*'s evidence restricted to *pools*."""
+    listed = sorted(set(pools))
+    if not listed:
+        return set()
+    if stored is None:
+        totals = await folded_totals(session, owner)
+    elif stored:
+        kind, owner_id, creator = owner
+        totals = (
+            sa.select(LeaderboardTaskTotals)
+            .where(
+                LeaderboardTaskTotals.owner_kind == kind,
+                LeaderboardTaskTotals.owner_id == owner_id,
+                LeaderboardTaskTotals.creator == creator,
+            )
+            .subquery("folded_totals")
+        )
+    else:
+        totals = None
+    if totals is not None:
+        attempt = (
+            sa.func.unnest(totals.c.task_ids, totals.c.ran_task_ids)
+            .table_valued(
+                sa.column("slot_task_id", sa.Uuid),
+                sa.column("ran_task_id", sa.Uuid),
+            )
+            .render_derived(name="attempt")
+        )
+        statement = (
+            sa.select(attempt.c.ran_task_id)
+            .select_from(totals)
+            .join(attempt, sa.true())
+            .where(
+                totals.c.round_pool == sa.any_(text_array(listed)),
+                attempt.c.ran_task_id != attempt.c.slot_task_id,
+            )
+            .distinct()
+        )
+        return set(await session.scalars(statement))
+    resolved = scope or await owner_scope(session, owner)
+    if resolved is None:
+        return set()
+    evidence = group_evidence(resolved)
+    live = evidence.c
+    statement = (
+        sa.select(Trial.task_id)
+        .select_from(evidence)
+        .join(Trial, Trial.trial_id == live.trial_id)
+        .where(
+            live.round_pool == sa.any_(text_array(listed)),
+            Trial.task_id != live.task_id,
+        )
+        .distinct()
+    )
+    return set(await session.scalars(statement))
 
 
 async def reader_folded_evidence(

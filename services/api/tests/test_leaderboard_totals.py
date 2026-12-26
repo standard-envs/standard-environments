@@ -1221,6 +1221,7 @@ REPAIRS = {
     "mark_pages_missing_row_fields": "analyze_stats",
     "backfill_board_sections": "analyze_stats",
     "backfill_task_totals": "leaderboard_totals",
+    "ask_regrade_coverage_rebuilds": "analyze_stats",
     "backfill_reader_totals": "benchmark_reader_totals",
 }
 QUEUE_STEPS = dict.fromkeys(

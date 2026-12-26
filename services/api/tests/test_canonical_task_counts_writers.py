@@ -249,6 +249,10 @@ async def test_startup_reconciliation_runs_refresh_all_canonical_task_counts(
         AsyncMock(return_value=0),
     )
     monkeypatch.setattr(
+        "ge_api.services.analyze_stats.ask_regrade_coverage_rebuilds",
+        AsyncMock(return_value=0),
+    )
+    monkeypatch.setattr(
         "ge_api.services.benchmark_reader_totals.backfill_reader_totals",
         AsyncMock(return_value=0),
     )
