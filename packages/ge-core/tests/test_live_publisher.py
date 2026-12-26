@@ -1605,10 +1605,10 @@ def test_concurrent_publishers_cannot_append_the_same_steps_twice(
     real_flock = fcntl.flock
 
     class PausedTailer(CodexNativeTailer):
-        def tail(self, trial: Path, *, last_step_id: int):
+        def tail(self, trial: Path, *, last_step_id: int, **kwargs: Any):
             first_reading.set()
             assert release_first.wait(timeout=3), "first publisher was not released"
-            return super().tail(trial, last_step_id=last_step_id)
+            return super().tail(trial, last_step_id=last_step_id, **kwargs)
 
     def observe_contention(fd: int, operation: int) -> None:
         if getattr(contender_state, "first_lock", False):
@@ -1724,6 +1724,7 @@ def test_an_instruction_whose_json_outgrows_the_stream_pauses_while_read(
 def test_a_multi_step_task_opens_on_its_first_step_instruction(
     tmp_path: Path,
 ) -> None:
+    """With Harbor's step-start dir present, open on the declared first step."""
     trial, transcript = _raw_trial(tmp_path, agent="claude-code")
     task = _with_task(trial, "unused")
     (task / "instruction.md").unlink()
@@ -1731,6 +1732,8 @@ def test_a_multi_step_task_opens_on_its_first_step_instruction(
     for name, text in (("b", "second step"), ("a", "first step")):
         (task / "steps" / name).mkdir(parents=True)
         (task / "steps" / name / "instruction.md").write_text(text)
+    (trial / "steps" / "a" / "agent").mkdir(parents=True)
+    (trial / "steps" / "a" / "verifier").mkdir(parents=True)
     transcript.write_text(_CLAUDE_FIXTURE.read_text())
 
     LiveTrialPublisher().drain(
@@ -1739,9 +1742,37 @@ def test_a_multi_step_task_opens_on_its_first_step_instruction(
 
     first = read_steps(trial)[0]
     assert first["source"] == "user"
-    assert first["message"].startswith("first step")
-    assert "multi-step task" in first["message"]
+    assert first["message"] == "first step"
+    assert first["extra"]["trajectory_name"] == "steps/a"
     assert "second step" not in first["message"]
+
+
+def test_a_multi_step_task_without_step_dirs_never_guesses_step_or_instruction(
+    tmp_path: Path,
+) -> None:
+    """No-guess control: missing `trial/steps/` streams without a guessed step."""
+    trial, transcript = _raw_trial(tmp_path, agent="claude-code")
+    task = _with_task(trial, "unused")
+    (task / "instruction.md").unlink()
+    (task / "task.toml").write_text('[[steps]]\nname = "z"\n\n[[steps]]\nname = "a"\n')
+    for name, text in (("z", "first declared"), ("a", "second declared")):
+        (task / "steps" / name).mkdir(parents=True)
+        (task / "steps" / name / "instruction.md").write_text(text)
+    transcript.write_text(_CLAUDE_FIXTURE.read_text())
+
+    LiveTrialPublisher().drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+
+    steps = read_steps(trial)
+    assert steps
+    assert steps[0]["source"] == "agent"
+    assert all(
+        "first declared" not in step["message"]
+        and "second declared" not in step["message"]
+        for step in steps
+    )
+    assert all("trajectory_name" not in (step.get("extra") or {}) for step in steps)
 
 
 def test_the_task_instruction_is_published_once_across_polls_and_a_restart(

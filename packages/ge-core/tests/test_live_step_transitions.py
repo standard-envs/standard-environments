@@ -1,0 +1,1187 @@
+"""STA-1680: step-aware live publication across Harbor archive and verifier moves."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+import ge_core.live.native_tail as native_tail_module
+import ge_core.live_trajectory as live_trajectory_module
+from ge_cli_core.scrubber import Scrubber
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.live.publisher import LiveTrialPublisher
+from ge_core.live.watcher import TrialWatcher
+from ge_core.live_relay import LiveRelayPush, LiveRelayReader
+from ge_core.live_trajectory import (
+    LiveStreamState,
+    read_meta,
+    read_steps,
+)
+
+pytestmark = pytest.mark.usefixtures("private_umask")
+
+SECRET = "sk-live-secret-token-0123456789abcdef"
+
+
+def _claude_init(session_id: str = "s1") -> str:
+    """One Claude Code stream-json system init line."""
+    return json.dumps(
+        {
+            "type": "system",
+            "subtype": "init",
+            "session_id": session_id,
+            "model": "claude-sonnet-4-5",
+            "claude_code_version": "2.0.0",
+        },
+        separators=(",", ":"),
+    )
+
+
+def _claude_result() -> str:
+    """One Claude Code result line flushing the completed turn."""
+    return (
+        json.dumps({"type": "result", "subtype": "success"}, separators=(",", ":"))
+        + "\n"
+    )
+
+
+def _claude_tool_turn(
+    call_id: str, text: str, command: str, output: str, *, finish: bool = False
+) -> str:
+    """One complete Claude Code assistant turn with a Bash tool call and result."""
+    assistant = json.dumps(
+        {
+            "type": "assistant",
+            "message": {
+                "id": f"msg_{call_id}",
+                "model": "claude-sonnet-4-5",
+                "content": [
+                    {"type": "text", "text": text},
+                    {
+                        "type": "tool_use",
+                        "id": call_id,
+                        "name": "Bash",
+                        "input": {"command": command},
+                    },
+                ],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+        },
+        separators=(",", ":"),
+    )
+    tool_result = json.dumps(
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": output,
+                    }
+                ],
+            },
+        },
+        separators=(",", ":"),
+    )
+    return f"{assistant}\n{tool_result}\n" + (_claude_result() if finish else "")
+
+
+def _claude_buffered_turn(call_id: str, text: str) -> str:
+    """A final Claude Code turn with an unanswered tool call held until final=True."""
+    return (
+        json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "id": f"msg_{call_id}",
+                    "model": "claude-sonnet-4-5",
+                    "content": [
+                        {"type": "text", "text": text},
+                        {
+                            "type": "tool_use",
+                            "id": call_id,
+                            "name": "Bash",
+                            "input": {"command": "echo final"},
+                        },
+                    ],
+                },
+            },
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+
+
+def _codex_event(event_type: str, payload: dict[str, Any], *, ts: str = "t1") -> str:
+    """One Codex rollout JSONL line."""
+    return json.dumps(
+        {"timestamp": ts, "type": event_type, "payload": payload},
+        separators=(",", ":"),
+    )
+
+
+def _codex_message(role: str, text: str, *, ts: str = "t1") -> str:
+    """One Codex response_item message line."""
+    return _codex_event(
+        "response_item",
+        {"type": "message", "role": role, "content": [{"text": text}]},
+        ts=ts,
+    )
+
+
+def _codex_token_count(total: int) -> str:
+    """One Codex token_count line flushing the preceding pending turn."""
+    return _codex_event(
+        "event_msg",
+        {
+            "type": "token_count",
+            "info": {"total_token_usage": {"total_tokens": total}},
+        },
+    )
+
+
+def _make_multistep_task(
+    root: Path,
+    steps: list[tuple[str, str]],
+    *,
+    live_log: str | None = None,
+) -> Path:
+    """Create a Harbor multi-step task bundle with declared steps in order."""
+    task = root / "task"
+    task.mkdir(parents=True)
+    toml_lines = ['version = "1.0"']
+    if live_log is not None:
+        toml_lines.extend(["", "[metadata.ge]", f'live_log = "{live_log}"'])
+    for name, prompt in steps:
+        toml_lines.extend(["", "[[steps]]", f'name = "{name}"'])
+        step_dir = task / "steps" / name
+        step_dir.mkdir(parents=True)
+        (step_dir / "instruction.md").write_text(prompt, encoding="utf-8")
+    (task / "task.toml").write_text("\n".join(toml_lines) + "\n", encoding="utf-8")
+    return task
+
+
+def _make_trial(
+    output_dir: Path,
+    task_dir: Path,
+    *,
+    trial_name: str = "task__trial",
+    agent_name: str = "claude-code",
+    resume_trajectory: bool = False,
+) -> Path:
+    """Create a Harbor trial folder with validated config.json."""
+    trial = output_dir / trial_name
+    (trial / "agent").mkdir(parents=True)
+    (trial / "verifier").mkdir(parents=True)
+    config: dict[str, Any] = {
+        "task": {"path": str(task_dir)},
+        "agent": {
+            "name": agent_name,
+            "model_name": "claude-sonnet-4-5",
+            "resume_trajectory": resume_trajectory,
+        },
+    }
+    (trial / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    return trial
+
+
+def _start_step_dirs(trial: Path, step_name: str) -> None:
+    """Mirror Harbor MultiStepTrial._create_step_dirs(step)."""
+    (trial / "steps" / step_name / "agent").mkdir(parents=True, exist_ok=True)
+    (trial / "steps" / step_name / "verifier").mkdir(parents=True, exist_ok=True)
+
+
+def _move_contents(src: Path, dst: Path) -> None:
+    """Move all directory entries from *src* into *dst*, leaving *src* empty."""
+    dst.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        return
+    for item in list(src.iterdir()):
+        shutil.move(str(item), dst / item.name)
+
+
+def _archive_step(trial: Path, step_name: str, *, preserve_agent: bool = False) -> None:
+    """Mirror Harbor MultiStepTrial._archive_step_outputs(step)."""
+    _move_contents(trial / "verifier", trial / "steps" / step_name / "verifier")
+    if preserve_agent:
+        if (trial / "agent").exists() and any((trial / "agent").iterdir()):
+            shutil.copytree(
+                trial / "agent",
+                trial / "steps" / step_name / "agent",
+                symlinks=True,
+                dirs_exist_ok=True,
+            )
+    else:
+        _move_contents(trial / "agent", trial / "steps" / step_name / "agent")
+
+
+def _relay_steps(
+    output_dir: Path,
+    store: LocalNamedObjectStore,
+    push: LiveRelayPush,
+    reader: LiveRelayReader,
+    trial_name: str = "task__trial",
+) -> list[dict[str, Any]]:
+    """Sync the local trial to the relay store and read all steps from start."""
+
+    async def _run() -> list[dict[str, Any]]:
+        await push.sync(output_dir)
+        steps, _seq = await reader.steps(trial_name, after_sequence=0, after_step=0)
+        return steps
+
+    return asyncio.run(_run())
+
+
+def test_inplace_verifier_transitions_keep_step2_turns_and_declared_order(
+    tmp_path: Path,
+) -> None:
+    """Repro 1C-i: non-alphabetical steps with in-place verifier on both steps."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Prompt for zebra.\n"), ("alpha", "Prompt for alpha.\n")],
+    )
+    trial = _make_trial(output_dir, task, agent_name="claude-code")
+    job_id = uuid4()
+    watcher = TrialWatcher()
+    store = LocalNamedObjectStore(tmp_path / "relay")
+    push = LiveRelayPush(store, job_id=job_id, phase="agent")
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+
+    # Step 1 (zebra): agent writes turn 1 + buffered final turn 2.
+    _start_step_dirs(trial, "zebra")
+    log = trial / "agent" / "claude-code.txt"
+    log.write_text(
+        _claude_init("z1")
+        + "\n"
+        + _claude_tool_turn("c1", "[zebra] lead runs build", "make build", "built ok")
+        + _claude_buffered_turn("c2", "[zebra] lead buffered final"),
+        encoding="utf-8",
+    )
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    # Step 1 verifier runs in place (with judge "quality").
+    (trial / "verifier" / "test-stdout.txt").write_text(
+        "zebra verifier passed\n", encoding="utf-8"
+    )
+    (trial / "verifier" / "reward-details.json").write_text(
+        json.dumps({"quality": {"kind": "llm", "status": "scored", "attempts": 1}}),
+        encoding="utf-8",
+    )
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+    _relay_steps(output_dir, store, push, reader)
+
+    # Harbor archives zebra and starts step 2 (alpha).
+    _archive_step(trial, "zebra")
+    _start_step_dirs(trial, "alpha")
+    (trial / "agent" / "claude-code.txt").write_text(
+        _claude_init("a1")
+        + "\n"
+        + _claude_tool_turn("c1", "[alpha] lead runs tests", "pytest", "2 passed")
+        + _claude_buffered_turn("c2", "[alpha] lead buffered final"),
+        encoding="utf-8",
+    )
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    # Step 2 verifier runs in place with the SAME judge label and status.
+    (trial / "verifier" / "test-stdout.txt").write_text(
+        "alpha verifier passed\n", encoding="utf-8"
+    )
+    (trial / "verifier" / "reward-details.json").write_text(
+        json.dumps({"quality": {"kind": "llm", "status": "scored", "attempts": 1}}),
+        encoding="utf-8",
+    )
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    # Harbor archives alpha and removes empty mount dirs.
+    _archive_step(trial, "alpha")
+    (trial / "agent").rmdir()
+    (trial / "verifier").rmdir()
+    watcher.watch_job(
+        output_dir, job_id=job_id, drain=True, raise_on_error=True, final=True
+    )
+
+    steps = _relay_steps(output_dir, store, push, reader)
+    assert [s["step_id"] for s in steps] == list(range(1, len(steps) + 1))
+
+    summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in steps
+    ]
+    assert summary == [
+        ("user", "Prompt for zebra.\n", "steps/zebra"),
+        ("agent", "[zebra] lead runs build", "steps/zebra"),
+        ("agent", "[zebra] lead buffered final", "steps/zebra"),
+        ("system", "Verifier started.", "steps/zebra"),
+        ("system", "zebra verifier passed\n", "steps/zebra"),
+        (
+            "system",
+            "Judge quality scored after 1 attempt (0 retries).",
+            "steps/zebra",
+        ),
+        ("user", "Prompt for alpha.\n", "steps/alpha"),
+        ("agent", "[alpha] lead runs tests", "steps/alpha"),
+        ("agent", "[alpha] lead buffered final", "steps/alpha"),
+        ("system", "Verifier started.", "steps/alpha"),
+        ("system", "alpha verifier passed\n", "steps/alpha"),
+        (
+            "system",
+            "Judge quality scored after 1 attempt (0 retries).",
+            "steps/alpha",
+        ),
+    ]
+    # Verify tool calls and observations arrived intact in both steps.
+    assert steps[1]["tool_calls"][0]["function_name"] == "Bash"
+    assert steps[1]["observation"]["results"][0]["content"] == "built ok"
+    assert steps[7]["tool_calls"][0]["function_name"] == "Bash"
+    assert steps[7]["observation"]["results"][0]["content"] == "2 passed"
+
+
+def test_archive_without_verifier_flushes_buffered_turn_and_late_watcher_replays(
+    tmp_path: Path,
+) -> None:
+    """Repro 1C-ii: live watcher keeps buffered turn; late watcher replays in order."""
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Prompt for zebra.\n"), ("alpha", "Prompt for alpha.\n")],
+    )
+    # 1) Live watcher across archive without verifier.
+    live_out = tmp_path / "live_jobs"
+    live_out.mkdir()
+    live_trial = _make_trial(live_out, task, agent_name="claude-code")
+    job_id = uuid4()
+    watcher = TrialWatcher()
+
+    _start_step_dirs(live_trial, "zebra")
+    (live_trial / "agent" / "claude-code.txt").write_text(
+        _claude_init("z1")
+        + "\n"
+        + _claude_tool_turn("c1", "[zebra] step1 turn", "ls", "file.py")
+        + _claude_buffered_turn("c2", "[zebra] step1 buffered final"),
+        encoding="utf-8",
+    )
+    watcher.watch_job(live_out, job_id=job_id, drain=True, raise_on_error=True)
+
+    _archive_step(live_trial, "zebra")
+    _start_step_dirs(live_trial, "alpha")
+    (live_trial / "agent" / "claude-code.txt").write_text(
+        _claude_init("a1")
+        + "\n"
+        + _claude_tool_turn(
+            "c3", "[alpha] step2 turn", "cat file.py", "ok", finish=True
+        ),
+        encoding="utf-8",
+    )
+    watcher.watch_job(live_out, job_id=job_id, drain=True, raise_on_error=True)
+
+    live_summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(live_trial)
+    ]
+    assert live_summary == [
+        ("user", "Prompt for zebra.\n", "steps/zebra"),
+        ("agent", "[zebra] step1 turn", "steps/zebra"),
+        ("agent", "[zebra] step1 buffered final", "steps/zebra"),
+        ("user", "Prompt for alpha.\n", "steps/alpha"),
+        ("agent", "[alpha] step2 turn", "steps/alpha"),
+    ]
+
+    # 2) Late-starting watcher starts after zebra archived and alpha is active.
+    late_out = tmp_path / "late_jobs"
+    late_out.mkdir()
+    late_trial = _make_trial(late_out, task, agent_name="claude-code")
+    _start_step_dirs(late_trial, "zebra")
+    (late_trial / "agent" / "claude-code.txt").write_text(
+        _claude_init("z1")
+        + "\n"
+        + _claude_tool_turn("c1", "[zebra] step1 turn", "ls", "file.py")
+        + _claude_buffered_turn("c2", "[zebra] step1 buffered final"),
+        encoding="utf-8",
+    )
+    _archive_step(late_trial, "zebra")
+    _start_step_dirs(late_trial, "alpha")
+    (late_trial / "agent" / "claude-code.txt").write_text(
+        _claude_init("a1")
+        + "\n"
+        + _claude_tool_turn(
+            "c3", "[alpha] step2 turn", "cat file.py", "ok", finish=True
+        ),
+        encoding="utf-8",
+    )
+
+    late_job = uuid4()
+    store = LocalNamedObjectStore(tmp_path / "late_relay")
+    push = LiveRelayPush(store, job_id=late_job, phase="agent")
+    reader = LiveRelayReader(store, job_id=late_job, phase="agent")
+    TrialWatcher().watch_job(late_out, job_id=late_job, drain=True, raise_on_error=True)
+    late_steps = _relay_steps(late_out, store, push, reader)
+    late_summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in late_steps
+    ]
+    assert late_summary == live_summary
+
+
+def test_agent_live_log_moved_into_step_archives_keeps_repeated_members_across_steps(
+    tmp_path: Path,
+) -> None:
+    """Repro 2B (agent/team.log): repeated members lead/worker across archived steps."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra team prompt.\n"), ("alpha", "Alpha team prompt.\n")],
+        live_log="agent/team.log",
+    )
+    trial = _make_trial(output_dir, task, agent_name="team-harness")
+    job_id = uuid4()
+    scrub = Scrubber([SECRET])
+    watcher = TrialWatcher()
+
+    _start_step_dirs(trial, "zebra")
+    (trial / "agent" / "team.log").write_text(
+        f"10:00:01  lead  says  zebra start {SECRET}\n"
+        "10:00:02  worker  says  zebra partial " + SECRET[:8],
+        encoding="utf-8",
+    )
+    watcher.watch_job(
+        output_dir, job_id=job_id, scrub=scrub, drain=True, raise_on_error=True
+    )
+
+    # Archive zebra without verifier -> held prefix SECRET[:8] flushes on archive.
+    _archive_step(trial, "zebra")
+    _start_step_dirs(trial, "alpha")
+    (trial / "agent" / "team.log").write_text(
+        "10:01:01  lead  says  alpha start\n10:01:02  worker  says  alpha done\n",
+        encoding="utf-8",
+    )
+    # Restart watcher across the transition.
+    TrialWatcher().watch_job(
+        output_dir, job_id=job_id, scrub=scrub, drain=True, raise_on_error=True
+    )
+
+    steps = read_steps(trial)
+    assert all(SECRET not in s["message"] for s in steps)
+    agent_steps = [
+        (s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in steps
+        if s["source"] == "agent"
+    ]
+    zebra_text = "".join(msg for msg, tag in agent_steps if tag == "steps/zebra")
+    alpha_text = "".join(msg for msg, tag in agent_steps if tag == "steps/alpha")
+    assert "10:00:01  lead  says  zebra start [redacted" in zebra_text
+    assert f"10:00:02  worker  says  zebra partial {SECRET[:8]}" in zebra_text
+    assert alpha_text == (
+        "10:01:01  lead  says  alpha start\n10:01:02  worker  says  alpha done\n"
+    )
+    user_steps = [
+        (s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in steps
+        if s["source"] == "user"
+    ]
+    assert user_steps == [
+        ("Zebra team prompt.\n", "steps/zebra"),
+        ("Alpha team prompt.\n", "steps/alpha"),
+    ]
+
+
+def test_root_live_log_continues_across_verifiers_without_replay_or_guess(
+    tmp_path: Path,
+) -> None:
+    """Repro 2B (live/combined.log): no replay, no guessed step, scrubs split secret."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+        live_log="live/combined.log",
+    )
+    trial = _make_trial(output_dir, task, agent_name="team-harness")
+    (trial / "live").mkdir()
+    combined = trial / "live" / "combined.log"
+    job_id = uuid4()
+    scrub = Scrubber([SECRET])
+    watcher = TrialWatcher()
+    store = LocalNamedObjectStore(tmp_path / "relay")
+    push = LiveRelayPush(store, job_id=job_id, phase="agent")
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+
+    # Step 1 (zebra) writes combined log ending mid-secret!
+    _start_step_dirs(trial, "zebra")
+    cut = 12
+    combined.write_text(
+        f"10:00:01  lead  says  zebra work\n10:00:02  worker  key  {SECRET[:cut]}",
+        encoding="utf-8",
+    )
+    watcher.watch_job(
+        output_dir, job_id=job_id, scrub=scrub, drain=True, raise_on_error=True
+    )
+
+    # Step 1 verifier runs in place (must not flush split secret in root combined log).
+    (trial / "verifier" / "test-stdout.txt").write_text("zebra ok\n", encoding="utf-8")
+    watcher.watch_job(
+        output_dir, job_id=job_id, scrub=scrub, drain=True, raise_on_error=True
+    )
+    mid_steps = read_steps(trial)
+    assert all(SECRET[:cut] not in s["message"] for s in mid_steps)
+
+    # Harbor archives zebra (live/combined.log stays at root!) and starts alpha.
+    _archive_step(trial, "zebra")
+    _start_step_dirs(trial, "alpha")
+    with combined.open("a", encoding="utf-8") as handle:
+        handle.write(
+            f"{SECRET[cut:]} end\n"
+            "10:01:01  lead  says  alpha work\n"
+            "10:01:02  worker  says  alpha done\n"
+        )
+    # Restart watcher before step 2 to prove durable cursor recovery on root live_log.
+    TrialWatcher().watch_job(
+        output_dir, job_id=job_id, scrub=scrub, drain=True, raise_on_error=True
+    )
+
+    # Step 2 verifier runs in place.
+    (trial / "verifier" / "test-stdout.txt").write_text("alpha ok\n", encoding="utf-8")
+    TrialWatcher().watch_job(
+        output_dir,
+        job_id=job_id,
+        scrub=scrub,
+        drain=True,
+        raise_on_error=True,
+        final=True,
+    )
+
+    steps = _relay_steps(output_dir, store, push, reader)
+    agent_steps = [s for s in steps if s["source"] == "agent"]
+    # Combined root log lines must NEVER carry a guessed trajectory_name.
+    assert all("trajectory_name" not in (s.get("extra") or {}) for s in agent_steps)
+    joined_agent = "".join(s["message"] for s in agent_steps)
+    assert joined_agent.count("10:00:01  lead  says  zebra work\n") == 1
+    assert joined_agent.count("10:01:01  lead  says  alpha work\n") == 1
+    assert joined_agent.count("10:01:02  worker  says  alpha done\n") == 1
+    assert SECRET[:cut] not in joined_agent
+    assert SECRET not in joined_agent
+    assert "[redacted" in joined_agent and " end\n" in joined_agent
+
+    verifier_steps = [
+        (s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in steps
+        if s["source"] == "system"
+    ]
+    assert verifier_steps == [
+        ("Verifier started.", "steps/zebra"),
+        ("zebra ok\n", "steps/zebra"),
+        ("Verifier started.", "steps/alpha"),
+        ("alpha ok\n", "steps/alpha"),
+    ]
+
+
+def test_mid_move_verifier_archived_before_agent_keeps_agent_before_verifier(
+    tmp_path: Path,
+) -> None:
+    """Harbor moves verifier/ before agent/; mid-move keeps agent before verifier."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+    )
+    trial = _make_trial(output_dir, task, agent_name="claude-code")
+    job_id = uuid4()
+    watcher = TrialWatcher()
+
+    _start_step_dirs(trial, "zebra")
+    (trial / "agent" / "claude-code.txt").write_text(
+        _claude_init("z1")
+        + "\n"
+        + _claude_tool_turn("c1", "[zebra] turn1", "pwd", "/app")
+        + _claude_buffered_turn("c2", "[zebra] buffered final"),
+        encoding="utf-8",
+    )
+    (trial / "verifier" / "test-stdout.txt").write_text(
+        "zebra verified\n", encoding="utf-8"
+    )
+    # Mid-move: verifier moved into steps/zebra/verifier, agent still at root.
+    _move_contents(trial / "verifier", trial / "steps" / "zebra" / "verifier")
+
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    # Now Harbor finishes moving agent into steps/zebra/agent.
+    _move_contents(trial / "agent", trial / "steps" / "zebra" / "agent")
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(trial)
+    ]
+    assert summary == [
+        ("user", "Zebra prompt.\n", "steps/zebra"),
+        ("agent", "[zebra] turn1", "steps/zebra"),
+        ("agent", "[zebra] buffered final", "steps/zebra"),
+        ("system", "Verifier started.", "steps/zebra"),
+        ("system", "zebra verified\n", "steps/zebra"),
+    ]
+
+
+def test_skipped_steps_emit_no_bogus_instruction_and_continue_to_next_step(
+    tmp_path: Path,
+) -> None:
+    """Exit-78 agent-skipped step (verifier only) and empty step skip cleanly."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [
+            ("zebra", "Zebra prompt.\n"),
+            ("middle", "Middle prompt.\n"),
+            ("alpha", "Alpha prompt.\n"),
+        ],
+    )
+    trial = _make_trial(output_dir, task, agent_name="claude-code")
+    job_id = uuid4()
+
+    # zebra: exit 78 -> empty agent/, verifier ran and archived.
+    _start_step_dirs(trial, "zebra")
+    (trial / "steps" / "zebra" / "verifier" / "test-stdout.txt").write_text(
+        "zebra skipped-agent verifier\n", encoding="utf-8"
+    )
+    # middle: setup failed -> both agent/ and verifier/ empty.
+    _start_step_dirs(trial, "middle")
+    # alpha: active step runs agent normally.
+    _start_step_dirs(trial, "alpha")
+    (trial / "agent" / "claude-code.txt").write_text(
+        _claude_init("a1")
+        + "\n"
+        + _claude_tool_turn("c1", "[alpha] ran", "echo hi", "hi", finish=True),
+        encoding="utf-8",
+    )
+
+    TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(trial)
+    ]
+    assert summary == [
+        ("system", "Verifier started.", "steps/zebra"),
+        ("system", "zebra skipped-agent verifier\n", "steps/zebra"),
+        ("user", "Alpha prompt.\n", "steps/alpha"),
+        ("agent", "[alpha] ran", "steps/alpha"),
+    ]
+
+
+def test_missing_first_step_dir_and_undeclared_step_never_guess(
+    tmp_path: Path,
+) -> None:
+    """Missing first step dir or undeclared dir prevents guessed label/instruction."""
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+    )
+
+    # Case 1: steps/alpha/ exists, but steps/zebra/ (first declared step) is missing!
+    out1 = tmp_path / "out1"
+    out1.mkdir()
+    trial1 = _make_trial(out1, task, agent_name="claude-code")
+    _start_step_dirs(trial1, "alpha")
+    (trial1 / "agent" / "claude-code.txt").write_text(
+        _claude_init("x1")
+        + "\n"
+        + _claude_tool_turn("c1", "root turn", "echo 1", "1", finish=True),
+        encoding="utf-8",
+    )
+    TrialWatcher().watch_job(out1, job_id=uuid4(), drain=True, raise_on_error=True)
+    steps1 = read_steps(trial1)
+    assert [(s["source"], s["message"]) for s in steps1] == [("agent", "root turn")]
+    assert "trajectory_name" not in (steps1[0].get("extra") or {})
+
+    # Case 2: undeclared steps/mystery/ exists beside steps/zebra/.
+    out2 = tmp_path / "out2"
+    out2.mkdir()
+    trial2 = _make_trial(out2, task, agent_name="claude-code")
+    _start_step_dirs(trial2, "zebra")
+    (trial2 / "steps" / "mystery").mkdir(parents=True)
+    (trial2 / "agent" / "claude-code.txt").write_text(
+        _claude_init("x2")
+        + "\n"
+        + _claude_tool_turn("c1", "ambiguous turn", "echo 2", "2", finish=True),
+        encoding="utf-8",
+    )
+    TrialWatcher().watch_job(out2, job_id=uuid4(), drain=True, raise_on_error=True)
+    steps2 = read_steps(trial2)
+    assert [(s["source"], s["message"]) for s in steps2] == [
+        ("agent", "ambiguous turn")
+    ]
+    assert "trajectory_name" not in (steps2[0].get("extra") or {})
+
+
+def test_preserved_cumulative_copies_live_late_partial_and_control(
+    tmp_path: Path,
+) -> None:
+    """resume_trajectory=True emits each delta once; normal steps do not skip."""
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+    )
+    step1_body = (
+        _claude_init("r1")
+        + "\n"
+        + _claude_tool_turn("c1", "[zebra] turn1", "echo 1", "1")
+        + _claude_buffered_turn("c2", "[zebra] buffered")
+    )
+    step2_append = _claude_tool_turn(
+        "c3", "[alpha] resumed turn", "echo 2", "2", finish=True
+    )
+
+    # 1) Live watch with partial copy window before full copytree finishes.
+    live_out = tmp_path / "live_cum"
+    live_out.mkdir()
+    live_trial = _make_trial(
+        live_out, task, agent_name="claude-code", resume_trajectory=True
+    )
+    job_id = uuid4()
+    watcher = TrialWatcher()
+    _start_step_dirs(live_trial, "zebra")
+    root_log = live_trial / "agent" / "claude-code.txt"
+    root_log.write_text(step1_body, encoding="utf-8")
+    watcher.watch_job(live_out, job_id=job_id, drain=True, raise_on_error=True)
+
+    # Partial copy in flight (truncated prefix in steps/zebra/agent/).
+    archived_copy = live_trial / "steps" / "zebra" / "agent" / "claude-code.txt"
+    archived_copy.write_bytes(step1_body.encode("utf-8")[: len(step1_body) // 3])
+    meta_partial = watcher.watch_job(
+        live_out, job_id=job_id, drain=True, raise_on_error=True
+    )[0]
+    assert meta_partial.state is LiveStreamState.RUNNING
+
+    # Complete copytree, then start alpha appending to the SAME root log.
+    archived_copy.write_text(step1_body, encoding="utf-8")
+    _start_step_dirs(live_trial, "alpha")
+    with root_log.open("a", encoding="utf-8") as handle:
+        handle.write(step2_append)
+    watcher.watch_job(live_out, job_id=job_id, drain=True, raise_on_error=True)
+
+    live_summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(live_trial)
+    ]
+    assert live_summary == [
+        ("user", "Zebra prompt.\n", "steps/zebra"),
+        ("agent", "[zebra] turn1", "steps/zebra"),
+        ("agent", "[zebra] buffered", "steps/zebra"),
+        ("user", "Alpha prompt.\n", "steps/alpha"),
+        ("agent", "[alpha] resumed turn", "steps/alpha"),
+    ]
+
+    # 2) Late-starting watcher on preserved cumulative copies (no prior .ge-live/).
+    late_out = tmp_path / "late_cum"
+    late_out.mkdir()
+    late_trial = _make_trial(
+        late_out, task, agent_name="claude-code", resume_trajectory=True
+    )
+    _start_step_dirs(late_trial, "zebra")
+    (late_trial / "steps" / "zebra" / "agent" / "claude-code.txt").write_text(
+        step1_body, encoding="utf-8"
+    )
+    _start_step_dirs(late_trial, "alpha")
+    (late_trial / "agent" / "claude-code.txt").write_text(
+        step1_body + step2_append, encoding="utf-8"
+    )
+    TrialWatcher().watch_job(late_out, job_id=uuid4(), drain=True, raise_on_error=True)
+    late_summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(late_trial)
+    ]
+    assert late_summary == live_summary
+
+    # 3) Control: resume_trajectory=False with identical opening lines keeps both.
+    raw_task = _make_multistep_task(
+        tmp_path / "raw_ctrl",
+        [("zebra", "Zebra.\n"), ("alpha", "Alpha.\n")],
+        live_log="agent/team.log",
+    )
+    ctrl_out = tmp_path / "ctrl_out"
+    ctrl_out.mkdir()
+    ctrl_trial = _make_trial(
+        ctrl_out, raw_task, agent_name="team-harness", resume_trajectory=False
+    )
+    _start_step_dirs(ctrl_trial, "zebra")
+    (ctrl_trial / "steps" / "zebra" / "agent" / "team.log").write_text(
+        "10:00:01  lead  banner\n", encoding="utf-8"
+    )
+    _start_step_dirs(ctrl_trial, "alpha")
+    (ctrl_trial / "agent" / "team.log").write_text(
+        "10:00:01  lead  banner\n10:00:02  lead  step2\n", encoding="utf-8"
+    )
+    TrialWatcher().watch_job(ctrl_out, job_id=uuid4(), drain=True, raise_on_error=True)
+    agent_msgs = [
+        (s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(ctrl_trial)
+        if s["source"] == "agent"
+    ]
+    assert agent_msgs == [
+        ("10:00:01  lead  banner\n", "steps/zebra"),
+        ("10:00:01  lead  banner\n10:00:02  lead  step2\n", "steps/alpha"),
+    ]
+
+
+def test_cumulative_raw_log_holds_split_secret_across_steps_until_complete(
+    tmp_path: Path,
+) -> None:
+    """With resume_trajectory=True, a raw split secret across steps scrubs whole."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra.\n"), ("alpha", "Alpha.\n")],
+        live_log="agent/team.log",
+    )
+    trial = _make_trial(
+        output_dir, task, agent_name="team-harness", resume_trajectory=True
+    )
+    job_id = uuid4()
+    scrub = Scrubber([SECRET])
+    watcher = TrialWatcher()
+    cut = 12
+
+    _start_step_dirs(trial, "zebra")
+    root_log = trial / "agent" / "team.log"
+    root_log.write_text(f"10:00:01  lead  {SECRET[:cut]}", encoding="utf-8")
+    watcher.watch_job(
+        output_dir, job_id=job_id, scrub=scrub, drain=True, raise_on_error=True
+    )
+
+    _archive_step(trial, "zebra", preserve_agent=True)
+    _start_step_dirs(trial, "alpha")
+    with root_log.open("a", encoding="utf-8") as handle:
+        handle.write(f"{SECRET[cut:]} done\n")
+    watcher.watch_job(
+        output_dir,
+        job_id=job_id,
+        scrub=scrub,
+        drain=True,
+        raise_on_error=True,
+        final=True,
+    )
+
+    agent_text = "".join(
+        s["message"] for s in read_steps(trial) if s["source"] == "agent"
+    )
+    assert SECRET[:cut] not in agent_text
+    assert SECRET not in agent_text
+    assert "10:00:01  lead  [redacted" in agent_text
+    assert agent_text.endswith(" done\n")
+
+
+def test_codex_sessions_multistep_flushes_pending_turn_without_duplicate_user_prompt(
+    tmp_path: Path,
+) -> None:
+    """Codex rollout JSONL flushes pending final turns and echoes user once."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+    )
+    trial = _make_trial(output_dir, task, agent_name="codex")
+    job_id = uuid4()
+    watcher = TrialWatcher()
+
+    _start_step_dirs(trial, "zebra")
+    s1 = trial / "agent" / "sessions" / "2026" / "12" / "26"
+    s1.mkdir(parents=True)
+    (s1 / "rollout-001.jsonl").write_text(
+        "\n".join(
+            [
+                _codex_event("turn_context", {"model": "gpt-5-mini"}),
+                _codex_message("user", "Zebra prompt.\n", ts="t1"),
+                _codex_message("assistant", "zebra complete", ts="t2"),
+                _codex_token_count(100),
+                # Pending final assistant turn with NO trailing token_count!
+                _codex_message("assistant", "zebra pending final", ts="t3"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    _archive_step(trial, "zebra")
+    _start_step_dirs(trial, "alpha")
+    s2 = trial / "agent" / "sessions" / "2026" / "12" / "26"
+    s2.mkdir(parents=True)
+    (s2 / "rollout-002.jsonl").write_text(
+        "\n".join(
+            [
+                _codex_event("turn_context", {"model": "gpt-5-mini"}),
+                _codex_message("user", "Alpha prompt.\n", ts="t4"),
+                _codex_message("assistant", "alpha pending final", ts="t5"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    watcher.watch_job(
+        output_dir, job_id=job_id, drain=True, raise_on_error=True, final=True
+    )
+
+    summary = [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(trial)
+    ]
+    assert summary == [
+        ("user", "Zebra prompt.\n", "steps/zebra"),
+        ("agent", "zebra complete", "steps/zebra"),
+        ("agent", "zebra pending final", "steps/zebra"),
+        ("user", "Alpha prompt.\n", "steps/alpha"),
+        ("agent", "alpha pending final", "steps/alpha"),
+    ]
+
+
+def test_watcher_restart_and_vm_retry_replay_once_via_relay(tmp_path: Path) -> None:
+    """Fresh watcher avoids duplicates; retried VM triggers relay restart cleanly."""
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+    )
+    job_id = uuid4()
+    store = LocalNamedObjectStore(tmp_path / "relay")
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+
+    # Attempt 1 on VM 1: publishes zebra, then restarts watcher locally before alpha.
+    vm1_out = tmp_path / "vm1"
+    vm1_out.mkdir()
+    trial1 = _make_trial(vm1_out, task, agent_name="claude-code")
+    push1 = LiveRelayPush(store, job_id=job_id, phase="agent")
+    _start_step_dirs(trial1, "zebra")
+    (trial1 / "agent" / "claude-code.txt").write_text(
+        _claude_init("z1")
+        + "\n"
+        + _claude_tool_turn("c1", "vm1 zebra", "echo 1", "1", finish=True),
+        encoding="utf-8",
+    )
+    TrialWatcher().watch_job(vm1_out, job_id=job_id, drain=True, raise_on_error=True)
+    first_steps = _relay_steps(vm1_out, store, push1, reader)
+    assert [s["message"] for s in first_steps] == ["Zebra prompt.\n", "vm1 zebra"]
+    # Restart watcher on VM 1 with no new bytes -> zero duplicates.
+    TrialWatcher().watch_job(vm1_out, job_id=job_id, drain=True, raise_on_error=True)
+    assert len(read_steps(trial1)) == 2
+
+    # Attempt 2 on retried VM 2 (empty local .ge-live/, same job_id & relay store).
+    vm2_out = tmp_path / "vm2"
+    vm2_out.mkdir()
+    trial2 = _make_trial(vm2_out, task, agent_name="claude-code")
+    push2 = LiveRelayPush(store, job_id=job_id, phase="agent")
+    _start_step_dirs(trial2, "zebra")
+    (trial2 / "agent" / "claude-code.txt").write_text(
+        _claude_init("z2")
+        + "\n"
+        + _claude_tool_turn("c1", "vm2 zebra", "echo 1", "1", finish=True),
+        encoding="utf-8",
+    )
+    _archive_step(trial2, "zebra")
+    _start_step_dirs(trial2, "alpha")
+    (trial2 / "agent" / "claude-code.txt").write_text(
+        _claude_init("a2")
+        + "\n"
+        + _claude_tool_turn("c2", "vm2 alpha", "echo 2", "2", finish=True),
+        encoding="utf-8",
+    )
+    TrialWatcher().watch_job(vm2_out, job_id=job_id, drain=True, raise_on_error=True)
+
+    async def _sync_and_read() -> tuple[list[dict[str, Any]], bool]:
+        await push2.sync(vm2_out)
+        # Viewer already saw sequence 1 from attempt 1.
+        steps, _seq = await reader.steps("task__trial", after_sequence=1, after_step=2)
+        return steps, reader.restarted
+
+    retried_steps, restarted = asyncio.run(_sync_and_read())
+    assert restarted is True
+    assert [
+        (s["step_id"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in retried_steps
+    ] == [
+        (1, "Zebra prompt.\n", "steps/zebra"),
+        (2, "vm2 zebra", "steps/zebra"),
+        (3, "Alpha prompt.\n", "steps/alpha"),
+        (4, "vm2 alpha", "steps/alpha"),
+    ]
+
+
+def test_incremental_recovery_avoids_full_steps_scan_and_keeps_prefix_off_steady_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Steady-state polls read O(delta) from steps.jsonl and skip prefix checks."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+    )
+    trial = _make_trial(
+        output_dir, task, agent_name="claude-code", resume_trajectory=True
+    )
+    job_id = uuid4()
+    _start_step_dirs(trial, "zebra")
+    log = trial / "agent" / "claude-code.txt"
+    log.write_text(
+        _claude_init("z1")
+        + "\n"
+        + _claude_tool_turn("c1", "z turn 1", "echo 1", "1", finish=True),
+        encoding="utf-8",
+    )
+    TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+    _archive_step(trial, "zebra", preserve_agent=True)
+    _start_step_dirs(trial, "alpha")
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(_claude_tool_turn("c2", "a turn 1", "echo 2", "2", finish=True))
+    TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    # Now append one more turn on the already-tracked alpha inode and measure reads!
+    steps_path = trial / ".ge-live" / "steps.jsonl"
+    steps_size_before = steps_path.stat().st_size
+    assert steps_size_before > 0
+
+    read_starts: list[int | None] = []
+    real_read_control = live_trajectory_module._read_control
+
+    def spy_read_control(
+        trial_dir: Path,
+        name: str,
+        maximum: int,
+        *,
+        shared_lock: bool = False,
+        last: int | None = None,
+        start: int | None = None,
+    ) -> bytes:
+        if name == "steps.jsonl":
+            read_starts.append(start if start is not None else (-1 if last else 0))
+        return real_read_control(
+            trial_dir,
+            name,
+            maximum,
+            shared_lock=shared_lock,
+            last=last,
+            start=start,
+        )
+
+    prefix_calls = 0
+    real_prefix = getattr(native_tail_module, "file_has_exact_prefix", None)
+    if real_prefix is not None:
+
+        def spy_prefix(*args: Any, **kwargs: Any) -> Any:
+            nonlocal prefix_calls
+            prefix_calls += 1
+            return real_prefix(*args, **kwargs)
+
+        monkeypatch.setattr(native_tail_module, "file_has_exact_prefix", spy_prefix)
+
+    monkeypatch.setattr(live_trajectory_module, "_read_control", spy_read_control)
+
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(_claude_tool_turn("c3", "a turn 2", "echo 3", "3", finish=True))
+    # Restarted watcher must not full-scan steps.jsonl or run prefix checks.
+    TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+
+    assert 0 not in read_starts
+    assert prefix_calls == 0
+    assert [s["message"] for s in read_steps(trial)] == [
+        "Zebra prompt.\n",
+        "z turn 1",
+        "Alpha prompt.\n",
+        "a turn 1",
+        "a turn 2",
+    ]
+
+    # Deleting local step-state.json recovers cleanly from steps.jsonl with 0 dupes.
+    state_file = trial / ".ge-live" / "step-state.json"
+    if state_file.exists():
+        state_file.unlink()
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(_claude_tool_turn("c4", "a turn 3", "echo 4", "4", finish=True))
+    TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+    assert [s["message"] for s in read_steps(trial)] == [
+        "Zebra prompt.\n",
+        "z turn 1",
+        "Alpha prompt.\n",
+        "a turn 1",
+        "a turn 2",
+        "a turn 3",
+    ]
+
+
+@pytest.mark.parametrize(
+    "link_rel",
+    [
+        "steps",
+        "steps/zebra",
+        "steps/zebra/agent",
+        "steps/zebra/verifier",
+        "steps/zebra/agent/claude-code.txt",
+    ],
+)
+def test_multistep_confinement_refuses_symlinks_and_seals_terminal(
+    tmp_path: Path, link_rel: str
+) -> None:
+    """Symlinked step paths degrade; 0644 files and terminal seal keep working."""
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra prompt.\n"), ("alpha", "Alpha prompt.\n")],
+    )
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("do not read\n", encoding="utf-8")
+
+    bad_out = tmp_path / "bad"
+    bad_out.mkdir()
+    bad_trial = _make_trial(bad_out, task, agent_name="claude-code")
+    target = bad_trial / link_rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(outside / "secret.txt" if link_rel.endswith(".txt") else outside)
+
+    meta = LiveTrialPublisher().publish(
+        bad_trial, job_id=uuid4(), agent_name="claude-code", task_dir=task
+    )
+    assert meta.state is LiveStreamState.DEGRADED
+    assert read_steps(bad_trial) == []
+
+    # Clean multi-step trial with 0644 files seals terminal COMPLETE cleanly.
+    ok_out = tmp_path / "ok"
+    ok_out.mkdir()
+    ok_trial = _make_trial(ok_out, task, agent_name="claude-code")
+    _start_step_dirs(ok_trial, "zebra")
+    log = ok_trial / "agent" / "claude-code.txt"
+    log.write_text(
+        _claude_init("z1")
+        + "\n"
+        + _claude_tool_turn("c1", "zebra ok", "echo ok", "ok"),
+        encoding="utf-8",
+    )
+    os.chmod(log, 0o644)
+    job_id = uuid4()
+    trial_id = uuid4()
+    watcher = TrialWatcher()
+    sealed = watcher.reconcile_job(
+        ok_out,
+        job_id=job_id,
+        trial_ids={ok_trial.name: trial_id},
+        state=LiveStreamState.COMPLETE,
+    )
+    assert len(sealed) == 1
+    assert sealed[0].state is LiveStreamState.COMPLETE
+    assert sealed[0].trial_id == trial_id
+    assert [s["message"] for s in read_steps(ok_trial)] == [
+        "Zebra prompt.\n",
+        "zebra ok",
+    ]
+    assert read_meta(ok_trial) is not None
+    assert not (ok_trial / ".ge-live" / "step-state.json").exists()
