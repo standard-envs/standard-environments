@@ -302,7 +302,8 @@ breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. Its actions 
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
 finished run and on a failed or unstarted build, what a pressed run reads until its round shows
 or while a new sign-in's models are being read, what the page says when a press gets no answer,
-and what is left for an owner whom Settings → Plugins leaves out.
+and what is left for an owner whom Settings → Plugins leaves out. It also says that
+earlier rounds count for Refine's newer-round check after Mark (STA-1648).
 The Plugins paragraph (`tasks-agent-traces-workflow-plugin-p`, STA-1646) explains where the
 viewer sees their Workflow refinement pick, how to change it and what the credential states mean.
 Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a

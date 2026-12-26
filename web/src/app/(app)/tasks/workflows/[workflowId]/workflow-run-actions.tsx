@@ -79,7 +79,7 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
             onClick={() => {
               // An earlier refusal is not about this press.
               if (mark.isError) mark.reset();
-              refine.mutate(record?.round ?? null);
+              refine.mutate(record?.rounds.at(-1) ?? record?.round ?? null);
             }}
           >
             {refine.isPending ? "Sending…" : offer.label}
