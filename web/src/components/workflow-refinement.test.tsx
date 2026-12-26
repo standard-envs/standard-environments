@@ -124,7 +124,7 @@ function pressed(before: Parameters<typeof answering>[0], after: object): Servic
 }
 
 /** One folder per id, each with refinement set up unless told otherwise, and its lanes derived from *runs*. */
-function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowRun[], setUp = true, repository = null as { full_name: string; folder: string; linked_at: string; source_id: string | null } | null } = {}) {
+function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowRun[], setUp = true, refinement = { repository: null } as tracesApi.TraceFolderDetail["refinement"] } = {}) {
   const made = ids.map((folder_id, index) => ({
     folder_id, owner_id: owner, name: index === 0 ? "Refactors" : "Tests", created_at: "2026-12-04T10:00:00Z",
   }));
@@ -142,7 +142,7 @@ function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowR
   }));
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue(made);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (id) => ({
-    ...made.find((each) => each.folder_id === id)!, groups: [], refinement: setUp ? { repository } : null,
+    ...made.find((each) => each.folder_id === id)!, groups: [], refinement: setUp ? refinement : null,
   }));
   vi.spyOn(runsApi, "fetchWorkflowLanes").mockImplementation(async (id) => (id === FIRST ? lanes : []));
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockImplementation(async (id) => (id === FIRST ? runs : []));
@@ -479,9 +479,10 @@ it.each([
 
 it.each([
   ["none is linked", null, "No repository is linked."],
-  ["one is linked", { full_name: "acme/app", folder: "", linked_at: "2026-12-04T10:00:00Z", source_id: null }, "The linked repository can't be reached."],
-])("says why a lane waits on its repository when %s", async (_case, repository, line) => {
-  folders([FIRST], { runs: [run("mac", "nightly")], repository });
+  ["one is linked", { full_name: "acme/app", folder: "", linked_at: "2026-12-04T10:00:00Z", source_id: "mac-source" }, "The linked repository can't be reached."],
+])("says why a lane waits on its repository when %s", async (_case, laneRepository, line) => {
+  const refinement = { repository: null, lane_repositories: new Map(laneRepository ? [["mac", laneRepository]] : []) };
+  folders([FIRST], { runs: [run("mac", "nightly")], refinement });
   const waiting = { code: "repository", summary: "The linked repository can't be reached." };
   pressed({ lanes: [lane("mac")] }, {
     format: 1, workflows: [workflow()], lanes: [lane("mac", { on: true, status: "waiting", next_run: "f-nightly" })], rounds: [],
