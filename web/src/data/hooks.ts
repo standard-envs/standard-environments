@@ -2176,20 +2176,16 @@ export function useWorkspace(
   const resources: ResourceEnvelope = useMemo(
     () => {
       const workspaceTask = authoringMode ? authoring.data?.task : taskData;
+      const rows = keptSteps
+        ? overStoredRow(keptSteps, transcript.data)
+        : withRecordedVersion(streaming?.transcript, recordedTranscript ?? undefined) ?? recordedTranscript ?? undefined;
       return {
         task: workspaceTask,
         authoringDocument: workspaceTask
           ? { instruction: workspaceTask.instruction }
           : undefined,
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
-        transcript: withTranscriptContext(
-          keptSteps
-            ? overStoredRow(keptSteps, transcript.data)
-            : withRecordedVersion(streaming?.transcript, recordedTranscript ?? undefined) ??
-              recordedTranscript ??
-              undefined,
-          context,
-        ),
+        transcript: withTranscriptContext(kept && rows ? { ...rows, continues: kept } : rows, context),
         grade: grade.data ?? undefined,
       };
     },
@@ -2201,6 +2197,7 @@ export function useWorkspace(
       recordedTranscript,
       streaming?.transcript,
       keptSteps,
+      kept,
       transcript.data,
       grade.data,
       context,
@@ -2339,8 +2336,8 @@ function rowMayBeStreamed(ref: string, jobId: string | null | undefined, row: St
 }
 
 /**
- * The live transcript of *trialId*, *kept* past the run's end while this open page *streams*. A New run, retry
- * or regrade is another job and trial, so never matches; a refused row or another viewer forgets the stream.
+ * The live transcript of *trialId*; *kept* names the stream still read past the run's end while this page *streams*.
+ * A New run, retry or regrade is another job and trial, so never matches; a refused row or another viewer forgets it.
  */
 function useKeptStream(
   trialId: string | undefined,
@@ -2349,7 +2346,7 @@ function useKeptStream(
   unfinished: boolean,
   jobId: string | null | undefined,
   row: { readonly data?: StoredTrial; readonly error: unknown },
-): { liveTranscript: LiveTranscriptResult; kept: boolean } {
+): { liveTranscript: LiveTranscriptResult; kept?: string } {
   const [followed, setFollowed] = useState<FollowedStream>();
   const refused = accessFailure(row.error);
   let stream = followed && (refused || followed.user !== devUserId) ? undefined : followed;
@@ -2357,9 +2354,9 @@ function useKeptStream(
   if (wanted && !refused && trialId && stream?.id !== trialId) stream = { id: trialId, user: devUserId };
   const same = Boolean(streams && stream && trialId && (stream.id === trialId || stream.trial === trialId ||
     !stream.trial && rowMayBeStreamed(stream.id, jobId, row.data)));
-  const source = !wanted && same ? stream!.id : trialId;
-  const kept = !wanted && same;
-  const liveTranscript = useLiveTranscript(source, devUserId, wanted || kept);
+  const kept = !wanted && same ? stream!.id : undefined;
+  const source = kept ?? trialId;
+  const liveTranscript = useLiveTranscript(source, devUserId, wanted || Boolean(kept));
   const named = source === stream?.id ? liveTranscript.recordedTrialId : undefined;
   if (stream && named && stream.trial !== named) stream = { ...stream, trial: named };
   if (stream !== followed) setFollowed(stream);

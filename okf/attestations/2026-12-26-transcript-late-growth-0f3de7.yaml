@@ -19,3 +19,10 @@
   status: pass
   method: "Read the sentence against the follow effect and fingerprint() in web/src/modules/transcript-viewer/module.tsx. The rest of the note was not re-read."
   details: "The follow sentence in Turns and following now says any change to the rows is followed and only added or changed steps count as new."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T02:02:52.126035Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against the follow effect in web/src/modules/transcript-viewer/module.tsx and where web/src/data/hooks.ts sets continues. The rest of the note was not re-read."
+  details: "The follow sentence now says another trial shown in the same view does not count as having run, and a stored trial that continues the streamed run does."

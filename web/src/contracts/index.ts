@@ -1197,6 +1197,8 @@ export interface JudgeSelectors {
 
 export interface Transcript {
   readonly trialId: string;
+  /** The stream reference these rows continue, when a stored trial is shown for a run the page was streaming. */
+  readonly continues?: string;
   /** Authoritative task name retained with the trial, when available. */
   readonly taskName?: string | null;
   readonly agent: string;

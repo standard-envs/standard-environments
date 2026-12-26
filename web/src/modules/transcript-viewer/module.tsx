@@ -220,6 +220,8 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const revised = useRef(revision);
   const mounted = useRef(false);
   const ran = useRef(running);
+  const run = transcript.continues ?? transcript.trialId;
+  const watched = useRef(run);
   const [unseen, setUnseen] = useState(0);
 
   useEffect(() => {
@@ -239,6 +241,9 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     const changed = revision !== revised.current;
     seen.current = steps.length;
     revised.current = revision;
+    // Another trial shown in this view has not run here, whatever ran in it before.
+    if (watched.current !== run) ran.current = false;
+    watched.current = run;
     ran.current ||= running;
     if (!mounted.current) {
       // Opened mid-run: start at the tail, not at the oldest rows.
@@ -252,7 +257,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     // The run's end, and a step relabelled after it, change the height with nothing new to count.
     if (follow.current && scroller) toEnd(scroller, lastTop);
     else if (added > 0 || changed) setUnseen((count) => count + Math.max(added, 1));
-  }, [steps, revision, running]);
+  }, [steps, revision, running, run]);
 
   useEffect(/** Keep a view that has run on the end when its panel changes size; one opened ended stays put. */ () => {
     const scroller = scrollParent(root.current);

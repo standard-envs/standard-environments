@@ -131,6 +131,8 @@ describe("a run ending while the page follows its stream", () => {
     expect(Math.min(...shown.slice(mark))).toBe(3);
     expect(transcript()?.costUsd).toBe(1.23);
     expect(transcript()?.finalAnswer).toBeUndefined();
+    // The viewer reads this as the same run under its stored id.
+    expect(transcript()?.continues).toBe(REF);
     expect(hook.result.current.transcriptRead).toMatchObject({ isPending: false, hasMore: false, error: null });
     expect(stream).toHaveBeenCalledTimes(1);
   });
@@ -187,10 +189,14 @@ describe("a run ending while the page follows its stream", () => {
   it("keeps them when the row read fails for the network", async () => {
     storeRow();
     vi.spyOn(api, "fetchApiTrial").mockRejectedValue(new TypeError("Failed to fetch"));
-    const { end, show, transcript, hook } = await followed();
+    const { end, show, shown, transcript, hook, client } = await followed();
     await end(completed(3));
     show({ trialId: TRIAL });
-    await waitFor(() => expect(hook.result.current.transcriptRead?.error).toBeTruthy());
+    const mark = shown.length;
+    // The page's own read of the row fails, and the query client reports it a tick later.
+    await act(async () => { await client.refetchQueries({ queryKey: ["trial", TRIAL] }); });
+    await waitFor(() => expect(shown.length).toBeGreaterThan(mark));
+    expect(hook.result.current.transcriptRead?.error).toBeTruthy();
     expect(transcript()?.steps).toHaveLength(3);
   });
 
@@ -244,6 +250,17 @@ describe("a run ending while the page follows its stream", () => {
     show({ trialId: OTHER_TRIAL });
     await waitFor(() => expect(transcript()?.model).toBe("gpt-stored"));
     await waitFor(() => expect(transcript()?.steps ?? []).toHaveLength(0));
+    expect(transcript()?.continues).toBeUndefined();
+  });
+
+  it("gives another trial of the job none once the stream has named its own, that row unread", async () => {
+    storeRow();
+    const { end, show, shown, transcript } = await followed();
+    await end(completed(3));
+    await waitFor(() => expect(transcript()?.steps).toHaveLength(3));
+    vi.spyOn(api, "fetchApiTrial").mockImplementation(() => new Promise(() => {}));
+    const mark = show({ trialId: OTHER_TRIAL });
+    expect(Math.max(...shown.slice(mark))).toBe(0);
   });
 
   it("knows a two-VM lane's graded trial by the name the agent pushed", async () => {
@@ -263,6 +280,7 @@ describe("a run ending while the page follows its stream", () => {
     const mark = show({ trialId: TRIAL });
     await waitFor(() => expect(transcript()?.steps).toHaveLength(5));
     expect(Math.min(...shown.slice(mark))).toBeGreaterThan(0);
+    expect(transcript()?.continues).toBe(REF);
   });
 
   it.each([["nothing", false], ["only its state", true]])(
