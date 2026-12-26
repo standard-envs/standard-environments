@@ -26,6 +26,7 @@ from ge_cli import (
     _push,
     _sandbox_files,
     _sandbox_mcp,
+    _sandbox_schedule,
     _sandbox_template,
 )
 from ge_cli._gate import LocalGate, RungResult
@@ -84,6 +85,7 @@ app.add_typer(mcp_app, name="mcp")
 app.add_typer(sandbox_app, name="sandbox")
 sandbox_app.add_typer(_sandbox_template.app, name="template")
 sandbox_app.add_typer(_sandbox_mcp.mcp_app, name="mcp")
+sandbox_app.add_typer(_sandbox_schedule.app, name="schedule")
 sandbox_app.command("files")(_sandbox_files.files)
 
 skills_app = typer.Typer(
