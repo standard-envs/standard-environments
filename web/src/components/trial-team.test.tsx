@@ -82,7 +82,8 @@ it("shows no raw message list, though the run folder holds the hub's file", asyn
   renderTeam([...LOGS, file("agent/hub/messages.json")]);
 
   await screen.findByRole("group", { name: "agent7 logs" });
-  expect(screen.queryByText(/messages\.json|ping: roll call/)).not.toBeInTheDocument();
+  expect(fetchTrialFile).not.toHaveBeenCalled();
+  expect(screen.queryByText(/messages\.json/)).not.toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "Messages received" })).toBeInTheDocument();
 });
 
