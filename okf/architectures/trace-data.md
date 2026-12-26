@@ -886,6 +886,25 @@ Repository reasons in workflow lane rows, opened lane runs and custom requests u
 relevant lane. The master uses the workflow-wide link. A linked scope shows the reason
 the service returned.
 
+When `Start` on `/tasks/workflows/{id}/refine` or `Try again` on a saved row returns
+HTTP 409 (`DatasetRequestError` with `status === 409`, without parsing error text),
+the UI offers `Start again` (STA-1690). On the form, repeated `Start` clicks keep
+sending the original request ID; `Start again` sends nothing, keeps the current run
+and typed text (including edits made after the 409), writes a fresh UUID through
+`keepDraft` (not relying on browser `sessionStorage` reset across inherited tabs),
+and clears the error via `start.reset()`. It remains available even if the lane link
+is cleared (`None linked`, `Start` disabled, no workflow fallback). On a saved row,
+repeated `Try again` clicks keep sending `row.id`; `Start again` reuses `again()`,
+stays enabled even if refetch disables `Try again`, suppresses a duplicate button on
+`plan_failed` rows, asks `window.confirm` before replacing different unsaved form
+text (leaving the draft, error and page intact on cancel), writes the fresh UUID via
+`storeDraft` (staying on the row with `Could not save the new draft in this tab.`
+instead of navigating to a stale draft if `setItem` throws), clears the error via
+`press.reset()` only on a saved copy, and sends nothing. Lost replies, timeouts,
+5xx, 422 and 404 responses alone never show `Start again`, and a 200 response that
+records `plan_at_work` is distinct from an HTTP 409 refusal. No old row, permission
+or backend contract changes.
+
 Workflows navigate across four addresses (STA-1612): the list on `/tasks?section=workflows`
 summarizes each workflow from `GET /workflows/{id}/lanes` (`useWorkflowLanes`, re-read on
 `trace_folder:<id>` only, with no `/runs`, `gateway_calls` or `trace_run` traffic and no

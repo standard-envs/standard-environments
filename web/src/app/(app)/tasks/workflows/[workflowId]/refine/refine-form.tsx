@@ -89,8 +89,16 @@ function Form({ userId, workflowId, refinement }: { userId: string; workflowId: 
   // An answered start holds the form until the next page replaces it.
   // Review note: it needs no reset. The router keeps no left page mounted, so Back opens a new form.
   const starting = start.isPending || start.isSuccess;
+  const conflict = start.isError && start.error instanceof DatasetRequestError && start.error.status === 409;
   const typed = FIELDS.some(([field]) => draft[field] !== "");
   useLeaveGuard(typed && !start.isSuccess, LEAVE);
+
+  /** Start a fresh draft with the current run and text, clearing the conflict error. */
+  function startAgain() {
+    if (starting) return;
+    change({ id: crypto.randomUUID() });
+    start.reset();
+  }
 
   const runs = (list.data?.pages.flatMap((page) => page.runs) ?? []).filter((run) => run.ended_at !== null);
   // A run picked from a row of the list may be on a page not read yet.
@@ -170,6 +178,11 @@ function Form({ userId, workflowId, refinement }: { userId: string; workflowId: 
         <button type="submit" className="button-primary" disabled={!ready || starting} aria-describedby="refine-cost">
           {starting ? "Starting…" : "Start"}
         </button>
+        {conflict ? (
+          <button type="button" className="button-secondary" disabled={starting} onClick={startAgain}>
+            Start again
+          </button>
+        ) : null}
         {picked && repository === null ? (
           <p className="text-[11.5px] text-warn">Link a repository to this lane first.</p>
         ) : asked ? null : (

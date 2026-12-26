@@ -30,8 +30,10 @@ function run(lane: string): runsApi.WorkflowRun {
   };
 }
 
+type Reply = { status: number; body: object } | Error | DOMException;
+
 /** Mount the real form and folder reader over trace and service fixtures. */
-function renderForm(answers: { status: number; body: object }[] = [], {
+function renderForm(answers: Reply[] = [], {
   links = { repository: null, lane_repositories: { mac: MAC_REPO } } as Links,
   runs = [run("mac")],
 } = {}) {
@@ -48,8 +50,9 @@ function renderForm(answers: { status: number; body: object }[] = [], {
       throw new Error(`Unexpected fixture request: ${path}`);
     }
     sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-    const { status, body } = answers.shift()!;
-    return Response.json(body, { status });
+    const next = answers.shift()!;
+    if (next instanceof Error || next instanceof DOMException) throw next;
+    return Response.json(next.body, { status: next.status });
   }));
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
   const { client, Wrapper } = liveWrapper();
@@ -135,8 +138,8 @@ it("checks an off-page saved selection against refreshed links and isolates the 
 
   links.lane_repositories = {};
   await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folder(USER, WF) }); });
+  expect(await screen.findByText("None linked")).toBeVisible();
   expect(start).toBeDisabled();
-  expect(screen.getByText("None linked")).toBeVisible();
   expect(screen.getByLabelText("Goal")).toHaveValue("Retained");
   expect(restoreDraft(USER, WF)).toEqual(saved);
 
@@ -189,4 +192,165 @@ it("takes one start until the next page is there, and another after Back", async
   renderForm();
   expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
   expect(screen.getByLabelText("Goal")).toHaveValue("Faster reviews");
+});
+
+it("recovers sequentially from lost reply to relink, same-id 409 retries, fresh copy, and separate Start", async () => {
+  const links: Links = { repository: null, lane_repositories: { mac: MAC_REPO } };
+  const { client, sent } = renderForm([
+    new TypeError("network down"),
+    { status: 409, body: { detail: "conflit-depot-42" } },
+    { status: 409, body: { detail: "conflit-depot-42" } },
+    { status: 200, body: {} },
+  ], { links });
+  await pickLane("mac");
+  type("What went wrong", "Late review");
+  type("Goal", "Faster reviews");
+  type("Notes", "Keep thread");
+  const firstId = restoreDraft(USER, WF).id;
+  const start = screen.getByRole("button", { name: "Start" });
+
+  await userEvent.click(start);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refinement is unavailable. Try again later.");
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(restoreDraft(USER, WF).id).toBe(firstId);
+
+  links.lane_repositories = { mac: { ...MAC_REPO, full_name: "acme/mac-v2", folder: "updated" } };
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folder(USER, WF) }); });
+  expect(await screen.findByText("acme/mac-v2 · updated")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(restoreDraft(USER, WF).id).toBe(firstId);
+
+  await userEvent.click(start);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflit-depot-42");
+  expect(screen.getByRole("button", { name: "Start again" })).toBeVisible();
+  await userEvent.click(start);
+  await waitFor(() => expect(sent).toHaveLength(3));
+  expect(sent.map((item) => item.id)).toEqual([firstId, firstId, firstId]);
+
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(sent).toHaveLength(3);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  const fresh = restoreDraft(USER, WF);
+  expect(fresh.id).not.toBe(firstId);
+  expect(fresh).toMatchObject({ run: { lane: "mac", folder: "f-nightly", name: "nightly" }, wrong: "Late review", goal: "Faster reviews", notes: "Keep thread" });
+  expect(screen.getByText("acme/mac-v2 · updated")).toBeVisible();
+
+  await userEvent.click(start);
+  await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+  expect(sent).toHaveLength(4);
+  expect(sent[3]).toEqual({ id: fresh.id, lane: "mac", run: "f-nightly", wrong: "Late review", goal: "Faster reviews", notes: "Keep thread" });
+  expect(restoreDraft(USER, WF).id).not.toBe(fresh.id);
+});
+
+it.each([
+  ["lost reply", new TypeError("network down"), "Refinement is unavailable. Try again later."],
+  ["timeout", new DOMException("Timed out", "TimeoutError"), "Refinement is unavailable. Try again later."],
+  ["500", { status: 500, body: { detail: "boom" } }, "Refinement is unavailable. Try again later."],
+  ["502", { status: 502, body: { detail: "bad gateway" } }, "Refinement is unavailable. Try again later."],
+  ["503", { status: 503, body: { detail: "Refinement is unavailable. Try again later." } }, "Refinement is unavailable. Try again later."],
+  ["422", { status: 422, body: { detail: "invalid field" } }, "Invalid field"],
+  ["404", { status: 404, body: { detail: "missing" } }, "This run was not found."],
+] as [string, Reply, string][])("does not offer Start again after %s", async (_label, reply, expected) => {
+  const { sent } = renderForm([reply]);
+  await pickLane("mac");
+  type("Goal", "Faster reviews");
+  const firstId = restoreDraft(USER, WF).id;
+
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(restoreDraft(USER, WF).id).toBe(firstId);
+  expect(sent).toHaveLength(1);
+});
+
+it("treats a 200 response carrying plan_at_work as accepted rather than a 409 conflict", async () => {
+  const { sent } = renderForm([{
+    status: 200,
+    body: { refinements: [{ id: "r1", status: "not_started", waiting: { code: "plan_at_work", summary: "Another plan is being made from this run." } }] },
+  }]);
+  await pickLane("mac");
+  type("Goal", "Faster reviews");
+  const firstId = restoreDraft(USER, WF).id;
+
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(sent[0]?.id).toBe(firstId);
+  expect(restoreDraft(USER, WF).id).not.toBe(firstId);
+});
+
+it("allows Start again after a 409 when the lane link is cleared without falling back to the workflow link", async () => {
+  const links: Links = { repository: WORKFLOW_REPO, lane_repositories: { mac: MAC_REPO } };
+  const { client, sent } = renderForm([{ status: 409, body: { detail: "different repository" } }], { links });
+  await pickLane("mac");
+  type("Goal", "Faster reviews");
+  const firstId = restoreDraft(USER, WF).id;
+  const start = screen.getByRole("button", { name: "Start" });
+
+  await userEvent.click(start);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Different repository");
+
+  links.lane_repositories = {};
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folder(USER, WF) }); });
+  expect(await screen.findByText("None linked")).toBeVisible();
+  expect(screen.getByText("Link a repository to this lane first.")).toBeVisible();
+  expect(screen.queryByText(/acme\/workflow/)).toBeNull();
+  expect(start).toBeDisabled();
+
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(sent).toHaveLength(1);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(restoreDraft(USER, WF).id).not.toBe(firstId);
+  expect(restoreDraft(USER, WF).goal).toBe("Faster reviews");
+  expect(start).toBeDisabled();
+  await act(async () => { fireEvent.submit(start.closest("form")!); });
+  expect(sent).toHaveLength(1);
+});
+
+it("replaces an inherited draft id and keeps edits made after the 409", async () => {
+  keepDraft(USER, WF, { ...untouched(), id: "inherited-id", run: { lane: "mac", folder: "f-nightly", name: "nightly" }, goal: "Old goal" });
+  const { sent } = renderForm([
+    { status: 409, body: { detail: "conflict" } },
+    { status: 200, body: {} },
+  ]);
+  const start = await screen.findByRole("button", { name: "Start" });
+  await userEvent.click(start);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflict");
+
+  type("Goal", "Edited after 409");
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(sent).toHaveLength(1);
+  const fresh = restoreDraft(USER, WF);
+  expect(fresh.id).not.toBe("inherited-id");
+  expect(fresh.goal).toBe("Edited after 409");
+
+  await userEvent.click(start);
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[0]?.id).toBe("inherited-id");
+  expect(sent[1]).toMatchObject({ id: fresh.id, goal: "Edited after 409" });
+});
+
+it("updates the open form id even when sessionStorage refuses writes", async () => {
+  keepDraft(USER, WF, { ...untouched(), id: "stale-id", run: { lane: "mac", folder: "f-nightly", name: "nightly" }, goal: "Keep me" });
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  const { sent } = renderForm([
+    { status: 409, body: { detail: "conflict" } },
+    { status: 200, body: {} },
+  ]);
+  const start = await screen.findByRole("button", { name: "Start" });
+  await userEvent.click(start);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflict");
+
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(setItem).toHaveBeenCalled();
+
+  await userEvent.click(start);
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[0]?.id).toBe("stale-id");
+  expect(sent[1]?.id).not.toBe("stale-id");
+  expect(sent[1]?.goal).toBe("Keep me");
 });

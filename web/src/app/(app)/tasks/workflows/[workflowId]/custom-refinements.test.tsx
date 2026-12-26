@@ -31,22 +31,34 @@ function listed(rows: ReturnType<typeof record>[], { rounds = [] as object[], ea
   return { format: 1, refinements: rows, refinement_texts: texts, rounds, pull_requests: [], earlier };
 }
 
-/** Serve *documents* by address, and keep what was asked and sent. */
-function service(documents: Record<string, object>) {
+type Reply = Response | Error | DOMException;
+
+/** Serve *documents* by address, replay optional POST replies, and keep what was asked and sent. */
+function service(documents: Record<string, object>, posts: Reply[] = []) {
   const made = { asked: [] as string[], sent: [] as unknown[] };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
-    if (init?.method === "POST") made.sent.push(JSON.parse(String(init.body)));
-    else made.asked.push(path);
+    if (init?.method === "POST") {
+      made.sent.push(JSON.parse(String(init.body)));
+      if (posts.length > 0) {
+        const next = posts.shift()!;
+        if (next instanceof Error || next instanceof DOMException) throw next;
+        return next;
+      }
+    } else {
+      made.asked.push(path);
+    }
     return new Response(JSON.stringify(documents[init?.method === "POST" ? PATH : path]));
   }));
   return made;
 }
 
 /** Mount the owner's card. */
-function renderCard() {
+function renderCard(refinement: {
+  repository: typeof REPOSITORY | null;
+  lane_repositories: Map<string, typeof REPOSITORY>;
+} = { repository: REPOSITORY, lane_repositories: new Map([["mac", REPOSITORY]]) }) {
   const { Wrapper } = liveWrapper();
-  const refinement = { repository: REPOSITORY, lane_repositories: new Map([["mac", REPOSITORY]]) };
   return render(<CustomRefinements workflowId={WF} userId={USER} owned refinement={refinement} />, { wrapper: Wrapper });
 }
 
@@ -128,5 +140,176 @@ it("asks before Start again replaces text typed in the form", async () => {
   confirm.mockReturnValue(true);
   await userEvent.click(again);
   expect(restoreDraft(USER, WF).wrong).toBe("Asked in a1\nsecond line");
+  expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}/refine`);
+});
+
+it("offers Start again after Try again hits HTTP 409, keeps normal retries on row id, and asks before replacing text", async () => {
+  const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  const made = service({ [PATH]: listed([record("a1", { actions: [tryAgain] })]) }, [
+    new TypeError("network down"),
+    Response.json({ detail: "conflit-depot-42" }, { status: 409 }),
+    Response.json({ detail: "conflit-depot-42" }, { status: 409 }),
+  ]);
+  keepDraft(USER, WF, { ...untouched(), id: "inherited-id", wrong: "Unsaved edit" });
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  renderCard();
+
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  await userEvent.click(retry);
+  expect(await screen.findByRole("alert")).toHaveTextContent("No answer came back, so this may already be under way.");
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+
+  await userEvent.click(retry);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflit-depot-42");
+  const again = screen.getByRole("button", { name: "Start again" });
+  await userEvent.click(retry);
+  expect(made.sent.map((body) => (body as { id: string }).id)).toEqual(["a1", "a1", "a1"]);
+
+  await userEvent.click(again);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(made.sent).toHaveLength(3);
+  expect(restoreDraft(USER, WF)).toMatchObject({ id: "inherited-id", wrong: "Unsaved edit" });
+  expect(screen.getByRole("alert")).toHaveTextContent("Conflit-depot-42");
+  expect(push).not.toHaveBeenCalled();
+
+  confirm.mockReturnValue(true);
+  await userEvent.click(again);
+  expect(made.sent).toHaveLength(3);
+  const fresh = restoreDraft(USER, WF);
+  expect(fresh).toMatchObject({ run: { lane: "mac", folder: "f-nightly", name: "nightly" }, wrong: "Asked in a1\nsecond line" });
+  expect(fresh.id).not.toBe("a1");
+  expect(fresh.id).not.toBe("inherited-id");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}/refine`);
+});
+
+it.each([
+  ["lost reply", new TypeError("network down"), "No answer came back, so this may already be under way."],
+  ["timeout", new DOMException("Timed out", "TimeoutError"), "No answer came back, so this may already be under way."],
+  ["500", Response.json({ detail: "boom" }, { status: 500 }), "No answer came back, so this may already be under way."],
+  ["502", Response.json({ detail: "bad gateway" }, { status: 502 }), "No answer came back, so this may already be under way."],
+  ["503", Response.json({ detail: "Refinement is unavailable. Try again later." }, { status: 503 }), "No answer came back, so this may already be under way."],
+  ["422", Response.json({ detail: "invalid field" }, { status: 422 }), "Invalid field"],
+  ["404", Response.json({ detail: "missing" }, { status: 404 }), "This run was not found."],
+] as [string, Reply, string][])("does not offer Start again when Try again fails with %s", async (_label, reply, expected) => {
+  const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  const made = service({ [PATH]: listed([record("a1", { actions: [tryAgain] })]) }, [reply]);
+  renderCard();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(made.sent.map((body) => (body as { id: string }).id)).toEqual(["a1"]);
+});
+
+it("keeps Start again clickable when refetch disables Try again after a 409", async () => {
+  const enabled = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  const disabled = { ...enabled, enabled: false };
+  const docs = { [PATH]: listed([record("a1", { actions: [enabled] })]) };
+  const made = service(docs, [Response.json({ detail: "conflict" }, { status: 409 })]);
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const answer = await (baseFetch as typeof fetch)(input, init);
+    if (init?.method === "POST") docs[PATH] = listed([record("a1", { actions: [disabled] })]);
+    return answer;
+  }));
+  renderCard();
+
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  await userEvent.click(retry);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflict");
+  expect(retry).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(made.sent).toHaveLength(1);
+  expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}/refine`);
+});
+
+it("distinguishes a 200 saved plan_at_work result from an HTTP 409 refusal", async () => {
+  const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  const waiting = { code: "plan_at_work", summary: "Another plan is being made from this run." };
+  service({ [PATH]: listed([record("a1", { waiting, actions: [tryAgain] })]) }, [
+    Response.json(listed([record("a1", { waiting, actions: [tryAgain] })]), { status: 200 }),
+    Response.json({ detail: waiting.summary }, { status: 409 }),
+  ]);
+  renderCard();
+
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  await userEvent.click(retry);
+  expect(screen.getByText(waiting.summary)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+
+  await userEvent.click(retry);
+  expect(await screen.findByRole("alert")).toHaveTextContent(waiting.summary);
+  expect(screen.getByRole("button", { name: "Start again" })).toBeVisible();
+  expect(screen.getAllByText(waiting.summary)).toHaveLength(2);
+});
+
+it("stays in place with an error instead of navigating to a stale draft when setItem fails", async () => {
+  const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  keepDraft(USER, WF, { ...untouched(), id: "stale-id", wrong: "Old text" });
+  service({ [PATH]: listed([record("a1", { actions: [tryAgain] })]) }, [
+    Response.json({ detail: "conflict" }, { status: 409 }),
+  ]);
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  renderCard();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflict");
+  const again = screen.getByRole("button", { name: "Start again" });
+  await userEvent.click(again);
+
+  expect(push).not.toHaveBeenCalled();
+  expect(restoreDraft(USER, WF)).toMatchObject({ id: "stale-id", wrong: "Old text" });
+  expect(screen.getByText("Could not save the new draft in this tab.")).toBeVisible();
+  expect(screen.getByText("Conflict")).toBeVisible();
+
+  setItem.mockRestore();
+  await userEvent.click(again);
+  expect(screen.queryByText("Could not save the new draft in this tab.")).toBeNull();
+  expect(screen.queryByText("Conflict")).toBeNull();
+  expect(restoreDraft(USER, WF).id).not.toBe("stale-id");
+  expect(restoreDraft(USER, WF).id).not.toBe("a1");
+  expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}/refine`);
+});
+
+it("renders one Start again button when a plan_failed row also gets a 409 from Try again and handles failed copy", async () => {
+  const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  const rounds = [{ id: "r1", status: "plan_failed" }];
+  service({ [PATH]: listed([record("a1", { status: "started", round: "r1", actions: [tryAgain] })], { rounds }) }, [
+    Response.json({ detail: "conflict" }, { status: 409 }),
+  ]);
+  keepDraft(USER, WF, { ...untouched(), id: "stale-id", wrong: "Old text" });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  renderCard();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflict");
+  expect(screen.getAllByRole("button", { name: "Start again" })).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(push).not.toHaveBeenCalled();
+  expect(screen.getByText("Could not save the new draft in this tab.")).toBeVisible();
+});
+
+it("keeps unlinked lane wording without falling back to the workflow link on a 409 row", async () => {
+  const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  const waiting = { code: "repository", summary: "The linked repository can't be reached." };
+  const made = service({ [PATH]: listed([record("a1", { waiting, actions: [tryAgain] })]) }, [
+    Response.json({ detail: "Link a repository to this lane first." }, { status: 409 }),
+  ]);
+  renderCard({ repository: REPOSITORY, lane_repositories: new Map() });
+
+  expect(await screen.findByText("No repository is linked.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Link a repository to this lane first.");
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  expect(made.sent).toHaveLength(1);
+  const fresh = restoreDraft(USER, WF);
+  expect(fresh.id).not.toBe("a1");
+  expect(fresh.run).toMatchObject({ lane: "mac", folder: "f-nightly" });
   expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}/refine`);
 });
