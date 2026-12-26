@@ -173,8 +173,6 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
 }) {
   const workflowId = folder.folder_id;
   const owned = folder.owner_id === userId;
-  // Repository links apply strictly at their own scope; a lane never falls back to the workflow's repository.
-  const workflowRepository = folder.refinement?.repository ?? null;
   const client = useQueryClient();
   const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}`;
   const key = refinementKeys.settings(userId, workflowId);
@@ -195,7 +193,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     () => Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
   );
   // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
-  const scopeRepository = lane ? repositoryForLane(folder.refinement, lane) : workflowRepository;
+  const scopeRepository = lane ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null);
 
   /** Whether this scope's viewer still matches the active account and non-retired query client. */
   const viewerStillActive = useCallback(() => {
@@ -488,12 +486,10 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     <div key="target" role="group" aria-label={targetSetting?.label ?? "Target"} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
       <span className="self-start text-[12px] text-muted">{targetSetting?.label ?? "Target"}</span>
       <div className="min-w-0 space-y-1">
-        {!lane ? (
-          <WorkflowRepository key="workflow" workflowId={workflowId} userId={userId} repository={workflowRepository} owned={owned} embedded />
-        ) : scopeRepository ? (
-          <WorkflowRepository key="lane" workflowId={workflowId} userId={userId} repository={scopeRepository} owned={false} embedded />
-        ) : (
+        {lane && !scopeRepository ? (
           <span className="font-mono text-[11px] text-faint">None linked for this lane.</span>
+        ) : (
+          <WorkflowRepository workflowId={workflowId} userId={userId} repository={scopeRepository} owned={owned && !lane} embedded />
         )}
         {targetSetting?.help ? <p className="text-[11px] text-muted">{targetSetting.help}</p> : null}
       </div>

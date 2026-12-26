@@ -937,9 +937,9 @@ The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusa
 summary of Target, Stop at and workflow New lanes with load `<Failure>` + `Retry`, save refusals
 and interruption alerts always visible. Each setting draws from its record's type, label, help,
 placeholder and choices, so a new setting of a known type needs no change here; shared readers
-get no control and make zero writes. Target uses app-owned repository links strictly at the
-requested scope (workflow embeds `WorkflowRepository`; a lane reads `repositoryForLane`
-read-only when linked or stays unlinked with no workflow fallback). `extras` (`folders`, "Skills and plugins to bundle") takes multiline
+get no control and make zero writes. Target uses app-owned repository links at the requested scope only. Workflows embed
+`WorkflowRepository` for owner edits. Lanes show `repositoryForLane` read-only when linked and stay
+unlinked otherwise, with no workflow fallback. `extras` (`folders`, "Skills and plugins to bundle") takes multiline
 repository-root-relative folders independently of Target's link scope with withheld/Replace
 and own-scope reset handling, refusal draft preservation and clear-to-reset. `WorkflowRepository` (`key="target"`)
 and `WorkflowDatabase` (`key="database"`, after `linear` or at the foot) render as direct keyed
