@@ -7,11 +7,11 @@
   details: "Added YourModelsRow, effortChoicesOf, saveRefinementModel, setting_efforts, markWriteAccessLost reuse, CLI-switch reset and pre-switch-on behavior (STA-1633)."
 - note: "okf/architectures/docs-authoring.md"
   by: "agent5/sta-1633-your-models-control"
-  at: "2026-12-26T21:52:07.006853Z"
+  at: "2026-12-26T22:44:19.562533Z"
   kind: reread
   status: pass
-  method: "Read okf/architectures/docs-authoring.md bytes 0-46080 and lines 335-365 against tasks.json:134; remainder of the file was not reread."
-  details: "Noted STA-1633 Your models guide addition in tasks-agent-traces-loop-settings-save-p."
+  method: "Read okf/architectures/docs-authoring.md lines 355-375 against tasks.json:134-135; remainder of the file was not reread."
+  details: "Split STA-1633 Your models guide into tasks-agent-traces-loop-settings-models-p (ordinary refusal vs lost access)."
 - note: "okf/architectures/rest-inventory.md"
   by: "agent5/sta-1633-your-models-control"
   at: "2026-12-26T21:52:09.372978Z"

@@ -296,7 +296,7 @@ it("uses setting_efforts in engine order, preserves empty arrays, and orders bui
 it("adds models with engine-ordered efforts (or none for agy) and omits lane and remove", async () => {
   const user = userEvent.setup();
   const calls = stubModels(() => new Response(JSON.stringify(settingsDoc())));
-  const { client } = renderRow({
+  const { client, rerender } = renderRow({
     efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
   });
   const invalidate = vi.spyOn(client, "invalidateQueries");
@@ -318,11 +318,24 @@ it("adds models with engine-ordered efforts (or none for agy) and omits lane and
   expect(screen.getByRole("checkbox", { name: "persistent" })).not.toBeChecked();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.settings(USER, WF) });
 
-  // Adding with no efforts checked (agy model naming its effort inline) sends [].
+  // Adding with no efforts checked on agy (model name carries its effort inline) sends [].
+  rerender(
+    <LoopSettingsAlerts.Provider value={null}>
+      <YourModelsRow
+        workflowId={WF}
+        userId={USER}
+        cli="agy"
+        cliLabel="Antigravity (agy)"
+        models={BUILTIN_AGY_MODELS}
+        efforts={["low", "medium", "high", "xhigh"]}
+        serviceOn
+      />
+    </LoopSettingsAlerts.Provider>,
+  );
   await user.type(screen.getByRole("textbox", { name: "Custom model name" }), "gemini-4-carbon");
-  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+  await user.click(screen.getByRole("button", { name: "Add to Antigravity (agy)" }));
   await waitFor(() =>
-    expect(calls.at(-1)?.body).toEqual({ cli: "claude", model: "gemini-4-carbon", efforts: [] }),
+    expect(calls.at(-1)?.body).toEqual({ cli: "agy", model: "gemini-4-carbon", efforts: [] }),
   );
 });
 
@@ -628,7 +641,7 @@ function cardDoc(opts: {
     const modelVal = overrides?.model ?? opts.wfModel ?? "claude-opus-5-5";
     const effortVal = overrides?.effort ?? opts.wfEffort ?? "high";
     const insteadVal = overrides ? overrides.instead : opts.wfInstead;
-    const from = overrides?.from ?? (scope ? "workflow" : "workflow");
+    const from = overrides?.from ?? "workflow";
     return [
       { workflow: WF, lane: scope, name: "cli", type: "choice", label: "Agent CLI", help: "What each round runs on.", placeholder: null, choices, value: cliVal, set: true, inherited_from: from, withheld: null },
       { workflow: WF, lane: scope, name: "model", type: "model", label: "Model", help: "The model.", placeholder: null, choices: null, value: modelVal, set: true, inherited_from: from, withheld: null, ...(insteadVal ? { instead: insteadVal } : {}) },
@@ -711,10 +724,10 @@ it("places Your models right after Effort on owner workflow cards, hides it on l
   expect(effort.nextElementSibling).toBe(yours);
   expect(within(yours).queryAllByRole("checkbox")).toEqual([]);
   expect(within(yours).getByRole("button", { name: "Take custom-claude-only off Claude Code's list" })).toBeInTheDocument();
-  await userEvent.setup().type(within(yours).getByRole("textbox", { name: "Custom model name" }), "agy-model");
+  await userEvent.setup().type(within(yours).getByRole("textbox", { name: "Custom model name" }), "no-effort-model");
   await userEvent.setup().click(within(yours).getByRole("button", { name: "Add to Claude Code" }));
   await waitFor(() =>
-    expect(service.modelPosts).toEqual([{ cli: "claude", model: "agy-model", efforts: [] }]),
+    expect(service.modelPosts).toEqual([{ cli: "claude", model: "no-effort-model", efforts: [] }]),
   );
   wfView.unmount();
 
@@ -865,15 +878,25 @@ it("latches 403 from POST /models through markWriteAccessLost, drops queued debo
   const notes = screen.getByRole("textbox", { name: "Notes" });
 
   await user.type(input, "blocked");
-  fireEvent.change(notes, { target: { value: "unsaved note" } });
-  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(notes, { target: { value: "unsaved note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
 
-  const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("You don't have access to these settings.");
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
-  await new Promise((resolve) => setTimeout(resolve, 650));
-  expect(service.settingPosts).toEqual([]);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("You don't have access to these settings.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(service.settingPosts).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
   view.unmount();
 
   const offService = stubCardService(() => cardDoc());
