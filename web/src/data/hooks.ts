@@ -2337,7 +2337,7 @@ function rowMayBeStreamed(ref: string, jobId: string | null | undefined, row: St
 
 /**
  * The live transcript of *trialId*; *kept* names the stream still read past the run's end while this page *streams*.
- * A New run, retry or regrade is another job and trial, so never matches; a refused row or another viewer forgets it.
+ * Another job's trial never matches; a refused row or another viewer forgets the stream.
  */
 function useKeptStream(
   trialId: string | undefined,
@@ -2363,7 +2363,7 @@ function useKeptStream(
   return { liveTranscript, kept };
 }
 
-/** A kept stream's steps under the stored row: cost, failure and answer come from the row, never the stream. */
+/** A kept stream's steps under the stored row; cost, failure and `finalAnswer` are never the stream's. */
 function overStoredRow(live: Transcript, row: Transcript | null | undefined): Transcript {
   if (row) return { ...row, steps: live.steps };
   return { ...live, costUsd: null, costMeasurementSource: null, retainedMetrics: undefined, gatewayCost: undefined,
@@ -2706,7 +2706,7 @@ export interface TranscriptContext {
   readonly phase?: string | null;
   readonly liveTier?: "incremental" | "snapshot" | "raw" | null;
   readonly terminalError?: string | null;
-  /** The page's run: a stream is kept past its end only for a stored trial of this job. */
+  /** The page's run: a stream that has named no stored trial is matched to one only within this job. */
   readonly jobId?: string | null;
   /** False for partial previews or paged displays whose step sum is incomplete. */
   readonly sourceComplete?: boolean;

@@ -214,7 +214,7 @@ describe("a run ending while the page follows its stream", () => {
     expect(stream).toHaveBeenCalledTimes(1);
   });
 
-  // A New run, a retry and a regrade each give the page a new job, and with it a new trial.
+  // The page moves to another job, and with it to that job's trial.
   it("gives another job's trial none of them", async () => {
     storeRow();
     const { end, show, shown, transcript } = await followed();

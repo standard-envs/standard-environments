@@ -26,3 +26,10 @@
   status: pass
   method: "Read the sentence against the follow effect in web/src/modules/transcript-viewer/module.tsx and where web/src/data/hooks.ts sets continues. The rest of the note was not re-read."
   details: "The follow sentence now says another trial shown in the same view does not count as having run, and a stored trial that continues the streamed run does."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T02:09:50.754222Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences of 'Transcript when the run ends' against useKeptStream, rowMayBeStreamed and overStoredRow in web/src/data/hooks.ts and fetchTranscript in web/src/data/client.ts (no finalAnswer, empty steps). The rest of the note was not re-read."
+  details: "Says only cost, failure and the finalAnswer field are never the stream's, and states how the stored trial is matched to the stream."
