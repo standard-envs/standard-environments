@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupTask,
+    RunGroupTaskRevision,
     Task,
     Trial,
     ValidityGateRun,
@@ -475,6 +476,19 @@ async def remove_version(
                 RunGroup.submitted_by,
                 private_group().label("private"),
                 launch_deployment().label("deployment"),
+                # True when nothing else keeps the group private once this
+                # version's pin, and its draft revision, go.
+                sa.and_(
+                    RunGroup.owner_only.is_(False),
+                    ~sa.exists().where(
+                        RunGroupTaskRevision.group_id == RunGroup.group_id,
+                        RunGroupTaskRevision.task_id != task_id,
+                    ),
+                    sa.exists().where(
+                        RunGroupTaskRevision.group_id == RunGroup.group_id,
+                        RunGroupTaskRevision.task_id == task_id,
+                    ),
+                ).label("joins_shared"),
             )
             .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
             .where(
@@ -492,12 +506,12 @@ async def remove_version(
             sa.or_(
                 *(
                     _same_scope(benchmark_id, owner, private, deployment)
-                    for benchmark_id, owner, private, deployment in affected
+                    for benchmark_id, owner, private, deployment, _ in affected
                 ),
                 *(
                     _same_scope(benchmark_id, None, False, deployment)
-                    for benchmark_id, _, private, deployment in affected
-                    if private and benchmark_id is not None
+                    for benchmark_id, _, _, deployment, joins_shared in affected
+                    if joins_shared and benchmark_id is not None
                 ),
             )
         )

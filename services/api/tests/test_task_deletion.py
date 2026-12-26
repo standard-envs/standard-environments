@@ -211,7 +211,9 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
 
     benchmark_id = uuid4()
     session = AsyncMock()
-    scopes = Mock(all=Mock(return_value=[(benchmark_id, "owner-1", False, "local")]))
+    scopes = Mock(
+        all=Mock(return_value=[(benchmark_id, "owner-1", False, "local", False)])
+    )
     empty = Mock(all=Mock(return_value=[]))
 
     def answer(statement, *_a, **_k):
@@ -253,7 +255,9 @@ async def test_version_removal_rechecks_the_shared_scope_a_private_group_joins(
 
     benchmark_id = uuid4()
     session = AsyncMock()
-    scopes = Mock(all=Mock(return_value=[(benchmark_id, "owner-1", True, "local")]))
+    scopes = Mock(
+        all=Mock(return_value=[(benchmark_id, "owner-1", True, "local", True)])
+    )
     empty = Mock(all=Mock(return_value=[]))
 
     def answer(statement, *_a, **_k):
@@ -282,6 +286,48 @@ async def test_version_removal_rechecks_the_shared_scope_a_private_group_joins(
     compiled = " ".join(str(reset.compile()).split())
     assert "submitted_by = :submitted_by_1" in compiled
     assert "NOT (run_groups.owner_only IS true" in compiled
+
+
+async def test_version_removal_leaves_the_shared_scope_when_the_group_stays_private(
+    monkeypatch,
+):
+    """A group that stays private after the deletion resets no shared group."""
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.services import task_deletion
+
+    benchmark_id = uuid4()
+    session = AsyncMock()
+    scopes = Mock(
+        all=Mock(return_value=[(benchmark_id, "owner-1", True, "local", False)])
+    )
+    empty = Mock(all=Mock(return_value=[]))
+
+    def answer(statement, *_a, **_k):
+        """The scope read selects the benchmark first; the run read selects org."""
+        first = (
+            next(iter(statement.selected_columns), None)
+            if isinstance(statement, sa.Select)
+            else None
+        )
+        return (
+            scopes if getattr(first, "name", None) == "custom_benchmark_id" else empty
+        )
+
+    session.execute = AsyncMock(side_effect=answer)
+    session.scalars.return_value = []
+    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
+    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
+    task = Task(task_id=uuid4(), org="acme", name="report", version=2)
+    await task_deletion.remove_version(session, task, [])
+    (reset,) = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Update)
+        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
+    ]
+    compiled = " ".join(str(reset.compile()).split())
+    assert "NOT (run_groups.owner_only IS true" not in compiled
 
 
 async def test_version_removal_skips_the_reset_when_no_scope_held_it(monkeypatch):
@@ -313,7 +359,9 @@ async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch
 
     session = AsyncMock()
     empty = Mock(all=Mock(return_value=[]))
-    held_scope = Mock(all=Mock(return_value=[(uuid4(), "owner-1", False, "local")]))
+    held_scope = Mock(
+        all=Mock(return_value=[(uuid4(), "owner-1", False, "local", False)])
+    )
     answers = iter([empty, held_scope])
     session.execute = AsyncMock(side_effect=lambda *_a, **_k: next(answers, empty))
     session.scalars.return_value = []
