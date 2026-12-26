@@ -413,7 +413,8 @@ mkdir "{trial}/agent"
     assert "made-up" in (state / "env").read_text()
     reader = LiveRelayReader(named, job_id=manifest.job_id, phase="agent")
     steps, _ = await reader.steps("task__one", after_sequence=0, after_step=0)
-    line, read = str(steps[-1]["message"]).splitlines()
+    # The reader may catch the file between the launcher's two writes, as two steps.
+    line, read = "\n".join(str(step["message"]) for step in steps).splitlines()
     assert line.replace('"', "") == "KEY=[redacted:credential]"
     assert read == "read [redacted:credential]."
     for file in (tmp_path / "named").rglob("*"):
