@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0101-workflow-lane-reads.md"
+  by: "codex/sta-1640-lane-open-run"
+  at: "2026-12-26T06:17:20.538827Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0101 and the Live workflow runs lane paragraphs against the runs and lanes handlers, list_workflow_lanes, opens_workflow, _run_reads, trace_ingest notices and useWorkflowLanes. Other Trace Data sections were outside this check."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1640-lane-open-run"
+  at: "2026-12-26T06:17:20.538827Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0101 and the Live workflow runs lane paragraphs against the runs and lanes handlers, list_workflow_lanes, opens_workflow, _run_reads, trace_ingest notices and useWorkflowLanes. Other Trace Data sections were outside this check."

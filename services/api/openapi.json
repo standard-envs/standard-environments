@@ -38811,8 +38811,12 @@
         "type": "object"
       },
       "WorkflowLaneRead": {
-        "description": "One lane of a workflow: how many runs it has, and its newest.",
+        "description": "A lane's run count, whether any run is open, and its newest run.",
         "properties": {
+          "has_open_run": {
+            "title": "Has Open Run",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -38828,6 +38832,7 @@
         "required": [
           "name",
           "runs",
+          "has_open_run",
           "newest"
         ],
         "title": "WorkflowLaneRead",
