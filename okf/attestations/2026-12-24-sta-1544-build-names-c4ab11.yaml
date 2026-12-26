@@ -129,3 +129,24 @@
   status: pass
   method: "Re-read lines 2310-2325 against sameStatistics in web/src/data/analyze-board.ts:308-315 after fixing PR #4834 thread PRRT_kwDOT8sw5c7JDpM6 (compare cells, task_field, and tool_names on whole-board reads when first_view is absent on both). The rest of the note was not re-read."
   details: "sameStatistics now compares cells, task_field and tool_names when both reads are whole-board reads (first_view absent), while continuing to omit them when either read is a first-view read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T08:34:27.217852Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 2305-2330 against view_parts_digest/format_parts_digest in analyze_parts.py:840-945, _replication in analyze_stats.py:5352-5385, viewPartsDigest/wholePartsDigest in web/src/data/board-parts.ts:10-48, and outrun/partsAhead in web/src/components/analyze-board/analyze-board.tsx:410-495 after redesigning outrun to compare parts_digest. The rest of the note was not re-read."
+  details: "Replaced sameStatistics/matched heuristic with exact parts_digest (v1: first-view sync digests, w1: legacy whole-board sha256) on AnalyzeBoardStatus via _replication."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T08:34:28.494180Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 85-115 against view_parts_digest in analyze_parts.py, _replication in analyze_stats.py, and outrun/partsAhead in analyze-board.tsx after the parts_digest redesign. The rest of the ADR was not re-read."
+  details: "Updated decision 8 to describe parts_digest matching (v1: first-view, w1: legacy whole) instead of sameStatistics."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T08:34:29.770386Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 885-910 against outrun/partsAhead in analyze-board.tsx and viewPartsDigest/wholePartsDigest in board-parts.ts after the parts_digest redesign. The rest of the note was not re-read."
+  details: "Updated outrun table row to describe parts_digest matching instead of sameStatistics."

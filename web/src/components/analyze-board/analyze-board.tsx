@@ -3,7 +3,8 @@
 import { hashKey, skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, hasTaskValues, isBuilt, isHeldForRun, isMarked, sameStatistics, sharedStatus, viewerStats, withLater, type BoardRead, type BoardConfiguration, type BoardJudge, type BoardSource, type BoardStatus } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, hasTaskValues, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, withLater, type BoardRead, type BoardConfiguration, type BoardJudge, type BoardSource, type BoardStatus } from "@/data/analyze-board";
+import { isStoredWhole, viewPartsDigest, wholePartsDigest, type BoardPart } from "@/data/board-parts";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
@@ -361,6 +362,21 @@ export function rowsBuild(read: { data?: { computed_at?: string | null; board_co
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
+/** Hash a legacy whole board's delivered parts asynchronously, returning the digest only for those exact references. */
+function useWholePartsDigest(board: readonly BoardPart[] | undefined, judge: readonly BoardPart[] | null): string | undefined {
+  const [taken, setTaken] = useState<{ board: readonly BoardPart[]; judge: readonly BoardPart[] | null; digest: string | undefined }>();
+  useEffect(() => {
+    if (!board) return;
+    let current = true;
+    wholePartsDigest(board, judge).then(
+      /** Record the digest while these exact part arrays remain current. */ (digest) => { if (current) setTaken({ board, judge, digest }); },
+      /** Leave digest undefined if hashing fails. */ () => { if (current) setTaken({ board, judge, digest: undefined }); },
+    );
+    return () => { current = false; };
+  }, [board, judge]);
+  return board && taken?.board === board && taken.judge === judge ? taken.digest : undefined;
+}
+
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
 export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId, selected, select, standing = () => selected, limit, rowIdOf = boardRowId, actions, attention }: {
@@ -395,29 +411,39 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const refreshes = !source.shared || status.served || (!!replica && !!ids?.replicated);
   const assembled = useMemo(() => (ids && Array.isArray(delivered) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, delivered, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, delivered, judgeParts]);
+  // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
+  // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
+  const [kept, setKept] = useState<{ key: string; read: BoardRead; first: BoardRead }>();
   const keptKey = JSON.stringify(boardKey(userId, source));
   const digest = Array.isArray(delivered) ? documentParts(delivered).map((p) => `${p.part}=${p.digest}`).sort().join("|") : undefined;
   // A rebuild that lands before the replica's first delivery moves no digest, yet the status is stale.
   const landed = !!ids?.building && Array.isArray(delivered) && isBuilt(delivered);
-  // Parts name no build, and they stay when the live copy stops. `at` is the build they are taken to be from: the one the status
-  // named when they came or, where they moved first (`due`), the one it names next.
-  const [matched, setMatched] = useState<{ board: string; digest: string; at: string; due: boolean }>();
+  const partsReady = Array.isArray(delivered) && (!ids?.judge_board_id || Array.isArray(judgeParts));
+  const pairedParts = Array.isArray(judgeParts) ? judgeParts : null;
+  const syncDigest = partsReady ? viewPartsDigest(delivered, pairedParts) : undefined;
+  const wholeBoard = partsReady && isStoredWhole(delivered);
+  const needWhole = wholeBoard && !!ids?.parts_digest?.startsWith("w1:");
+  const wholeDigest = useWholePartsDigest(needWhole ? delivered : undefined, needWhole ? pairedParts : null);
+  // Modern boards match synchronously on `v1:`; legacy whole boards mismatch `v1:` at once and hash `w1:` otherwise.
+  const liveDigest = syncDigest ?? (wholeBoard ? (needWhole ? wholeDigest : "w1:") : undefined);
   const partsBoard = `${keptKey}:${ids?.board_id}`;
-  let match = grant ? undefined : matched;
-  if (ids && !grant && digest !== undefined) {
-    if (match?.board !== partsBoard) match = { board: partsBoard, digest, at: ids.computed_at, due: landed };
-    else if (match.digest !== digest) match = { ...match, digest, due: match.at === ids.computed_at };
-    else if (match.due && match.at !== ids.computed_at) match = { ...match, at: ids.computed_at, due: false };
+  const [lastMatched, setLastMatched] = useState<{ board: string; digest: string }>();
+  const matchedDigest = !grant && lastMatched?.board === partsBoard ? lastMatched.digest : undefined;
+  if (!grant && ids?.parts_digest && liveDigest && liveDigest === ids.parts_digest && matchedDigest !== liveDigest) {
+    setLastMatched({ board: partsBoard, digest: liveDigest });
   }
-  if (match !== matched) setMatched(match);
-  // Under a build they are not from, REST gives the figures until the parts hold the same ones, so no time stands over another build's.
-  const outrun = !!ids && digest !== undefined && !!match && match.at !== ids.computed_at;
+  const matchedStatus = !!ids?.parts_digest && !!liveDigest && liveDigest === ids.parts_digest;
+  // Parts Zero delivers before the status refetch answers are ahead of status, not stale.
+  const partsAhead = !!ids?.parts_digest && !!liveDigest && matchedDigest === ids.parts_digest && liveDigest !== matchedDigest;
+  const [outrunDigest, setOutrunDigest] = useState<{ board: string; digest: string }>();
+  const wasOutrun = !grant && outrunDigest?.board === partsBoard && outrunDigest.digest === ids?.parts_digest;
+  // Under a build they do not match, REST gives the figures until delivered parts match `ids.parts_digest`.
+  const outrun = !grant && !!ids?.parts_digest && (liveDigest !== undefined ? !matchedStatus && !partsAhead : needWhole && wasOutrun);
+  if (outrun && ids?.parts_digest && !wasOutrun) setOutrunDigest({ board: partsBoard, digest: ids.parts_digest });
+  else if (!outrun && liveDigest !== undefined && outrunDigest?.board === partsBoard) setOutrunDigest(undefined);
   useReportFallback("analyzeBoards.view", outrun ? "mismatch" : undefined);
   const parts = outrun ? undefined : delivered;
   const live = outrun ? undefined : assembled;
-  // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
-  // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
-  const [kept, setKept] = useState<{ key: string; read: BoardRead; first: BoardRead }>();
   // A board opened from its first view reads the rest once a card asks, or at once where this board's values are already drawn.
   const [asked, setAsked] = useState<string>();
   const ask = useCallback(/** Read this board's later parts from now on. */ () => setAsked(keptKey), [keptKey]);
@@ -461,8 +487,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
     if (boardId && digest !== undefined) {
       const last = seenParts.current;
       const same = last?.key === keptKey && last.boardId === boardId;
-      // A grant's status moves with its parts, in the same row. Parts of a build the rows or the status named first ask nothing more.
-      ask = !grant && (landed || (same && (last.digest !== digest ? !behind && !outrun : last.mark !== deliveredMark)));
+      // A grant's status moves with its parts, in the same row. Parts of a build the rows or status already name ask nothing more.
+      ask = !grant && (landed || (same && (last.digest !== digest ? !behind && !outrun && !matchedStatus : last.mark !== deliveredMark)));
       seenParts.current = { key: keptKey, boardId, digest, mark: deliveredMark };
     }
     if (builtAt !== undefined) {
@@ -472,7 +498,7 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
       ask ||= newer || (overRest && !!last && ((unnamed && last.builtAt !== builtAt) || (last.updating && !updating && statusUpdating)));
     }
     if (ask) refetchStatus();
-  }, [keptKey, boardId, digest, deliveredMark, landed, grant, behind, outrun, builtAt, owed, unnamed, updating, overRest, statusUpdating]);
+  }, [keptKey, boardId, digest, deliveredMark, landed, grant, behind, outrun, matchedStatus, builtAt, owed, unnamed, updating, overRest, statusUpdating]);
   /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
   // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
@@ -497,7 +523,6 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
       && (!!grant || !source.shared || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
     retry: boardRetry,
   }), viaRest && answering === "viewer");
-  if (outrun && match && assembled && rest.data && !rest.isPlaceholderData && sameStatistics(assembled, rest.data)) setMatched({ ...match, at: ids.computed_at });
   const queryCache = queryClient.getQueryCache();
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));

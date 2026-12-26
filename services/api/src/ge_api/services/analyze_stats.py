@@ -112,6 +112,7 @@ from ge_api.services.analyze_parts import (
     read_texts,
     scored_changes,
     store_parts,
+    view_parts_digest,
 )
 from ge_api.services.analyze_rebuild import RebuildPass, request_rebuilds
 from ge_api.services.analyze_relaunches import (
@@ -5365,7 +5366,17 @@ async def _replication(
         AnalyzeBoardKey.board_id == sa.any_(uuid_array(list(ids))),
         AnalyzeBoardKey.key == sa.any_(text_array(held)),
     )
-    return {**status, "replicated": ids <= set(await session.scalars(served))}
+    replicated = ids <= set(await session.scalars(served))
+    parts_digest = (
+        await view_parts_digest(
+            session,
+            UUID(status["board_id"]),
+            UUID(status["judge_board_id"]) if status["judge_board_id"] else None,
+        )
+        if replicated and not status.get("building")
+        else None
+    )
+    return {**status, "replicated": replicated, "parts_digest": parts_digest}
 
 
 async def _checked_dataset(

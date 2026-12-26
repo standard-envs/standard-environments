@@ -5057,6 +5057,9 @@ class AnalyzeBoardStatus(BaseModel):
     replicated: bool
     #: A group saved or published whose first board is not built yet.
     building: bool = False
+    #: Digest of the stored parts Zero delivers (`v1:` first-view, `w1:` whole);
+    #: absent while building.
+    parts_digest: str | None = None
 
 
 class AnalyzeSetupRefusalRead(BaseModel):

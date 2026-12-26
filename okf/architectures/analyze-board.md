@@ -2306,18 +2306,20 @@ the next one.
 - **One read per build.** The page keeps the build it last asked for and the status key it asked
   under. While a status read runs it waits, and compares again when the read ends. Parts and rows
   tell of the same build, so whichever comes first asks and the other does not.
-- **No new time over old figures.** Stored parts name no build, and the page keeps the ones it has
-  when the live copy's server stops. So it keeps the build they are taken to be from: the one the
-  status named when they came or, where they moved first, the one it names next. While the status names
-  another build, the page draws none of them and shows neither notice from their mark. It reads that
-  build's figures over REST, once per build, and reports the fallback reason `mismatch`
-  (`useReportFallback`). The board already drawn stays, under its own time, until those figures arrive.
-- **Back to the live copy.** The page draws from the parts again once they hold the same statistics as
-  the REST answer it drew (`sameStatistics`). That is also the way back after a rebuild that moved the
-  time and no part. On a first-view read the parts that load later (`cells`, `task_field`, `tool_names`)
-  are not compared, while two whole-board reads compare them; the viewer's own counts are never compared. Parts of a
-  build older than the one the status names hold other statistics, so a live copy that catches up one
-  build at a time is not drawn until the last one.
+- **No new time over old figures.** Stored parts carry their digests, and the page keeps the ones it has
+  when the live copy's server stops. The status names the canonical digest of the board's delivered parts
+  (`parts_digest` from `view_parts_digest`: `v1:` over `["board"]`, `["tasks"]` and judge `["board"]` for
+  first-view boards, where `["board"]` already hashes `first_view.later` covering `task_values`, `task_field`
+  and `tool_names`; `w1:` SHA-256 over all document parts for legacy boards without `first_view`). While
+  delivered parts do not match `parts_digest` and are not already ahead of an earlier matched status (`outrun`),
+  the page draws none of them and shows neither notice from their mark. It reads that build's figures over REST,
+  once per build, and reports the fallback reason `mismatch` (`useReportFallback`). The board already drawn
+  stays, under its own time, until those figures arrive.
+- **Back to the live copy.** The page draws from the parts again as soon as their digest (`viewPartsDigest`
+  or `wholePartsDigest`) matches `parts_digest`, with no extra status read. A rebuild that moved the time
+  and no part keeps the same `parts_digest`, so the page stays on the live copy with no REST figures read.
+  Parts of a build older than the one the status names carry another digest, so a live copy that catches up
+  one build at a time is not drawn until the last one.
 - **Rows that name no board** (none is stored, or the API is older than the field), and rows whose
   board's status is refused, follow the earlier rule (2026-12-23, STA-1034), over REST only: the page
   reads the status once when the rows' time changes. Rows with no time count the time they were read.

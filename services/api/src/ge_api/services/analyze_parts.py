@@ -63,6 +63,8 @@ MARK = _name("stale")
 #: The part holding a board's document apart from the split lists: a board without it
 #: is a placeholder, not yet built.
 BOARD_PART = _name("board")
+#: The parts a modern first-view board opens from; `["board"]` already hashes `later`.
+VIEW_PARTS = (BOARD_PART, *(_name(section) for section in APART))
 #: Page evidence is stored beside board parts, but is not a board document section.
 EVIDENCE_NAME = "pageEvidence"
 EVIDENCE = _name(EVIDENCE_NAME)[:-1]
@@ -833,4 +835,95 @@ async def built_boards(session: AsyncSession, board_ids: Sequence[UUID]) -> set[
                 AnalyzeBoardPart.part == BOARD_PART,
             )
         )
+    )
+
+
+def _is_doc_part(name: str) -> bool:
+    """Whether *name* is a document part, excluding marks, values and page evidence."""
+    return _in_document(name) and not name.startswith(EVIDENCE)
+
+
+def format_parts_digest(
+    board_parts: Sequence[tuple[str, str]],
+    judge_parts: Sequence[tuple[str, str]] = (),
+    *,
+    whole: bool = False,
+) -> str | None:
+    """Canonical digest of a board's delivered parts (`v1:` first-view, `w1:` whole)."""
+    if not any(part == BOARD_PART for part, _ in board_parts):
+        return None
+    kept_board = [
+        (f"b:{part}", digest)
+        for part, digest in board_parts
+        if (part in VIEW_PARTS if not whole else _is_doc_part(part))
+    ]
+    kept_judge = [
+        (f"j:{part}", digest) for part, digest in judge_parts if _is_doc_part(part)
+    ]
+    entries = sorted([*kept_board, *kept_judge])
+    if not whole:
+        return "v1:" + "|".join(f"{name}={digest}" for name, digest in entries)
+    return "w1:" + Part("", dict(entries)).digest
+
+
+async def view_parts_digest(
+    session: AsyncSession, board_id: UUID, judge_board_id: UUID | None
+) -> str | None:
+    """Digest of the parts Zero delivers for *board_id* and *judge_board_id*."""
+    doc_part = sa.and_(
+        AnalyzeBoardPart.part != MARK,
+        ~AnalyzeBoardPart.part.startswith(VALUES, autoescape=True),
+        ~AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
+    )
+    clauses = [
+        sa.and_(
+            AnalyzeBoardPart.board_id == board_id,
+            AnalyzeBoardPart.part.in_(VIEW_PARTS),
+        )
+    ]
+    if judge_board_id is not None:
+        clauses.append(sa.and_(AnalyzeBoardPart.board_id == judge_board_id, doc_part))
+    rows = (
+        await session.execute(
+            sa.select(
+                AnalyzeBoardPart.board_id,
+                AnalyzeBoardPart.part,
+                AnalyzeBoardPart.digest,
+                sa.case(
+                    (
+                        sa.and_(
+                            AnalyzeBoardPart.board_id == board_id,
+                            AnalyzeBoardPart.part == BOARD_PART,
+                        ),
+                        AnalyzeBoardPart.content.has_key(FIRST_VIEW),
+                    ),
+                    else_=False,
+                ).label("has_first_view"),
+            ).where(sa.or_(*clauses))
+        )
+    ).all()
+    board_rows = [(r.part, r.digest) for r in rows if r.board_id == board_id]
+    if not any(part == BOARD_PART for part, _ in board_rows):
+        return None
+    judge_rows = [
+        (r.part, r.digest)
+        for r in rows
+        if judge_board_id is not None and r.board_id == judge_board_id
+    ]
+    has_first_view = any(
+        r.has_first_view
+        for r in rows
+        if r.board_id == board_id and r.part == BOARD_PART
+    )
+    if has_first_view:
+        return format_parts_digest(board_rows, judge_rows, whole=False)
+    whole_rows = (
+        await session.execute(
+            sa.select(AnalyzeBoardPart.part, AnalyzeBoardPart.digest).where(
+                AnalyzeBoardPart.board_id == board_id, doc_part
+            )
+        )
+    ).all()
+    return format_parts_digest(
+        [(r.part, r.digest) for r in whole_rows], judge_rows, whole=True
     )

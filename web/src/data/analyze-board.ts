@@ -1,4 +1,3 @@
-import { hashKey } from "@tanstack/react-query";
 import { z } from "zod";
 import { BOARD_PART, laterParts, type BoardPart } from "./board-parts";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "./custom-benchmarks-client";
@@ -188,6 +187,8 @@ const statusSchema = z.object({
   replicated: z.boolean(),
   // A group saved or published whose first board is not built yet: only its mark is stored.
   building: z.boolean().default(false),
+  // Digest of the stored parts Zero delivers (`v1:` first-view, `w1:` whole); absent while building or on older APIs.
+  parts_digest: z.string().nullable().optional(),
 });
 /** A shared selection's answer still owed: the API checked no status and read no board. */
 const pendingSchema = z.strictObject({ kind: z.literal("pending") });
@@ -304,15 +305,6 @@ export const sharedStatus = (stored: unknown): BoardStatus | undefined => {
     read left out is left out here too, so it never blanks the board's own. */
 export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus) => ({
   regrades, ...(judging === undefined ? {} : { judging }), ...(invented_claims === undefined ? {} : { invented_claims }) });
-
-/** Whether two reads of a board hold the same statistics; a first view leaves out the parts that load later, and both leave out the viewer's own counts. */
-export const sameStatistics = (a: BoardRead, b: BoardRead): boolean => {
-  const later = Boolean(a.board.first_view || b.board.first_view);
-  const [first, second] = [a, b].map(/** One read's statistics as text, its keys in one order. */ ({ board, judge }) => hashKey([{ ...board,
-    first_view: undefined, ...(later ? { cells: undefined, task_field: undefined, tool_names: undefined } : {}), task_values: undefined,
-    stats: { ...board.stats, regrades: undefined, judging: undefined, invented_claims: undefined } }, judge]));
-  return first === second;
-};
 
 /** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
     counts from the status read, checked as the REST read is. */

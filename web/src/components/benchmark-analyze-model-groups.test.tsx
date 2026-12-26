@@ -6,6 +6,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import { wholePartsDigest } from "@/data/board-parts";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, launchAnalysis } from "@/data/analyses-client";
 import { fetchRunGroup } from "@/data/run-groups-client";
 import { buildExport } from "@/data/analysis-export";
@@ -1835,10 +1836,10 @@ it.each((["custom", "dataset"] as const).flatMap((kind) => [[kind, "nothing", 0]
 /** The parts of the build stored after `DELIVERED`. */
 const NEXT_BUILD = [{ ...DELIVERED[0], digest: "g2" }];
 /** Leave *kind*'s board open on the live copy's parts. */
-async function leaveOpenLive(kind: "custom" | "dataset", grouping: "models" | "standard") {
+async function leaveOpenLive(kind: "custom" | "dataset", grouping: "models" | "standard", status: Record<string, unknown> = {}) {
   synced.zero = pageReplica(/** Hold no stored rows page. */ () => undefined);
   synced.boards.set(BOARD_STATUS.board_id, DELIVERED);
-  return leaveOpen(kind, grouping, { replicated: true });
+  return leaveOpen(kind, grouping, { replicated: true, ...status });
 }
 
 it.each(boards)("draws a live %s %s board's build stored while the status asked after a lost attempt is still read", async (kind, grouping) => {
@@ -1880,11 +1881,14 @@ const ORDERS: Record<string, { live: boolean; custom: number; figures?: number; 
 it.each([...boards, ["custom", "standard"] as const].flatMap(([kind, grouping]) => Object.keys(ORDERS).map((order) => [kind, grouping, order] as const)))(
   "draws a %s %s board's build that shows %s, asking its status as often as it must", async (kind, grouping, order) => {
   const { live, custom, figures, deliver } = ORDERS[order];
-  const server = live ? await leaveOpenLive(kind, grouping) : await leaveOpen(kind, grouping, { replicated: true });
+  const [dBuilt, dRebuilt] = await Promise.all([wholePartsDigest(DELIVERED, null), wholePartsDigest(NEXT_BUILD, null)]);
+  const server = live ? await leaveOpenLive(kind, grouping, { parts_digest: dBuilt }) : await leaveOpen(kind, grouping, { replicated: true, parts_digest: dBuilt });
+  // Let the initial whole-board digest resolve before triggering the rebuild.
+  await act(async () => { await new Promise((done) => setTimeout(done)); });
   const asked = statusSources().length;
   vi.mocked(fetchAnalyzeBoard).mockClear();
   server.rows = { ...server.rows, ...storedAt(REBUILT) };
-  server.status = { ...server.status, computed_at: REBUILT };
+  server.status = { ...server.status, computed_at: REBUILT, parts_digest: dRebuilt };
   await deliver(() => drawn(rowsNotice));
   expect(await screen.findByText(calculated(REBUILT))).toBeInTheDocument();
   const byRevision = kind === "custom" && grouping === "standard";

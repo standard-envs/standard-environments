@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { assembleBoard, boardFromParts } from "@/data/analyze-board";
-import { laterDigest, type BoardPart } from "@/data/board-parts";
+import { laterDigest, viewPartsDigest, type BoardPart } from "@/data/board-parts";
 import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
 import { connectTo, listenerOf, resetSync, sync, syncJwt } from "@/lib/zero-reads.test-support";
@@ -305,8 +305,8 @@ it("swaps a rebuilt board whole, keeping the drawn values and the search until t
   expect(paths).not.toContain("board");
 });
 
-/** The status of the build made at hour *hour*. */
-const built = (hour: number) => ({ ...STATUS, computed_at: `2026-12-22T${hour}:00:00+00:00` });
+/** The status of the build made at hour *hour*, matching *first*'s `parts_digest`. */
+const built = (hour: number, first = VIEW) => ({ ...STATUS, computed_at: `2026-12-22T${hour}:00:00+00:00`, parts_digest: viewPartsDigest(first, null) });
 /** The REST answer of the build made at *hour*, every wall time *times* the stored one. */
 const answer = (hour: number, times: number) => Response.json({ ...built(hour), judge: null, board: assembleBoard(WHOLE.map((p) => (p.part.startsWith('["cells"')
   ? { ...p, content: (p.content as { key: string; mean: number }[]).map((c) => (c.key === "wall_seconds" ? { ...c, mean: c.mean * times } : c)) } : p))) });
@@ -372,7 +372,23 @@ it("shows the new time of a refresh that changes no part", async () => {
   await act(async () => { await client.refetchQueries({ type: "active" }); });
   await waitFor(() => expect(times()).toEqual(["15:00", "15:00", "15:00"]));
   expect(cards()).toEqual(drawn);
-  // Stored parts carry no build time, so moving status verifies once over REST before drawing the new time.
+  expect(paths).not.toContain("board");
+});
+
+it("keeps REST figures when a first-view rebuild changes only deferred values while Zero still holds old parts", async () => {
+  let status = built(14);
+  const next = await rebuilt(120);
+  const { client, paths } = await openView(serve(() => answer(15, 120), () => status));
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  expect(byTask().textContent).not.toContain("18000");
+  // Zero stops, and build 15 changes only deferred values (`first_view.later` moves `parts_digest`).
+  status = built(15, next.first);
+  await act(async () => { await client.refetchQueries({ type: "active" }); });
+  await waitFor(() => expect(byTask().textContent).toContain("18000"));
+  expect(times()).toEqual(["15:00", "15:00", "15:00"]);
   expect(paths.filter((path) => path === "board")).toHaveLength(1);
 });
 

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { apiUrl } from "@/data/test-support";
 import { analyzeBoardKey, BOARD_MARK, boardSourceKey } from "@/data/analyze-board";
+import { viewPartsDigest, wholePartsDigest, type BoardPart } from "@/data/board-parts";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { fallbacks, visitFresh } from "@/test/beacons";
@@ -27,7 +28,7 @@ const [A, B] = stored.configurations;
 /** The selection id the page's URL carries for a stored configuration row. */
 const row = (c: { id: string }) => `row:${c.id}`;
 
-const zero = vi.hoisted(() => ({ parts: undefined as unknown[] | undefined, shared: undefined as { grant?: unknown; state?: unknown } | undefined, sharedReads: [] as boolean[] }));
+const zero = vi.hoisted(() => ({ parts: undefined as unknown[] | undefined, later: undefined as unknown[] | undefined, shared: undefined as { grant?: unknown; state?: unknown } | undefined, sharedReads: [] as boolean[] }));
 
 vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/zero-reads")>();
@@ -42,6 +43,11 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => {
     useZeroBoardView: (id?: string, enabled?: boolean) => {
       const real = actual.useZeroBoardView(id, enabled ?? true);
       return id && zero.parts ? zero.parts : real;
+    },
+    /** Override later parts when a test opens a first-view board. */
+    useZeroLaterParts: (source: Parameters<typeof actual.useZeroLaterParts>[0], id?: string, grant?: boolean, digest?: string, enabled?: boolean) => {
+      const real = actual.useZeroLaterParts(source, id, grant ?? false, digest, enabled ?? false);
+      return id && zero.later !== undefined ? zero.later : real;
     },
     /** Answer a public selection's shared reads as the test sets them, recording whether each was enabled. */
     useZeroPublicAnalyze: (source: Parameters<typeof actual.useZeroPublicAnalyze>[0], enabled: boolean) => {
@@ -68,8 +74,8 @@ vi.mock("./echart", () => ({
       data-values={built.opt?.series?.[0]?.data?.map((d) => (d as { value?: unknown } | null)?.value).join(",")} />,
 }));
 
-beforeEach(() => { zero.parts = undefined; zero.shared = undefined; zero.sharedReads = []; localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
-afterEach(() => { zero.parts = undefined; zero.shared = undefined; cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
+beforeEach(() => { zero.parts = undefined; zero.later = undefined; zero.shared = undefined; zero.sharedReads = []; localStorage.clear(); HTMLCanvasElement.prototype.getContext = () => null; });
+afterEach(() => { zero.parts = undefined; zero.later = undefined; zero.shared = undefined; cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 /** The status read's fields, which the board read carries too (regrade counts inside the board). */
 const STATUS = { board_id: "11111111-1111-4111-8111-111111111111", judge_board_id: null, computed_at: "2026-10-23T14:00:00+00:00",
@@ -2423,20 +2429,23 @@ function holdReads() {
 }
 type Held = { answer: (body: object) => Promise<void> };
 /** A board's parts holding *build*'s document, marked as being recalculated or not. */
-const partsOf = (build: string, marked = false) => [{ part: '["board"]', digest: build, content: storedWith(build) }, ...(marked ? [{ part: '["stale"]', digest: "mark", content: { why: "dirty" } }] : [])];
+const partsOf = (build: string, marked = false): BoardPart[] => [{ part: '["board"]', digest: build, content: storedWith(build) }, ...(marked ? [{ part: '["stale"]', digest: "mark", content: { why: "dirty" } }] : [])];
+/** `parts_digest` for the whole-board parts of *build*. */
+const digestOf = (build: string) => wholePartsDigest(partsOf(build), null);
 
 it("draws a new build's figures over REST under its time while the live copy keeps the parts from before it", async () => {
   const { status, figures } = holdReads();
   const client = freshClient();
   visitFresh("/datasets/demo?tab=benchmark&view=analyze");
+  const [dOld, dNew, dLater] = await Promise.all([digestOf("oldboard"), digestOf("newboard"), digestOf("laterboard")]);
   zero.parts = partsOf("oldboard", true);
   const { rerender } = render(rowsAt(client, OLD_BUILD));
-  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true, parts_digest: dOld });
   expect(drawnBoard()).toBe("oldboard over oldboard");
   expect(fallbacks()).toEqual([]);
   // The live copy has stopped, so only the rows tell of the build.
   rerender(rowsAt(client, NEW_BUILD));
-  await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true });
+  await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true, parts_digest: dNew });
   expect(drawnBoard(), "NEW_TIME_OVER_OLD_FIGURES").toBe("oldboard over oldboard");
   expect(figures).toHaveLength(1);
   await figures[0].answer({ ...buildAt(NEW_BUILD), board: storedWith("newboard") });
@@ -2444,60 +2453,90 @@ it("draws a new build's figures over REST under its time while the live copy kee
   expect(fallbacks()).toEqual(["analyzeBoards.view: mismatch"]);
   expect(screen.queryByText(/Scores are being recalculated/), "THE_OLD_PARTS_MARK").toBeNull();
   rerender(rowsAt(client, LATER_BUILD));
-  await status[2].answer({ ...buildAt(LATER_BUILD), replicated: true });
+  await status[2].answer({ ...buildAt(LATER_BUILD), replicated: true, parts_digest: dLater });
   await figures[1].answer({ ...buildAt(LATER_BUILD), board: storedWith("laterboard") });
   expect(drawnBoard(), "A_SECOND_BUILD_MEANWHILE").toBe("laterboard over laterboard");
-  // It runs again and catches up one build at a time; only the last one's parts are the board the status names.
+  // It runs again and catches up one build at a time; only the last one's parts match `parts_digest`.
   zero.parts = partsOf("newboard");
   rerender(rowsAt(client, LATER_BUILD));
+  await act(async () => { await new Promise((done) => setTimeout(done)); });
   expect(drawnBoard(), "NEW_TIME_OVER_AN_OLDER_BUILDS_PARTS").toBe("laterboard over laterboard");
   zero.parts = partsOf("laterboard", true);
   rerender(rowsAt(client, LATER_BUILD));
   expect(drawnBoard()).toBe("laterboard over laterboard");
   expect(await screen.findByText(/Scores are being recalculated/), "THE_LIVE_COPY_DRAWS_AGAIN").toBeTruthy();
   expect(figures).toHaveLength(2);
+  expect(status, "NO_EXTRA_STATUS_ON_CATCHUP").toHaveLength(3);
 });
 
-it("goes back to the live copy after a rebuild that leaves every part as it was, and draws the next one from it", async () => {
+it("keeps REST figures when a first-view rebuild changes only deferred details while aggregate statistics stay equal", async () => {
   const { status, figures } = holdReads();
   const client = freshClient();
+  const firstView = (later: string) => ({ ...stored, cells: [], task_field: [], first_view: { cell_range: {}, frontier_tasks: {}, task_values: {}, later } });
+  const parts1: BoardPart[] = [{ part: '["board"]', digest: "d1", content: firstView("later-1") }, { part: '["stale"]', digest: "m1", content: { why: "dirty" } }];
+  const parts2: BoardPart[] = [{ part: '["board"]', digest: "d2", content: firstView("later-2") }, { part: '["stale"]', digest: "m2", content: { why: "dirty" } }];
+  zero.parts = parts1;
+  zero.later = [];
+  const { rerender } = render(rowsAt(client, OLD_BUILD));
+  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true, parts_digest: viewPartsDigest(parts1, null) });
+  expect(screen.getByText(/Scores are being recalculated/)).toBeTruthy();
+  expect(figures).toHaveLength(0);
+  // Build 2 changes only deferred details (`["board"]` digest moves d1 -> d2) while aggregate stats match REST.
+  rerender(rowsAt(client, NEW_BUILD));
+  await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true, parts_digest: viewPartsDigest(parts2, null) });
+  expect(figures).toHaveLength(1);
+  await figures[0].answer({ ...buildAt(NEW_BUILD), board: stored });
+  expect(await screen.findByText(calculatedLine(NEW_BUILD))).toBeTruthy();
+  // Stale Zero parts (d1) carry a stale mark and old deferred digest: must stay outrun until d2 arrives.
+  expect(screen.queryByText(/Scores are being recalculated/), "STALE_FIRST_VIEW_TREATED_AS_CURRENT").toBeNull();
+  zero.parts = parts2;
+  rerender(rowsAt(client, NEW_BUILD));
+  expect(await screen.findByText(/Scores are being recalculated/), "MATCHING_FIRST_VIEW_DRAWS_AGAIN").toBeTruthy();
+  expect(status, "NO_EXTRA_STATUS_ON_CATCHUP").toHaveLength(2);
+});
+
+it("stays on the live copy after a rebuild that leaves every part as it was, and draws the next one from it", async () => {
+  const { status, figures } = holdReads();
+  const client = freshClient();
+  const [dNew, dLater] = await Promise.all([digestOf("newboard"), digestOf("laterboard")]);
   zero.parts = partsOf("newboard");
   const { rerender } = render(rowsAt(client, OLD_BUILD));
-  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
-  // Its time moves, its parts do not: the same as a live copy that starts with the parts of a build the rows have not named yet.
+  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true, parts_digest: dNew });
+  // Its time moves, its parts do not: `parts_digest` stays identical, so no REST figures read is needed.
   rerender(rowsAt(client, NEW_BUILD));
-  await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true });
-  await figures[0].answer({ ...buildAt(NEW_BUILD), board: storedWith("newboard") });
+  await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true, parts_digest: dNew });
   expect(drawnBoard()).toBe("newboard over newboard");
   zero.parts = partsOf("newboard", true);
   rerender(rowsAt(client, NEW_BUILD));
   expect(await screen.findByText(/Scores are being recalculated/), "THE_LIVE_COPYS_MARK").toBeTruthy();
-  await status[2].answer({ ...buildAt(NEW_BUILD), replicated: true, scores_updating: true });
+  await status[2].answer({ ...buildAt(NEW_BUILD), replicated: true, scores_updating: true, parts_digest: dNew });
   zero.parts = partsOf("laterboard");
   rerender(rowsAt(client, NEW_BUILD));
-  await status[3].answer({ ...buildAt(LATER_BUILD), replicated: true });
+  await status[3].answer({ ...buildAt(LATER_BUILD), replicated: true, parts_digest: dLater });
   rerender(rowsAt(client, LATER_BUILD));
   expect(drawnBoard()).toBe("laterboard over laterboard");
   expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
-  expect([status.length, figures.length], "THE_NEXT_BUILD_READS_NO_FIGURES").toEqual([4, 1]);
+  expect([status.length, figures.length], "NO_FIGURES_READ_ON_NO_CHANGE_OR_NEXT_BUILD").toEqual([4, 0]);
 });
 
 it.each([["its parts, then its rows", ["parts", "status", "rows"]], ["its parts before the status its rows ask for", ["rows", "parts", "status"]], ["its parts just after that status", ["rows", "status", "parts"]]] as const)(
   "draws a new build that shows in %s from the live copy", async (_, order) => {
   const { status, figures } = holdReads();
   const client = freshClient();
+  const [dOld, dNew] = await Promise.all([digestOf("oldboard"), digestOf("newboard")]);
   zero.parts = partsOf("oldboard");
   let rows = OLD_BUILD;
   const { rerender } = render(rowsAt(client, rows));
-  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true });
+  await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true, parts_digest: dOld });
   for (const step of order) {
-    if (step === "status") await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true });
-    if (step === "parts") zero.parts = partsOf("newboard");
+    if (step === "status") await status[1].answer({ ...buildAt(NEW_BUILD), replicated: true, parts_digest: dNew });
+    if (step === "parts") { zero.parts = partsOf("newboard"); }
     if (step === "rows") rows = NEW_BUILD;
     rerender(rowsAt(client, rows));
+    await act(async () => { await new Promise((done) => setTimeout(done)); });
     expect(drawnBoard(), "NEW_TIME_OVER_OLD_FIGURES").not.toBe("newboard over oldboard");
   }
-  // Its figures were asked for before its parts came, and the parts are drawn once they are known to be the same.
+  // Its figures were asked for before its parts came, and the parts are drawn once their digest matches.
   if (order[2] === "parts") await figures[0].answer({ ...buildAt(NEW_BUILD), board: storedWith("newboard") });
   expect(drawnBoard()).toBe("newboard over newboard");
   expect([status.length, figures.length]).toEqual([2, order[2] === "parts" ? 1 : 0]);

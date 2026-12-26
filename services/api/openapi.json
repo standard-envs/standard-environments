@@ -1906,6 +1906,17 @@
             ],
             "title": "Judging"
           },
+          "parts_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts Digest"
+          },
           "regrades": {
             "additionalProperties": {
               "type": "integer"

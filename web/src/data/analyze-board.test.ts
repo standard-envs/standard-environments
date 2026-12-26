@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
 import openingParts from "@/components/analyze-board/fixtures/first-view-parts.json";
-import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked, judgeSchema, sameStatistics } from "./analyze-board";
+import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, fetchBoardNewTrials, isMarked } from "./analyze-board";
+import { viewPartsDigest, wholePartsDigest } from "./board-parts";
 import { CustomBenchmarkRequestError } from "./custom-benchmarks-client";
 import { DatasetRequestError } from "./dataset-client";
 import { apiUrl } from "./test-support";
@@ -197,32 +198,27 @@ it("draws no parts while the status says the board is building: they may be anot
   expect(boardFromParts(status as never, [{ part: '["board"]', digest: "1", content: { cells: [] } }], null)).toBeUndefined();
 });
 
-it("tells a board's first view from the live copy as the same statistics REST answers whole, until a figure of either board moves", () => {
-  const status = { board_id: "b", judge_board_id: "j", computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 6 }, replicated: true, building: false };
-  const pair = { a: "recall", b: "review", configs: [], cases: [[0.8, 0.7]], config_level: null, case_level: null };
-  const opening = boardFromParts(status as never, openingParts.filter(({ part }) => ['["board"]', '["tasks"]'].includes(part)) as never,
-    [{ part: '["board"]', digest: "j", content: { pairs: [pair] } }])!;
-  /** REST's answer: every part but the first view's own figures, with *stats* over the stored ones, beside the judge pairing *pairs*. */
-  const rest = (stats: object = {}, pairs: object[] = [pair]) => {
-    const board = assembleBoard(openingParts);
-    return { ...opening, board: boardSchema.parse({ ...board, first_view: undefined, task_values: undefined, stats: { ...board.stats as object, ...stats } }), judge: judgeSchema.parse({ pairs }) };
-  };
-  expect([opening.board.cells.length, rest().board.cells.length > 0]).toEqual([0, true]);
-  expect(sameStatistics(opening, rest({ regrades: { regraded: 2, graded: 9 }, invented_claims: { configs: [], total: { invented: 1, assessed: 2, unknown: 0, rate: 0.5 } } })), "THE_VIEWERS_OWN_COUNTS").toBe(true);
-  expect(sameStatistics(opening, rest({ pairs: [] })), "THE_BOARDS_PAIRS").toBe(false);
-  expect(sameStatistics(opening, rest({}, [{ ...pair, cases: [[0.8, 0.6]] }])), "THE_JUDGE_PAIRING").toBe(false);
-});
-
-it("compares per-task cells, task_field and tool_names for whole-board reads without first_view", () => {
-  const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 6 }, replicated: true, building: false };
-  const whole = boardFromParts(status as never, parts as never, null)!;
-  expect(whole.board.first_view).toBeUndefined();
-  expect(whole.board.cells.length).toBeGreaterThan(0);
-  const copy = (over: Partial<typeof whole.board> = {}) => ({ ...whole, board: { ...whole.board, ...over } });
-  expect(sameStatistics(whole, copy({ stats: { ...whole.board.stats, regrades: { regraded: 1, graded: 7 } } })), "VIEWER_COUNTS_IGNORED").toBe(true);
-  const [firstCell, ...restCells] = whole.board.cells;
-  expect(sameStatistics(whole, copy({ cells: [{ ...firstCell, mean: firstCell.mean + 0.1 }, ...restCells] })), "CHANGED_CELL").toBe(false);
-  const [firstField, ...restFields] = whole.board.task_field;
-  expect(sameStatistics(whole, copy({ task_field: [{ ...firstField, median: (firstField.median ?? 0) + 1 }, ...restFields] })), "CHANGED_TASK_FIELD").toBe(false);
-  expect(sameStatistics(whole, copy({ tool_names: [{ config: "c0", kind: "tool", name: "bash", calls: 1, trials: 1, traced: 1, per_trial: 1 }] })), "CHANGED_TOOL_NAMES").toBe(false);
+it("computes synchronous v1 digests for first-view boards and w1 hashes for legacy whole boards", async () => {
+  const firstView = openingParts.filter(({ part }) => ['["board"]', '["tasks"]'].includes(part));
+  const judge = [{ part: '["board"]', digest: "j1", content: { pairs: [] } }];
+  const v1 = viewPartsDigest(firstView, judge);
+  expect(v1).toMatch(/^v1:b:\["board"\]=.+\|b:\["tasks"\]=.+\|j:\["board"\]=j1$/);
+  // Stale marks do not move the digest, while any changed board or judge digest does.
+  expect(viewPartsDigest([...firstView, { part: BOARD_MARK, digest: "m1", content: { why: "dirty" } }], judge)).toBe(v1);
+  expect(viewPartsDigest(firstView.map((p) => (p.part === '["board"]' ? { ...p, digest: "moved" } : p)), judge)).not.toBe(v1);
+  expect(viewPartsDigest(firstView, [{ part: '["board"]', digest: "j2", content: { pairs: [] } }])).not.toBe(v1);
+  // Whole boards without `first_view` return undefined from `viewPartsDigest` and hash all document parts in `wholePartsDigest`.
+  expect(viewPartsDigest(parts, null)).toBeUndefined();
+  const w1 = await wholePartsDigest(parts, judge);
+  expect(w1).toMatch(/^w1:[0-9a-f]{64}$/);
+  expect(await wholePartsDigest([...parts, { part: BOARD_MARK, digest: "m2" }], judge)).toBe(w1);
+  const cellAt = parts.findIndex(({ part }) => part.startsWith('["cells"'));
+  expect(cellAt).toBeGreaterThanOrEqual(0);
+  const movedCell = parts.map((p, i) => (i === cellAt ? { ...p, digest: "changed-cell" } : p));
+  expect(await wholePartsDigest(movedCell, judge), "CHANGED_CELL").not.toBe(w1);
+  const fieldAt = parts.findIndex(({ part }) => part.startsWith('["task_field"'));
+  expect(fieldAt).toBeGreaterThanOrEqual(0);
+  const movedField = parts.map((p, i) => (i === fieldAt ? { ...p, digest: "changed-field" } : p));
+  expect(await wholePartsDigest(movedField, judge), "CHANGED_TASK_FIELD").not.toBe(w1);
+  expect(await wholePartsDigest([...parts, { part: '["tool_names","c0"]', digest: "t1" }], judge), "CHANGED_TOOL_NAMES").not.toBe(w1);
 });

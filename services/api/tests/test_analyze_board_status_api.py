@@ -407,6 +407,11 @@ async def test_analyze_board_status_schema_covers_every_status_and_replication_k
     )
     monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
     monkeypatch.setattr(analyze_stats, "_building", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        analyze_stats,
+        "view_parts_digest",
+        AsyncMock(return_value='v1:b:["board"]=abc'),
+    )
     monkeypatch.setattr(analyze_stats, "visible_grades", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         analyze_stats, "board_judging", AsyncMock(return_value=SAMPLE_JUDGING)
@@ -428,6 +433,128 @@ async def test_analyze_board_status_schema_covers_every_status_and_replication_k
     validated = AnalyzeBoardStatus.model_validate(result).model_dump(mode="json")
     assert validated["invented_claims"] == SAMPLE_INVENTED_CLAIMS
     assert validated["replicated"] is True
+    assert validated["parts_digest"] == 'v1:b:["board"]=abc'
+
+
+def test_format_parts_digest_covers_first_view_deferred_and_whole_board_cells() -> None:
+    """First-view `v1:` changes whenever `["board"]`, `["tasks"]` or judge moves;
+    legacy `w1:` hashes every document part so a cells-only edit moves it too."""
+    from ge_api.services import analyze_parts
+
+    base = {
+        "tasks": [{"task": "a/t1", "org": "a", "name": "t1", "case": None}],
+        "cells": [
+            {
+                "config": "c0",
+                "task": "a/t1",
+                "key": "wall_seconds",
+                "mean": 10.0,
+                "n": 1,
+                "lo": 10.0,
+                "hi": 10.0,
+                "sd": 0.0,
+            }
+        ],
+        "task_field": [{"key": "wall_seconds", "task": "a/t1", "median": 10.0}],
+        "tool_names": [{"config": "c0", "kind": "tool", "name": "bash", "calls": 1}],
+        "stats": {"pairs": []},
+    }
+    p1 = [(p.part, p.digest) for p in analyze_parts.split(base)]
+    changed_deferred = {
+        **base,
+        "tool_names": [{"config": "c0", "kind": "tool", "name": "bash", "calls": 2}],
+    }
+    p2 = [(p.part, p.digest) for p in analyze_parts.split(changed_deferred)]
+    v1 = analyze_parts.format_parts_digest(p1, [('["board"]', "j1")], whole=False)
+    v2 = analyze_parts.format_parts_digest(p2, [('["board"]', "j1")], whole=False)
+    v1_j2 = analyze_parts.format_parts_digest(p1, [('["board"]', "j2")], whole=False)
+    assert v1 is not None and v1.startswith("v1:") and v2 != v1 and v1_j2 != v1
+
+    w1 = analyze_parts.format_parts_digest(
+        [('["board"]', "b1"), ('["cells","c0","a/t1"]', "c1"), ('["stale"]', "m1")],
+        [('["board"]', "j1")],
+        whole=True,
+    )
+    w1_same = analyze_parts.format_parts_digest(
+        [('["board"]', "b1"), ('["cells","c0","a/t1"]', "c1"), ('["stale"]', "m2")],
+        [('["board"]', "j1")],
+        whole=True,
+    )
+    w2_cell = analyze_parts.format_parts_digest(
+        [('["board"]', "b1"), ('["cells","c0","a/t1"]', "c2")],
+        [('["board"]', "j1")],
+        whole=True,
+    )
+    assert w1 is not None and w1.startswith("w1:") and w1 == w1_same and w2_cell != w1
+    assert analyze_parts.format_parts_digest([], whole=False) is None
+
+
+@pytest.mark.asyncio
+async def test_view_parts_digest_fast_path_for_first_view_and_whole_for_legacy() -> (
+    None
+):
+    """Modern boards with `first_view` take one query (`v1:`); legacy boards without
+    `first_view` fall back to hashing all document parts (`w1:`)."""
+    from ge_api.services import analyze_parts
+
+    board_id, judge_id = uuid4(), uuid4()
+    modern = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=SimpleNamespace(
+                all=lambda: [
+                    SimpleNamespace(
+                        board_id=board_id,
+                        part='["board"]',
+                        digest="bd1",
+                        has_first_view=True,
+                    ),
+                    SimpleNamespace(
+                        board_id=board_id,
+                        part='["tasks"]',
+                        digest="td1",
+                        has_first_view=False,
+                    ),
+                    SimpleNamespace(
+                        board_id=judge_id,
+                        part='["board"]',
+                        digest="jd1",
+                        has_first_view=False,
+                    ),
+                ]
+            )
+        )
+    )
+    got = await analyze_parts.view_parts_digest(modern, board_id, judge_id)
+    assert got == 'v1:b:["board"]=bd1|b:["tasks"]=td1|j:["board"]=jd1'
+    modern.execute.assert_awaited_once()
+
+    legacy = SimpleNamespace(
+        execute=AsyncMock(
+            side_effect=[
+                SimpleNamespace(
+                    all=lambda: [
+                        SimpleNamespace(
+                            board_id=board_id,
+                            part='["board"]',
+                            digest="bd1",
+                            has_first_view=False,
+                        )
+                    ]
+                ),
+                SimpleNamespace(
+                    all=lambda: [
+                        SimpleNamespace(part='["board"]', digest="bd1"),
+                        SimpleNamespace(part='["cells","c0","a/t1"]', digest="cd1"),
+                    ]
+                ),
+            ]
+        )
+    )
+    got_whole = await analyze_parts.view_parts_digest(legacy, board_id, None)
+    assert got_whole == analyze_parts.format_parts_digest(
+        [('["board"]', "bd1"), ('["cells","c0","a/t1"]', "cd1")], whole=True
+    )
+    assert legacy.execute.await_count == 2
 
 
 def test_analyze_board_status_defaults_absent_invented_claims_to_none() -> None:
