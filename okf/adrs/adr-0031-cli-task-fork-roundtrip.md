@@ -65,7 +65,7 @@ A batch asks after source authorization and before copies, so a refusal answers
 402 before a later per-parent collision. With no policy bound creation is
 unchanged.
 
-The clients show a refusal as the server words it and add no billing check of
+The clients show a refusal as the server words it, and the CLI words a list of refused fields as `<field>: <message>` (the message alone when no field is named), joined by `; ` (`detail_text`, `cli/src/ge_cli/_push.py:1141-1152`; field and message at `_push.py:1158-1160`). The clients add no billing check of
 their own. `se task fork` prints `error: task fork refused: <reason>` for a 402
 on the write, exits 2 and downloads nothing. `_raise_fork_refusal` adds a
 period only when the detail does not already end in `.`, `!`, `?` or `…`. When the write
