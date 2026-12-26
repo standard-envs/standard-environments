@@ -475,7 +475,7 @@ async def test_a_refine_forwards_an_empty_cli_and_maps_the_services_refusal(
 ) -> None:
     """Break: empty `cli` refused locally instead of using the service's own wording."""
     said = "a round runs on claude, codex, agy"
-    world.answer = lambda _r: httpx.Response(
+    world.answer = lambda request: httpx.Response(
         422, json={"error": "bad_value", "summary": said}
     )
     agent = {"cli": "", "model": "", "effort": ""}

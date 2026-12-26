@@ -23922,7 +23922,7 @@
       },
       "RefineAgent": {
         "additionalProperties": false,
-        "description": "CLI, model and effort for one round; the service checks and fills empty ones.",
+        "description": "CLI, model and effort for one round; the service validates and owns defaults.",
         "properties": {
           "cli": {
             "pattern": "^[^\\x00]*$",

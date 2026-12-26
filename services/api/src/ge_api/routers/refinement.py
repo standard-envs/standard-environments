@@ -341,7 +341,7 @@ Typed = Annotated[str, Field(pattern=r"^[^\x00]*$")]
 
 
 class RefineAgent(BaseModel):
-    """CLI, model and effort for one round; the service checks and fills empty ones."""
+    """CLI, model and effort for one round; the service validates and owns defaults."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 

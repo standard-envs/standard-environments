@@ -768,8 +768,8 @@ Three more press from a workflow's page (STA-1440), under the same rule of who m
 `POST /refinement/workflows/{id}/refine` with a run's lane, folder, `seen` (the newest
 round the page showed for it or null), and optional `agent` (`{cli, model, effort}` or null,
 with `cli`, `model` and `effort` each required strict NUL-free text when an object and no
-extra keys, forwarded only when sent so the service checks values and fills empty `model` or
-`effort`, STA-1617); `.../mark` with the lane, folder and `refined`; and
+extra keys, forwarded only when sent so the service validates the pick and owns defaults,
+STA-1617); `.../mark` with the lane, folder and `refined`; and
 `.../rounds/{round_id}/build/retry` with no body. Refine's run id and times come from the
 app's own row, so a run the service has no record of can be refined, and a folder the
 workflow has no run at answers 404 with no call. A press that can start work (Refine, a
