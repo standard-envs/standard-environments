@@ -245,6 +245,8 @@ export interface RunLaunchRequest {
   compaction?: Readonly<Record<string, true>>;
   /** Runs the version's own start.sh with these `.env` names in place of an agent. */
   startEnv?: StartEnv;
+  /** Exact arguments for `start.sh`; omitted for default Harbor flags. */
+  startArgs?: readonly string[];
   /** The agents of that run's roster changed for it; the package's own word stands for the others. */
   teamSeats?: Choices["seats"];
 }

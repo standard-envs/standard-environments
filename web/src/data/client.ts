@@ -143,6 +143,8 @@ export type StartRunInput = RunSubject & {
   readonly sandboxDiskGb?: number;
   /** The `.env` of a run of the version's own start.sh; absent for an ordinary run. */
   readonly startEnv?: StartEnv;
+  /** Exact arguments for `start.sh`; omitted for default Harbor flags. */
+  readonly startArgs?: readonly string[];
   /** The agents of that start.sh run's roster changed for it, by name. */
   readonly teamSeats?: Choices["seats"];
 };
@@ -878,8 +880,23 @@ export function requestErrorDetail(
   return detailMessage(payload) ?? `${subject} request failed with HTTP ${status}`;
 }
 
+/** Build the `start_sh` payload; empty exact arguments require `literal_args`. */
+function startShBody(
+  env: StartEnv | undefined,
+  args: readonly string[] | undefined,
+): { env?: StartEnv; args?: string[]; literal_args?: true } | undefined {
+  if (!env && args === undefined) return undefined;
+  return {
+    ...(env ? { env } : {}),
+    ...(args !== undefined
+      ? { args: [...args], ...(args.length === 0 ? { literal_args: true as const } : {}) }
+      : {}),
+  };
+}
+
 /** Launch one legacy pair or one exact ordered live-catalog target matrix. */
 export async function startRun(input: StartRunInput): Promise<PlatformJob> {
+  const startSh = startShBody(input.startEnv, input.startArgs);
   const hasTargets = Boolean(input.targets?.length);
   if (hasTargets && !input.credentialId && input.gateway !== "litellm") {
     throw new Error("An ordered target matrix requires one credential.");
@@ -927,7 +944,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
       ...(input.compaction && Object.keys(input.compaction).length > 0
         ? { compaction: input.compaction }
         : {}),
-      ...(input.startEnv ? { start_sh: { env: input.startEnv } } : {}),
+      ...(startSh ? { start_sh: startSh } : {}),
       ...(input.teamSeats ? { team_lineup: wireLineup(input.teamSeats) } : {}),
     }),
   });

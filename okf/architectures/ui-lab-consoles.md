@@ -102,7 +102,11 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   (`TeamSetup`) over the form, which takes the place of Rounds, Max concurrent trials and Preview trials; the Preview only
   chip, the trial count and Download TOML go too. A task with no team shows the form in place of the agent, judge and
   lane pickers. The form's Run sends `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names, and the
-  agents changed as `team_lineup`. The judge picker fills its own names (`judgeNames`), so the form does not ask for
+  agents changed as `team_lineup`. Pass exact arguments (STA-1669) is off by default, omitting `args` and
+  `literal_args`; turning it on sends one literal one-row textarea per token with no trimming or splitting
+  (including embedded LF), sends `args: []` with `literal_args: true` for zero arguments, keeps drafts across
+  toggles within one `user:task` mount, includes arguments in the plaintext visibility warning, and notes that
+  `start.sh` grades the run. The judge picker fills its own names (`judgeNames`), so the form does not ask for
   them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled in.
   Switching the option loses nothing picked or typed. An edit made in the panel while it is on changes that agent alone
   (`editedChoices`), so another agent keeps a pick start.sh cannot take for an ordinary run. When the team cannot be read,
