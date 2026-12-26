@@ -164,7 +164,7 @@ BEGIN
       'schema %1$s belongs to %1$s',
       'schema %1$s: CREATE to %1$s, by %1$s',
       'schema %1$s: USAGE to %1$s, by %1$s']) f WHERE made
-    -- What a person's jobs work as: the rows of every table and view the person has or makes later.
+    -- What a person's jobs work as: rows of every table and view except the service-only owner_setting_evidence table.
     UNION ALL SELECT format(f, name) FROM person, unnest(ARRAY[
       'role %1$s_rows may: inherit',
       't2s_maker is in %1$s_rows: admin, by the first superuser',
@@ -181,6 +181,8 @@ BEGIN
       '%1$s %2$s: MAINTAIN to %3$s_rows',
       '%3$s_rows has a right on %1$s %2$s']) f
      WHERE jobs AND class = 'pg_class'::regclass AND sub = 0 AND relkind IN ('r', 'p', 'v', 'm', 'f')
+       AND NOT (c.relnamespace = to_regnamespace(person) AND c.relname = 'owner_setting_evidence'
+                AND c.relkind = 'r' AND NOT c.relispartition)
     -- A closed login may do nothing: format() writes a NULL as an empty text.
     UNION ALL SELECT format('role %s may: %s', name, CASE WHEN person IS NOT NULL THEN 'log in' END) FROM job
     UNION ALL SELECT format(f, name) FROM job, unnest(ARRAY[
