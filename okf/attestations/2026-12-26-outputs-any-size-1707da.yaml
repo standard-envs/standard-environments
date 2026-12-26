@@ -74,3 +74,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for dataset-loading-pipeline.md or run-submission.md, whose changes are on output downloads and masks. Searched the notes for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB; the only matches are older attestation text. The rest of the notes was not read."
+- note: "okf/adrs/adr-0102-outputs-of-any-size-download.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T08:19:32.332981Z"
+  kind: reread
+  status: pass
+  method: "Read the whole record against _archive_files, _member_bytes, _masked_output, _packed_file, _packed_bytes, _stored_entry and _safe_file in services/api/src/ge_api/services/trial_artifacts.py, scrubbed_binary_chunks in packages/ge-cli-core/src/ge_cli_core/file_scrub.py and the download button in web/src/components/trial-outputs.tsx, and the four old limits on origin/main. The 1.2 GB browser download was run that day against a local page with the same steps, not the app."
+  details: "New record."
