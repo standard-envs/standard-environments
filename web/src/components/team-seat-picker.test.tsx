@@ -144,3 +144,41 @@ it("keeps service, compute, and admin credentials out of the authored seat picke
   expect(labels.some((text) => text?.includes("hf_key"))).toBe(false);
   expect(labels.some((text) => text?.includes("admin_key"))).toBe(false);
 });
+
+it("excludes Linear even when stale options mark it as multiple, and excludes future server-only service providers", async () => {
+  const user = userEvent.setup();
+  const base = {
+    fingerprint: "meta",
+    hint: "…safe",
+    credentialSource: "byo_api_key" as const,
+    health: "unknown" as const,
+    usable: true,
+    isDefault: false,
+    createdAt: "2026-12-26T00:00:00Z",
+  };
+  render(
+    <TeamSeatPicker
+      user="dev"
+      credentials={[
+        { ...base, id: "openai-1", provider: "openai", kind: "api_key", label: "openai_key" },
+        { ...base, id: "linear-1", provider: "linear", kind: "api_key", label: "linear_key" },
+        { ...base, id: "jira-1", provider: "jira", kind: "api_key", label: "jira_key" },
+      ]}
+      credentialOptions={[
+        { provider: "openai", label: "OpenAI", kinds: ["api_key"], delivery: "native" },
+        { provider: "linear", label: "Linear", kinds: ["api_key"], delivery: "multiple" },
+        { provider: "jira", label: "Jira", kinds: ["api_key"], delivery: "service" },
+      ]}
+      endpoints={[]}
+      vaultError={false}
+      change={vi.fn()}
+    />,
+  );
+
+  await user.click(screen.getByRole("button", { name: "Keep task harness" }));
+  const select = screen.getByRole("combobox", { name: "Credential" });
+  const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
+  expect(labels).toContain("openai_key · OpenAI · API key");
+  expect(labels.some((text) => text?.includes("linear_key"))).toBe(false);
+  expect(labels.some((text) => text?.includes("jira_key"))).toBe(false);
+});

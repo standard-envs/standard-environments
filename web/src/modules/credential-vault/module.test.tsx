@@ -2420,4 +2420,49 @@ describe("service credentials (Linear)", () => {
     expect(updatedButtons).toHaveLength(1);
     expect(updatedButtons[0].closest(".border-b")).toHaveTextContent("hf_key");
   });
+
+  it("keeps Make default hidden and service help copy intact even when cached Linear options carry a stale model delivery", async () => {
+    const user = userEvent.setup();
+    const staleLinearOption: CredentialOption = {
+      provider: "linear",
+      label: "Linear",
+      kinds: ["api_key"],
+      delivery: "native",
+      taskSecretEnv: [],
+    };
+    const linearRow = credential({
+      id: "lin-stale",
+      provider: "linear",
+      kind: "api_key",
+      label: "linear_key",
+      health: "unknown",
+      usable: true,
+      isDefault: false,
+    });
+    const hfRow = credential({
+      id: "hf-stale",
+      provider: "huggingface",
+      kind: "api_key",
+      label: "hf_key",
+      health: "unknown",
+      usable: true,
+      isDefault: false,
+    });
+    renderVault(
+      [linearRow, hfRow],
+      { showTierNotice: true, allowAdd: true, allowEdit: true, allowRevoke: true },
+      {},
+      [staleLinearOption, HF_OPTION],
+    );
+
+    const defaultButtons = screen.getAllByRole("button", { name: "Make default" });
+    expect(defaultButtons).toHaveLength(1);
+    expect(defaultButtons[0].closest(".border-b")).toHaveTextContent("hf_key");
+
+    await user.click(screen.getByRole("button", { name: /\+ Add credential/ }));
+    expect(
+      screen.getByText(/external service integrations\. It never runs models/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/injected into runs/i)).toBeNull();
+  });
 });

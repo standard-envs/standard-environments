@@ -1124,7 +1124,7 @@ function credentialHelp(kind: CredentialKind, selected: ProviderOption): string 
     return "The gateway uses your proxy key. Each run gets a separate key scoped to its selected model.";
   }
   const names = (selected.taskSecretEnv ?? []).join(", ");
-  const delivery = selected.delivery ?? providerDelivery(selected.provider);
+  const delivery = providerDelivery(selected.provider, [selected]);
   if (delivery === "service") {
     return "Stored behind a reference for external service integrations. It never runs models, starts machines, or enters job environments.";
   }

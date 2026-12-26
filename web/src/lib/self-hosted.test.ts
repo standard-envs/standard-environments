@@ -301,6 +301,8 @@ describe("displayModelName", () => {
   it("drops only a known provider, leaving the model's own namespace", () => {
     expect(displayModelName("openrouter/anthropic/claude-x")).toBe("anthropic/claude-x");
     expect(displayModelName("anthropic/claude-x")).toBe("claude-x");
+    expect(displayModelName("linear/foo")).toBe("linear/foo");
+    expect(displayModelName("openai/linear/foo")).toBe("linear/foo");
     for (const id of ["z-ai/glm-5.3", "sh-1a2b3c4d-qwen", "gpt-oss"]) {
       expect(displayModelName(id)).toBe(id);
     }

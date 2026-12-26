@@ -243,14 +243,20 @@ export interface ProviderOption {
   readonly taskSecretEnv?: readonly string[];
 }
 
-/** The provider's delivery from server options, falling back to its descriptor. */
+const NON_MODEL_DELIVERIES = new Set(["compute", "service", "task"]);
+
+/** The provider's delivery: known non-model descriptors outrank stale model options. */
 export function providerDelivery(
   provider: CredentialProvider,
   options?: readonly ProviderOption[],
 ): string | undefined {
+  const known = isKnown(provider) ? PROVIDER_DESCRIPTORS[provider].delivery : undefined;
   const fromOptions = options?.find((option) => option.provider === provider)?.delivery;
-  if (fromOptions !== undefined) return fromOptions;
-  return isKnown(provider) ? PROVIDER_DESCRIPTORS[provider].delivery : undefined;
+  if (known === "service") return "service";
+  if (known !== undefined && (fromOptions === undefined || !NON_MODEL_DELIVERIES.has(fromOptions))) {
+    return known;
+  }
+  return fromOptions;
 }
 
 /** Whether *provider* is an external service credential (never model or default). */
@@ -268,7 +274,7 @@ export function isModelSeatCredential(
 ): boolean {
   if (credential.kind === "admin_key") return false;
   const delivery = providerDelivery(credential.provider, options);
-  return delivery !== "service" && delivery !== "compute" && delivery !== "task";
+  return delivery === undefined || !NON_MODEL_DELIVERIES.has(delivery);
 }
 
 /** Apply deployment narrowing to the server-authored credential options. */

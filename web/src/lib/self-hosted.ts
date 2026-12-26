@@ -12,6 +12,7 @@ import type {
   ServerKind,
 } from "@/contracts";
 import { KNOWN_CREDENTIAL_PROVIDERS } from "@/contracts";
+import { isServiceProvider } from "@/lib/credential-catalog";
 
 /** Mirrors `SELF_HOSTED_ALIAS_PATTERN` in `ge_cli_core.models.model_shapes`. */
 const SELF_HOSTED_ALIAS = /^sh-[0-9a-f]{8}-[a-z0-9][a-z0-9.-]{0,60}$/;
@@ -36,7 +37,9 @@ function bareModel(id: string): string {
  * codex and other OpenAI-protocol harnesses carry in front of a self-hosted name. */
 const SELF_HOSTED_ROUTE = new RegExp(`^openai/(?=${SELF_HOSTED_MODEL_PREFIX})`);
 
-const PROVIDERS: ReadonlySet<string> = new Set(KNOWN_CREDENTIAL_PROVIDERS);
+const PROVIDERS: ReadonlySet<string> = new Set(
+  KNOWN_CREDENTIAL_PROVIDERS.filter((provider) => !isServiceProvider(provider)),
+);
 
 /** The model id after a leading provider; `openai/` may also be the gateway route in
  * front of another provider (`openai/gradiated/z-ai/glm-5.3` is `z-ai/glm-5.3`). */
