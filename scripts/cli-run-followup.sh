@@ -29,4 +29,5 @@ if [[ -f "$REPORT_PATH" ]]; then
   ln -sfn "$(basename -- "$REPORT_PATH")" "$REPORT_DIR/latest.json"
 fi
 
+printf '%s\n' "$REPORT_PATH" >&2
 exit "$STATUS"

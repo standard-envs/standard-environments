@@ -1390,12 +1390,18 @@ class DatasetActivities:
         if root is None:
             raise ApplicationError("checkout root not found", non_retryable=True)
         script = root / "scripts" / "cli-run-followup.sh"
-        process = await asyncio.create_subprocess_exec(
-            str(script),
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
+        try:
+            process = await asyncio.create_subprocess_exec(
+                str(script),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise ApplicationError(
+                f"cli run follow-up could not start for {run_id}: {exc}",
+                non_retryable=True,
+            ) from exc
         try:
             err = await process.communicate()
         except BaseException:
@@ -1404,10 +1410,11 @@ class DatasetActivities:
             await process.wait()
             raise
         if process.returncode:
-            tail = err[1].decode(errors="replace").strip().splitlines()[-5:]
-            detail = " | ".join(tail)
+            report = err[1].decode(errors="replace").strip().splitlines()[-1:]
+            where = report[0] if report else "no report path printed"
             raise ApplicationError(
-                f"cli run follow-up for {run_id} exited {process.returncode}: {detail}"
+                f"cli run follow-up for {run_id} exited {process.returncode}; "
+                f"report: {where}"
             )
 
     @activity.defn(name="dataset_cleanup")

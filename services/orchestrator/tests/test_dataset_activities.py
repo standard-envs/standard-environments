@@ -3514,8 +3514,23 @@ async def test_followup_activity_runs_the_script_and_reports_its_exit(
     environment = ActivityEnvironment()
     await environment.run(activities.cli_run_followup, "run-1")
     monkeypatch.setenv("FOLLOWUP_EXIT", "1")
-    with pytest.raises(ApplicationError, match="exited 1"):
+    script.write_text("#!/bin/sh\necho /reports/run.json >&2\nexit 1\n")
+    with pytest.raises(ApplicationError, match="report: /reports/run.json"):
         await environment.run(activities.cli_run_followup, "run-1")
+
+
+async def test_a_missing_followup_script_fails_without_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A script that cannot start is a non-retryable failure."""
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    with pytest.raises(ApplicationError, match="could not start") as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+        )
+    assert raised.value.non_retryable
 
 
 async def test_a_cancelled_followup_kills_the_script_group(

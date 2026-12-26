@@ -121,9 +121,9 @@
   by: "grok/sta-1135-dataset-followup-event"
   at: "2026-12-26T02:17:22.347903Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read live-events.md lines 1731-1736 and main-vm.md lines 1491-1494 and 1511-1513 after the edit. live-events says one attempt for an import failure, a worker shutdown retries the pass, and a release waits while the child is open. main-vm says a restart waits for DatasetPublishWorkflow, DatasetImagesWorkflow and DatasetCliRunFollowupWorkflow, and lists those three. release.sh line 20 holds the same three names."
-  details: "The release now waits for an open follow-up import."
+  details: "The release now waits for an open follow-up import.\nRetraction: Retracted: the note now says a script that cannot start fails once and the failure names the report."
 - note: "okf/runbooks/main-vm.md"
   by: "grok/sta-1135-dataset-followup-event"
   at: "2026-12-26T02:17:22.347903Z"
@@ -131,3 +131,10 @@
   status: pass
   method: "Re-read live-events.md lines 1731-1736 and main-vm.md lines 1491-1494 and 1511-1513 after the edit. live-events says one attempt for an import failure, a worker shutdown retries the pass, and a release waits while the child is open. main-vm says a restart waits for DatasetPublishWorkflow, DatasetImagesWorkflow and DatasetCliRunFollowupWorkflow, and lists those three. release.sh line 20 holds the same three names."
   details: "The release now waits for an open follow-up import."
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T19:46:34.365924Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1731-1736 after the edit. An import failure and a script that cannot start each fail once, and the failure names the report the script prints. A worker shutdown retries the pass, and a release waits while the child is open. Code: dataset_activities.py raises ApplicationError(non_retryable=True) on OSError and names the script's last stderr line; cli-run-followup.sh prints the report path last."
+  details: "A spawn failure no longer retries, and the error points at the report."
