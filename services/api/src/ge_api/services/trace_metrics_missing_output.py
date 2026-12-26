@@ -44,6 +44,7 @@ def _empty_trace_marker(
     )
     if not primary:
         return None
+    # agent_phase_source requires a shipped agent digest even for a CLI snapshot.
     agent = digests.get(AGENT_PHASE) if regraded_source(trial) else None
     return {
         "state": "unavailable",

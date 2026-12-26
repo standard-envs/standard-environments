@@ -2120,7 +2120,7 @@ def read_trajectory_metrics_source(
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
             return _trajectory_metrics_source(authoritative, [("root", authoritative)])
-    if report_empty and resolved.tree is not None:
+    if report_empty and entries and resolved.tree is not None:
         return _read_bounded_trajectories(
             entries, max_bytes=max_bytes, report_empty=True
         )
@@ -2144,6 +2144,12 @@ def _read_bounded_trajectories(
         opened = _open_entry(entry)
         value = None
         if opened is None:
+            if (
+                report_empty
+                and entry.tree is not None
+                and entry.stored_path in entry.tree.entries
+            ):
+                report_empty = False
             retryable = True
         else:
             with opened:

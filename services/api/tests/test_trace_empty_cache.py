@@ -68,14 +68,17 @@ async def trace(monkeypatch, tmp_path):
             agent_name=trial.agent_name,
         )
 
-    async def read(*, save=False):
+    async def read(*, save=False, unsaved=None, rowcount=1):
         """Commit issued upserts to the next request's simulated database."""
         session = AsyncMock()
         session.info = {}
         session.scalar.return_value = state.cached
+        session.execute.return_value = SimpleNamespace(rowcount=rowcount)
 
         async def commit():
             """Publish the row only when the reader commits."""
+            if not rowcount:
+                return
             values = session.execute.await_args.args[0].compile().params
             state.cached = TrialMetricProjection(
                 **{
@@ -87,7 +90,9 @@ async def trace(monkeypatch, tmp_path):
 
         session.commit.side_effect = commit
         if save:
-            return await metrics.save_trial_metrics(session, trial.trial_id)
+            return await metrics.save_trial_metrics(
+                session, trial.trial_id, unsaved=unsaved
+            )
         return await metrics.read_metrics(
             session,
             Principal(user_id="viewer", role=Role.ADMIN),
@@ -271,7 +276,8 @@ async def test_unreadable_native_fallback_can_recover(trace, monkeypatch):
     assert (await trace.read())["projection"]["metrics"]["steps"]["value"] > 2
 
 
-async def test_regrade_reopens_a_replaced_agent_tree(trace):
+@pytest.mark.parametrize("filtered", [False, True])
+async def test_regrade_reopens_a_replaced_agent_tree(trace, monkeypatch, filtered):
     """An empty fallback settles until a replacement supplies a trajectory."""
     trace.trial.harbor_payload = {"config": {"source_trial": {"path": "/jobs/agent"}}}
     phase = SimpleNamespace(phase="agent", output_digest=None)
@@ -301,6 +307,13 @@ async def test_regrade_reopens_a_replaced_agent_tree(trace):
     assert await trace.read() == first
     assert trace.agent.await_count == 1
     await supply({"agent/trajectory.json": b'{"steps":[]}'})
+    if filtered:
+        from ge_api.services import trial_artifacts
+
+        with monkeypatch.context() as patch:
+            patch.setattr(trial_artifacts, "MAX_SOURCE_BYTES", 8)
+            assert (await trace.read())["state"] == "unavailable"
+        assert trace.commits == 1
     assert (await trace.read())["projection"]["metrics"]["steps"]["value"] == 0
 
 
@@ -315,3 +328,30 @@ async def test_partial_steps_are_not_empty(trace):
     steps = result["projection"]["metrics"]["steps"]
     assert (steps["value"], steps["covered"], steps["eligible"]) == (None, 1, 2)
     assert trace.commits == 0
+
+
+@pytest.mark.parametrize(
+    "harness,step", [("codex", False), ("terminus-2", False), ("codex", True)]
+)
+async def test_filtered_manifest_entry_is_not_absent(trace, monkeypatch, harness, step):
+    """A later reader can open the same stored bytes after its limit changes."""
+    from ge_api.services import trial_artifacts
+
+    trace.trial.agent_name = harness
+    if step:
+        trace.trial.harbor_payload = {"step_results": [{"step_name": "a"}]}
+    name = "steps/a/agent/trajectory.json" if step else "agent/trajectory.json"
+    await trace.ship({name: b'{"steps":[]}'})
+    with monkeypatch.context() as patch:
+        patch.setattr(trial_artifacts, "MAX_SOURCE_BYTES", 8)
+        assert (await trace.read())["state"] == "unavailable"
+    assert trace.commits == 0
+    assert (await trace.read())["projection"]["metrics"]["steps"]["value"] == 0
+
+
+async def test_guarded_marker_miss_reports_unsaved(trace):
+    """A lost write cannot silence the worker's report of an unsaved read."""
+    report = Mock()
+    result = await trace.read(save=True, unsaved=report, rowcount=0)
+    assert result["state"] == "unavailable"
+    report.assert_called_once_with(trace.job.job_id, "stored")
