@@ -726,14 +726,15 @@ line tags, the page and view shapes, and every fallback reason.
   mark. A Model groups page whose saved tasks are unavailable marks nothing, even with a page cached or stored. The Analyze view (its rows page, or its run list on the Analysis workspace, once the Model
   groups choice has settled), Settings Credentials, Settings Failed runs and the Task QA workspace's own panels
   hold the rule by an explicit condition, since no one query decides their view; the Failed runs form and a Task QA
-  start panel mark at once. Settings Credentials marks once both vault reads settle, and a failed self-hosted servers
+  start panel mark at once. Settings Credentials marks once both vault reads settle and its module draws, and a failed self-hosted servers
   or saved usage read draws its notice beside the page without blocking the mark. The Harness library (`/harnesses`) marks by `queryView` with `keepsData: true` on whichever of the public catalog or private versions tab is active, and Harness source (`/harnesses/[name]` and `/harnesses/versions/[versionId]`) marks once catalog/version metadata, the tree (including empty trees and external-only upstream notices), and any selected file preview have settled; a 404 tree (such as `claude-code`'s original source until `STA-470`) is a failed read and emits no `page_load`.
   Since STA-1551 the trial page, the task page, the `/tasks` sections and a workflow run page mark too. The trial
   page's content is its header, the transcript's first steps (or `No transcript yet`) and the verdict (or `Not
   graded`): later transcript chunks, the artifact list and gradings are not waited for. Since STA-1584 the trial
   and workflow run pages wait for their lazy content modules to draw: the transcript viewer when a transcript is
   shown and the verifier panel when a verdict is shown (and the preview grading module on a preview trial) on
-  the trial page, and the transcript viewer on the run page. The task page marks on its
+  the trial page, and the transcript viewer on the run page. The task page waits for its instruction, criteria
+  and shown run-transcript modules to draw, and Settings Credentials waits for its module. The task page marks on its
   workspace read, or, opened on Files or Runs (`?view=`, `?file=` or a linked analysis), on that section's own read.
   Benchmarks, Tasks and its sub-tabs, Evals and Workflows mark on their list's read; all but Drafts and Forks keep
   cached rows beside a failed refetch, so they mark, and a sub-tab whose rows are not in yet shows the default tab,

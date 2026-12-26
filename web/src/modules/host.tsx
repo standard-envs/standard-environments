@@ -167,24 +167,31 @@ export function ModuleInstance({
     [manifest, actions, capabilities],
   );
 
+  const drawn = <Drawn onDrawn={onModuleDrawn} />;
   if (!manifest) {
     return (
-      <ModuleError
-        title="Unknown module"
-        detail={`Layout references "${instance.moduleId}", which is not in the registry.`}
-      />
+      <>
+        <ModuleError
+          title="Unknown module"
+          detail={`Layout references "${instance.moduleId}", which is not in the registry.`}
+        />
+        {drawn}
+      </>
     );
   }
 
   const parsed = manifest.configSchema.safeParse(instance.config);
   if (!parsed.success) {
     return (
-      <ModuleError
-        title={`Invalid config for "${manifest.id}"`}
-        detail={parsed.error.issues
-          .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
-          .join("; ")}
-      />
+      <>
+        <ModuleError
+          title={`Invalid config for "${manifest.id}"`}
+          detail={parsed.error.issues
+            .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+            .join("; ")}
+        />
+        {drawn}
+      </>
     );
   }
 
@@ -193,22 +200,28 @@ export function ModuleInstance({
     // `undefined` means the surface did not claim this absence; falling
     // through to ModuleError keeps it from rendering as empty space.
     const fallback = missingResourceFallback?.(projected.missing);
-    if (fallback !== undefined) return fallback;
+    if (fallback !== undefined) return <>{fallback}{drawn}</>;
     return (
-      <ModuleError
-        title={`Unsatisfied data requirement in "${manifest.id}"`}
-        detail={`This host did not supply: ${projected.missing.join(", ")}. Modules cannot fetch their own data — either the host must provide it, or the module's manifest is wrong.`}
-      />
+      <>
+        <ModuleError
+          title={`Unsatisfied data requirement in "${manifest.id}"`}
+          detail={`This host did not supply: ${projected.missing.join(", ")}. Modules cannot fetch their own data — either the host must provide it, or the module's manifest is wrong.`}
+        />
+        {drawn}
+      </>
     );
   }
 
   const LazyModule = MODULE_COMPONENTS[manifest.id];
   if (!LazyModule) {
     return (
-      <ModuleError
-        title={`Module "${manifest.id}" has no component`}
-        detail="Registered manifest with no lazy component — the registry is out of sync."
-      />
+      <>
+        <ModuleError
+          title={`Module "${manifest.id}" has no component`}
+          detail="Registered manifest with no lazy component — the registry is out of sync."
+        />
+        {drawn}
+      </>
     );
   }
 

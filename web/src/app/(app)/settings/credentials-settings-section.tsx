@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback, useMemo, useState } from "react";
+
 import { useMarkContent } from "@/lib/page-reads";
 import { useVault } from "@/data/hooks";
 import { settingsLayout } from "@/data/layouts";
@@ -14,10 +16,17 @@ import { sectionVisibleTo } from "./settings-sections";
 export function CredentialsSettingsSection() {
   const { identity, capabilities } = useIdentity();
   const docs = useDocs();
-  const extraPanels = CREDENTIAL_PANELS.filter(
+  const extraPanels = useMemo(() => CREDENTIAL_PANELS.filter(
     /** Keep only extension panels whose audience gate allows this viewer. */ (panel) =>
       sectionVisibleTo(panel.audience, capabilities),
-  );
+  ), [capabilities]);
+  const extraPanelNodes = useMemo(() => extraPanels.map(
+    /** Render each visible extension panel below the core content. */ (panel) => (
+      <div key={panel.id} className="mt-4">
+        <panel.Body />
+      </div>
+    ),
+  ), [extraPanels]);
   const {
     resources,
     actions,
@@ -31,7 +40,10 @@ export function CredentialsSettingsSection() {
     credentialUsage: true,
     agentRoster: true,
   });
-  useMarkContent(!error && !isLoading && !endpointsLoading);
+  const [moduleDrawn, setModuleDrawn] = useState(false);
+  /** Note the credentials module has drawn so the page marks only after its code paints. */
+  const noteModuleDrawn = useCallback(() => setModuleDrawn(true), []);
+  useMarkContent(!error && !isLoading && !endpointsLoading && moduleDrawn);
 
   return (
     <div className="mx-auto max-w-3xl p-4">
@@ -76,17 +88,12 @@ export function CredentialsSettingsSection() {
                   </p>
                 ) : undefined
               }
+              onModuleDrawn={noteModuleDrawn}
             />
           </div>
         </>
       )}
-      {extraPanels.map(
-        /** Render each visible extension panel below the core content. */ (panel) => (
-          <div key={panel.id} className="mt-4">
-            <panel.Body />
-          </div>
-        ),
-      )}
+      {extraPanelNodes}
     </div>
   );
 }

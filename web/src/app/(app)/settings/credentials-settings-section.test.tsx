@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { PRESETS, setIdentity } from "@/lib/identity-store";
@@ -10,6 +10,7 @@ import type { CredentialPanelMeta } from "./credentials-panels";
 import type { SettingsAudience } from "./settings-sections";
 
 const vault = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
+const hostDrawn = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
 const extensionPanels = vi.hoisted(() => ({ panels: [] as CredentialPanelMeta[] }));
 vi.mock("@/data/hooks", () => ({ useVault: () => vault.state }));
 vi.mock("@/lib/docs-context", () => ({ useDocs: () => ({ select: vi.fn() }) }));
@@ -25,9 +26,14 @@ vi.mock("./credentials-panels", async (importOriginal) => {
 });
 vi.mock("@/modules/host", () => ({
   /** Draw the page's own notice for a missing servers read, else the modules. */
-  ModuleHost: ({ missingResourceFallback }: { missingResourceFallback: (missing: string[]) => ReactNode }) => (
-    <>{missingResourceFallback(["endpoints"]) ?? <p>credential modules</p>}</>
-  ),
+  ModuleHost: ({ missingResourceFallback, onModuleDrawn }: { missingResourceFallback: (missing: string[]) => ReactNode; onModuleDrawn?: () => void }) => {
+    useEffect(() => {
+      if (!onModuleDrawn) return;
+      if (hostDrawn.gate) void hostDrawn.gate.then(onModuleDrawn);
+      else onModuleDrawn();
+    }, [onModuleDrawn]);
+    return <>{missingResourceFallback(["endpoints"]) ?? <p>credential modules</p>}</>;
+  },
 }));
 
 import { composeCredentialPanels } from "./credentials-panels";
@@ -36,6 +42,7 @@ import { CredentialsSettingsSection } from "./credentials-settings-section";
 afterEach(() => {
   extensionPanels.panels = [];
   setIdentity(PRESETS.contributor);
+  hostDrawn.gate = undefined;
 });
 
 /** What `useVault` returns once both reads have answered; each row changes the fields it names. */
@@ -95,6 +102,21 @@ it.each(markCases("settings-credentials"))("sends $marks page_load with $state",
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+it("waits for the credentials module to draw before sending page_load", async () => {
+  const gate = Promise.withResolvers<void>();
+  hostDrawn.gate = gate.promise;
+  visitFresh("/settings?section=credentials");
+  vault.state = answered();
+  render(<CredentialsSettingsSection />);
+  await screen.findByText("credential modules");
+  expect(loads()).toHaveLength(0);
+  await act(async () => {
+    gate.resolve();
+    await gate.promise;
+  });
+  await waitFor(() => expect(loads()).toHaveLength(1));
 });
 
 it("rejects duplicate extension panel ids in composeCredentialPanels", () => {

@@ -304,7 +304,8 @@ registry as REST. A disconnected browser or one that cannot parse a replica
 response falls back to REST. When an older writer leaves health pending, the
 page waits for the repair up to the Zero deadline before falling back. Settings
 Credentials waits for requested options and saved usage on its initial load,
-including when REST answers after fallback. A ready empty list completes the read.
+including when REST answers after fallback, and for its lazy credential module to draw before
+its `page_load` mark. A ready empty list completes the read.
 Build-time panels registered in `EXTRA_CREDENTIAL_PANELS` (`credentials-extensions.tsx`,
 validated for unique ids by `composeCredentialPanels` in `credentials-panels.ts`)
 render each panel's `Body` component below the core card, outside the vault

@@ -15,13 +15,13 @@ vi.mock("./registry", async () => {
   const { z } = await import("zod");
 
   /** Build a manifest for one test module. */
-  const manifest = (id: string, load: () => Promise<{ default: () => ReactNode }>) => ({
+  const manifest = (id: string, load: () => Promise<{ default: () => ReactNode }>, requires: string[] = []) => ({
     id,
     name: id,
     description: "test module",
     version: "1.0.0",
     configSchema: z.object({}),
-    requires: [],
+    requires,
     writes: [],
     load,
   });
@@ -30,6 +30,7 @@ vi.mock("./registry", async () => {
     MODULE_REGISTRY: {
       "pending-ok": manifest("pending-ok", () => gates.ok.promise),
       "pending-fail": manifest("pending-fail", () => gates.fail.promise),
+      "needs-transcript": manifest("needs-transcript", () => gates.ok.promise, ["transcript"]),
     },
     MODULE_COMPONENTS: {
       "pending-ok": lazy(() => gates.ok.promise),
@@ -73,5 +74,31 @@ describe("ModuleHost module drawn signal", () => {
     expect(await screen.findByText('Module "pending-fail" crashed')).toBeInTheDocument();
     await waitFor(() => expect(onDrawn).toHaveBeenCalledTimes(1));
     errorSpy.mockRestore();
+  });
+
+  it("calls onModuleDrawn when a module early-returns its missing-resource error card", async () => {
+    const onDrawn = vi.fn();
+    render(
+      <ModuleHost layout={layout("needs-transcript")} slot="main" resources={{}} actions={{}} capabilities={CAPS} onModuleDrawn={onDrawn} />,
+    );
+    expect(await screen.findByText('Unsatisfied data requirement in "needs-transcript"')).toBeInTheDocument();
+    expect(onDrawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onModuleDrawn when missingResourceFallback draws", async () => {
+    const onDrawn = vi.fn();
+    render(
+      <ModuleHost
+        layout={layout("needs-transcript")}
+        slot="main"
+        resources={{}}
+        actions={{}}
+        capabilities={CAPS}
+        onModuleDrawn={onDrawn}
+        missingResourceFallback={() => createElement("p", null, "missing resource fallback")}
+      />,
+    );
+    expect(await screen.findByText("missing resource fallback")).toBeInTheDocument();
+    expect(onDrawn).toHaveBeenCalledTimes(1);
   });
 });
