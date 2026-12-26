@@ -1058,7 +1058,7 @@ async def get_trial(
     grading_actions: bool = True,
 ) -> TrialDetail:
     """Return shared trial evidence and its readable task and job targets.
-    `grading_actions=false` leaves the regrade fields, and their reads, out."""
+    `grading_actions=false` returns the regrade fields at their defaults, unread."""
     # The connection is released before the regrade choices' bundle reads.
     read = await load_trial_detail(
         session,

@@ -110,3 +110,10 @@
   status: unknown
   method: "Dependency-only: Searched for dataset-loading, agent phase, live_log, combined log, artifacts, run folder and trace: the body names dataset-loading once, for another passage, and nothing on the agent phase folder or a log. The note was not re-read."
   details: "STA-1624: dataset-loading-pipeline.md, which this note depends on, says that the log a task names is read from the agent phase folder."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T04:15:13.570695Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on grading_actions against load_trial_detail in trial_projection.py, get_trial in routers/trials.py and the field defaults of TrialDetail in schemas.py. The rest of the note was not re-read."
+  details: "STA-1624: the trial detail's grading_actions=false returns the regrade fields at their defaults; it does not leave them out."
