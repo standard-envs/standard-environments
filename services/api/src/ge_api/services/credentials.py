@@ -62,6 +62,7 @@ from ge_api.db.tables import (
     ModelEndpoint,
     PluginRunGatewayRoute,
     RefinementJobRole,
+    RefinementRound,
     UserCredential,
     WorkflowDatabase,
 )
@@ -411,6 +412,7 @@ _SECRET_REFERENCE_COPIES = (
     PluginRunGatewayRoute.credential_secret_ref,
     GatewayLoginModel.credential_secret_ref,
     RefinementJobRole.secret_ref,
+    RefinementRound.linear_secret_ref,
 )
 #: Set once a row's material exists; until then its reference names nothing yet.
 _SECRET_OWNER_WRITTEN = {

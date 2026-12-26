@@ -426,6 +426,13 @@ the manifest's service. Replacing vault material keeps the UUID. Choosing
 **None** removes the selection row. [ADR-0103](../adrs/adr-0103-plugin-service-credential-choices.md)
 covers the card's access and unavailable state.
 
+When the initial plan supplies Linear references, [admission](../adrs/adr-0092-refinement-job-admission.md)
+copies the selected credential UUID and vault version to the round if the key belongs
+to the owner, matches the Linear provider and kind, and has runnable health.
+Changing or removing the key leaves that pair intact. The version is for comparison
+only. Vault migration rewrites its prefix through `_SECRET_REFERENCE_COPIES`. The
+copy neither keeps key material alive nor supplies a key to a job.
+
 ## Task secrets (2026-10-29)
 
 The saved Hugging Face token also serves tasks. `TASK_SECRETS` (`models/task_secrets.py`)
