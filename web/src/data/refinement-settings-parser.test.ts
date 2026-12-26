@@ -68,6 +68,7 @@ describe("parseRefinementSettings and agentSettingOf", () => {
     expect(parsed.workflow.find((each) => each.name === "compact_at")?.placeholder).toBe("80");
     expect(parsed.workflow.find((each) => each.name === "brief")?.defaultText).toBe("Synthetic owner default brief.");
     expect(parsed.workflow.find((each) => each.name === "cli")?.choices[1]?.models?.[1]?.added).toBe(true);
+    expect(parsed.workflow.find((each) => each.name === "model")?.instead).toBeNull();
 
     const wfAgent = agentSettingOf(parsed.workflow);
     expect(wfAgent?.name).toBe("agent");
@@ -130,5 +131,50 @@ describe("parseRefinementSettings and agentSettingOf", () => {
     expect(agentSettingOf(undefined)).toBeUndefined();
     expect(agentSettingOf([])).toBeUndefined();
     expect(agentSettingOf(parseRefinementSettings({ format: 1, settings: [], setting_texts: [] }).workflow)).toBeUndefined();
+  });
+
+  it("preserves model.instead separately and uses it for the effective split agent without altering raw value or legacy", () => {
+    const parsed = parseRefinementSettings(
+      {
+        format: 1,
+        settings: [
+          rawSetting("cli", "choice", {
+            lane: "control-plane",
+            value: "codex",
+            set: true,
+            inherited_from: "lane",
+            choices: [
+              { value: "claude", label: "Claude Code", models: [{ value: "claude-opus-5-5", efforts: ["high"] }] },
+              { value: "codex", label: "Codex", models: [{ value: "gpt-6.3-astra", efforts: ["low", "high"] }] },
+            ],
+          }),
+          rawSetting("model", "model", {
+            lane: "control-plane",
+            value: "opus",
+            instead: "gpt-6.3-astra",
+            set: true,
+            inherited_from: "workflow",
+          }),
+          rawSetting("effort", "effort", {
+            lane: "control-plane",
+            value: "",
+            set: false,
+            inherited_from: "default",
+          }),
+        ],
+        setting_texts: [],
+      },
+      "control-plane",
+    );
+
+    const modelRow = parsed.lane.find((each) => each.name === "model");
+    expect(modelRow?.value).toBe("opus");
+    expect(modelRow?.instead).toBe("gpt-6.3-astra");
+    expect(agentSettingOf(parsed.lane)).toMatchObject({
+      name: "agent",
+      type: "agent",
+      inheritedFrom: "lane",
+      value: { cli: "codex", model: "gpt-6.3-astra", effort: "" },
+    });
   });
 });

@@ -188,6 +188,7 @@ function setupOf(role: EvalFormRole, saved: RefinementSetting | undefined): Refi
       return { value: cli.value, label: cli.label, models: [...own, ...listed] };
     }),
     value: null,
+    instead: null,
     set: false,
     inheritedFrom: "",
     withheld: null,

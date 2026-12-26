@@ -860,10 +860,11 @@ A fourth read, `GET /refinement/workflows/{id}/settings` with an optional `lane`
 passes on the service's settings records under the same rules as the other three. An omitted
 or empty query lane reads the workflow's settings. A supplied nonempty lane follows the
 trace ingest rule above. The app sends the models in an agent's choices (and the service sends
-`setting_defaults`, such as the default brief) to the owner alone. `parseRefinementSettings`
-(`web/src/data/refinement-client.ts`) reads `placeholder`, `setting_defaults`, and
-`models[].added`, and `agentSettingOf` adapts either separate `cli`/`model`/`effort` records or
-legacy combined `type: "agent"` records for the eval form's builder default (`eval-form.tsx`).
+`setting_defaults`, such as the default brief) to the owner alone. `parseRefinementSettings` (`web/src/data/refinement-client.ts`) reads `placeholder`,
+`setting_defaults`, `instead`, and `models[].added` (keeping raw saved `value` intact), and
+`agentSettingOf` adapts either separate `cli`/`model`/`effort` records (preferring
+`model.instead` when present) or legacy combined `type: "agent"` records for the eval form's
+builder default (`eval-form.tsx`).
 The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, draws each setting from its
 record's type, label, help and choices, so a new one of a known type needs no change here, and
 saves one at a time through the settings route above; someone who may only read gets no

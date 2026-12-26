@@ -584,12 +584,14 @@ it("tells an owner whom Settings, Plugins leaves out why there is no form", asyn
 });
 
 it("starts the builder from separate cli, model and effort records, and falls back when default or absent", async () => {
+  /** Build split cli, model and effort records for one level, with an optional model replacement. */
   const split = (
     lane: string | null,
     cli: string,
     model: string,
     effort: string,
     inherited: readonly [string, string, string],
+    instead?: string,
   ) => [
     {
       lane,
@@ -616,6 +618,7 @@ it("starts the builder from separate cli, model and effort records, and falls ba
       placeholder: null,
       choices: null,
       value: model,
+      ...(instead !== undefined ? { instead } : {}),
       set: true,
       inherited_from: inherited[1],
       withheld: null,
@@ -651,6 +654,18 @@ it("starts the builder from separate cli, model and effort records, and falls ba
   expect(part("Builder").getByLabelText("Harness")).toHaveValue("codex");
   expect(part("Builder").getByRole("button", { name: "Model: made-up-codex" })).toBeVisible();
   expect(part("Builder").getByLabelText("Effort")).toHaveValue("low");
+
+  // When a lane overrides only CLI and the service sends model.instead, Builder uses that replacement model.
+  cleanup();
+  window.sessionStorage.clear();
+  made.settings = [
+    ...split(null, "claude", "made-up-opus", "high", ["workflow", "workflow", "workflow"]),
+    ...split("web", "codex", "made-up-opus", "", ["lane", "workflow", "default"], "made-up-codex"),
+  ];
+  renderForm();
+  await startButton();
+  expect(part("Builder").getByLabelText("Harness")).toHaveValue("codex");
+  expect(part("Builder").getByRole("button", { name: "Model: made-up-codex" })).toBeVisible();
 
   // When all three split records inherit default, Builder uses the Eval creator Plugins pick.
   cleanup();

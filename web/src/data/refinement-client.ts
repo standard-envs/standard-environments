@@ -146,6 +146,8 @@ const settingSchema = z.object({
     )
     .nullable(),
   value: z.unknown(),
+  /** Engine replacement model when a cross-CLI model is saved; omitted otherwise. */
+  instead: z.string().nullable().optional().default(null),
   set: z.boolean(),
   inherited_from: z.string(),
   withheld: noteSchema,
@@ -388,6 +390,8 @@ export interface RefinementSetting {
   readonly placeholder: string | null;
   readonly choices: readonly SettingChoice[];
   readonly value: unknown;
+  /** Replacement model the engine runs in place of a cross-CLI model, or null. */
+  readonly instead: string | null;
   readonly set: boolean;
   /** The nearest level that saved it: "lane", "workflow" or "default". */
   readonly inheritedFrom: string;
@@ -425,7 +429,7 @@ export function agentSettingOf(settings: readonly RefinementSetting[] | undefine
     type: "agent",
     value: {
       cli: String(cli.value ?? ""),
-      model: String(model?.value ?? ""),
+      model: String(model?.instead || model?.value || ""),
       effort: String(effort?.value ?? ""),
     },
     inheritedFrom,
@@ -928,6 +932,7 @@ export function parseRefinementSettings(payload: unknown, lane?: string): Refine
         placeholder: setting.placeholder ?? null,
         choices: setting.choices ?? [],
         value: setting.value,
+        instead: setting.instead ?? null,
         set: setting.set,
         inheritedFrom: setting.inherited_from,
         withheld: setting.withheld?.summary ?? null,
