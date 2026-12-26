@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from ge_core.gcp_batch.client import CANCELLED, RUNNING, SCHEDULED, SUCCEEDED
+import pytest
+
+from ge_core.gcp_batch.client import (
+    CANCELLATION_IN_PROGRESS,
+    CANCELLED,
+    RUNNING,
+    SCHEDULED,
+    SUCCEEDED,
+    BatchEvent,
+    BatchJobView,
+    event_times,
+)
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.testing import REGION, Harness
@@ -310,3 +321,87 @@ async def test_a_phase_that_never_ran_asks_for_no_machine(tmp_path: Path) -> Non
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SCHEDULED, at=h.now)
     await h.runner.status(handle)
     assert h.batch.machine_reads == []
+
+
+async def test_a_cancelled_phase_ends_at_cancellation_in_progress(
+    tmp_path: Path,
+) -> None:
+    """Batch stops the VM before it reports CANCELLED, so the phase ends at
+    CANCELLATION_IN_PROGRESS; while cancelling it still has no end."""
+    h, _ = _metered(tmp_path)
+    h.batch.async_cancel = True
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    t0 = h.now = datetime(2026, 8, 28, 12, 4, tzinfo=UTC)
+    h.batch.set_state(agent, RUNNING, at=t0)
+    handle = await h.runner.status(handle)
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.agent is not None
+    assert typed.agent.ended_at is None
+    handle = await h.runner.cancel(handle)
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.agent is not None
+    assert typed.agent.state == CANCELLATION_IN_PROGRESS
+    assert typed.agent.ended_at is None
+    h.batch.set_state(agent, CANCELLED, at=t0 + timedelta(seconds=130))
+    await h.runner.status(handle)
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.agent is not None
+    assert typed.agent.ended_at == t0 + timedelta(seconds=60)
+
+
+T0 = datetime(2026, 12, 20, tzinfo=UTC)
+
+
+def _states_view(*states: tuple[str, int]) -> BatchJobView:
+    """A view whose status events move through each (state, seconds) pair."""
+    previous = "QUEUED"
+    events = []
+    for state, seconds in states:
+        events.append(
+            BatchEvent(
+                "STATUS_CHANGED",
+                T0 + timedelta(seconds=seconds),
+                f"Job state is set from {previous} to {state}",
+            )
+        )
+        previous = state
+    return BatchJobView(name="j", uid="u", state=previous, events=tuple(events))
+
+
+@pytest.mark.parametrize(
+    ("states", "expected_ended"),
+    [
+        (
+            (
+                ("RUNNING", 0),
+                ("CANCELLATION_IN_PROGRESS", 60),
+                ("CANCELLED", 130),
+            ),
+            60,
+        ),
+        ((("RUNNING", 0), ("CANCELLATION_IN_PROGRESS", 60)), None),
+        (
+            (
+                ("RUNNING", 0),
+                ("CANCELLATION_IN_PROGRESS", 60),
+                ("SUCCEEDED", 130),
+            ),
+            130,
+        ),
+        ((("RUNNING", 0), ("CANCELLED", 130)), 130),
+    ],
+    ids=["cancelled", "cancelling", "succeeded", "no-cancel-event"],
+)
+def test_event_times_ends_a_cancelled_job_at_cancellation_in_progress(
+    states: tuple[tuple[str, int], ...], expected_ended: int | None
+) -> None:
+    """A terminal CANCELLED job ends when cancellation began; other ends keep their
+    own time and a job still cancelling has no end yet."""
+    view = _states_view(*states)
+    running, ended = event_times(view)
+    assert running == T0
+    assert ended == (
+        None if expected_ended is None else T0 + timedelta(seconds=expected_ended)
+    )
