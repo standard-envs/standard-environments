@@ -1466,6 +1466,7 @@ def _visible_summaries_query(viewer: QueryViewer | None) -> sa.Select[Any]:
             Trial.job_id.in_(
                 sa.select(JobSubmission.job_id).where(
                     JobSubmission.kind == HARBOR_RUN_KIND,
+                    JobSubmission.purged_at.is_(None),
                     job_visible_to(viewer),
                 )
             ),

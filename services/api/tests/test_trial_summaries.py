@@ -19,6 +19,7 @@ from ge_core.ports.runner import RunStatus
 
 CONTRIBUTOR = Principal(user_id="contrib-1", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="admin-1", role=Role.ADMIN)
+DEV = Principal(user_id="dev-1", role=Role.DEV)
 NOW = datetime(2026, 12, 22, 12, 0, 0, tzinfo=UTC)
 
 
@@ -70,11 +71,11 @@ async def test_empty_batch_skips_database() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("principal", [ADMIN, None])
-async def test_admin_and_anonymous_stay_on_original_single_statement(
+@pytest.mark.parametrize("principal", [ADMIN, DEV, None])
+async def test_admin_dev_and_visitor_exclude_purged_jobs_in_one_statement(
     principal: Principal | None,
 ) -> None:
-    """Admin and visitor calls stay on the original single-statement query."""
+    """The single statement excludes purged jobs even for admins and operators."""
     tid = uuid4()
     session = AsyncMock()
     session.execute.return_value = [_summary_row(tid)]
@@ -87,6 +88,7 @@ async def test_admin_and_anonymous_stay_on_original_single_statement(
     assert "LEFT OUTER JOIN trials" not in sql
     assert "candidate_summary_jobs" not in sql
     assert "run_group_jobs" not in sql
+    assert "job_submissions.purged_at IS NULL" in sql
     assert "grading_purpose" in sql
     if principal is None:
         assert "visibility = 'benchmark'" in sql
@@ -274,6 +276,10 @@ async def test_partial_with_null_discards_first_read_entirely_on_withdrawal() ->
     assert "candidate_summary_jobs" in stage2_sql
     assert "WITH RECURSIVE" in stage2_sql
     assert "group_runs" in stage2_sql
+    assert (
+        "job_submissions.job_id = trials.job_id "
+        "AND job_submissions.purged_at IS NOT NULL" in stage2_sql
+    )
     assert "retry_of_trial_id = trials.trial_id" in stage2_sql
     assert "harbor_job_config ->> 'owner_only'" in stage2_sql
     # Both requested IDs stay in the whole-batch fallback (no partial fallback).

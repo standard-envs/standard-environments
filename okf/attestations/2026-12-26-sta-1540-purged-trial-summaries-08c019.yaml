@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1540-purged-trial-summaries"
+  at: "2026-12-26T06:51:26.701916Z"
+  kind: reread
+  status: pass
+  method: "Checked lines 1812\u20131837 against read_trial_summaries, its three queries, trial_visible_to, _unpurged and ADMIN_ROLES. Did not review the entire note."
+  details: "Documented the exclusion of purged jobs from trial summaries for every caller, including admins and operators."
