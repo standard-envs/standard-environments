@@ -1566,8 +1566,11 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   Two folders without the job id's show nothing further and are left as they are.
 - **Grading.** Unless the job is `graded_in_place`, a grader phase follows as for any
   job, and `_grader_config` drops `start_sh` from its config. The agent phase's config
-  has the verifier off, which a launcher never sees, so its default arguments end in
-  `--disable-verification`. Typed arguments are passed as they are. Both phases read one
+  has the verifier off, which a launcher never sees, so when `literal_start_sh_args` is
+  `None` (omitted `args`, empty `args: []` with `literal_args` unset or `false`, or a
+  legacy saved empty `args: []` row) its default arguments end in
+  `--disable-verification`. Nonempty arguments, and `args: []` with
+  `literal_args: true`, are passed as they are without adding Harbor flags. Both phases read one
   secret, and `_build_spec` leaves the grader only the `task_secrets` that
   `TASK_SECRET_ENV_NAMES` lists, not the launcher's logins.
 - **What is skipped.** The launcher's phase approves, pulls and tags no image for the task,

@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:02.067704Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0098 in full (lines 1-169) and checked Decision and Who grades against StartShLaunchRequest.literal_args, start_sh_grading, literal_start_sh_args, start_sh._create and runner.run_phase."
+  details: "STA-1668: document optional literal_args opt-in for empty args and legacy/existing [] compatibility"
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:03.963020Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh launch subsection (lines 6130-6220) against StartShLaunchRequest.literal_args, routers/jobs.py, start_sh_picks, start_sh_grading and literal_start_sh_args; rest of note not re-read."
+  details: "STA-1668: update start_sh_grading args rule for literal_args opt-in and legacy empty rows"
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:06.307021Z"
+  kind: reread
+  status: pass
+  method: "Read A launch from the package's own start.sh (lines 1540-1615) against literal_start_sh_args, start_sh._create, start_sh_container and runner.run_phase; rest of note not re-read."
+  details: "STA-1668: update Grading paragraph for literal_args opt-in and legacy empty rows"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:08.362006Z"
+  kind: reread
+  status: pass
+  method: "Read lines 635-680 (Import from GitHub start.sh coverage) against import-from-github.json, test_docs_seed_content.py, StartShLaunchRequest and start_sh_grading; rest of note not re-read."
+  details: "STA-1668: verified Import from GitHub guide summary matches updated seed and test"
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:10.495072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note with rg for start_sh|start\\.sh|literal_args|StartShLaunchRequest (0 matches); bodies not re-read."
+  details: "STA-1668: named only via dependency on okf/architectures/run-submission.md"
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:10.495072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note with rg for start_sh|start\\.sh|literal_args|StartShLaunchRequest (0 matches); bodies not re-read."
+  details: "STA-1668: named only via dependency on okf/architectures/run-submission.md"
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:10.495072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note with rg for start_sh|start\\.sh|literal_args|StartShLaunchRequest (0 matches); bodies not re-read."
+  details: "STA-1668: named only via dependency on okf/architectures/run-submission.md"
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:10.495072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note with rg for start_sh|start\\.sh|literal_args|StartShLaunchRequest (0 matches); bodies not re-read."
+  details: "STA-1668: named only via dependency on okf/architectures/run-submission.md"
+- note: "okf/runbooks/worker-loop.md"
+  by: "antigravity/sta-1668-empty-launcher-args"
+  at: "2026-12-26T16:47:10.495072Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note with rg for start_sh|start\\.sh|literal_args|StartShLaunchRequest (0 matches); bodies not re-read."
+  details: "STA-1668: named only via dependency on okf/architectures/run-submission.md"

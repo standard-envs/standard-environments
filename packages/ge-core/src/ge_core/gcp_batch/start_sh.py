@@ -51,6 +51,15 @@ def start_sh_args(config: Mapping[str, Any]) -> list[str] | None:
     return list(chosen.get("args") or []) if isinstance(chosen, Mapping) else None
 
 
+def literal_start_sh_args(chosen: Mapping[str, Any]) -> list[str] | None:
+    """Exact arguments a `start.sh` launch asked for, or None for default flags
+    (including legacy saved rows whose `args` defaulted to `[]`)."""
+    raw = chosen.get("args")
+    if isinstance(raw, list) and (raw or bool(chosen.get("literal_args"))):
+        return list(raw)
+    return None
+
+
 @dataclass(frozen=True)
 class StartShLaunch:
     """The command that attaches to one job's created launcher container."""
@@ -124,7 +133,7 @@ async def _create(
     job_id: UUID,
     bundle: Path,
     image: str,
-    args: list[str],
+    args: list[str] | None,
     env: str,
     members: Mapping[str, Mapping[str, Any]],
     grades: bool,
@@ -150,6 +159,7 @@ async def _create(
     default = ["--yes", "--job-name", str(job_id)]
     if not grades:
         default.append("--disable-verification")
+    argv = default if args is None else args
     container = await joined(
         asyncio.create_task(
             _docker(
@@ -168,7 +178,7 @@ async def _create(
                 "-c",
                 _ENTRY,
                 "start.sh",
-                *(args or default),
+                *argv,
             )
         )
     )
@@ -187,7 +197,7 @@ async def start_sh_container(
     job_id: UUID,
     bundle: Path,
     image: str,
-    args: list[str],
+    args: list[str] | None,
     env: str = "",
     members: Mapping[str, Mapping[str, Any]] | None = None,
     grades: bool = True,

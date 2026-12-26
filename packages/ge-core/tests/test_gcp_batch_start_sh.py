@@ -26,6 +26,7 @@ from ge_core.gcp_batch.start_sh import (
     _write_env,
     adopt_job_folder,
     launched_folder,
+    literal_start_sh_args,
     start_sh_args,
 )
 from ge_core.gcp_batch.testing import Harness
@@ -74,6 +75,7 @@ async def _phase(
     tmp_path: Path,
     *,
     args: list[str],
+    literal_args: bool = False,
     launcher: bool = True,
     phase: BatchPhase = BatchPhase.AGENT,
     stop: asyncio.Event | None = None,
@@ -112,6 +114,7 @@ async def _phase(
             "agents": [{"name": "team-harness"}],
             "n_attempts": 1,
             "start_sh": {"args": args}
+            | ({"literal_args": True} if literal_args else {})
             | ({"env": env} if env else {})
             | ({"members": members} if members else {}),
         }
@@ -292,23 +295,152 @@ async def test_a_launch_without_arguments_starts_a_live_run_under_the_jobs_id(
 
 
 @pytest.mark.parametrize(
-    ("args", "expected"),
-    [([], ["--disable-verification"]), (["--preflight"], ["--preflight"])],
+    ("args", "literal_args", "expected"),
+    [
+        ([], False, ["--disable-verification"]),
+        ([], True, []),
+        (["--preflight"], False, ["--preflight"]),
+    ],
 )
 async def test_a_launcher_whose_run_is_graded_apart_is_told_not_to_grade(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     args: list[str],
+    literal_args: bool,
     expected: list[str],
 ) -> None:
-    """The default arguments say so, as the launcher never sees the phase's config;
-    typed ones stay word for word."""
+    """Default arguments get `--disable-verification`; literal ones (including `[]`)
+    stay word for word."""
     state = _docker(tmp_path, monkeypatch, folder="any", then="exit 0")
-    await _phase(tmp_path, args=args, verifier={"disable": True})
+    await _phase(
+        tmp_path, args=args, literal_args=literal_args, verifier={"disable": True}
+    )
     argv = (state / "argv").read_text().splitlines()
     after = argv[argv.index("start.sh") + 1 :]
-    assert after[-1:] == expected
-    assert (after[:2] == ["--yes", "--job-name"]) is not bool(args)
+    if expected:
+        assert after[-1:] == expected
+    else:
+        assert after == []
+    assert (after[:2] == ["--yes", "--job-name"]) is (not args and not literal_args)
+
+
+@pytest.mark.parametrize(
+    ("args", "literal_args", "expected"),
+    [
+        ([], True, []),
+        (["--group", "one two", "", "λ"], False, ["--group", "one two", "", "λ"]),
+    ],
+    ids=["explicit-empty", "nonempty-special-tokens"],
+)
+async def test_literal_args_reach_the_staged_script_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    literal_args: bool,
+    expected: list[str],
+) -> None:
+    """Running the real `/bin/sh -c` entrypoint passes exact argv and adopts results."""
+    recorded = tmp_path / "recorded.txt"
+    state = tmp_path / "state"
+    state.mkdir()
+    binary = tmp_path / "bin" / "docker"
+    binary.parent.mkdir()
+    save_cmd = (
+        'import json, sys; open(sys.argv[1], "w").write(json.dumps(sys.argv[2:]))'
+    )
+    run_cmd = (
+        "import json, subprocess, sys; "
+        "cmd = json.load(open(sys.argv[1])); "
+        'wd = cmd[cmd.index("--workdir") + 1]; '
+        'i = cmd.index("-c"); '
+        'strip = "tar -xf /opt/ge/hub-runtime.tar -C / '
+        'opt/multi-agent-harness/bin/uv && "; '
+        'entry = cmd[i + 1].replace(strip, ""); '
+        'sys.exit(subprocess.call(["/bin/sh", "-c", entry, *cmd[i + 2:]], cwd=wd))'
+    )
+    binary.write_text(
+        f"""#!/bin/sh
+case "$1" in
+create)
+  python3 -c '{save_cmd}' {state}/cmd.json "$@"
+  echo {CONTAINER}
+  ;;
+start)
+  python3 -c '{run_cmd}' {state}/cmd.json
+  ;;
+esac
+"""
+    )
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{binary.parent}:{os.environ['PATH']}")
+    view = tmp_path / "view"
+    (view / "team/launcher").mkdir(parents=True)
+    (view / "task.toml").write_text('schema_version = "1.4"\n')
+    (view / "team/launcher/start.sh").write_text(
+        f"""#!/bin/sh
+python3 -c '{save_cmd}' {recorded} "$@"
+mkdir -p jobs/plain-run/task__one
+echo '{{"id": "plain"}}' > jobs/plain-run/result.json
+"""
+    )
+    cas = LocalFileStorage(tmp_path / "cas")
+    named = LocalNamedObjectStore(tmp_path / "named")
+    digest = (await cas.put_dir_layered(view)).digest
+    location = CasLocation(bucket="cas", project="p")
+    manifest = PhaseManifest(
+        job_id=uuid4(),
+        phase=BatchPhase.AGENT,
+        harbor_job_config={
+            "tasks": [{"path": f"{TASK_PATH_SCHEME}{digest}"}],
+            "agents": [{"name": "team-harness"}],
+            "n_attempts": 1,
+            "start_sh": {"args": args}
+            | ({"literal_args": True} if literal_args else {}),
+        },
+        task_archive_digests=[digest],
+        task_cas=location,
+        tree_cas=location,
+    )
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=lambda _: cas,
+        work=tmp_path / "work",
+        secret=None,
+        runner_image="runner:1",
+        poll_seconds=0.02,
+        stage=lambda _images: None,
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
+    )
+    assert (done.status, done.harbor_exit_code) == (RunStatus.SUCCEEDED, 0)
+    import json
+
+    assert json.loads(recorded.read_text()) == expected
+    shipped = tmp_path / "shipped"
+    await cas.materialise_dir(done.output_digest, shipped)
+    assert (shipped / f"jobs/{manifest.job_id}/result.json").read_text().strip() == (
+        '{"id": "plain"}'
+    )
+
+
+def test_literal_start_sh_args_distinguishes_legacy_empty_from_explicit_empty() -> None:
+    """Legacy `args: []` uses defaults; `literal_args` and nonempty are literal."""
+    assert literal_start_sh_args({}) is None
+    assert literal_start_sh_args({"args": []}) is None
+    assert literal_start_sh_args({"args": [], "literal_args": False}) is None
+    assert literal_start_sh_args({"args": [], "literal_args": True}) == []
+    assert literal_start_sh_args({"args": [""]}) == [""]
+    assert literal_start_sh_args({"args": ["--group", "one two", "", "λ"]}) == [
+        "--group",
+        "one two",
+        "",
+        "λ",
+    ]
 
 
 async def test_stop_ends_the_launcher_and_ships_what_it_wrote(
@@ -476,9 +608,30 @@ async def test_a_launch_our_grader_can_grade_gets_a_grader_that_starts_no_launch
         for phase in (BatchPhase.AGENT, BatchPhase.GRADER)
     ]
     assert start_sh_args(agent) == []
+    assert literal_start_sh_args(agent["start_sh"]) is None
     assert agent["verifier"]["disable"] is True
     assert not {"start_sh", "agents"} & grader.keys()
     assert "disable" not in grader["verifier"]
+    assert [source["action"] for source in grader["source_jobs"]] == ["regrade"]
+
+
+async def test_an_ordinary_harbor_job_without_start_sh_keeps_normal_two_phase_launch(
+    tmp_path: Path,
+) -> None:
+    """Regression: normal Harbor jobs without `start_sh` launch unchanged."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    await h.launch(spec)
+    agent, grader = [
+        PhaseManifest.model_validate_json(
+            await h.named.read(manifest_object(spec.job_id, phase))
+        ).harbor_job_config
+        for phase in (BatchPhase.AGENT, BatchPhase.GRADER)
+    ]
+    assert start_sh_args(agent) is None
+    assert "start_sh" not in agent
+    assert agent["verifier"]["disable"] is True
+    assert "start_sh" not in grader
     assert [source["action"] for source in grader["source_jobs"]] == ["regrade"]
 
 

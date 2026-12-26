@@ -1513,7 +1513,10 @@ def test_the_start_sh_request_in_the_import_guide_is_one_submit_accepts():
     body = json.loads(code["content"][0]["text"])
     body["task_id"] = "00000000-0000-4000-8000-000000000001"
     request = JobSubmitRequest.model_validate(body)
-    assert request.start_sh is not None and request.start_sh.args == []
+    assert request.start_sh is not None
+    assert request.start_sh.args == []
+    assert request.start_sh.literal_args is False
+    assert request.start_sh.model_dump() == {"args": [], "env": {}}
     assert request.sandbox is not None and request.sandbox.provider == "gcpbatch"
 
 

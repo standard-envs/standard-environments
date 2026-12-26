@@ -6146,8 +6146,11 @@ not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
 `resolve_sandbox` then refuses nothing for the Compose policy or the images. It asks what an
 ordinary launch would (STA-1597): when that is admitted it freezes the same images for our
 grader, and when it is refused, or Harbor cannot regrade the task, it marks the job
-`graded_in_place`. `start_sh_grading` marks it too, and drops the images, when the request
-has `args` or when `start_sh.env` holds a judge selector, a `JUDGE_ENV_*` name or a name
+`graded_in_place`. `start_sh_grading` marks it too, and drops the images, when
+`literal_start_sh_args` returns a list (nonempty `args`, or `literal_args: true` with
+`args: []`, while omitted `args`, `args: []` with `literal_args` unset or `false`, and
+legacy saved empty `args: []` rows keep default flags) or when `start_sh.env`
+holds a judge selector, a `JUDGE_ENV_*` name or a name
 `[verifier.env]` reads that `env` and `judge_credential_id` do not give our grader. So does a
 name `[verifier.env]` requires that is not in `env`, not a judge name the runner leaves empty
 (`JUDGE_FILL_NAMES`) and not a saved task secret: `REWARDKIT_JUDGE` when no judge is picked. It

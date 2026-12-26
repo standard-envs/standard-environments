@@ -30959,6 +30959,11 @@
             },
             "title": "Env",
             "type": "object"
+          },
+          "literal_args": {
+            "default": false,
+            "title": "Literal Args",
+            "type": "boolean"
           }
         },
         "title": "StartShLaunchRequest",

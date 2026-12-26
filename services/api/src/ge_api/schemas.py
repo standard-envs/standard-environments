@@ -895,8 +895,11 @@ class StartShLaunchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: What `start.sh` gets, word for word; empty starts a live run under the job's id.
+    #: What `start.sh` gets, word for word; empty starts a live run unless
+    #: `literal_args` is true.
     args: list[str] = Field(default_factory=list)
+    #: Pass `args` as given even when empty, without adding Harbor flags.
+    literal_args: bool = Field(default=False, exclude_if=lambda value: not value)
     #: The names of its `.env`, each a saved login of the caller's or a plain value.
     env: StartEnv = Field(default_factory=dict)
 

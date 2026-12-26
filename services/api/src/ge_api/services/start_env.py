@@ -47,6 +47,7 @@ from ge_core.bundle import (
     read_bundle_files,
 )
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
+from ge_core.gcp_batch.start_sh import literal_start_sh_args
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     gateway_channel_for,
@@ -182,7 +183,9 @@ async def start_sh_grading(
     told = with_default_judge_effort(judge) or {}
     # Review finding (a changed roster must keep the grading here) shown invalid: Harbor
     # gives a verifier the `tests` folders alone, never the roster in `task.toml`.
-    in_place = bool(sandbox.get(GRADED_IN_PLACE) or start_sh["args"])
+    in_place = bool(
+        sandbox.get(GRADED_IN_PLACE) or literal_start_sh_args(start_sh) is not None
+    )
     if not in_place:
         # What the ordinary fields give our grader, so a name for it is no loss. Review
         # finding (another login under that name) shown invalid: the ordinary field's

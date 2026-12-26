@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from credential_vault_support import stored_key
 
+from ge_api.schemas import StartShLaunchRequest
 from ge_api.services import start_env
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -36,6 +37,7 @@ async def _launch(
     judge: dict[str, str] | None = None,
     login: Any = None,
     args: list[str] | None = None,
+    literal_args: bool = False,
     sandbox: dict[str, Any] | None = None,
     reads: str = READS,
 ) -> tuple[dict[str, Any], bool, bool]:
@@ -43,11 +45,14 @@ async def _launch(
     grader's images stay."""
     monkeypatch.setattr(start_env, "read_credential", AsyncMock(return_value=login))
     monkeypatch.setattr(start_env, "stored_task_toml", AsyncMock(return_value=reads))
+    chosen: dict[str, Any] = {"args": args or [], "env": env}
+    if literal_args:
+        chosen["literal_args"] = True
     start_sh, kwargs = await start_env.start_sh_grading(
         AsyncMock(),
         AsyncMock(),
         SimpleNamespace(archive_digest="sha256:a"),
-        {"args": args or [], "env": env},
+        chosen,
         {"images": IMAGES} if sandbox is None else sandbox,
         judge=judge or {},
         judge_credential_id=login.credential_id if login else None,
@@ -56,24 +61,43 @@ async def _launch(
     return start_sh["env"], bool(kwargs.get(GRADED_IN_PLACE)), "images" in kwargs
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [{}, {"args": []}, {"args": [], "literal_args": False}],
+    ids=["omitted", "old-empty-client", "false-and-empty"],
+)
 async def test_our_grader_gets_the_login_and_the_launcher_only_the_judges_names(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, payload: dict[str, Any]
 ) -> None:
-    """The launcher may refuse to start with no judge named; the login stays ours."""
+    """Omitted, old `[]` and `literal_args=False` keep two-phase grading."""
     agent = {"TEAM_SEAT_A_KEY": KEY}
-    env, in_place, images = await _launch(monkeypatch, agent, judge=JUDGE, login=LOGIN)
-    assert (in_place, images) == (False, True)
-    assert env == agent | TOLD
+    dumped = StartShLaunchRequest.model_validate(payload | {"env": agent}).model_dump()
+    monkeypatch.setattr(start_env, "read_credential", AsyncMock(return_value=LOGIN))
+    monkeypatch.setattr(start_env, "stored_task_toml", AsyncMock(return_value=READS))
+    stored, kwargs = await start_env.start_sh_grading(
+        AsyncMock(),
+        AsyncMock(),
+        SimpleNamespace(archive_digest="sha256:a"),
+        dumped,
+        {"images": IMAGES},
+        judge=JUDGE,
+        judge_credential_id=LOGIN.credential_id,
+        user_id="owner",
+    )
+    assert (bool(kwargs.get(GRADED_IN_PLACE)), "images" in kwargs) == (False, True)
+    assert stored["env"] == agent | TOLD
 
 
-@pytest.mark.parametrize("why", ["args", "sandbox"])
+@pytest.mark.parametrize("why", ["args", "empty_args", "sandbox"])
 async def test_a_launcher_that_grades_is_given_the_judges_login_too(
     monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
-    """Typed arguments, and a task our grader cannot grade, leave it to the script."""
+    """Literal arguments (including `[]`) and in-place tasks leave grading to it."""
     how: dict[str, Any] = (
         {"args": ["--preflight"]}
         if why == "args"
+        else {"args": [], "literal_args": True}
+        if why == "empty_args"
         else {"sandbox": {GRADED_IN_PLACE: 1}}
     )
     env, in_place, images = await _launch(

@@ -106,15 +106,23 @@ FORM = {"LANE": {"value": "https://shared.example.com"}}
 
 
 def _body(
-    seats: dict[str, Any] | None = None, env: dict[str, Any] | None = None
+    seats: dict[str, Any] | None = None,
+    env: dict[str, Any] | None = None,
+    args: list[str] | None = None,
+    literal_args: bool | None = None,
 ) -> JobSubmitRequest:
     """One start.sh launch with *seats* picked in the team panel."""
+    start_sh: dict[str, Any] = {"env": env or FORM}
+    if args is not None:
+        start_sh["args"] = args
+    if literal_args is not None:
+        start_sh["literal_args"] = literal_args
     return JobSubmitRequest.model_validate(
         {
             "task_id": str(TASK_ID),
             "agents": ["team-harness"],
             "sandbox": {"provider": "gcpbatch"},
-            "start_sh": {"env": env or FORM},
+            "start_sh": start_sh,
             **({"team_lineup": {"seats": seats}} if seats is not None else {}),
         }
     )
@@ -339,6 +347,32 @@ async def test_nothing_picked_keeps_what_the_form_sent(
 ) -> None:
     """With no `members` the machine never opens the package's task.toml."""
     assert await started(_body(seats)) == {"args": [], "env": FORM}
+
+
+@pytest.mark.parametrize(
+    ("args", "literal_args", "expected_literal"),
+    [([], True, True), ([], False, False), ([], None, False)],
+    ids=["true-and-empty", "false-and-empty", "old-empty-client"],
+)
+async def test_literal_args_flag_survives_team_picks_with_roster_overrides(
+    started: Any,
+    args: list[str],
+    literal_args: bool | None,
+    expected_literal: bool,
+) -> None:
+    """Picking agents beside `start_sh.args: []` keeps `literal_args` only when true."""
+    pick = {"harness": "codex", "provider_model_id": "anything"}
+    kept = await started(
+        _body({"worker-1": pick}, args=args, literal_args=literal_args)
+    )
+    expected: dict[str, Any] = {
+        "args": [],
+        "env": FORM,
+        "members": {"worker-1": {"model": "anything"}},
+    }
+    if expected_literal:
+        expected["literal_args"] = True
+    assert kept == expected
 
 
 async def test_a_login_that_does_not_serve_the_model_is_refused_by_agent(
