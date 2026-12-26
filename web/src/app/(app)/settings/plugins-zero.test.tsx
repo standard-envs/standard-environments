@@ -940,12 +940,15 @@ function linear(id: string, label: string): Credential {
   };
 }
 
-it("lets an admin clear or replace an unavailable Linear key over an untouched model", async () => {
+it.each([
+  { unavailable: "deleted", credentialId: null },
+  { unavailable: "revoked", credentialId: OWNER_KEY },
+])("shows a draft clear for a $unavailable Linear key over an untouched model", async ({ credentialId }) => {
   const user = userEvent.setup();
   const who = identityStore.PRESETS.admin.userId;
   replica.commit({
     cards: [workflowRefinement()],
-    serviceCredentials: [{ userId: who, plugin: REFINEMENT, slot: "linear", credentialId: null }],
+    serviceCredentials: [{ userId: who, plugin: REFINEMENT, slot: "linear", credentialId }],
     picks: [{
       ...NOTHING, userId: who, plugin: REFINEMENT, role: "agent", agent: "codex",
       model: "old-model", pickedModel: "old-model", credentialId: "70000000-0000-4000-8000-000000000003",
@@ -968,10 +971,15 @@ it("lets an admin clear or replace an unavailable Linear key over an untouched m
 
   const selector = await screen.findByRole("combobox", { name: "Linear key" });
   expect(selector).toHaveValue("unavailable");
+  expect(screen.getByText("Choose another key or select None to clear it.")).toBeInTheDocument();
   expect(await within(selector).findByRole("option", { name: "Replacement" })).toBeInTheDocument();
   expect(within(selector).queryByRole("option", { name: "Revoked" })).not.toBeInTheDocument();
   expect(within(selector).queryByRole("option", { name: "Model key" })).not.toBeInTheDocument();
   await user.selectOptions(selector, "");
+  expect(selector).toHaveValue("");
+  expect(within(selector).queryByRole("option", { name: "Unavailable key" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Choose another key or select None to clear it.")).not.toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   expect(save).toHaveBeenCalledWith(REFINEMENT, { serviceCredentialPicks: { linear: null } });

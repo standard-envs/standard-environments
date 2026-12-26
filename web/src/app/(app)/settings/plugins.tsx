@@ -686,7 +686,9 @@ function PluginForm({
                 <PluginServiceCredentialField
                   key={slot.name}
                   slot={slot}
-                  selected={Object.hasOwn(serviceEdits, slot.name) ? serviceEdits[slot.name] : plugin.serviceCredentialPicks?.[slot.name]}
+                  selected={Object.hasOwn(serviceEdits, slot.name)
+                    ? serviceEdits[slot.name] ?? undefined
+                    : plugin.serviceCredentialPicks?.[slot.name]}
                   disabled={save.isPending}
                   choose={(next) => setServiceEdits((current) => ({ ...current, [slot.name]: next }))}
                 />
