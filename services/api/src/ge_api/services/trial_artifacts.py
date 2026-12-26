@@ -204,8 +204,8 @@ class TrialArtifactRead(BaseModel):
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
     members: tuple[TrialArtifactMemberRead, ...] = ()
-    #: False for an output listed but never served: a file over its cap, or an
-    #: archive the scan refuses, which then names no members.
+    #: False for an output these routes do not serve: a file over its cap (a large text
+    #: one may still be in the run folder), or a refused archive, with no member listed.
     downloadable: bool = True
 
 
@@ -1223,8 +1223,9 @@ def _output_catalog(
             if found is None or (
                 entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
             ):
-                # Review finding shown invalid: each refused file is over a byte cap of
-                # 32 MiB or more, so disk bounds their number; no cap (Code rule 12).
+                # Review finding shown invalid: no incident, so no cap (Code rule
+                # 12). Sparse local files use no disk: 12,000 such rows listed in
+                # under 2 s (2026-12-25).
                 if refused is not None and (size := _recorded_size(entry)) is not None:
                     refused.append((entry, size))
                 continue
@@ -1646,6 +1647,9 @@ def list_artifacts(
                 modified_at=modified_at,
                 truncated=(entry.kind == "output-file" and size > MAX_ARTIFACT_BYTES),
                 members=members,
+                # Review finding shown invalid: `/artifacts/{name}/download` takes
+                # only `output-file` entries from this catalog, so a refused tar
+                # cannot leave through it.
                 downloadable=entry.kind != "output-archive" or discovered is not None,
             )
         )

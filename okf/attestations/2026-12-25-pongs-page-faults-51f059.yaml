@@ -82,3 +82,24 @@
   status: unknown
   method: "Dependency-only: named by the impact check for openapi.json, the trial guide, the workbench, trial-stream.ts or the loading-pipeline note. The API change is two added downloadable booleans on the artifacts list. Searched each note for the Outputs tab, output archives, TrialArtifact, trial-outputs, /artifacts and not served; no passage states otherwise. Not re-read."
   details: "No behaviour these notes describe changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-26T02:39:34.726982Z"
+  kind: reread
+  status: pass
+  method: "Re-read the output-archive paragraph and its new sentence against _output_catalog, list_artifacts, _manifest_row and _run_file_read in trial_artifacts.py, and ran a local and a stored tree through both download routes. The rest of the note was not re-read."
+  details: "The Outputs mark reads no download here; the run folder still serves a large text file."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-26T02:39:38.921945Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed Outputs sentence in each against TrialOutputs in trial-outputs.tsx and NotServed in run-folder.tsx. The rest of each note was not re-read."
+  details: "The Outputs mark reads no download here."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/pongs-page-faults"
+  at: "2026-12-26T02:39:38.921945Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed Outputs sentence in each against TrialOutputs in trial-outputs.tsx and NotServed in run-folder.tsx. The rest of each note was not re-read."
+  details: "The Outputs mark reads no download here."

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -304,8 +304,47 @@ it("names what it will not serve, with nothing to open or download", async () =>
     expect(screen.getByText(name)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   }
-  expect(screen.getAllByText("not served")).toHaveLength(3);
+  expect(screen.getAllByText("no download here")).toHaveLength(3);
+  expect(screen.queryByText("not served")).not.toBeInTheDocument();
   expect(screen.getAllByRole("button", { name: "download" })).toHaveLength(1);
+  expect(fetched).not.toHaveBeenCalled();
+});
+
+it("shows the output a link names in a collapsed list, served or download-only", async () => {
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
+  const scrolled: string[] = [];
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+  const rows: readonly TrialTrace[] = [
+    {
+      ...ROWS[0]!,
+      members: [
+        { name: "app/report.pdf", mediaType: "application/pdf", sizeBytes: 2400 },
+        { name: "app/big.log", mediaType: "text/plain", sizeBytes: 40_000_000, downloadable: false },
+      ],
+    },
+  ];
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <OutputLinkBoundary rows={rows}>
+        <a href="app/big.log">the log</a>
+        <a href="app/report.pdf">the report</a>
+        <TrialOutputs trialId={TRIAL} devUserId="dev-contributor" rows={rows} />
+      </OutputLinkBoundary>
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("link", { name: "the log" }));
+  expect(await screen.findByText("app/big.log")).toBeInTheDocument();
+  expect(screen.getByText("no download here")).toBeInTheDocument();
+  expect(screen.queryByText("app/report.pdf")).not.toBeInTheDocument();
+  await waitFor(() => expect(scrolled.at(-1)).toContain("app/big.log"));
+
+  await user.click(screen.getByRole("link", { name: "the report" }));
+  expect(await screen.findByText("app/report.pdf")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "download" })).toBeInTheDocument();
+  await waitFor(() => expect(scrolled.at(-1)).toContain("app/report.pdf"));
   expect(fetched).not.toHaveBeenCalled();
 });
 

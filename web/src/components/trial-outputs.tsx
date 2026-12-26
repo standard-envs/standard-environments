@@ -228,9 +228,7 @@ export function TrialOutputs({
     const openLinkedOutput = () => {
       const target = window.location.hash.slice(1);
       const linked = items.find(
-        ({ archive, member }) =>
-          opensInline(member) &&
-          anchors.get(outputKey(archive, member.name)) === target,
+        ({ archive, member }) => anchors.get(outputKey(archive, member.name)) === target,
       );
       if (linked) {
         setOpen(linked);
@@ -259,7 +257,7 @@ export function TrialOutputs({
             open!.member.name,
           )
         : fetchTrialTrace(trialId, open!.member.name),
-    enabled: open !== null,
+    enabled: open !== null && opensInline(open.member),
     // A whole output leaves memory once it is closed; reopening reads it again.
     gcTime: 0,
   });
@@ -282,9 +280,10 @@ export function TrialOutputs({
         </button>
       </div>
       {visibleItems.map(({ archive, member }) => {
-          const selected = open?.archive === archive && open.member.name === member.name;
           const markdown = member.mediaType === "text/markdown";
           const opens = opensInline(member);
+          // A link can point at a row that does not open; the collapsed list then shows it alone.
+          const selected = opens && open?.archive === archive && open.member.name === member.name;
           return (
             <div
               id={anchors.get(outputKey(archive, member.name))}
@@ -314,7 +313,7 @@ export function TrialOutputs({
                   </span>
                 )}
                 {member.downloadable === false ? (
-                  <NotServed />
+                  <NotServed here />
                 ) : (
                   <OutputDownload
                     trialId={trialId}

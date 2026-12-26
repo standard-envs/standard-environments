@@ -660,7 +660,7 @@ export interface TrialTrace {
   readonly modifiedAt: string | null;
   readonly truncated: boolean;
   readonly members?: readonly TrialOutputMember[];
-  /** False for an output the server lists but never serves. */
+  /** False for an output the server lists but does not serve from this list. */
   readonly downloadable?: boolean;
 }
 

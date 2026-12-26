@@ -1024,6 +1024,8 @@ reachable member by member through the Outputs catalog, which scrubs each member
 names what it will not serve, marks it `downloadable: false` and serves no byte of it: a declared
 file or a member over `MAX_OUTPUT_MEMBER_BYTES`, a member named as a container, and, by its own
 name alone, an archive over `MAX_OUTPUT_ARCHIVE_BYTES`, over another scan limit or unreadable.
+The Outputs mark reads `no download here`, because the run folder still serves a large text
+file among them to the run's submitter or an admin (2026-12-25).
 
 ### Listed from the manifest (452)
 

@@ -377,7 +377,7 @@ list loaded counts from the list's next read. A linked Harbor report scrolls the
 into view when the report renders. Each row offers GE analyze on the run's job and, where `can_analyze` allows,
 Harbor's Analyze, whose report opens under the table. On every lane, the run pane's
 **Outputs** tab lists the retained outputs the artifacts endpoint names for the viewer,
-including on shared runs, and marks one it cannot serve `not served`. It opens the run folder only when the selected retained trial's
+including on shared runs, and marks one it cannot serve `no download here`. It opens the run folder only when the selected retained trial's
 existing detail read succeeds with `redacted: false` for that viewer.
 `trial_artifacts.owned_run_folder_trial` admits the trial's submitter and admins, with
 private skill evidence reserved for the submitter. A pending,
