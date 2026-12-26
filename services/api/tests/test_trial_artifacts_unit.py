@@ -1315,6 +1315,7 @@ async def test_the_list_asked_without_outputs_never_opens_an_archive(
             principal=None,
             session=None,
             services=SimpleNamespace(secrets=None),
+            storage=None,
             artifact_storage=None,
             original_artifact_storage=None,
             lane_outputs=None,

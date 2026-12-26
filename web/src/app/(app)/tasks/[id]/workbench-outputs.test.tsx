@@ -1205,8 +1205,8 @@ it("loads a running run's log only while its tab is open, whole again after comi
   expect(cursors, "each opening reads from the first line").toEqual([undefined, undefined]);
 });
 
-it.each([["cancelled", "Live log", 1], ["failed", "Logs", 0]] as const)(
-  "opens a %s run that stored no trial on %s", async (status, opensOn, streams) => {
+it.each(["cancelled", "failed"] as const)(
+  "opens a %s run that stored no trial on its log", async (status) => {
     const ref = `${JOB_ID}:hello__abc1234`;
     await renderActiveWorkbench({
       task: { liveLog: "agent/team.log" },
@@ -1214,9 +1214,9 @@ it.each([["cancelled", "Live log", 1], ["failed", "Logs", 0]] as const)(
       streamImpl: liveLogStream(ref),
     });
 
-    expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true");
-    expect(trialStream.streamTrial).toHaveBeenCalledTimes(streams);
-    if (streams) await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Start."));
+    expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Start."));
+    expect(trialStream.streamTrial).toHaveBeenCalledOnce();
   },
 );
 
@@ -1252,7 +1252,7 @@ it.each([
     await screen.findByRole("tab", { name: "Outputs" });
   }
   await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull());
-  expect(screen.getByRole("tab", { name: "Live log" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByTestId("live-log-text"), "the same box, never drawn anew").toBe(box);
   expect(box).toHaveTextContent("planner says Start.");
   expect(trialStream.streamTrial, "the log is not read a second time").toHaveBeenCalledOnce();
@@ -1293,7 +1293,6 @@ it("moves a reader on Live log to Logs when the run fails before its log has a l
 });
 
 it("opens another run of the task fresh, not on the log of the run before it", async () => {
-  const user = userEvent.setup();
   const ref = `${JOB_ID}:hello__abc1234`;
   const { fetchJob, changeJob } = await renderActiveWorkbench({
     task: { liveLog: "agent/team.log" },
@@ -1305,9 +1304,8 @@ it("opens another run of the task fresh, not on the log of the run before it", a
   const other = { ...JOB, id: "0b5a2f0e-6a0c-4c53-9a39-0d2f6f3f7f11" };
   fetchJob.mockResolvedValue(other);
   act(() => changeJob(other));
-  expect(screen.getByRole("tab", { name: "Transcript" })).toHaveAttribute("aria-selected", "true");
-  await user.click(screen.getByRole("tab", { name: "Live log" }));
-  expect(vi.mocked(trialStream.streamTrial).mock.calls.map(([reference]) => reference)).toEqual([ref, TRIAL_ID]);
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+  await waitFor(() => expect(vi.mocked(trialStream.streamTrial).mock.calls.map(([reference]) => reference)).toEqual([ref, TRIAL_ID]));
 });
 
 it("still says on Transcript why a run that stored no trial failed", async () => {
@@ -1342,20 +1340,34 @@ it("leaves the page as it was for a task that names no log", async () => {
   expect(vi.mocked(trialStream.streamTrial).mock.calls[0]?.[2]?.aborted, "its transcript goes on behind Logs").toBe(false);
 });
 
-it.each([["succeeded", "Transcript"], ["failed", "Logs"]] as const)(
-  "opens a %s run on %s as before, and replays its log in its own tab", async (status, opensOn) => {
+it.each(["succeeded", "failed"] as const)("opens a %s run on the log it stored, also on a reload", async (status) => {
+  const row = { name: "live/combined.log", kind: "task-log", mediaType: "text/plain", sizeBytes: 40, modifiedAt: null, truncated: false } as const;
+  vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([row]);
+  vi.spyOn(trialStream, "fetchTrialTrace").mockResolvedValue({ ...row, text: "10:00:01  planner  says  Stored.\n" });
+  const streamImpl = vi.fn(liveLogStream(TRIAL_ID));
+  await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status }, streamImpl });
+
+  expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("tab", { name: "Live log" })).toBeNull();
+  const log = screen.getByRole("region", { name: "Combined log" });
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Stored."));
+  expect(within(log).queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(streamImpl).not.toHaveBeenCalled();
+});
+
+it.each([["succeeded", "complete", "Transcript"], ["failed", "failed", "Logs"]] as const)(
+  "opens a %s run whose log has no line on another tab, and lets the reader open the log", async (status, ends, opensOn) => {
     const user = userEvent.setup();
-    const streamImpl = vi.fn(liveLogStream(TRIAL_ID));
-    await renderActiveWorkbench({ task: { liveLog: "agent/team.log" }, job: { status }, streamImpl });
+    vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([]);
+    const streamImpl = vi.fn<typeof trialStream.streamTrial>(async (_reference, onEvent) => {
+      await onEvent({ type: ends, data: { state: ends, trial_id: TRIAL_ID, trajectory: { schema_version: "ATIF-v1.7", agent: { name: "x" }, steps: [] } } } as unknown as Parameters<typeof onEvent>[0]);
+    });
+    await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status }, streamImpl });
 
-    expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true");
-    expect(streamImpl).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("tab", { name: "Live log" }));
-    const log = screen.getByRole("region", { name: "Live log" });
-    await waitFor(() => expect(log).toHaveTextContent("planner says Start."));
-    expect(streamImpl.mock.calls[0]?.[0]).toBe(TRIAL_ID);
-    expect(within(log).queryByRole("button", { name: "Cancel" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true"));
+    await user.click(screen.getByRole("tab", { name: "Combined log" }));
+    expect(await screen.findByText("This run streamed no log.")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true");
   },
 );
 

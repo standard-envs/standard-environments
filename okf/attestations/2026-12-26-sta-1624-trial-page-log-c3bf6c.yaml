@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:28.637838Z"
+  kind: reread
+  status: pass
+  method: "Read the changed rows and lists against _log_trial, trial_task_log and _catalog in trial_artifacts.py, the task_log parameter in routers/trials.py, LogOf, StoredLog and StreamedLog in live-log.tsx, opensOnLog in workbench.tsx and the combined log block of trial-review.tsx. The rows on publishing and freshness were not re-checked."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:31.390299Z"
+  kind: reread
+  status: pass
+  method: "Read the new section What a team run shows, the Live log and team transcripts bullets and the TrialTeam passage against live-log.tsx, team-transcripts.tsx, trial-team.tsx, trial-review.tsx, workbench.tsx, trial-stream.ts and trial_artifacts.py. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:33.709145Z"
+  kind: reread
+  status: pass
+  method: "Read the first sentence of Live log against StoredLog in live-log.tsx, workbench.tsx and trial-review.tsx. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:36.394497Z"
+  kind: reread
+  status: pass
+  method: "Read the lines on the trial guide's team paragraphs and on the Workbench guide's Live log section against docs_seed/read-a-trial.json and workbench.json. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:39.914756Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on task_log against list_trial_artifacts, get_trial_artifact and download_trial_artifact in routers/trials.py and _catalog in trial_artifacts.py. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:43.504795Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on which tab a failed run opens on against opensOnLog, initialTabId and reopenKey in workbench.tsx. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:47.479254Z"
+  kind: reread
+  status: pass
+  method: "Read Reading what each agent did against TeamTranscripts and trial-review.tsx. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:51.179515Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on what the trial page shows of a failed seat and of each agent against trial-team.tsx and trial-review.tsx. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:54.659354Z"
+  kind: reread
+  status: pass
+  method: "Named because it covers routers/trials.py and trial_artifacts.py. Read the paragraph on resolve_trial_artifacts and locate_trial_artifacts: the change locates a regrade's graded run the same way and closes both lane handles in aclose, so it stands. The rest of the note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T02:47:57.805316Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because it covers routers/trials.py. Searched for trials.py, artifacts and live_log: the hits are the sources entry and the trial stream's authorization, which this change leaves alone. The note was not re-read."
+  details: "STA-1624: a finished run's log is read from its stored file on the task page and the trial page, and the trial page shows each agent's transcript in place of the hub's messages."

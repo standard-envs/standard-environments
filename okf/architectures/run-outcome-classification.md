@@ -256,7 +256,8 @@ list, the run-group panel, the trial page and the persisted rows all agree.
 The task workbench has Transcript, Grades, Logs, and Outputs tabs. It selects
 Logs when either the job failed or the transcript reports an error, showing
 retained stdout/stderr or its availability explanation without needing an agent
-trajectory. A failure that arrives while the page is open moves the reader there from
+trajectory. A failed run of a task that names a log opens on that log instead when the log has a line
+(2026-12-25, STA-1624, [ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). A failure that arrives while the page is open moves the reader there from
 every tab but a `Live log` that has a line, whose reader keeps the log and the place
 (`reopenKey` and `staysOpen` of `ModuleHost`, 2026-12-25). Outputs lists the declared files and archive members the agent's
 run left behind, marks one it cannot serve `no download here` and previews Markdown inline — the trial page's own component

@@ -261,6 +261,14 @@ export function Workbench({
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.
   const [loggedJob, setLoggedJob] = useState<string>();
   const markLogged = useCallback(() => setLoggedJob(run.job?.id), [run.job?.id]);
+  // The run whose log ended without a line, so the page opens on what it does have.
+  const [emptyJob, setEmptyJob] = useState<string>();
+  const markEmpty = useCallback(() => setEmptyJob(run.job?.id), [run.job?.id]);
+  // The run this page saw live: its failure moves a reader to Logs, as opening a failed run does not.
+  const [liveJob, setLiveJob] = useState<string>();
+  if (run.job && !sourceJobTerminal && liveJob !== run.job.id) setLiveJob(run.job.id);
+  const logEmpty = emptyJob !== undefined && emptyJob === run.job?.id;
+  const opensOnLog = Boolean(task?.liveLog) && !logEmpty && !(runHasError && liveJob === run.job?.id);
   const launch = run.start;
   /** Start the version's own start.sh; a refused start leaves the setup and its picks open. */
   const startPackage = useCallback(async (request: RunLaunchRequest) => {
@@ -658,15 +666,15 @@ export function Workbench({
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               key={run.job?.id}
-              reopenKey={String(runHasError)}
-              initialTabId={runHasError ? "wb-logs" : task.liveLog && !(sourceJobTerminal && retainedTrial) ? "wb-live-log" : undefined}
+              reopenKey={`${runHasError}:${logEmpty}`}
+              initialTabId={opensOnLog ? "wb-live-log" : runHasError ? "wb-logs" : undefined}
               layout={workbenchLayout}
               slot="run"
               resources={resources}
               additionalTabs={run.job ? [
                 ...(task.liveLog ? [{
                   id: "wb-live-log",
-                  title: "Live log",
+                  title: sourceJobTerminal ? "Combined log" : "Live log",
                   staysOpen: loggedJob === run.job.id,
                   content: (
                     <LiveLog
@@ -675,6 +683,7 @@ export function Workbench({
                       running={!sourceJobTerminal}
                       cancel={cancelRun}
                       onText={markLogged}
+                      onEmpty={markEmpty}
                     />
                   ),
                 }] : []),

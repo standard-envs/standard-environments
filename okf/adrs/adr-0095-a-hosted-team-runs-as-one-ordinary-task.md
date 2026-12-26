@@ -137,7 +137,9 @@ file list asked without its outputs, so they do not wait for an output archive t
 ([STA-1602](https://linear.app/standard-environments/issue/STA-1602)). They are not joined into one, as the
 steps of a multi-step run are: the agents work at the same time, and a joined transcript would load all of
 them for a reader who opens one. On one run of 11 agents the files were 3 KB to 602 KB each. The trial page
-lists the same files under Traces. No new API route was needed.
+shows the same buttons under `transcripts` ([STA-1624](https://linear.app/standard-environments/issue/STA-1624)).
+No new API route was needed. [What a team run shows](../architectures/ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads)
+has every view of a team run and its file.
 
 ## What is stopped when a team ends
 

@@ -131,7 +131,8 @@ live_log = "agent/team.log"   # optional; a folder and a file in the trial's own
 ```
 
 Names the one file in the trial's own folder that the task's runs show live, in place of the
-agent's own output. `agent/` is what the container writes in `/logs/agent`; another folder, such as
+agent's own output, and that the task page and the trial page show whole once the run has ended
+([What a team run shows](../architectures/ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads)). `agent/` is what the container writes in `/logs/agent`; another folder, such as
 `live/combined.log`, is for a program that starts the containers and writes beside it
 ([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). `task_live_log`
 (`packages/ge-core/src/ge_core/live/task_log.py`) reads it, for the live publisher and for the

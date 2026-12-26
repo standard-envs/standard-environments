@@ -197,12 +197,21 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
+from ge_core.ports.storage import ObjectStorage
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 logger = logging.getLogger(__name__)
 
 #: #2281: the run folder routes' tree choice; any value but `agent` is a 422.
 RunFolderPhase = Annotated[str | None, Query(pattern=f"^{re.escape(AGENT_PHASE)}$")]
+#: Opt-in, so a reader that knows no `task-log` trace never meets one (STA-1624).
+TaskLogAsked = Annotated[
+    bool,
+    Query(
+        description="Include the log the task names with `[metadata.ge] live_log`, "
+        "as a `task-log` trace"
+    ),
+]
 
 
 async def _analysis_read(
@@ -1660,6 +1669,7 @@ async def list_trial_artifacts(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    storage: Storage,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1667,6 +1677,7 @@ async def list_trial_artifacts(
     response: Response,
     cursor: str = "",
     outputs: bool = True,
+    task_log: TaskLogAsked = False,
 ) -> list[TrialArtifactRead]:
     """Visible trace groups; follow X-Next-Cursor as `cursor`, even past an empty page.
     Trial-wide files are on the first page; `outputs=false` skips the output files."""
@@ -1678,6 +1689,7 @@ async def list_trial_artifacts(
         trial_id,
         lane_outputs=lane_outputs,
         secrets=services.secrets,
+        task_storage=storage if task_log else None,
     )
     if resolved is None:
         raise HTTPException(
@@ -1865,11 +1877,13 @@ async def download_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    storage: Storage,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
     trial_id: UUID,
     name: str,
+    task_log: TaskLogAsked = False,
 ) -> StreamingResponse:
     """The whole scrubbed trace, streamed as an attachment (140.C).
 
@@ -1884,6 +1898,7 @@ async def download_trial_artifact(
         trial_id,
         lane_outputs=lane_outputs,
         secrets=services.secrets,
+        task_storage=storage if task_log else None,
     )
     if resolved is None:
         raise HTTPException(
@@ -1919,6 +1934,7 @@ async def get_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    storage: Storage,
     artifact_storage: ArtifactStorage,
     original_artifact_storage: OriginalArtifactStorage,
     lane_outputs: LaneOutputs,
@@ -1932,6 +1948,7 @@ async def get_trial_artifact(
             "is readable"
         ),
     ] = False,
+    task_log: TaskLogAsked = False,
 ) -> TrialArtifactContent | Response:
     """One named trace as scrubbed text, or its tail when it is larger than one read.
 
@@ -1948,6 +1965,7 @@ async def get_trial_artifact(
         trial_id,
         lane_outputs=lane_outputs,
         secrets=services.secrets,
+        task_storage=storage if task_log else None,
     )
     if resolved is None:
         raise HTTPException(
@@ -2360,6 +2378,7 @@ async def _resolve_trial_artifacts(
     lane_outputs: LaneOutputStorage | None = None,
     secrets: SecretStore | None,
     phase: str | None = None,
+    task_storage: ObjectStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
     """The trial's artifacts, masked by the run's credentials when *secrets* is given;
     a lane bucket outage or credentials that cannot be masked is a 503."""
@@ -2373,6 +2392,7 @@ async def _resolve_trial_artifacts(
             lane_outputs=lane_outputs,
             secrets=secrets,
             phase=phase,
+            task_storage=task_storage,
         )
     except (LaneOutputUnavailable, RunCredentialsUnmaskable) as exc:
         raise HTTPException(
@@ -2390,6 +2410,7 @@ async def _resolve_trial_artifacts_or_raise(
     lane_outputs: LaneOutputStorage | None = None,
     secrets: SecretStore | None = None,
     phase: str | None = None,
+    task_storage: ObjectStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
     """The trial's artifacts, raising `LaneOutputUnavailable` on an outage."""
     return await resolve_trial_artifacts(
@@ -2401,6 +2422,7 @@ async def _resolve_trial_artifacts_or_raise(
         lane_output_storage=lane_outputs,
         secrets=secrets,
         phase=phase,
+        task_storage=task_storage,
     )
 
 

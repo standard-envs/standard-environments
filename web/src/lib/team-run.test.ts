@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { modelOrFallback, readRunEnding, readTeamMessages, seatTraces } from "@/lib/team-run";
+import { modelOrFallback, readRunEnding, seatTraces } from "@/lib/team-run";
 
 /** A trial's or one step's result with *team* as the harness records it. */
 const record = (ended: string, seats: object) => ({ agent_result: { metadata: { team: { ended, seats } } } });
@@ -38,30 +38,6 @@ describe("readRunEnding", () => {
 
   it("reads nothing from a payload the viewer is not given", () => {
     expect(readRunEnding(undefined)).toEqual({ teamEnded: null, message: null, seatErrors: {} });
-  });
-});
-
-describe("readTeamMessages", () => {
-  const sent = (n: number, text: string) => ({ n, from: "orchestrator", to: ["agent1", "agent2"], utc: "2026-12-24T15:15:56.912098Z", text });
-
-  it("keeps a message with no number, after the numbered ones, as ingest counts it", () => {
-    const messages = readTeamMessages([JSON.stringify([{ ...sent(2, "unnumbered"), n: undefined }, sent(1, "ping")])]);
-    expect(messages.map(({ n, text }) => [n, text])).toEqual([[1, "ping"], [null, "unnumbered"]]);
-  });
-
-  it("lists each message once when a later step's file repeats the earlier ones", () => {
-    const messages = readTeamMessages([JSON.stringify([sent(1, "ping")]), JSON.stringify({ messages: [sent(1, "ping"), sent(2, "pong")] })]);
-    expect(messages.map(({ text }) => text)).toEqual(["ping", "pong"]);
-    expect(messages[0]).toMatchObject({ from: "orchestrator", to: "agent1, agent2", utc: "2026-12-24T15:15:56.912098Z" });
-  });
-
-  it("says a message the hub saved with a null recipient went to all, and names none for any other", () => {
-    const rows = [{ ...sent(1, "all"), to: null }, { ...sent(2, "missing"), to: undefined }, { ...sent(3, "malformed"), to: "agent1" }];
-    expect(readTeamMessages([JSON.stringify(rows)]).map(({ to }) => to)).toEqual(["all", "", ""]);
-  });
-
-  it("skips a file and a row it cannot read", () => {
-    expect(readTeamMessages(["not json", JSON.stringify([null, { n: 3 }, sent(4, "kept")])]).map(({ text }) => text)).toEqual(["kept"]);
   });
 });
 

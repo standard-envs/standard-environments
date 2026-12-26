@@ -17,6 +17,7 @@ import {
   parseRecordedTrajectoryText,
   streamTrial,
   traceDownloadName,
+  taskLogOf,
   tracesQueryKey,
   type TrialStreamEvent,
 } from "./trial-stream";
@@ -647,8 +648,8 @@ describe("trial traces", () => {
     try {
       const path = `/trials/${TRIAL}/artifacts`;
       const fetchMock = routed({
-        [`${path}?outputs=false`]: Response.json([], { headers: { "X-Next-Cursor": "abcd" } }),
-        [`${path}?outputs=false&cursor=abcd`]: [],
+        [`${path}?outputs=false&task_log=true`]: Response.json([], { headers: { "X-Next-Cursor": "abcd" } }),
+        [`${path}?outputs=false&task_log=true&cursor=abcd`]: [],
       });
       vi.stubGlobal("fetch", fetchMock);
       await expect(fetchTrialTraces(TRIAL, { outputs: false })).resolves.toEqual([]);
@@ -853,6 +854,31 @@ describe("trial traces", () => {
     await expect(fetchTrialTrace(TRIAL, "agent/goose.txt")).resolves.toMatchObject({ text: whole, truncated: false });
     // A retained output is not an agent message: its head stays a preview.
     await expect(fetchTrialTrace(TRIAL, "verifier/output.txt")).resolves.toMatchObject({ text: "head", truncated: true });
+  });
+
+  it("asks for the task's log by its flag, and reads one past one JSON read whole", async () => {
+    const whole = `10:00:01  planner  says  Start.\n${"y".repeat(10)}`;
+    const path = `/trials/${TRIAL}/artifacts/live/combined.log`;
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const asked = String(input).slice(API_BASE.length);
+      calls.push(asked);
+      if (asked === `${path}/download?task_log=true`) return new Response(whole);
+      if (asked === `${path}?empty_if_unavailable=true&task_log=true`) {
+        return Response.json({ name: "live/combined.log", kind: "task-log", media_type: "text/plain", size_bytes: whole.length, modified_at: null, truncated: true, text: "y".repeat(10) });
+      }
+      return new Response("{}", { status: 404 });
+    }));
+
+    await expect(fetchTrialTrace(TRIAL, "live/combined.log", undefined, { taskLog: true })).resolves.toMatchObject({ text: whole, truncated: false });
+    expect(calls).toEqual([`${path}?empty_if_unavailable=true&task_log=true`, `${path}/download?task_log=true`]);
+  });
+
+  it("offers a stored log only when it has text", () => {
+    const row = { name: "live/combined.log", kind: "task-log", mediaType: "text/plain", sizeBytes: 12, modifiedAt: null, truncated: false } as const;
+    expect(taskLogOf([{ ...row, name: "agent/goose.txt", kind: "agent-transcript" }, row])).toBe(row);
+    expect(taskLogOf([{ ...row, sizeBytes: 0 }])).toBeUndefined();
+    expect(taskLogOf(undefined)).toBeUndefined();
   });
 
   it("treats a 404 as no traces rather than as a failure", async () => {

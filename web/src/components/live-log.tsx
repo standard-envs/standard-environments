@@ -1,10 +1,12 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { DownloadTrace } from "@/components/download-trace";
 import { Button } from "@/components/ui/button";
 import { useLiveTranscript } from "@/data/hooks";
-import { isLiveTrialReference } from "@/data/trial-stream";
+import { fetchTrialTrace, fetchTrialTraces, isLiveTrialReference, taskLogOf, tracesQueryKey } from "@/data/trial-stream";
 import { redactSecrets } from "@/lib/atif";
 import { followsAfterScroll, stayAtEnd, toEnd } from "@/lib/follow-end";
 import { cn } from "@/lib/utils";
@@ -54,11 +56,13 @@ interface LiveLogProps {
   cancel: ReactNode;
   /** Called once the log has a line. */
   onText?: () => void;
+  /** Called when the run's log ended without one. */
+  onEmpty?: () => void;
 }
 
 /**
  * The log a task names with `live_log`, as its run writes it (ADR-0097). It streams only
- * while mounted, from the first line each time; an ended run replays the same address.
+ * while mounted, from the first line each time; an ended run's is read from its stored file.
  */
 export function LiveLog({ trialId, ...view }: LiveLogProps) {
   const [reference, setReference] = useState(trialId);
@@ -66,21 +70,105 @@ export function LiveLog({ trialId, ...view }: LiveLogProps) {
   // An open stream carries its run's end: the stored id opens the log anew only when that stream was lost.
   const nowStored = isLiveTrialReference(reference) && !isLiveTrialReference(trialId);
   if (reference !== trialId && (lost === reference || !nowStored)) setReference(trialId);
-  return <LogView key={reference} reference={reference} onLost={setLost} {...view} />;
+  return <LogOf key={reference} reference={reference} onLost={setLost} {...view} />;
 }
 
-/** One reference's log: its stream, the picked source and the reader's place. */
-function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit<LiveLogProps, "trialId"> & {
+interface LogOfProps extends Omit<LiveLogProps, "trialId"> {
   reference: string;
   onLost: (reference: string) => void;
+}
+
+/** One reference's log: the file of a run that had ended when it was opened, else its stream. */
+function LogOf(view: LogOfProps) {
+  const { reference, devUserId, running, cancel, onText } = view;
+  // Set once: the end of a run never takes an open stream, and the reader's place in it, away.
+  const [ended] = useState(!running && !isLiveTrialReference(reference));
+  const traces = useQuery({
+    queryKey: tracesQueryKey(reference, devUserId, false),
+    queryFn: () => fetchTrialTraces(reference, { outputs: false }),
+    enabled: ended,
+  });
+  const file = ended ? taskLogOf(traces.data) : undefined;
+  if (ended && traces.isPending) return <LogText text="" running={false} empty={LOADING} actions={cancel} />;
+  if (file) return <StoredLog trialId={reference} devUserId={devUserId} name={file.name} onText={onText} />;
+  return <StreamedLog {...view} />;
+}
+
+const LOADING = "Loading the log…";
+
+/** The log *name* a run stored, whole, from its first line. */
+export function StoredLog({ trialId, devUserId, name, onText }: {
+  trialId: string;
+  devUserId: string;
+  name: string;
+  onText?: () => void;
 }) {
+  const log = useQuery({
+    queryKey: ["trial", trialId, "trace", name, devUserId],
+    queryFn: ({ signal }) => fetchTrialTrace(trialId, name, signal, { taskLog: true }),
+    // As any whole trace, it leaves memory once it is closed.
+    gcTime: 0,
+  });
+  return (
+    <LogText
+      text={log.data?.text ?? ""}
+      running={false}
+      empty={log.isPending ? LOADING : log.error ? null : "This file is no longer on disk."}
+      actions={<DownloadTrace trialId={trialId} name={name} label="download" taskLog />}
+      onText={onText}
+    >
+      {log.error && !log.data ? (
+        <p role="alert" className="px-3 py-2 text-xs text-err">
+          Could not load the log: {log.error.message}{" "}
+          <button type="button" className="text-accent underline" onClick={() => void log.refetch()}>Retry</button>
+        </p>
+      ) : null}
+    </LogText>
+  );
+}
+
+/** A log as its stream brings it. */
+function StreamedLog({ reference, devUserId, running, cancel, onText, onEmpty, onLost }: LogOfProps) {
   const { steps, error, isPending, transcript } = useLiveTranscript(reference, devUserId);
-  const [only, setOnly] = useState<string | null>(null);
   // The request a stream opens on and the grader's output are not the log's.
-  const entries = useMemo(
-    () => logEntries((steps ?? []).map((step) => step.source === "agent" ? step.message ?? "" : "").join("")),
+  const text = useMemo(
+    () => (steps ?? []).map((step) => step.source === "agent" ? step.message ?? "" : "").join(""),
     [steps],
   );
+  /** Why the live text stops short: too long to stream on, or the connection is gone. */
+  const notice = transcript?.steps.find((step) => step.id === "notice:degraded" || step.id === "notice:disconnected");
+  const lost = Boolean(error) || Boolean(transcript?.steps.some((step) => step.id === "notice:disconnected"));
+  useEffect(() => { if (lost) onLost(reference); }, [lost, onLost, reference]);
+  // Only a stream that brought its run's end says that the log has no line.
+  const empty = !text && !running && !lost && transcript !== undefined && transcript.status !== "running";
+  useEffect(() => { if (empty) onEmpty?.(); }, [empty, onEmpty]);
+  return (
+    <LogText
+      text={text}
+      running={running}
+      empty={error ? null : isPending ? LOADING : running ? "Waiting for the first lines." : "This run streamed no log."}
+      actions={cancel}
+      onText={onText}
+    >
+      {error ? <p role="alert" className="px-3 py-2 text-xs text-err">Could not load the live log: {error.message}</p> : null}
+      {notice?.kind === "setup" ? <p role="status" className="px-3 py-2 text-xs text-warn">{notice.detail}</p> : null}
+    </LogText>
+  );
+}
+
+/** A log's text in a scrolling box, with a button for each source it names. */
+function LogText({ text, running, empty, actions, onText, children }: {
+  text: string;
+  running: boolean;
+  /** What stands in place of the lines while there are none. */
+  empty: string | null;
+  actions?: ReactNode;
+  onText?: () => void;
+  /** Why the text stops short, or could not be read. */
+  children?: ReactNode;
+}) {
+  const [only, setOnly] = useState<string | null>(null);
+  const entries = useMemo(() => logEntries(text), [text]);
   const sources = useMemo(
     () => [...new Set(entries.flatMap((entry) => entry.source ?? []))],
     [entries],
@@ -94,10 +182,6 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
     }
     return texts;
   }, [entries, only]);
-  /** Why the live text stops short: too long to stream on, or the connection is gone. */
-  const notice = transcript?.steps.find((step) => step.id === "notice:degraded" || step.id === "notice:disconnected");
-  const lost = Boolean(error) || Boolean(transcript?.steps.some((step) => step.id === "notice:disconnected"));
-  useEffect(() => { if (lost) onLost(reference); }, [lost, onLost, reference]);
   const hasText = entries.length > 0;
   useEffect(() => { if (hasText) onText?.(); }, [hasText, onText]);
 
@@ -114,7 +198,7 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
   }, []);
 
   return (
-    <section aria-label="Live log" className="flex h-full min-h-0 flex-col">
+    <section aria-label={running ? "Live log" : "Combined log"} className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border-soft px-3 py-2">
         <div role="group" aria-label="Show lines from" className="flex flex-wrap items-center gap-1">
           {sources.length > 0 ? [null, ...sources].map((source) => (
@@ -131,15 +215,10 @@ function LogView({ reference, devUserId, running, cancel, onText, onLost }: Omit
           )) : null}
         </div>
         <div className="flex-1" />
-        {cancel}
+        {actions}
       </div>
-      {error ? <p role="alert" className="px-3 py-2 text-xs text-err">Could not load the live log: {error.message}</p> : null}
-      {notice?.kind === "setup" ? <p role="status" className="px-3 py-2 text-xs text-warn">{notice.detail}</p> : null}
-      {blocks.length === 0 && !error ? (
-        <p role="status" className="px-3 py-2 text-xs text-muted">
-          {isPending ? "Loading the log…" : running ? "Waiting for the first lines." : "This run streamed no log."}
-        </p>
-      ) : null}
+      {children}
+      {hasText || empty === null ? null : <p role="status" className="px-3 py-2 text-xs text-muted">{empty}</p>}
       <div
         ref={box}
         data-testid="live-log-text"

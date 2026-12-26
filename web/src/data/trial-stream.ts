@@ -639,6 +639,7 @@ const artifactSchema = z.object({
     "reward-details",
     "output-archive",
     "output-file",
+    "task-log",
   ]),
   media_type: z.string().min(1),
   size_bytes: z.number().int().nonnegative(),
@@ -740,7 +741,8 @@ export function tracesQueryKey(trialId: string | undefined, devUserId: string, o
   return outputs ? key : ([...key, "without-outputs"] as const);
 }
 
-/** Every trace and output file of a trial; `outputs: false` leaves the outputs, and their archive read, out. Empty when nothing was left. */
+/** Every trace and output file of a trial; `outputs: false` leaves the outputs, and their archive read, out,
+ *  and adds the log the task names. Empty when nothing was left. */
 export async function fetchTrialTraces(
   trialId: string,
   { outputs = true }: { readonly outputs?: boolean } = {},
@@ -749,7 +751,7 @@ export async function fetchTrialTraces(
   const traces: TrialTrace[] = [];
   let cursor = "";
   for (;;) {
-    const query = new URLSearchParams(outputs ? {} : { outputs: "false" });
+    const query = new URLSearchParams(outputs ? {} : { outputs: "false", task_log: "true" });
     if (cursor) query.set("cursor", cursor);
     const search = query.toString();
     const response = await traceResponse(search ? `${path}?${search}` : path);
@@ -763,33 +765,44 @@ export async function fetchTrialTraces(
   }
 }
 
+/** The log a trial's task names, when the run stored one with text in it. */
+export function taskLogOf(traces: readonly TrialTrace[] | undefined): TrialTrace | undefined {
+  return traces?.find((trace) => trace.kind === "task-log" && trace.sizeBytes > 0);
+}
+
+/** A trace, or with `taskLog` the log the task names, which the API serves only when it is asked for. */
+interface TraceRead {
+  readonly taskLog?: boolean;
+}
+
 /** One JSON read of a trace: whole, or its last 4 MiB with `truncated` set; null when the API has none (204) or is older (404). */
-async function fetchTracePreview(trialId: string, name: string, signal?: AbortSignal) {
+async function fetchTracePreview(trialId: string, name: string, signal?: AbortSignal, { taskLog = false }: TraceRead = {}) {
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/artifacts/${name
       .split("/")
       .map(encodeURIComponent)
-      .join("/")}?empty_if_unavailable=true`,
+      .join("/")}?empty_if_unavailable=true${taskLog ? "&task_log=true" : ""}`,
     signal,
     true,
   );
   return payload === null ? null : artifactContentSchema.parse(payload);
 }
 
-/** Agent messages, which are always shown whole; other kinds keep the server's preview. */
-export const AGENT_MESSAGE_KINDS: ReadonlySet<TrialTrace["kind"]> = new Set(["agent-transcript", "agent-trajectory"]);
+/** Agent messages and the task's log, which are always shown whole; other kinds keep the server's preview. */
+export const AGENT_MESSAGE_KINDS: ReadonlySet<TrialTrace["kind"]> = new Set(["agent-transcript", "agent-trajectory", "task-log"]);
 
-/** One trace, scrubbed by the server; an agent trace past one JSON read is read
- *  whole through the streaming download. `null` when it is gone. */
+/** One trace, scrubbed by the server; an agent trace or a task's log past one JSON read
+ *  is read whole through the streaming download. `null` when it is gone. */
 export async function fetchTrialTrace(
   trialId: string,
   name: string,
   signal?: AbortSignal,
+  read: TraceRead = {},
 ): Promise<TrialTraceContent | null> {
-  const wire = await fetchTracePreview(trialId, name, signal);
+  const wire = await fetchTracePreview(trialId, name, signal, read);
   if (wire === null) return null;
   if (wire.truncated && AGENT_MESSAGE_KINDS.has(wire.kind)) {
-    const whole = await fetchTrialTraceDownload(trialId, name, signal);
+    const whole = await fetchTrialTraceDownload(trialId, name, signal, read);
     return { ...toTrace(wire), truncated: false, text: await whole.blob.text() };
   }
   return { ...toTrace(wire), text: wire.text };
@@ -811,11 +824,12 @@ export async function fetchTrialTraceDownload(
   trialId: string,
   name: string,
   signal?: AbortSignal,
+  { taskLog = false }: TraceRead = {},
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
   const path = `/trials/${encodeURIComponent(trialId)}/artifacts/${name
     .split("/")
     .map(encodeURIComponent)
-    .join("/")}/download`;
+    .join("/")}/download${taskLog ? "?task_log=true" : ""}`;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET", signal,
   });
