@@ -552,6 +552,7 @@ it("does not fall back to the workflow's repository on an unlinked lane or let a
   expect(within(target).queryByText(/acme\/toolkit/)).toBeNull();
   expect(within(target).queryByText("Workflow's")).toBeNull();
   expect(within(target).queryByRole("button", { name: /Link|Change|Unlink/ })).toBeNull();
+  expect(screen.getByText("Empty fields use Rex lanes's settings, except Target.")).toBeVisible();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
@@ -678,7 +679,7 @@ it("ignores stale historical service target records when no app repository is li
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
-  expect(screen.getByText(/except Target/)).toBeInTheDocument();
+  expect(screen.getByText("Every lane uses these unless it sets its own on its page, except Target.")).toBeVisible();
   wfView.unmount();
 
   renderCard(
