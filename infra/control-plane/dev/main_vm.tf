@@ -30,9 +30,10 @@ locals {
 
       # `prod` is this deployment's name in the sandboxes root's event_deployments. Renamed
       # there, both stay unset without an error, like any output that root has not applied.
-      # Review finding invalid: this root's event_deployments lists the pull subscriptions of this stack.
-      # The sandboxes root keys its outputs by its own event_deployments (events.tf:21), so the literal
-      # stays. one(var.event_deployments) would fail once a stack pulls two deployments.
+
+      # Review finding invalid (derive the key from this root's event_deployments): that list is this
+      # stack's pull subscriptions, and the sandboxes root keys its outputs by its own list
+      # (infra/sandboxes/events.tf:21). one() would fail once a stack pulls two deployments.
       ge-sandbox-events-subscription     = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_events_subscriptions["prod"], "")
       ge-sandbox-build-logs-subscription = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_build_log_subscriptions["prod"], "")
     } : key => value if value != null && value != ""

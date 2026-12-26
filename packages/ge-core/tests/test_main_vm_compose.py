@@ -717,9 +717,16 @@ def test_sandbox_settings_are_absent_when_unset_and_scoped_to_api_and_worker() -
     for name in ("score-worker", "finish-worker", "web"):
         env = services[name].get("environment", {})
         assert not [k for k in env if k.startswith("GE_SANDBOX_")], name
-    for rel in ("infra/main-vm/startup.sh", "infra/main-vm/ge-release.sh"):
+    forms = (
+        ("infra/main-vm/startup.sh", r'^  "{}:'),
+        ("infra/main-vm/ge-release.sh", r"^\s+{}$"),
+    )
+    for rel, form in forms:
         text = (ROOT / rel).read_text()
-        assert not [k for k in SANDBOX_ENV_KEYS if k not in text], rel
+        missing = [
+            k for k in SANDBOX_ENV_KEYS if not re.search(form.format(k), text, re.M)
+        ]
+        assert not missing, rel
     example = (ROOT / "infra/main-vm/env.example").read_text()
     assert not re.search(r"^GE_SANDBOX_", example, re.MULTILINE)
 
