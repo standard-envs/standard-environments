@@ -648,6 +648,49 @@ def test_outputs_download_a_large_text_output(
         assert ta.open_artifact_download(resolved, name) is None
 
 
+def test_a_lookup_by_name_reads_no_other_large_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the listing and the file asked for are sniffed, each a storage read."""
+    monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    files = {
+        "large.data": b"first large report\n",
+        "other.data": b"second large report\n",
+        "small.log": b"ok\n",
+        "set.tar": _build_tar([("m.txt", b"hi", "file")]),
+    }
+    records = [
+        {"status": "ok", "type": "file", "destination": f"artifacts/{name}"}
+        for name in files
+    ]
+    files["manifest.json"] = json.dumps(records).encode()
+    resolved, store = _stored_resolved(
+        "job-1/trial-1",
+        {f"job-1/trial-1/artifacts/{n}": data for n, data in files.items()},
+    )
+    first = digest_bytes(files["large.data"])
+    large = {first, digest_bytes(files["other.data"])}
+
+    def large_reads(lookup: Callable[[], object]) -> set[str]:
+        """The large outputs *lookup* reads; it must find what it asks for."""
+        store.opened.clear()
+        assert lookup() is not None
+        return large & {digest for digest, _ in store.opened}
+
+    name = "artifacts/small.log"
+    assert large_reads(lambda: ta.read_artifact(resolved, name)) == set()
+    assert large_reads(lambda: ta.open_artifact_download(resolved, name)) == set()
+    assert (
+        large_reads(
+            lambda: ta.read_output_member(resolved, "artifacts/set.tar", "m.txt")
+        )
+        == set()
+    )
+    assert large_reads(
+        lambda: ta.open_artifact_download(resolved, "artifacts/large.data")
+    ) == {first}
+
+
 # -- Cluster 3: live control, agent file, and local/stored reward details ------
 
 

@@ -1149,10 +1149,13 @@ def _output_declaration(record: object) -> tuple[str, str] | None:
 
 
 def _output_catalog(
-    resolved: ResolvedTrialArtifacts, refused: list[tuple[_Entry, int]] | None = None
+    resolved: ResolvedTrialArtifacts,
+    refused: list[tuple[_Entry, int]] | None = None,
+    *,
+    wanted: str | None = None,
 ) -> list[_Entry]:
-    """The manifest's output files and archives that can be opened; *refused*
-    collects the ones too large to serve, each with its size."""
+    """The manifest's openable output files and archives; *refused* collects those too
+    large to serve, with sizes. A lookup of *wanted* sniffs no other large file."""
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
@@ -1226,7 +1229,7 @@ def _output_catalog(
                 entry.kind == "output-file"
                 and found[0] > MAX_OUTPUT_MEMBER_BYTES
                 # Past the cap only text is served, streamed as the run folder does.
-                and not _run_serves(entry)
+                and not (wanted in (None, name) and _run_serves(entry))
             ):
                 # Review finding shown invalid: no incident, so no cap (Code rule
                 # 12). Sparse local files use no disk: 12,000 such rows listed in
@@ -1371,7 +1374,7 @@ def _output_archive(
     return next(
         (
             entry
-            for entry in _output_catalog(resolved)
+            for entry in _output_catalog(resolved, wanted=archive_name)
             if entry.name == archive_name
             and entry.kind == "output-archive"
             and _unmasked(resolved, archive_name)
@@ -1405,7 +1408,7 @@ def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | Non
     return next(
         (
             entry
-            for entry in _output_catalog(resolved)
+            for entry in _output_catalog(resolved, wanted=name)
             if entry.kind == "output-file" and entry.name == name
         ),
         None,
