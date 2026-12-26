@@ -136,6 +136,22 @@ describe("ModuleHost module drawn signal", () => {
     expect(onDrawn).toHaveBeenCalledTimes(1);
   });
 
+  it("calls onModuleDrawn when the slot is missing", async () => {
+    const onDrawn = vi.fn();
+    render(
+      <ModuleHost
+        layout={{ id: "empty", name: "Empty", slots: {} }}
+        slot="main"
+        resources={{}}
+        actions={{}}
+        capabilities={CAPS}
+        onModuleDrawn={onDrawn}
+      />,
+    );
+    expect(await screen.findByText("Empty slot")).toBeInTheDocument();
+    await waitFor(() => expect(onDrawn).toHaveBeenCalledTimes(1));
+  });
+
   it("calls onModuleDrawn when an additional tab is the initial tab", async () => {
     const onDrawn = vi.fn();
     const tabs: LayoutConfig = {

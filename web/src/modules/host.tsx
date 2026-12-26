@@ -286,7 +286,7 @@ export function ModuleHost({
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
   const [openedFor, setOpenedFor] = useState(reopenKey);
-  const totalInstances = slotConfig?.presentation === "stack" ? slotConfig.instances.length : 1;
+  const totalInstances = !slotConfig ? 0 : slotConfig.presentation === "stack" ? slotConfig.instances.length : 1;
   const [drawnIds, setDrawnIds] = useState<ReadonlySet<string>>(() => new Set());
   /** Count each drawn instance and notify once every module the shown slot renders has drawn. */
   const noteModuleDrawn = useCallback((instanceId: string) => {

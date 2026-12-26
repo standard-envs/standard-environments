@@ -359,7 +359,8 @@ export function Workbench({
   // The `files` and `runs` sections read apart from the workspace; opened on one, the page is timed by it.
   useMarkContent(
     !error && !isLoading && !!task && openView !== "files" && openView !== "runs" &&
-    Boolean(drawnFor?.author) && Boolean(drawnFor?.criteria) && (!runModuleShown || Boolean(drawnFor?.run)),
+    Boolean(drawnFor?.author) && (!workbenchLayout.slots.criteria || Boolean(drawnFor?.criteria)) &&
+    (!runModuleShown || Boolean(drawnFor?.run)),
   );
 
   if (error) {

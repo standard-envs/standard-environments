@@ -26,6 +26,24 @@ const lazyHold = vi.hoisted(() => ({
   author: undefined as { promise: Promise<void>; released: boolean } | undefined,
 }));
 
+const layoutState = vi.hoisted(() => ({ omitCriteria: false }));
+
+vi.mock("@/data/layouts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/layouts")>();
+  const withoutCriteria = {
+    ...actual.workbenchLayout,
+    slots: Object.fromEntries(
+      Object.entries(actual.workbenchLayout.slots).filter(([slot]) => slot !== "criteria"),
+    ),
+  };
+  return {
+    ...actual,
+    get workbenchLayout() {
+      return layoutState.omitCriteria ? withoutCriteria : actual.workbenchLayout;
+    },
+  };
+});
+
 vi.mock("@/modules/instruction-editor/module", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/modules/instruction-editor/module")>();
   const Actual = actual.default;
@@ -125,6 +143,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   lazyHold.author = undefined;
+  layoutState.omitCriteria = false;
 });
 
 it("shows the task definition as one column of sections, in order, without opening a draft", async () => {
@@ -412,6 +431,14 @@ it("waits for the instruction module to draw before sending page_load", async ()
     lazyHold.author!.released = true;
     gate.resolve();
   });
+  await loadsSent(1);
+  expect(loads()).toHaveLength(1);
+});
+
+it("sends page_load when the workbench layout has no criteria slot", async () => {
+  layoutState.omitCriteria = true;
+  visitFresh(`/tasks/${TASK_ID}`);
+  renderTaskPage();
   await loadsSent(1);
   expect(loads()).toHaveLength(1);
 });
