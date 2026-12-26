@@ -191,9 +191,9 @@ live stream to ready before opening its shell; `--detach` starts it without a
 shell and prints the start's outcome, the row under `--json`. `attach NAME` opens
 the live sandbox of that name, or the newest ended one to say why it ended; it
 starts a stopped or resuming sandbox, or a stopping one of the caller's, the same
-way. A start that answers `resuming` is followed to ready. `run NAME` of a
-starting or saving sandbox exits 2 and launches nothing, even with a folder of
-that name, which `./NAME` starts from. A running sandbox with a start error is the
+way. A start that answers `resuming` is followed to ready. `run NAME` without
+`--detach` of a starting or saving sandbox exits 2 and launches nothing, even with
+a folder of that name, which `./NAME` starts from. A running sandbox with a start error is the
 exception: `run NAME` prints the error and opens the shell. A followed start that
 ends stopped or failed prints why and opens no shell; for `--detach`, a failed
 start prints the row under `--json` and exits 1. A lost, unreadable or 5xx start
