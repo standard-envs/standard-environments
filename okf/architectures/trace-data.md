@@ -734,6 +734,15 @@ anything, both answer 503 with one sentence, and the reason goes to the log; the
 no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty. The
 settings and the key are in [the runbook](../runbooks/refinement-service.md).
 
+`GET /refinement/refinements` (STA-1641) uses the same owner batches and makes one
+`GET /v1/refinements` call per batch. The workflow query uses current ownership and
+shares for ordinary readers and current ownership alone for admins and devs. The
+service returns the cards and associated records for that claim. Actions are empty for
+shared readers, and the service leaves out saved draft goals, form times and agent
+session IDs and CLIs in shared cards. The app returns the documents as received. With no readable
+workflows it returns an empty array without calling the service. If any batch fails,
+it returns 503 for the whole read. The route answers 404 when the service URL is empty.
+
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
 STA-1397 adds `GET /refinement/evals/{id}/reasons`, `.../tasks/{task}/files` (with `?path=` for
 one file's text) and `.../target`, the repository a task would go to and whether it is public.

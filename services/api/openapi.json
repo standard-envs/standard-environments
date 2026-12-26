@@ -55095,6 +55095,39 @@
         ]
       }
     },
+    "/refinement/refinements": {
+      "get": {
+        "description": "Read the hosted refinement cards and their records for each signed batch.",
+        "operationId": "listRefinementCards",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Listrefinementcards",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Refinement cards across workflows the caller can read",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/workflows": {
       "get": {
         "description": "The service's documents, one for each owner and each 200 of their workflows. One\nthat fails fails them all: a missing one would show its workflows as not refined.",
