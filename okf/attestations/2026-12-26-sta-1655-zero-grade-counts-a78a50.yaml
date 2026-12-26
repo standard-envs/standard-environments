@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent6/sta-1655-zero-grade-counts"
+  at: "2026-12-26T20:14:07.094985Z"
+  kind: reread
+  status: pass
+  method: "Read added level-3 Grades paragraph against workflow-page-run.tsx:141-177, workflow-refinement.tsx:157-159, refinement-client.ts:94-95,776-777, and private bdab69ac5 postgres_board.py:40-88 and page_records.py:89,577-616; other sections were not re-read."
+  details: "Documented level 3 Grades summary and seat table for all-zero reads, absent reads, and safe unread board message."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/sta-1655-zero-grade-counts"
+  at: "2026-12-26T20:14:11.368740Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 300-318 of docs-authoring.md and searched for tasks-agent-traces, graded, and outcomes; other sections were not re-read."
+  details: "Updated tasks-agent-traces-workflow-page-rounds-p in tasks.json to document per-run saved grade counts, 0 graded events, absent reads, and unread board errors."

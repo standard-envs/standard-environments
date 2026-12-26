@@ -1017,6 +1017,12 @@ workflow or lane override exists for the active CLI (both split and legacy agent
 mixed lane-own and workflow-inherited scopes with direct `workflowSettingsHref` edit/clear links;
 `401`/`403`/outage errors route through `SettingFailure`).
 
+On level 3 (`workflow-page-run.tsx`), `Grades` renders any supplied `record.outcomes` as a
+collapsible summary opening to the seat table. When all seven counts are zero, the summary
+reads `"0 graded events"` (`counted(0, "graded event")`) and still opens to the ten column
+headers and any supplied seat rows, with no `vm` footer. Missing `record.outcomes` renders
+nothing, and `record.board` shows the service's safe unread summary independently.
+
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
 record and not the service's (ADR-0092), together with a read-only link to `Settings, Plugins,
 Workflow refinement` (`pluginSettingsHref("workflow-refinement")`, no switch of its own). The
