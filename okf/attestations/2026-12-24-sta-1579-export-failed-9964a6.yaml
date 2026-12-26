@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: searched each for the same export and trace-read terms and found no matching line. The notes were not re-read."
   details: "benchmark-analyze.tsx changed only in the export control (STA-1579)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1579-export-failed"
+  at: "2026-12-26T02:21:12.135359Z"
+  kind: reread
+  status: pass
+  method: "Read the export passage in UI lab consoles and the CSV export section through requested-target fields in ge-analyze-implementation; checked the changed statements against ExportControl, loadRunTraces and runTracesQuery. Other sections were not reread."
+  details: "The warning follows the exported lineup and board revision; a 401 is not retried."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-1579-export-failed"
+  at: "2026-12-26T02:21:12.135359Z"
+  kind: reread
+  status: pass
+  method: "Read the export passage in UI lab consoles and the CSV export section through requested-target fields in ge-analyze-implementation; checked the changed statements against ExportControl, loadRunTraces and runTracesQuery. Other sections were not reread."
+  details: "The warning follows the exported lineup and board revision; a 401 is not retried."
