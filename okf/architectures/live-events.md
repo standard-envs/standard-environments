@@ -25,6 +25,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
   - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/components/refinements.tsx"
   - resource: "web/src/components/measured-verdicts.tsx"
   - resource: "web/src/data/comparison-verdicts.ts"
   - resource: "web/src/lib/query-client.ts"
@@ -82,6 +83,7 @@ covers:
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
+  - "web/src/components/refinements.test.tsx"
   - "web/src/components/measured-verdicts.tsx"
   - "web/src/data/comparison-verdicts.ts"
   - "web/src/lib/api-transport.ts"
@@ -1138,6 +1140,12 @@ immediately. The old one can still have a batch queued from before the swap, so 
 tab listens until its `end`. After `ready`, the tab accepts old frames only for
 subjects the replacement admitted. A quiet, completed drain adds no reads for unchanged subjects.
 A change heard on both streams can still cause another read.
+
+The Refinements page (STA-1651) uses `trace_folders:<viewer>` to refresh the workflow
+scope and the signed card list. It also re-reads cards on `refinement:<workflow>`
+for every workflow in scope, including workflows with no cards. After a scope notice
+or a recovered gap, it withholds card responses from reads begun before that revision.
+It displays cards from the current workflow list after both reads succeed.
 
 A further change opens a replacement even if the current stream has sent
 neither an id nor `ready`. In that case the tab cannot request retirement.

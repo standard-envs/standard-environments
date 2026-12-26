@@ -1,23 +1,148 @@
 "use client";
 
-import { useMarkContent } from "@/lib/page-reads";
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { useEffect, useState } from "react";
 
-/** Evaluations Refinements section; lists broken-down sessions and their plans and builds. */
+import { workflowRoundHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { fetchRefinementCards, refinementCardsKey, type RefinementCard } from "@/data/refinement-cards-client";
+import { fetchTraceFolders, traceKeys, type TraceFolder } from "@/data/traces-client";
+import { useIdentity } from "@/lib/identity";
+import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
+import { useMarkContent } from "@/lib/page-reads";
+import { formatViewerDate, formatViewerTime } from "@/lib/utils";
+
+import { RoundChip, RoundSteps } from "./workflow-round";
+
+/** Keep each viewer's mounted list and live revision together. */
 export function Refinements() {
-  useMarkContent(true);
+  const { identity } = useIdentity();
+  return <RefinementList key={identity.userId} viewer={identity.userId} />;
+}
+
+/** Read one signed list and refresh it on scope changes or a readable workflow's notices. */
+function RefinementList({ viewer }: { viewer: string }) {
+  const live = useLiveEvents();
+  const visibility = liveSubject.traceFolders(viewer);
+  const [visibilityRevision, setVisibilityRevision] = useState(() => live?.heardRevision(visibility ?? "") ?? 0);
+  const foldersKey = traceKeys.folders(viewer);
+  const cardsKey = refinementCardsKey(viewer);
+  const folders = useQuery({
+    queryKey: foldersKey,
+    queryFn: ({ signal }) => fetchTraceFolders(signal),
+    refetchOnMount: "always",
+  });
+  const scoped = folders.isSuccess && folders.isFetchedAfterMount;
+  const cards = useQuery({
+    queryKey: cardsKey,
+    queryFn: async ({ signal }) => {
+      const revision = live?.heardRevision(visibility ?? "") ?? 0;
+      return { revision, rows: await fetchRefinementCards(signal) };
+    },
+    enabled: scoped,
+    refetchOnMount: "always",
+    retry: false,
+    staleTime: 0,
+  });
+  useEffect(() => {
+    if (!live || !visibility) return;
+    return live.add([visibility], /** Hide any read that started before this visibility change. */ () => {
+      setVisibilityRevision(live.heardRevision(visibility));
+    }, undefined, false);
+  }, [live, visibility]);
+  useLiveSubjects([visibility], foldersKey);
+  useLiveSubjects([visibility, ...(folders.data ?? []).map((folder) => liveSubject.refinement(folder.folder_id))], cardsKey);
+
+  const error = folders.error ?? cards.error;
+  const current = scoped && !folders.isFetching && cards.isFetchedAfterMount && cards.data?.revision === visibilityRevision;
+  const byWorkflow = new Map(folders.data?.map((folder) => [folder.folder_id, folder]));
+  const visible = current && cards.data ? cards.data.rows.flatMap((card) => {
+    const folder = byWorkflow.get(card.workflowId);
+    return folder ? [{ card, folder }] : [];
+  }) : [];
+  useMarkContent(Boolean(error) || current);
+
   return (
     <section aria-label="Refinements" className="surface-card mb-4 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
+      <div className="border-b border-border-soft bg-elev/65 px-4 py-2.5">
         <span className="section-label">Refinements</span>
       </div>
-      <div className="space-y-3 p-4">
-        <p className="text-[12.5px] text-muted">
-          One entry per broken-down session: what you typed and every plan and build made from it.
+      {error ? (
+        <ListNotice error={error} cardsRead={!folders.error} retry={() => {
+          if (folders.error) void folders.refetch({ cancelRefetch: false });
+          else void cards.refetch({ cancelRefetch: false });
+        }} />
+      ) : current && visible.length > 0 ? (
+        <ul aria-label="Saved refinement cards" className="divide-y divide-border-soft">
+          {visible.map(({ card, folder }) => (
+            <li key={JSON.stringify([card.workflowId, card.workRun, card.workRun === null ? card.tree : null])}>
+              <SavedRefinement card={card} folder={folder} owned={folder.owner_id === viewer} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p role="status" className="p-4 text-[12.5px] text-muted">
+          {current ? (byWorkflow.size ? "No saved refinements yet." : "No workflows available.") : "Loading refinements…"}
         </p>
-        <p role="status" className="font-mono text-[11px] text-faint">
-          No runs yet.
-        </p>
-      </div>
+      )}
     </section>
   );
+}
+
+/** Show a refused, unconfigured or failed read in place of its results. */
+function ListNotice({ error, cardsRead, retry }: { error: Error; cardsRead: boolean; retry: () => void }) {
+  const status = error instanceof DatasetRequestError ? error.status : undefined;
+  if (status === 401 || status === 403) {
+    return <p role="alert" className="p-4 text-[12.5px] text-err">You don’t have access to refinements.</p>;
+  }
+  if (cardsRead && status === 404) {
+    return <p role="status" className="p-4 text-[12.5px] text-muted">Refinement service is not configured.</p>;
+  }
+  return (
+    <div role="alert" className="flex items-center gap-3 p-4 text-[12.5px] text-err">
+      Could not read refinements.
+      <button type="button" className="button-secondary" onClick={retry}>Retry</button>
+    </div>
+  );
+}
+
+/** Show the supplied card and the plans for its builds in service order. */
+function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder: TraceFolder; owned: boolean }) {
+  const identity = card.workRun ? `Run ${card.workRun}` : `Session ${card.tree}`;
+  return (
+    <article aria-label={card.title ?? identity} className="space-y-2 px-4 py-3">
+      {card.title && <h2 className="break-words text-sm font-semibold text-ink">{card.title}</h2>}
+      <p className="flex flex-wrap gap-x-3 gap-y-0.5 break-all text-[11px] text-muted">
+        <span>{folder.name}</span>
+        <span>{identity}</span>
+        {card.workRun && <span>Session {card.tree}</span>}
+        {card.createdAt && <span>Started <CardTime value={card.createdAt} /></span>}
+        {owned && card.formSavedAt && <span>Form saved <CardTime value={card.formSavedAt} /></span>}
+        {owned && card.agentSession && <span>Agent session {card.agentSession.cli} · {card.agentSession.id}</span>}
+      </p>
+      {card.goal && <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">{card.goal}</p>}
+      <RoundSteps stages={card.selected.stages} />
+      {card.selected.failure && <p className="break-words text-[11.5px] text-err">{card.selected.failure}</p>}
+      <ol aria-label="Plans" className="space-y-1">
+        {card.rounds.map((round) => (
+          <li key={round.id} className="flex flex-wrap items-center gap-2 text-[11.5px]">
+            <Link
+              className="text-accent underline underline-offset-2"
+              href={workflowRoundHref(card.workflowId, round.id)}
+              prefetch={false}
+            >
+              {round.id === card.selected.id ? "Open selected plan" : `Open plan ${round.id}`}
+            </Link>
+            <RoundChip status={round.status} />
+          </li>
+        ))}
+      </ol>
+    </article>
+  );
+}
+
+/** Show a saved timestamp in the viewer's local time. */
+function CardTime({ value }: { value: string }) {
+  return <time dateTime={value}>{formatViewerDate(value)} {formatViewerTime(value)}</time>;
 }

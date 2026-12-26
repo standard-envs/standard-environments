@@ -241,8 +241,9 @@ on. It covers what a row and each status say, what an eval's page shows while it
 gate round shows and what each score is (STA-1397), and who may cancel an eval and what Cancel
 does. STA-1397 also says what a round's reasons and a draft's missing setup are, what Files shows
 and cuts, and what Accept, Take and Drop do, cost and read afterwards.
-Its Refinements section (`tasks-refinements`, STA-1641) documents the list API, batch
-shape, workflow visibility, shared card fields, and the empty, unconfigured and failed responses.
+Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the card fields,
+plan links, live refresh and Retry, and the list API's batch shape, workflow visibility,
+shared card fields, and empty, unconfigured and failed responses.
 Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403) says who can start
 a refinement from a run, what to fill in and what keeps Start off, what starting one is charged
 to, that it stops at its plan, what a row shows and offers, and who can read the typed text.

@@ -101,12 +101,12 @@ const stageSchema = z.object({
   ended_at: z.string().nullable(),
 });
 /** A round's steps; the service lists them in their own order, so their `position` is not read. */
-function stagesOf(stages: z.infer<typeof stageSchema>[]): RefinementStage[] {
+export function stagesOf(stages: z.infer<typeof stageSchema>[]): RefinementStage[] {
   return stages.map((stage) => ({ label: stage.label, status: stage.status, startedAt: stage.started_at, endedAt: stage.ended_at }));
 }
 /** A round's run: its folder, which the service knows it by, and the app's own name where it has one. */
 const runFields = { lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional() };
-const roundSchema = z.object({
+export const roundSchema = z.object({
   id: z.string(),
   // "lane", "master" or "custom".
   kind: z.string(),

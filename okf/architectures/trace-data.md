@@ -68,6 +68,8 @@ sources:
   - resource: "web/src/components/trace-drop-zone.tsx"
   - resource: "web/src/components/workflow-keys.tsx"
   - resource: "web/src/data/traces-client.ts"
+  - resource: "web/src/data/refinement-cards-client.ts"
+  - resource: "web/src/components/refinements.tsx"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
@@ -100,6 +102,8 @@ covers:
   - "web/src/components/agent-traces.test.tsx"
   - "web/src/components/workflow-proxy-line.test.tsx"
   - "web/src/data/traces-client.test.ts"
+  - "web/src/data/refinement-cards-client.test.ts"
+  - "web/src/components/refinements.test.tsx"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
   - "services/api/tests/test_trace_upload_finalize.py"
@@ -754,6 +758,16 @@ shared readers, and the service leaves out saved draft goals, form times and age
 session IDs and CLIs in shared cards. The app returns the documents as received. With no readable
 workflows it returns an empty array without calling the service. If any batch fails,
 it returns 503 for the whole read. The route answers 404 when the service URL is empty.
+
+Evaluations → Refinements (STA-1651) joins card text and builds within each signed
+document. Every build must match the card's workflow. The page preserves the supplied
+build order and selected round, interleaves cards by the service's descending
+timestamp strings, and preserves input order for ties. Cards with no work run are
+identified by workflow and session. The page shows only titles and goals the service
+supplies and shows supplied form times and agent sessions to workflow owners.
+Plan links use the card's workflow and the named round. Separate messages cover denied
+reads, an unconfigured service, and a successful empty list. Other failures replace
+the cards with a Retry button.
 
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
 STA-1397 adds `GET /refinement/evals/{id}/reasons`, `.../tasks/{task}/files` (with `?path=` for
