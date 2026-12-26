@@ -28,7 +28,7 @@ from ge_api.services.retained_job_metrics import settled_cost
 from ge_api.services.trial_artifacts import team_member_inventory
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.team_evidence import (
-    UNSTARTED_EXITS,
+    is_unstarted_exit,
     parse_team_evidence,
     seat_may_have_worked,
     team_inventory_signals,
@@ -179,7 +179,7 @@ async def backfill_cache_write_tokens(
 def _seat_raw_exit(raw_exits: Mapping[str, tuple[object, ...]], seat: str) -> object:
     """Return unstarted exit only when every raw exit for *seat* was unstarted."""
     values = raw_exits.get(seat)
-    if values and all(value in UNSTARTED_EXITS for value in values):
+    if values and all(is_unstarted_exit(value) for value in values):
         return values[0]
     return None
 

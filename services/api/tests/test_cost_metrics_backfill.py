@@ -874,3 +874,194 @@ async def test_team_member_inventory_uses_single_any_array_bind_past_32767() -> 
     assert "ANY (" in str(compiled)
     assert len(compiled.params) == 1
     assert len(next(iter(compiled.params.values()))) == 32_768
+
+
+async def test_cost_backfill_handles_unhashable_exits_and_tricky_path_names(
+    tmp_path: Path,
+) -> None:
+    """List/dict exits never raise TypeError; path parity holds for agent/steps."""
+    from types import SimpleNamespace
+    from typing import cast
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from ge_api.db.tables import TrialTeamMember
+    from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
+    from ge_api.services.retained_agent_metadata import (
+        TeamTraceCoverage,
+        collect_retained_agent_metrics,
+        collect_team_trace_coverage,
+    )
+    from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+
+    assert "summary" not in TeamTraceCoverage.__slots__
+
+    # 1. List/dict raw exit in payload does not raise TypeError and still blocks.
+    for idx, bad_exit in enumerate((["not_started"], {"kind": "not_started"})):
+        tdir = tmp_path / f"bad_exit_{idx}"
+        _write_seat_trace(tdir, "alpha", 0.20)
+        trial = _team_trial(
+            COSTED_ID,
+            tdir,
+            payload={
+                "agent_result": {
+                    "metadata": {
+                        "team": {"seats": {"beta": {"cli": "codex", "exit": bad_exit}}}
+                    }
+                }
+            },
+        )
+        members = [
+            TrialTeamMember(
+                trial_id=COSTED_ID,
+                seat_name="alpha",
+                observed_cli="codex",
+                lifecycle_status="completed",
+            ),
+            TrialTeamMember(
+                trial_id=COSTED_ID,
+                seat_name="beta",
+                observed_cli="codex",
+                lifecycle_status="unknown",
+            ),
+        ]
+        session = SimpleNamespace(
+            scalars=AsyncMock(side_effect=[[trial], members]),
+            get=AsyncMock(return_value=None),
+            add=lambda _row: None,
+        )
+        report = await backfill_cost_metrics(
+            cast(AsyncSession, session), agent_name="custom-swarm"
+        )
+        assert report.updated == 0
+        assert trial.cost_usd is None
+
+    # 2. Root-only agent/trajectory.json inside a trial dir named "agent" is refused.
+    root_named_agent = tmp_path / "agent"
+    _trajectory(root_named_agent, {"total_cost_usd": 0.40})
+    cov_root = collect_team_trace_coverage(root_named_agent, team=True)
+    assert cov_root is not None
+    assert cov_root.all_seat_traces is False
+    assert cov_root.priced_seats == frozenset()
+    assert cov_root.priced_paths == frozenset()
+    assert cov_root.priced_count == 0
+    agent_seat_member = [
+        TrialTeamMember(
+            trial_id=COSTED_ID,
+            seat_name="agent",
+            observed_cli="codex",
+            lifecycle_status="completed",
+            trajectory_path="agent/agent/trajectory.json",
+        )
+    ]
+    root_agent_trial = _team_trial(COSTED_ID, root_named_agent)
+    root_agent_session = SimpleNamespace(
+        scalars=AsyncMock(side_effect=[[root_agent_trial], agent_seat_member]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    assert (
+        await backfill_cost_metrics(
+            cast(AsyncSession, root_agent_session), agent_name="custom-swarm"
+        )
+    ).updated == 0
+    assert root_agent_trial.cost_usd is None
+
+    # 3. Real seat named "agent" passes retention + cost coverage parity.
+    real_seat_agent = tmp_path / "seat_named_agent"
+    _write_seat_trace(real_seat_agent, "agent", 0.30)
+    ret_seat = collect_retained_agent_metrics(real_seat_agent, team=True)
+    cov_seat = collect_team_trace_coverage(real_seat_agent, team=True)
+    assert ret_seat is not None and ret_seat["trajectories"][0]["name"] == "agent"
+    assert cov_seat is not None
+    assert cov_seat.all_seat_traces is True
+    assert cov_seat.priced_seats == frozenset({"agent"})
+    assert cov_seat.priced_origins == frozenset({"agent"})
+    assert cov_seat.priced_paths == frozenset({"agent/agent/trajectory.json"})
+    seat_agent_trial = _team_trial(
+        COSTED_ID,
+        real_seat_agent,
+        payload={RETAINED_METRICS_KEY: ret_seat},
+    )
+    seat_agent_session = SimpleNamespace(
+        scalars=AsyncMock(side_effect=[[seat_agent_trial], agent_seat_member]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    assert (
+        await backfill_cost_metrics(
+            cast(AsyncSession, seat_agent_session), agent_name="custom-swarm"
+        )
+    ).updated == 1
+    assert seat_agent_trial.cost_usd == 0.30
+
+    # 4. Real step named "agent" passes retention + cost coverage parity.
+    step_named_agent = tmp_path / "step_named_agent"
+    _write_seat_trace(step_named_agent, "alpha", 0.25, step="agent")
+    ret_step = collect_retained_agent_metrics(step_named_agent, team=True)
+    cov_step = collect_team_trace_coverage(step_named_agent, team=True)
+    assert ret_step is not None and ret_step["trajectories"][0]["name"] == "agent/alpha"
+    assert cov_step is not None
+    assert cov_step.all_seat_traces is True
+    assert cov_step.priced_origins == frozenset({"agent/alpha"})
+    assert cov_step.priced_paths == frozenset(
+        {"steps/agent/agent/alpha/trajectory.json"}
+    )
+    step_member = [
+        TrialTeamMember(
+            trial_id=COSTED_ID,
+            seat_name="alpha",
+            observed_cli="codex",
+            lifecycle_status="completed",
+            trajectory_path="steps/agent/agent/alpha/trajectory.json",
+        )
+    ]
+    step_agent_trial = _team_trial(
+        COSTED_ID, step_named_agent, payload={RETAINED_METRICS_KEY: ret_step}
+    )
+    step_agent_session = SimpleNamespace(
+        scalars=AsyncMock(side_effect=[[step_agent_trial], step_member]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    assert (
+        await backfill_cost_metrics(
+            cast(AsyncSession, step_agent_session), agent_name="custom-swarm"
+        )
+    ).updated == 1
+    assert step_agent_trial.cost_usd == 0.25
+
+    # 5. Trial directory beneath a parent named "steps" keeps root seat origin/path.
+    under_steps = tmp_path / "steps" / "trial_under_steps"
+    _write_seat_trace(under_steps, "alpha", 0.18)
+    ret_under = collect_retained_agent_metrics(under_steps, team=True)
+    cov_under = collect_team_trace_coverage(under_steps, team=True)
+    assert ret_under is not None and ret_under["trajectories"][0]["name"] == "alpha"
+    assert cov_under is not None
+    assert cov_under.all_seat_traces is True
+    assert cov_under.priced_origins == frozenset({"alpha"})
+    assert cov_under.priced_paths == frozenset({"agent/alpha/trajectory.json"})
+    under_member = [
+        TrialTeamMember(
+            trial_id=COSTED_ID,
+            seat_name="alpha",
+            observed_cli="codex",
+            lifecycle_status="completed",
+            trajectory_path="agent/alpha/trajectory.json",
+        )
+    ]
+    under_trial = _team_trial(
+        COSTED_ID, under_steps, payload={RETAINED_METRICS_KEY: ret_under}
+    )
+    under_session = SimpleNamespace(
+        scalars=AsyncMock(side_effect=[[under_trial], under_member]),
+        get=AsyncMock(return_value=None),
+        add=lambda _row: None,
+    )
+    assert (
+        await backfill_cost_metrics(
+            cast(AsyncSession, under_session), agent_name="custom-swarm"
+        )
+    ).updated == 1
+    assert under_trial.cost_usd == 0.18

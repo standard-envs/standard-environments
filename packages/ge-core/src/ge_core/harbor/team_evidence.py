@@ -311,7 +311,12 @@ def _classify(
 
 
 #: Raw launcher exit strings meaning a seat never started a model process.
-UNSTARTED_EXITS = frozenset({"not_started", "not_installed"})
+UNSTARTED_EXITS: tuple[str, ...] = ("not_started", "not_installed")
+
+
+def is_unstarted_exit(value: object) -> bool:
+    """Whether *value* is an unstarted launcher exit string (safe on unhashables)."""
+    return isinstance(value, str) and value in UNSTARTED_EXITS
 
 
 def seat_may_have_worked(
@@ -325,7 +330,7 @@ def seat_may_have_worked(
     return (
         cli != "script"
         and status not in NEVER_WORKED
-        and raw_exit not in UNSTARTED_EXITS
+        and not is_unstarted_exit(raw_exit)
         and assigned is not False
     )
 

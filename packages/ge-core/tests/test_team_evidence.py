@@ -1478,6 +1478,25 @@ def test_team_inventory_signals_and_shared_worked_predicate(tmp_path: Path) -> N
         )
         is False
     )
+    for bad_exit in (["not_started"], {"exit": "not_started"}):
+        assert (
+            seat_may_have_worked(
+                cli="codex", status="unknown", assigned=None, raw_exit=bad_exit
+            )
+            is True
+        )
+        parsed_bad = parse_team_evidence(
+            None,
+            {
+                "agent_result": {
+                    "metadata": {
+                        "team": {"seats": {"alpha": {"cli": "codex", "exit": bad_exit}}}
+                    }
+                }
+            },
+        )
+        assert parsed_bad.usage is not None
+        assert parsed_bad.usage.untraced_seats == 1
 
     bare = tmp_path / "bare"
     _write_json(

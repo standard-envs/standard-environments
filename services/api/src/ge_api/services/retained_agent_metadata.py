@@ -21,6 +21,7 @@ from ge_cli_core.harbor.safe_read import (
 )
 from ge_cli_core.models.model_providers import effort_log_field
 from ge_cli_core.scrubber import scrub as shape_scrub
+from ge_cli_core.task_layout import STEPS_DIR, is_step_name
 from ge_cli_core.team import SEAT_PATH
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.harbor.step_agents import agent_skipped
@@ -242,7 +243,7 @@ def _agent_directories(
         for agent in agents:
             seats: list[TaskPath] = []
             # A linked folder stays itself, so its step's coverage is incomplete.
-            if not _local_agent_dir_is_linked(agent):
+            if not _local_agent_dir_is_linked(agent, boundary=trial_dir):
                 traced = _traced_seats(records.get(agent.parent.name))
                 seats = _team_seat_directories(trial_dir, agent, traced)
             found += seats or [agent]
@@ -311,22 +312,75 @@ def _trial_boundary(agent_dir: TaskPath) -> TaskPath:
     return agent_dir
 
 
-def _local_agent_dir_is_linked(agent_dir: TaskPath) -> bool:
+def _local_agent_dir_is_linked(
+    agent_dir: TaskPath, *, boundary: TaskPath | None = None
+) -> bool:
     """True when any segment from the trial boundary through *agent_dir* is linked."""
     if not isinstance(agent_dir, Path):
         return False
-    boundary = _trial_boundary(agent_dir)
+    root = boundary if isinstance(boundary, Path) else _trial_boundary(agent_dir)
     current = agent_dir
     while True:
         if current.is_symlink():
             return True
-        if current == boundary or current.parent == current:
+        if current == root or current.parent == current:
             return False
         current = current.parent
 
 
-def _trajectory_name(agent_dir: TaskPath) -> str:
+def _relative_agent_parts(
+    trial_dir: TaskPath, agent_dir: TaskPath
+) -> tuple[str, ...] | None:
+    """Relative path components of *agent_dir* inside *trial_dir*, or None."""
+    try:
+        return agent_dir.relative_to(trial_dir).parts
+    except ValueError:
+        return None
+
+
+def _seat_trace_origin(
+    trial_dir: TaskPath, agent_dir: TaskPath
+) -> tuple[str, str, str] | None:
+    """Return `(seat, origin, rel_path)` only for a seat dir inside *trial_dir*."""
+    parts = _relative_agent_parts(trial_dir, agent_dir)
+    if parts is None:
+        return None
+    if len(parts) == 2 and parts[0] == "agent":
+        seat = parts[1]
+        if SEAT_PATH.fullmatch(f"agent/{seat}/trajectory.json"):
+            return seat, seat, f"agent/{seat}/trajectory.json"
+        return None
+    if (
+        len(parts) == 4
+        and parts[0] == STEPS_DIR
+        and is_step_name(parts[1])
+        and parts[2] == "agent"
+    ):
+        step, seat = parts[1], parts[3]
+        if SEAT_PATH.fullmatch(f"agent/{seat}/trajectory.json"):
+            return (
+                seat,
+                f"{step}/{seat}",
+                f"{STEPS_DIR}/{step}/agent/{seat}/trajectory.json",
+            )
+    return None
+
+
+def _trajectory_name(agent_dir: TaskPath, *, trial_dir: TaskPath | None = None) -> str:
     """The seat, step, or `<step>/<seat>` whose trajectory *agent_dir* holds."""
+    if trial_dir is not None:
+        if origin := _seat_trace_origin(trial_dir, agent_dir):
+            return origin[1]
+        parts = _relative_agent_parts(trial_dir, agent_dir)
+        if (
+            parts is not None
+            and len(parts) == 3
+            and parts[0] == STEPS_DIR
+            and is_step_name(parts[1])
+            and parts[2] == "agent"
+        ):
+            return parts[1]
+        return trial_dir.name
     if agent_dir.parent.name != "agent":
         return agent_dir.parent.name
     step = agent_dir.parent.parent
@@ -480,6 +534,7 @@ def _collect_agent_metadata(
     documents: Iterable[Mapping[str, Any] | None],
     *,
     session_budget: _RetainedSessionBudget | None = None,
+    trial_dir: TaskPath | None = None,
 ) -> _RetainedAgents:
     """Stream bounded files into usage, effort and agent projections."""
     budget = (
@@ -550,7 +605,7 @@ def _collect_agent_metadata(
     summary = summarize_trajectories(projections, metrics)
     summary["trajectories"] = [
         {
-            "name": _trajectory_name(path),
+            "name": _trajectory_name(path, trial_dir=trial_dir),
             "model_name": agent.get("model_name")
             if isinstance(agent := (projection or {}).get("agent"), Mapping)
             else None,
@@ -582,7 +637,10 @@ def _collect_retained_agent_evidence(
     """Enumerate each expected agent once for ingestion's retained projections."""
     agents = _agent_directories(trial_dir, team=team)
     return _collect_agent_metadata(
-        agents, _atif_documents(agents), session_budget=session_budget
+        agents,
+        _atif_documents(agents),
+        session_budget=session_budget,
+        trial_dir=trial_dir,
     )
 
 
@@ -597,7 +655,6 @@ def collect_retained_agent_metrics(
 class TeamTraceCoverage:
     """Retained ATIF metrics together with verified seat-trace origins on disk."""
 
-    summary: dict[str, Any]
     metrics: dict[str, Any] | None
     all_seat_traces: bool
     priced_seats: frozenset[str]
@@ -613,7 +670,7 @@ def collect_team_trace_coverage(
     agents = _agent_directories(trial_dir, team=team)
     if not agents:
         return None
-    read = _collect_agent_metadata(agents, _atif_documents(agents))
+    read = _collect_agent_metadata(agents, _atif_documents(agents), trial_dir=trial_dir)
     if read.summary is None:
         return None
     all_seats = True
@@ -624,30 +681,21 @@ def collect_team_trace_coverage(
     for agent_dir, entry in zip(
         agents, read.summary.get("trajectories") or (), strict=True
     ):
-        is_seat = (
-            agent_dir.parent.name == "agent"
-            and SEAT_PATH.fullmatch(f"agent/{agent_dir.name}/trajectory.json")
-            is not None
-        )
+        origin = _seat_trace_origin(trial_dir, agent_dir)
+        is_seat = origin is not None
         all_seats = all_seats and is_seat
         entry_metrics = entry.get("metrics") if isinstance(entry, Mapping) else None
         if (
-            is_seat
+            origin is not None
             and isinstance(entry_metrics, Mapping)
             and atif_number(entry_metrics, "total_cost_usd") is not None
         ):
-            seat = agent_dir.name
-            step = agent_dir.parent.parent
+            seat, trace_origin, rel_path = origin
             priced_seats.add(seat)
-            priced_origins.add(_trajectory_name(agent_dir))
-            priced_paths.add(
-                f"steps/{step.name}/agent/{seat}/trajectory.json"
-                if step.parent.name == "steps"
-                else f"agent/{seat}/trajectory.json"
-            )
+            priced_origins.add(trace_origin)
+            priced_paths.add(rel_path)
             priced_count += 1
     return TeamTraceCoverage(
-        summary=read.summary,
         metrics=complete_metrics(read.summary) or None,
         all_seat_traces=all_seats,
         priced_seats=frozenset(priced_seats),
