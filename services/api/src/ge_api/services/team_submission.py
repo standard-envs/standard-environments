@@ -63,6 +63,7 @@ from ge_api.services.jobs import (
     _refuse_a_gateway_tier_without_effort,
     _refuse_a_tiered_model_without_effort,
     active_task_job,
+    endpoint_option_kwargs,
     estimate_task_job_usd,
     gateway_option_models,
     launch_judge_env,
@@ -636,14 +637,17 @@ class TeamLaunch:
             raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
         return intent
 
-    async def _owner_binding(
-        self, seat: TeamTargetSeat, choice: SeatTarget, versions: Mapping[str, str]
+    def _owner_binding(
+        self,
+        seat: TeamTargetSeat,
+        choice: SeatTarget,
+        versions: Mapping[str, str],
+        intent: PlatformGatewayIntent,
     ) -> dict[str, Any]:
         """What *seat* runs on the platform's gateway: `_seat_binding`'s record with no
         kind of saved key, and what a self-hosted model's endpoint said of it."""
         if choice.compaction is not None:
             raise JobSubmissionRefused("unsupported team seat option")
-        intent = await self._gateway_intent(seat, own_key=False)
         model = intent.plan.gateway_model
         try:
             route = team_owner_route(seat.cli, model)
@@ -663,11 +667,32 @@ class TeamLaunch:
             **_self_hosted_record(intent),
         }
 
+    async def preview_endpoint_options(self, seat: TeamTargetSeat) -> None:
+        """Check an explicit self-hosted choice without reserving its deployment."""
+        if (
+            seat.credential_id is None
+            and seat.options
+            and seat.model
+            and is_self_hosted_alias(seat.model)
+        ):
+            facts = await owned_alias_facts(
+                self.session, user_id=self.principal.user_id, aliases=[seat.model]
+            )
+            served = facts.get(seat.model)
+            endpoint_option_kwargs(
+                seat.cli, seat.options, served.catalog_model if served else None
+            )
+
     async def _catalog_options(
-        self, seat: TeamTargetSeat, selected: dict[CredentialRole, Any]
+        self,
+        seat: TeamTargetSeat,
+        selected: dict[CredentialRole, Any],
+        intent: PlatformGatewayIntent | None,
     ) -> dict[str, Any]:
         """A catalog seat's options, once its model, route and level pass what a
         single-agent launch of that harness must."""
+        if intent is not None and intent.endpoint_model is not None:
+            return endpoint_option_kwargs(seat.cli, seat.options, intent.endpoint_model)
         row = self.catalogs.provider_for_harness(seat.cli)
         read: dict[str, Any] = {
             "session": self.session,
@@ -675,7 +700,8 @@ class TeamLaunch:
         }
         if seat.gateway:
             key = selected.get(CredentialRole.AGENT)
-            intent = await self._gateway_intent(seat, own_key=key is not None)
+            if intent is None:
+                intent = await self._gateway_intent(seat, own_key=True)
             model = intent.plan.gateway_model
             kwargs = launch_option_kwargs(
                 row,
@@ -741,14 +767,19 @@ class TeamLaunch:
             try:
                 selected = await self._own_key(seat, launch)
                 own = selected.get(CredentialRole.AGENT)
+                intent = (
+                    await self._gateway_intent(seat, own_key=False)
+                    if isinstance(choice, SeatTarget) and seat.gateway and own is None
+                    else None
+                )
                 options = (
-                    await self._catalog_options(seat, selected)
+                    await self._catalog_options(seat, selected, intent)
                     if isinstance(choice, SeatTarget)
                     else {}
                 )
                 binding = (
-                    await self._owner_binding(seat, choice, launch.harness_versions)
-                    if isinstance(choice, SeatTarget) and seat.gateway and own is None
+                    self._owner_binding(seat, choice, launch.harness_versions, intent)
+                    if isinstance(choice, SeatTarget) and intent is not None
                     else await _seat_binding(
                         self.session,
                         self.catalogs,

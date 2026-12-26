@@ -523,8 +523,7 @@ export interface AgentCatalogModel {
   readonly harborModelName: string;
   /** The accepted selection ID when the picker offers the Harbor name instead. */
   readonly gatewaySelectionId?: string;
-  /** Catalog provider id ("openrouter", "cheaperinference") for gateway rows;
-   *  absent for direct and self-hosted catalogs. Labels derive from it. */
+  /** Catalog provider for gateway options, including self_hosted for an endpoint. */
   readonly provider?: string;
   readonly displayName: string;
   /* Null for subscription-CLI catalogs — the subscription pays, not the

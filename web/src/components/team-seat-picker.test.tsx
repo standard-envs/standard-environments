@@ -31,9 +31,12 @@ const SERVERS = [server("one", "studio box", "sh-1a2b3c4d-qwen"), server("two", 
 /** A harness both of those servers can run. */
 const hosted: AgentRosterEntry = {
   ...keyed("hosted"),
+  launchOptions: [{ name: "reasoning_effort", kind: "enum", source: "cli_flag",
+    catalogField: "efforts", choices: ["low", "high"], gatewayProviders: ["self_hosted"] }],
   routing: { ...keyed("hosted").routing, selfHostedSmokeProven: true },
   selfHostedModels: { state: "gateway_proven", freshness: "fresh", choices: SERVERS.map((item) => item.models[0]!.gatewayAlias),
-    models: SERVERS.map(({ models: [served] }) => ({ ...model(served!.gatewayAlias, { free: true }), harborModelName: `openai/${served!.gatewayAlias}` })) },
+    models: SERVERS.map(({ models: [served] }, index) => ({ ...model(served!.gatewayAlias, { free: true }),
+      provider: "self_hosted", efforts: index ? [] : ["high"], harborModelName: `openai/${served!.gatewayAlias}` })) },
 };
 
 // `cut` has a roster page that ends before the key's second model.
@@ -94,6 +97,20 @@ it("offers one model on two of the viewer's servers under each server's name", a
   expect(change.mock.lastCall?.[0]).toEqual({ harness: "hosted", providerModelId: "sh-9f8e7d6c-qwen", gateway: "litellm" });
   await userEvent.selectOptions(route, "Unsloth Studio · studio box");
   expect(change.mock.lastCall?.[0]).toMatchObject({ providerModelId: "sh-1a2b3c4d-qwen" });
+});
+
+it("sends the selected server's effort and resets it on a server change", async () => {
+  const change = show("hosted", "aion-labs/aion-2.0");
+  const route = await screen.findByRole("combobox", { name: "hosted route" });
+  await userEvent.selectOptions(route, "Unsloth Studio · studio box");
+  const level = screen.getByLabelText("hosted reasoning effort");
+  expect(level).toHaveDisplayValue("Harness default");
+  await userEvent.selectOptions(level, "high");
+  expect(change.mock.lastCall?.[0]).toEqual({ harness: "hosted", providerModelId: "sh-1a2b3c4d-qwen",
+    gateway: "litellm", options: { reasoning_effort: "high" } });
+  await userEvent.selectOptions(route, "Unsloth Studio · spare box");
+  expect(screen.queryByLabelText("hosted reasoning effort")).toBeNull();
+  expect(change.mock.lastCall?.[0]).not.toHaveProperty("options");
 });
 
 it("does not mark a model the key lists past the roster's cut page", async () => {

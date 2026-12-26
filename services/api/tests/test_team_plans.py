@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 from harbor.agents.installed.claude_code import ClaudeCode
+from test_endpoint_lifecycle_decisions import endpoint_row, model_row
 from test_team_run_groups import (
     ALICE,
     JUDGE_ENV,
@@ -19,7 +20,13 @@ from test_team_run_groups import (
 from ge_api.deps import get_current_user, get_harness_registry
 from ge_api.routers import team_plans
 from ge_api.schemas import RunGroupLaunchRequest
-from ge_api.services import credentials, harness_releases, task_tree, team_submission
+from ge_api.services import (
+    credentials,
+    endpoints,
+    harness_releases,
+    task_tree,
+    team_submission,
+)
 from ge_api.services import jobs as jobs_service
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.jobs import DraftRunSubject
@@ -2051,6 +2058,42 @@ API_KEY = saved(UUID(int=65), "openai", CredentialKind.API_KEY, label="api")
 def _keys(plan):
     """A plan's seat keys as the response carries them."""
     return plan.model_dump(mode="json")["seat_keys"]
+
+
+@pytest.mark.parametrize(
+    "levels", [["low", "high"], ["low"], [], None, "gone", "error"]
+)
+async def test_preview_checks_explicit_self_hosted_effort(
+    monkeypatch, bundle_storage, levels
+):
+    """Changed levels name the seat. A failed read keeps the plan."""
+    alias = "sh-00000001-local-demo"
+    read = AsyncMock(return_value={})
+    if levels == "error":
+        read.side_effect = RuntimeError("offline")
+    elif levels != "gone":
+        row = model_row("local/demo", gateway_alias=alias, reasoning_efforts=levels)
+        read.return_value = {alias: endpoints._alias_facts(alias, row, endpoint_row())}
+    monkeypatch.setattr(team_submission, "owned_alias_facts", read)
+    pick = dict(
+        CODEX_PICK,
+        provider_model_id=alias,
+        gateway="litellm",
+        options={"reasoning_effort": "high"},
+    )
+    plans, _, session = await _keyed_preview(
+        monkeypatch, bundle_storage, LISTS, seats={"reviewer": pick}, tasks=2
+    )
+    for plan in plans:
+        keys = _keys(plan)
+        assert keys["lead"] == _named(HOME)
+        if levels == "gone":
+            assert "not served" in keys["reviewer"]["refusal"]
+        elif levels in (["low"], [], None):
+            assert "not offered" in keys["reviewer"]["refusal"]
+        else:
+            assert "reviewer" not in keys
+    read.assert_awaited_once_with(session, user_id=ALICE.user_id, aliases=[alias])
 
 
 async def test_preview_names_the_key_the_launch_gives_an_untouched_seat(
