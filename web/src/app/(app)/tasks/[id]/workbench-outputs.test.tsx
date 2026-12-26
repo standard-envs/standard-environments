@@ -1451,6 +1451,7 @@ it.each([
 });
 
 /** A team run's API: the regrade fields come only on the read that asks for them, as the server sends them. */
+/** A team run's page whose two trial reads answer apart, with every trial read and list request noted. */
 function teamRetryFetch(list?: () => Promise<Response>) {
   const { fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
   const reads: string[] = [];
