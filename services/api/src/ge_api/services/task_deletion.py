@@ -31,7 +31,11 @@ from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identities
 from ge_api.services.fork_run_returns import undo_return
-from ge_api.services.human_review_access import lock_review_families, task_versions
+from ge_api.services.human_review_access import (
+    lock_review_families,
+    scope_key,
+    task_versions,
+)
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
@@ -460,18 +464,34 @@ async def remove_version(
     # Review (PR 844) asked to refuse archived memberships: no route unarchives, so a
     # refusal would strand the version for good; the preview counts every membership,
     # and the runs the archived benchmark showed go with the version either way.
+    # Read before the pins go: a review scope needs re-checking only where this
+    # version was part of it, and the delete below removes the evidence.
+    affected_scopes = list(
+        await session.scalars(
+            sa.select(scope_key())
+            .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+            .where(
+                RunGroupTask.task_id == task_id,
+                RunGroupTask.review_snapshot.is_not(None),
+            )
+            .distinct()
+        )
+    )
     for model in CLEARED:
         await session.execute(sa.delete(model).where(model.task_id == task_id))
-    # Review rounds holding this version went with its slots, so the versions left are
-    # due for the sweep to compare again.
-    await session.execute(
-        sa.update(RunGroupTask)
-        .where(
-            RunGroupTask.task_id.in_(task_versions(family)),
-            RunGroupTask.review_snapshot.is_not(None),
+    # The rounds that held this version left with its slots, so the surviving
+    # versions in those same review scopes compare again; other scopes did not.
+    if affected_scopes:
+        in_scope = sa.select(RunGroup.group_id).where(scope_key().in_(affected_scopes))
+        await session.execute(
+            sa.update(RunGroupTask)
+            .where(
+                RunGroupTask.group_id.in_(in_scope),
+                RunGroupTask.task_id.in_(task_versions(family)),
+                RunGroupTask.review_snapshot.is_not(None),
+            )
+            .values(review_prepared_at=None, review_claim_token=None)
         )
-        .values(review_prepared_at=None, review_claim_token=None)
-    )
     # The predecessor now points past this version, so one version stays current.
     # Review note (PR 892): the session synchronizes this update into cached rows, so
     # removing several versions newest-first still reads each successor as rewired

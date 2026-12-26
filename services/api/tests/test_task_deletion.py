@@ -203,6 +203,31 @@ def test_every_cascading_table_naming_a_person_is_classified() -> None:
     assert naming - classified == set()
 
 
+async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
+    """A surviving pin is reset only in a scope that held the deleted version."""
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.services import task_deletion
+
+    held, spared = "benchmark:held:deployment:local", "benchmark:other:deployment:local"
+    session = AsyncMock()
+    session.scalars.side_effect = [[], [held]]
+    session.execute.return_value = Mock(all=Mock(return_value=[]))
+    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
+    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
+    task = Task(task_id=uuid4(), org="acme", name="report", version=2)
+    await task_deletion.remove_version(session, task, [])
+    (reset,) = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Update)
+        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
+    ]
+    compiled = str(reset.compile(compile_kwargs={"literal_binds": True}))
+    assert held in compiled
+    assert spared not in compiled
+
+
 async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch):
     """Rearming surviving versions invalidates claims even for an already-null stamp."""
     from unittest.mock import AsyncMock, Mock
@@ -210,7 +235,7 @@ async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch
     from ge_api.services import task_deletion
 
     session = AsyncMock()
-    session.scalars.return_value = []
+    session.scalars.side_effect = [[], ["benchmark:held:deployment:local"]]
     session.execute.return_value = Mock(all=Mock(return_value=[]))
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
