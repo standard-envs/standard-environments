@@ -62,6 +62,7 @@ sources:
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx"
   - resource: "web/src/components/workflow-manage.tsx"
   - resource: "web/src/components/workflow-download.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
@@ -71,6 +72,7 @@ sources:
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
 covers:
+  - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
   - "packages/ge-core/tests/test_trace_convert.py"
   - "cli/tests/test_trace_discovery.py"
   - "cli/tests/test_traces_push.py"
@@ -799,6 +801,11 @@ build's or a pull request's retry, a switch on, the grouping and master-start se
 master now or again) has no limit of the app's on its call: the web proxy stops waiting for it
 after 240 seconds and answers 502, and Cloud Run's request timeout on the service, 300 seconds
 unless its release sets another, ends the call itself.
+
+On a lane's run row (STA-1648), Refine takes `seen` from the final ID in the service's
+oldest-first history for that run's lane and folder. Mark can clear the displayed round
+while history still holds earlier rounds. With empty history the click uses the
+displayed round, or null if there is none or the service has no record of the run.
 
 Two press for a group of lanes (STA-1402): `POST /refinement/workflows/{id}/master` with the
 number `n` of the group the page showed, and `.../replan` with `n` and the ticked round ids.

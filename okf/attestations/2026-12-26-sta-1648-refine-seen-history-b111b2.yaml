@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1648-refine-seen-history"
+  at: "2026-12-26T09:58:10.806034Z"
+  kind: reread
+  status: pass
+  method: "Read the Refine contract and level-three run rows against workflow-run-actions.tsx, workflow-page-run.tsx, refinement-client.ts and routers/refinement.py, and checked the pinned private run history, Mark and Refine conditions. Other sections were not reread."
+  details: "The browser sends the last historical round ID, with the displayed round as the empty-history fallback."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1648-refine-seen-history"
+  at: "2026-12-26T09:58:12.376603Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Tasks workflow actions entry and its matching seed block against the run row click and private Mark and Refine conditions. Other sections were not reread."
+  details: "The Tasks guide explains how earlier rounds count after Mark."
