@@ -318,6 +318,8 @@ when a comment is saved, what happens to words not yet saved, and what an approv
 shared reader show. Since STA-1422 it also covers the owner's buttons: Send comments, Edit the
 text, Approve and build and Send to the master, what each charges for, and what a refused save
 or an unanswered press shows.
+The plan guide also explains the saved round details, who sees a draft goal,
+when report counts appear and how to retry a failed patch download (STA-1653).
 Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401) covers
 the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
 retry buttons, what Not published means and the change's download. Its eval paragraph

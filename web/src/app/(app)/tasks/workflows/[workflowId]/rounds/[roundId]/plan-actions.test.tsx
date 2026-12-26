@@ -51,11 +51,11 @@ function roundDoc({ texts = [PLAN], actions = offered(), round = [], approved = 
   const ids = Array.from({ length: drafts }, (_, at) => `C${at + 1}`);
   return {
     format: 1,
-    rounds: [{ kind: "lane", group: null, sources: [], lane: "web", run: "run-0412", status: failure ? "build_failed" : "plan_ready", stages: STAGES, failure, actions: round }],
-    plans: [{ versions: texts.map((_, at) => ({ version: at + 1, source: "draft", at: null, withheld: null })), approved, problem: null, actions }],
-    plan_texts: texts.map((text, at) => ({ version: at + 1, text, points: [{ item: "R1", line: 2 }] })),
-    comments: ids.map((id) => ({ id, state: "draft", withheld: null })),
-    comment_texts: ids.map((id) => ({ id, item: "R1", text: "Why this one?", answer: null })),
+    rounds: [{ id: ROUND, workflow: WF, kind: "lane", group: null, sources: [], lane: "web", run: "run-0412", status: failure ? "build_failed" : "plan_ready", stages: STAGES, failure, actions: round }],
+    plans: [{ round: ROUND, versions: texts.map((_, at) => ({ version: at + 1, source: "draft", at: null, withheld: null })), approved, problem: null, actions }],
+    plan_texts: texts.map((text, at) => ({ round: ROUND, version: at + 1, text, points: [{ item: "R1", line: 2 }] })),
+    comments: ids.map((id) => ({ round: ROUND, id, state: "draft", withheld: null })),
+    comment_texts: ids.map((id) => ({ round: ROUND, id, item: "R1", text: "Why this one?", answer: null })),
   };
 }
 

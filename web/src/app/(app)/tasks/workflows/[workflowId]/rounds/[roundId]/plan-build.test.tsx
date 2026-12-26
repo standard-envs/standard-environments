@@ -79,7 +79,7 @@ function evalForm(offered: boolean) {
 
 /** Stand in for the app's round, pull request, patch, retry and eval form routes. */
 function app(first: Shape = {}) {
-  const made = { doc: roundDoc(first), reads: 0, asked: 0, standing: { status: 200, state: "open" }, pressed: [] as string[], offered: false, offers: 0 };
+  const made = { patch: async () => new Response(PATCH), doc: roundDoc(first), reads: 0, asked: 0, standing: { status: 200, state: "open" }, pressed: [] as string[], offered: false, offers: 0 };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost");
     const [, tail] = pathname.split(`/refinement/workflows/${WF}/rounds/${ROUND}`);
@@ -92,7 +92,7 @@ function app(first: Shape = {}) {
       made.asked += 1;
       return new Response(JSON.stringify({ state: made.standing.state }), { status: made.standing.status });
     }
-    if (asked === "GET /patch") return new Response(PATCH);
+    if (asked === "GET /patch") return made.patch();
     if (asked === "GET /eval-form") {
       made.offers += 1;
       return new Response(JSON.stringify(evalForm(made.offered)));
@@ -246,6 +246,34 @@ it("says why a build was not published, and offers its patch only where one is k
   await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(`${ROUND}.patch`, expect.anything()));
   const [, saved] = vi.mocked(saveBlob).mock.calls[0];
   await expect(saved.text()).resolves.toBe(PATCH);
+});
+
+it("retries the kept patch after 404 and 503 and saves only the successful download", async () => {
+  const user = userEvent.setup();
+  const made = app({ status: "pr_failed", steps: ["done", "done", "failed"], pull: { state: "failed", url: null }, kept: { branch: true, patch: true } });
+  const build = within(await card());
+  const download = build.getByRole("button", { name: "Download the change" });
+  for (const status of [404, 503]) {
+    const reply = Promise.withResolvers<Response>();
+    made.patch = () => reply.promise;
+    await user.click(download);
+    expect(await build.findByRole("button", { name: "Downloading…" })).toBeDisabled();
+    expect(build.queryByRole("alert")).toBeNull();
+    reply.resolve(Response.json({ detail: status === 404 ? "Patch not found" : "Refinement is unavailable. Try again later." }, { status }));
+    expect(await build.findByRole("alert")).toHaveTextContent("Could not download the change. Try again.");
+    expect(download).toBeEnabled();
+    expect(saveBlob).not.toHaveBeenCalled();
+  }
+  made.patch = async () => new Response(PATCH);
+  await user.click(download);
+  await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
+  expect(build.queryByRole("alert")).toBeNull();
+  const [name, file] = vi.mocked(saveBlob).mock.calls[0];
+  expect(name).toBe(`${ROUND}.patch`);
+  await expect(file.text()).resolves.toBe(PATCH);
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/patch"))).toEqual(
+    Array(3).fill([`/api/ge/refinement/workflows/${WF}/rounds/${ROUND}/patch`, { cache: "no-store" }]),
+  );
 });
 
 // Break: no way from a build to its eval form, or a link that stays once the service stops offering an eval.

@@ -4,6 +4,7 @@ import { Profiler } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
@@ -405,6 +406,189 @@ it("cuts the text where the record says, not where headings are", async () => {
   expect(within(r1).getByText("Still R1.")).toBeInTheDocument();
   expect(within(await point("Whole plan")).getByText("Before.")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Not" })).not.toBeInTheDocument();
+});
+
+it("shows saved round facts and the report index on the latest visible version", async () => {
+  const user = userEvent.setup();
+  const body = roundDoc({ texts: [planText(), planText("Revised text.")] });
+  Object.assign(body.rounds[0], { created_at: AT });
+  app({ body: {
+    ...body,
+    details: [{
+      round: ROUND, app_round_id: "f0000000-0000-4000-8000-000000000031", plan_versions: 2,
+      number: 3, tree: "session-checkout", work_run: "work-checkout", input_run: "f0000000-0000-4000-8000-000000000044",
+      report_index: { entries: 0, items: 2, missing: 2 },
+    }],
+    detail_texts: [{ round: ROUND, title: "Checkout changes", goal: "Preserve retry history" }],
+  } });
+  renderPlan();
+
+  await point("R2");
+  expect(screen.getByText("Checkout changes")).toBeVisible();
+  expect(screen.getByText("Round 3")).toBeVisible();
+  expect(screen.getByText(/^Started /)).toHaveAttribute("dateTime", AT);
+  expect(screen.getByText(ROUND)).toBeVisible();
+  expect(screen.getByText("Preserve retry history")).toBeVisible();
+  expect(screen.getByText("work-checkout")).toBeVisible();
+  expect(screen.getByText("session-checkout")).toBeVisible();
+  expect(screen.getByText("f0000000-0000-4000-8000-000000000044")).toBeVisible();
+  expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Plan done");
+  expect(screen.getByText(/Report index/)).toHaveTextContent("0 entries · 2 items · 2 missing");
+  const show = screen.getByRole("combobox", { name: "Show version" });
+  await user.selectOptions(show, "1");
+  expect(screen.queryByText(/Report index/)).toBeNull();
+  await user.selectOptions(show, "2");
+  expect(screen.getByText(/Report index/)).toBeVisible();
+});
+
+it("distinguishes a zero index from missing plan text and missing counts", async () => {
+  const body = roundDoc({ texts: ["A short plan."], points: [[]] });
+  const details = [{
+    round: ROUND, app_round_id: "app-id", plan_versions: 1, report_index: { entries: 0, items: 0, missing: 0 },
+  }];
+  const made = app({ body: { ...body, details } });
+  renderPlan();
+  expect(await screen.findByText(/Report index/)).toHaveTextContent("0 entries · 0 items · 0 missing");
+  made.read = { body: { ...body, details, plan_texts: [] } };
+  await notice(made);
+  expect(await screen.findByText("Plan text unavailable.")).toBeVisible();
+  expect(screen.queryByText(/Report index/)).toBeNull();
+  made.read = { body };
+  await notice(made);
+  expect(await screen.findByText("A short plan.")).toBeVisible();
+  expect(screen.queryByText(/Report index/)).toBeNull();
+});
+
+it("joins a comment reply by round and drops missing fields on the next notice", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  const saved = roundDoc({ comments: [{ id: "C1", state: "draft", item: "R1", text: "Check" }] });
+  made.onSave = () => ({ body: {
+    ...saved,
+    details: [
+      { round: "other", app_round_id: "other-app", plan_versions: 1, work_run: "wrong-run" },
+      { round: ROUND, app_round_id: "app-id", plan_versions: 1, report_index: { entries: 1, items: 2, missing: 1 } },
+    ],
+    detail_texts: [{ round: "other", title: "Other title" }, { round: ROUND, goal: "Saved goal" }],
+    plan_texts: [{ ...saved.plan_texts[0], round: "other", text: "Wrong plan" }, ...saved.plan_texts],
+    comment_texts: [{ ...saved.comment_texts[0], round: "other", text: "Wrong draft" }, ...saved.comment_texts],
+  } });
+  renderPlan();
+  await user.type(await openBox(user, "R1"), "Check{Control>}{Enter}{/Control}");
+  expect(await screen.findByText("Saved goal")).toBeVisible();
+  expect(screen.getByText(/Report index/)).toHaveTextContent("1 entry · 2 items · 1 missing");
+  expect(screen.getByText("Text of R1.")).toBeVisible();
+  expect(await box("R1")).toHaveValue("Check");
+  expect(screen.queryByText(/Other title|wrong-run|Wrong plan|Wrong draft/)).toBeNull();
+  made.read = { body: roundDoc({ problem: "Revision failed." }) };
+  await notice(made);
+  expect(await screen.findByText("Revision failed.")).toBeVisible();
+  expect(screen.queryByText(/Saved goal|Report index|Plan ready for review/)).toBeNull();
+});
+
+it("keeps a withheld latest version separate from an earlier visible one", async () => {
+  const body = roundDoc({ texts: [planText(), "Withheld"], withheld: { 2: "Version kept back." } });
+  app({ body: {
+    ...body,
+    plan_texts: [...body.plan_texts, { round: "other", version: 2, text: "Other round", points: [] }],
+    details: [{ round: ROUND, app_round_id: "app-id", plan_versions: 2 }],
+  } });
+  renderPlan();
+  expect(await screen.findByText("Version kept back.")).toBeVisible();
+  expect(screen.queryByText(/Text of R1|Other round|Report index/)).toBeNull();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Show version" }), "1");
+  expect(screen.getByText("Text of R1.")).toBeVisible();
+  expect(screen.queryByText(/Report index|Version kept back/)).toBeNull();
+});
+
+it("shows supplied shared facts before a plan exists and removes them after folder revocation", async () => {
+  folder({ owner: "other" });
+  app({ body: {
+    ...roundDoc({ texts: [], status: "planning", actions: [] }),
+    details: [{ round: ROUND, app_round_id: "app-id", plan_versions: 0 }],
+    detail_texts: [{ round: ROUND, goal: "Submitted goal" }],
+  } });
+  renderPlan();
+  expect(await screen.findByText("The plan appears here when it is written.")).toBeVisible();
+  expect(screen.getByText("Submitted goal")).toBeVisible();
+  expect(screen.queryByText(/Report index/)).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  vi.mocked(tracesApi.fetchTraceFolder).mockRejectedValue(new DatasetRequestError("Workflow not found", 404));
+  act(() => emitChange([`trace_folder:${WF}`]));
+  expect(await screen.findByText("This workflow was not found.")).toBeVisible();
+  expect(screen.queryByText("Submitted goal")).toBeNull();
+});
+
+it("keeps the plan private when a folder refusal is followed by an outage", async () => {
+  folder({ owner: "other" });
+  app({ body: roundDoc({ actions: [] }) });
+  renderPlan();
+  await point("R1");
+  const read = vi.mocked(tracesApi.fetchTraceFolder);
+  read.mockRejectedValueOnce(new DatasetRequestError("Workflow not found", 404));
+  act(() => emitChange([`trace_folder:${WF}`]));
+  expect(await screen.findByText("This workflow was not found.")).toBeVisible();
+  read.mockRejectedValueOnce(new DatasetRequestError("Unavailable", 503));
+  act(() => emitChange([`trace_folder:${WF}`]));
+  expect(await screen.findByText("Could not load this workflow.")).toBeVisible();
+  expect(screen.queryByText("Text of R1.")).toBeNull();
+  expect(screen.queryByLabelText("Round details")).toBeNull();
+});
+
+it.each([401, 403, 404])("keeps a refused round hidden through a 503 until a successful read after %i", async (status) => {
+  const made = app({ body: { ...roundDoc(), detail_texts: [{ round: ROUND, title: "Revoked title" }] } });
+  renderPlan();
+  await point("R1");
+  made.read = { status, body: { detail: "Refused" } };
+  await notice(made);
+  await screen.findByText(/This plan was not found|Could not (load|refresh) this plan/);
+  expect(screen.queryByText("Revoked title")).toBeNull();
+  made.read = { status: 503, body: { detail: "Unavailable" } };
+  await notice(made);
+  await screen.findByText(/Could not refresh this plan|Refinement is unavailable/);
+  expect(screen.queryByText(/Revoked title|Text of R1/)).toBeNull();
+  made.read = { body: { ...roundDoc(), detail_texts: [{ round: ROUND, title: "Fresh title" }] } };
+  await notice(made);
+  expect(await screen.findByText("Fresh title")).toBeVisible();
+});
+
+it("does not let a late comment reply restore a revoked plan", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  const reply = Promise.withResolvers<Answer>();
+  made.onSave = () => reply.promise;
+  const { client, Wrapper } = liveWrapper();
+  render(<PlanPageView workflowId={WF} roundId={ROUND} />, { wrapper: Wrapper });
+  await user.type(await openBox(user, "R1"), "late{Control>}{Enter}{/Control}");
+  await waitFor(() => expect(made.saves).toHaveLength(1));
+  made.read = { status: 404, body: { detail: "Plan not found" } };
+  await notice(made);
+  expect(await screen.findByText("This plan was not found.")).toBeVisible();
+  const answer = { body: { ...roundDoc(), detail_texts: [{ round: ROUND, goal: "Old goal" }] } };
+  reply.resolve(answer);
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(screen.getByText("This plan was not found.")).toBeVisible();
+  expect(screen.queryByText(/Old goal|Text of R1/)).toBeNull();
+  made.read = answer;
+  await notice(made);
+  expect(await screen.findByText("Old goal")).toBeVisible();
+});
+
+it("rejects a round with an unreadable timestamp before rendering it", async () => {
+  const body = roundDoc();
+  Object.assign(body.rounds[0], { created_at: "bad date" });
+  app({ body });
+  renderPlan();
+  expect(await screen.findByText("Could not load this plan.")).toBeVisible();
+});
+
+it.each([{ id: "other" }, { workflow: "different-workflow" }])("rejects a round outside the requested scope %o", async (wrong) => {
+  const body = roundDoc();
+  Object.assign(body.rounds[0], wrong);
+  app({ body });
+  renderPlan();
+  expect(await screen.findByText("Could not load this plan.")).toBeVisible();
+  expect(screen.queryByText("Text of R1.")).toBeNull();
 });
 
 // Break: versions compared by position, so a reordered point reads as changed.

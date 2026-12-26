@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -19,6 +19,7 @@ import type { WorkflowRecords } from "@/data/refinement-client";
 import { fetchTraceFolder, repositoryForLane, type TraceFolderDetail, type TraceGroup, traceKeys } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { tasksSectionHref } from "../../tasks-sections";
 import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow-addresses";
@@ -35,17 +36,30 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
   children: (folder: TraceFolderDetail, userId: string, failed: ReactNode) => ReactNode;
 }) {
   const { identity } = useIdentity();
+  useObserveQueryRefusals();
+  const client = useQueryClient();
   const key = traceKeys.folder(identity.userId, workflowId);
-  const folder = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolder(workflowId, signal) });
+  const refused = keyRefusal(client, key);
+  const folder = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => fetchTraceFolder(workflowId, signal),
+    // A successful read lifts a refusal even when it repeats a local cache update.
+    notifyOnChangeProps: refused ? "all" : undefined,
+  });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
-  useFollowPlugins(folder.data?.owner_id === identity.userId);
+  const data = refused ? undefined : folder.data;
+  useFollowPlugins(data?.owner_id === identity.userId);
   const retry = () => void folder.refetch();
   // The app shell clips what overflows, so every state scrolls in here.
   const scroller = (page: ReactNode) => <div className="h-full overflow-y-auto">{page}</div>;
   // Gone, or not the reader's: the app answers both the same way.
-  const missing = folder.error instanceof DatasetRequestError && folder.error.status === 404;
-  if (missing) return scroller(<div className="p-6"><Failure text="This workflow was not found." /></div>);
-  if (!folder.data) {
+  const error = folder.error ?? refused;
+  const status = error instanceof DatasetRequestError ? error.status : undefined;
+  if (status === 404) return scroller(<div className="p-6"><Failure text="This workflow was not found." /></div>);
+  if (status === 401 || status === 403) {
+    return scroller(<div className="p-6"><Failure text="You don't have access to this workflow." /></div>);
+  }
+  if (!data) {
     return scroller(
       <div className="p-6">
         {folder.isError ? (
@@ -57,9 +71,9 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
     );
   }
   // Where refinement is not set up there is no page, and the service is never asked.
-  if (requireRefinement && !folder.data.refinement) return scroller(<div className="p-6"><Failure text="This page was not found." /></div>);
+  if (requireRefinement && !data.refinement) return scroller(<div className="p-6"><Failure text="This page was not found." /></div>);
   const failed = folder.isError ? <Failure text="Could not load this workflow." onRetry={retry} /> : null;
-  return scroller(children(folder.data, identity.userId, failed));
+  return scroller(children(data, identity.userId, failed));
 }
 
 /** Level 2: one workflow's lanes and uploaded trace groups, or with `?view=log` its event log. */
