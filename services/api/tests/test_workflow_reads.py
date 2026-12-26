@@ -223,11 +223,11 @@ class _FakeWorkflowDb:
                     )
                 )
             return SimpleNamespace(all=lambda: rows)
+        lane_window = "OVER (PARTITION BY trace_runs.lane)"
         if (
             "DISTINCT ON (trace_runs.lane)" in sql
-            and "count(*) OVER (PARTITION BY trace_runs.lane)" in sql
-            and "bool_or(trace_runs.ended_at IS NULL) OVER (PARTITION BY trace_runs.lane)"
-            in sql
+            and f"count(*) {lane_window}" in sql
+            and f"bool_or(trace_runs.ended_at IS NULL) {lane_window}" in sql
         ):
             matching_runs = [
                 r
