@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1135-release-healer-event"
+  at: "2026-12-26T00:55:49.130932Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/in-app-docs.md for live-events, healer, release_healer, release-healer, workflow_run, arm-release-healer, deadline and timer (case-insensitive). Matches: line 9 (resource okf/architectures/live-events.md dependency), line 150 (unrelated 30-second response-send deadline), and line 169 (unrelated 30-second send deadline). No healer, workflow_run, arm-release-healer or timer matches. Did not read the rest of the note."
+  details: "The referenced live-events note now describes the workflow_run one-shot 20m5s release healer deadline trigger (STA-1135-B)."
