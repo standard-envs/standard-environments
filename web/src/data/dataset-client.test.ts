@@ -2196,7 +2196,7 @@ it.each([{ q: "health" }, { domain: "Finance" }, { category: "Research" }, { sea
 );
 
 // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
-it("refuses a filter on the corpus fallback without URLSearchParams.size", async () => {
+it("refuses a filter on the corpus fallback without URLSearchParams.size", /** Refuses a filter on the corpus fallback when URLSearchParams.size is missing. */ async () => {
   const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
   Reflect.deleteProperty(URLSearchParams.prototype, "size");
   try {
@@ -2209,7 +2209,7 @@ it("refuses a filter on the corpus fallback without URLSearchParams.size", async
 
 it.each([{ q: "health" }, { domain: "Finance" }, { category: "Research" }, { searchTasks: true }])(
   "rejects an older API that silently ignores %j without URLSearchParams.size",
-  async (filters) => {
+  /** Refuses each filter an older API ignores when URLSearchParams.size is missing. */ async (filters) => {
     const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
     Reflect.deleteProperty(URLSearchParams.prototype, "size");
     try {

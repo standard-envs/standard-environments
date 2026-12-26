@@ -37,11 +37,11 @@ describe("workflow run client", () => {
   });
 
   // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
-  it.each([true, false])("asks for the next page of runs with its cursor (URLSearchParams.size: %s)", async (sized) => {
+  it.each([true, false])("asks for the next page of runs with its cursor (URLSearchParams.size: %s)", /** Asks for the next page with its cursor whether or not URLSearchParams.size exists. */ async (sized) => {
     const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
     if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
     try {
-      const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => Response.json({ runs: [] }, { status: 200 }));
+      const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(/** Answers an empty run page. */ async () => Response.json({ runs: [] }, { status: 200 }));
       vi.stubGlobal("fetch", fetchMock);
       await fetchWorkflowRuns(WORKFLOW_ID, "cursor-1");
       expect(fetchMock.mock.calls[0]?.[0]).toBe(apiUrl(`/workflows/${WORKFLOW_ID}/runs?before=cursor-1`));

@@ -166,7 +166,7 @@ function serve(body: unknown) {
 }
 
 // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
-it.each([true, false])("keeps a dataset's audience on its settings read (URLSearchParams.size: %s)", async (sized) => {
+it.each([true, false])("keeps a dataset's audience on its settings read (URLSearchParams.size: %s)", /** Keeps a dataset's audience on the settings read whether or not URLSearchParams.size exists. */ async (sized) => {
   const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
   if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
   try {

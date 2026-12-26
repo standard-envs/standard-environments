@@ -23,15 +23,15 @@ let notify: Parameters<typeof qa.qaStream>[2];
 setupTaskQaTest(() => row, (value) => { row = value; }, (value) => { notify = value; });
 
 // Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
-it.each([true, false])("lists the benchmark's sessions with its query (URLSearchParams.size: %s)", async (sized) => {
+it.each([true, false])("lists the benchmark's sessions with its query (URLSearchParams.size: %s)", /** Lists the benchmark's sessions with the query whether or not URLSearchParams.size exists. */ async (sized) => {
   const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
   if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
   try {
     const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-    vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => (path.startsWith("/sessions?") ? { items: [row] } : previous(path, ...args)));
+    vi.mocked(qa.qaRequest).mockImplementation(/** Answers the session list read and passes every other path to the shared mock. */ async (path, ...args) => (path.startsWith("/sessions?") ? { items: [row] } : previous(path, ...args)));
     mount("benchmark");
     await userEvent.setup().click(screen.getByRole("button", { name: "Task QA" }));
-    await waitFor(() => expect(vi.mocked(qa.qaRequest).mock.calls.map(([path]) => path)).toContain("/sessions?benchmark_id=benchmark"));
+    await waitFor(() => expect(vi.mocked(qa.qaRequest).mock.calls.map(/** Names each path the mock received. */ ([path]) => path)).toContain("/sessions?benchmark_id=benchmark"));
   } finally {
     Object.defineProperty(URLSearchParams.prototype, "size", size);
   }
