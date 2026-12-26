@@ -484,6 +484,112 @@ async def test_mark_and_dequeue_batch_scopes_run_finished_to_closed_owners(
 
 
 @pytest.mark.asyncio
+async def test_drain_batch_rolls_back_projections_atomically_on_fallback_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a multi-family batch fails and a family also fails in per-family
+    fallback, that family's projection writes roll back with its failed savepoint."""
+    fams = [("o", "t1"), ("o", "t2"), ("o", "t3")]
+    rows = [
+        SimpleNamespace(
+            queue_id=i + 1,
+            task_org=org,
+            task_name=name,
+            job_id=None,
+            queued_by_insert=False,
+            drain_only=False,
+            queued_at=None,
+        )
+        for i, (org, name) in enumerate(fams)
+    ]
+    committed_projections: list[tuple[str, str]] = []
+    committed_marks: list[tuple[str, str]] = []
+
+    session = AsyncMock()
+    session.info = {}
+    session.sync_session = SimpleNamespace(
+        info=session.info,
+        get_nested_transaction=lambda: None,
+        get_transaction=lambda: None,
+    )
+
+    @asynccontextmanager
+    async def _transactional_nested():
+        """Simulate a real Postgres savepoint that restores writes on exception."""
+        proj_len = len(committed_projections)
+        mark_len = len(committed_marks)
+        try:
+            yield SimpleNamespace(rollback=AsyncMock())
+        except BaseException:
+            del committed_projections[proj_len:]
+            del committed_marks[mark_len:]
+            raise
+
+    session.begin_nested = _transactional_nested
+
+    async def _fake_project_changes(_s, changes):
+        """Record projected families into the savepoint-tracked list."""
+        out = {}
+        for org, name, _ in changes:
+            committed_projections.append((org, name))
+            out[(org, name)] = score_projection.FamilyProjection({}, {}, {}, {})
+        return out
+
+    async def _flaky_canon(_s, *, families=()):
+        """Fail batched calls and family `t2`, recording committed marks otherwise."""
+        fset = set(families)
+        if len(fset) > 1 or ("o", "t2") in fset:
+            raise RuntimeError("boom on t2")
+        committed_marks.extend(sorted(fset))
+        return 0
+
+    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", AsyncMock())
+    monkeypatch.setattr(
+        score_projection,
+        "skip_unscored",
+        AsyncMock(side_effect=lambda s, q, d: list(q)),
+    )
+    monkeypatch.setattr(score_projection, "lock_families", AsyncMock())
+    monkeypatch.setattr(
+        score_projection,
+        "_still_queued",
+        AsyncMock(side_effect=lambda s, q: list(q)),
+    )
+    monkeypatch.setattr(run_ends, "settled_runs", AsyncMock(return_value=set()))
+    monkeypatch.setattr(score_projection, "lock_runs", AsyncMock())
+    monkeypatch.setattr(run_ends, "runs_ended", AsyncMock(return_value=(set(), False)))
+    monkeypatch.setattr(run_ends, "run_jobs", AsyncMock(return_value=set()))
+    monkeypatch.setattr(run_ends, "run_families", AsyncMock(return_value=set()))
+    monkeypatch.setattr(analyze_stats, "lock_family_owners", AsyncMock())
+    monkeypatch.setattr(publication_ranking, "lock_publications", AsyncMock())
+    monkeypatch.setattr(score_projection, "project_changes", _fake_project_changes)
+    monkeypatch.setattr(completed_rounds, "mark_round_registry", AsyncMock())
+    monkeypatch.setattr(
+        publication_ranking, "refresh_publication_run_counts", AsyncMock()
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_task_counts", _flaky_canon
+    )
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", AsyncMock(return_value={}))
+    monkeypatch.setattr(analyze_rebuild, "request_rebuilds", lambda *a, **k: None)
+    monkeypatch.setattr(leaderboard_totals, "store_task_totals", AsyncMock())
+    monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
+    monkeypatch.setattr(score_projection, "_fail", AsyncMock())
+    monkeypatch.setattr(run_ends, "ask_settled_now", AsyncMock())
+    monkeypatch.setattr(campaign_cells, "follow_queued_jobs", AsyncMock())
+    monkeypatch.setattr(comparison_verdicts, "follow_comparisons", AsyncMock())
+
+    tally = score_projection._Tally(
+        board=score_projection.DrainBoardTiming(lambda: 0.0),
+        line=score_projection._DrainLine(lambda: 0.0),
+    )
+    failed = await score_projection._drain(session, rows, tally)
+    assert failed == 1
+    assert committed_projections == [("o", "t1"), ("o", "t3")]
+    assert committed_marks == [("o", "t1"), ("o", "t3")]
+
+
+@pytest.mark.asyncio
 async def test_remove_benchmark_share_reuses_resolved_families(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

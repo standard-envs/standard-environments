@@ -100,3 +100,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched all six downstream notes with rg for audience_graded_counts, batch_task_graded_counts, superseded_agent_jobs, store_task_totals, store_owner_totals, store_readers, invalidate_viewer_overrides, queue_benchmark_families, remove_benchmark_share, and _project_and_mark (0 matches); full notes were not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T11:04:22.117190Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 225-248 after editing against score_projection.py (_project_only, _mark_and_dequeue_batch, single-savepoint _run_batch and per-family _project_and_mark fallback in _drain) and leaderboard_totals.py (_benchmarks_with_eligible_outcomes, store_owner_totals, store_task_totals). The rest of the note was not re-read."

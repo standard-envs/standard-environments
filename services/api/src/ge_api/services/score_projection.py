@@ -1924,71 +1924,46 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # A family-wide row (a task change) names no job, so its carries follow by family.
     # Skipped families follow too: a returned fork's carried run sits under the fork.
     changed: set[tuple[str, str]] = set() if unmarked else set(skipped)
-    if len(plans) <= 1:
-        for (org, name), plan in plans.items():
-            ids = [row.queue_id for row in plan.rows]
-            error = errors.get((org, name)) or await _isolated(
-                session, partial(_project_and_mark, session, org, name, plan, tally)
+    ready: list[tuple[tuple[str, str], _Plan]] = []
+    for family, plan in plans.items():
+        if (error := errors.get(family)) is not None:
+            failed += 1
+            await _fail(
+                session,
+                [row.queue_id for row in plan.rows],
+                f"{family[0]}/{family[1]}",
+                error,
             )
-            if error is None:
+            continue
+        ready.append((family, plan))
+    if len(ready) > 1:
+
+        async def _run_batch() -> None:
+            """Project and mark all ready families atomically in one savepoint."""
+            batch = [
+                (family, plan, await _project_only(session, *family, plan, tally))
+                for family, plan in ready
+            ]
+            await _mark_and_dequeue_batch(session, batch, tally)
+
+        if await _isolated(session, _run_batch) is None:
+            for family, plan in ready:
                 projected |= plan.jobs
                 if any(row.job_id is None for row in plan.rows):
-                    changed.add((org, name))
-                continue
-            failed += 1
-            await _fail(session, ids, f"{org}/{name}", error)
-    else:
-        batch: list[tuple[tuple[str, str], _Plan, FamilyProjection | None]] = []
-        for (org, name), plan in plans.items():
-            ids = [row.queue_id for row in plan.rows]
-            if (error := errors.get((org, name))) is not None:
-                failed += 1
-                await _fail(session, ids, f"{org}/{name}", error)
-                continue
-            found: list[FamilyProjection | None] = []
-
-            async def _run_proj(
-                o: str = org,
-                n: str = name,
-                p: _Plan = plan,
-                out: list[FamilyProjection | None] = found,
-            ) -> None:
-                """Project one family in its own savepoint before batch post-steps."""
-                out[:] = [await _project_only(session, o, n, p, tally)]
-
-            if proj_error := await _isolated(session, _run_proj):
-                failed += 1
-                await _fail(session, ids, f"{org}/{name}", proj_error)
-                continue
-            batch.append(((org, name), plan, found[0] if found else None))
-        if batch:
-            batch_error = await _isolated(
-                session, partial(_mark_and_dequeue_batch, session, batch, tally)
-            )
-            if batch_error is None:
-                for (org, name), plan, _ in batch:
-                    projected |= plan.jobs
-                    if any(row.job_id is None for row in plan.rows):
-                        changed.add((org, name))
-            else:
-                for (org, name), plan, fam_proj in batch:
-                    ids = [row.queue_id for row in plan.rows]
-                    item_error = await _isolated(
-                        session,
-                        partial(
-                            _mark_and_dequeue_batch,
-                            session,
-                            [((org, name), plan, fam_proj)],
-                            tally,
-                        ),
-                    )
-                    if item_error is None:
-                        projected |= plan.jobs
-                        if any(row.job_id is None for row in plan.rows):
-                            changed.add((org, name))
-                        continue
-                    failed += 1
-                    await _fail(session, ids, f"{org}/{name}", item_error)
+                    changed.add(family)
+            ready = []
+    for (org, name), plan in ready:
+        ids = [row.queue_id for row in plan.rows]
+        error = await _isolated(
+            session, partial(_project_and_mark, session, org, name, plan, tally)
+        )
+        if error is None:
+            projected |= plan.jobs
+            if any(row.job_id is None for row in plan.rows):
+                changed.add((org, name))
+            continue
+        failed += 1
+        await _fail(session, ids, f"{org}/{name}", error)
     tally.looped = time.monotonic()
     DRAIN_BOARD_TIMING.set(None)
     await ask_settled_now(session)
