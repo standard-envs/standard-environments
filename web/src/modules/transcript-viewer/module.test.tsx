@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLayoutEffect, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1327,11 +1328,17 @@ describe("a team run", () => {
   });
 });
 
+/** Calls *seen* in the commit, after the children's layout effects and before any plain effect. */
+function Commit({ seen, children }: { seen: () => void; children: ReactNode }) {
+  useLayoutEffect(/** Look at what the commit left. */ () => { seen(); });
+  return children;
+}
+
 describe("a reader at the newest step", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** A transcript 1000 px tall in its own 400 px panel, with each scroll made as a browser would. */
-  function openInPanel(status: Transcript["status"]) {
+  function openInPanel(status: Transcript["status"], committed?: (panel: HTMLElement) => void) {
     const size = { scrollHeight: 1000, clientHeight: 400 };
     const panel = document.createElement("div");
     panel.style.overflowY = "auto";
@@ -1339,22 +1346,24 @@ describe("a reader at the newest step", () => {
     for (const name of ["scrollHeight", "clientHeight"] as const) {
       Object.defineProperty(panel, name, { configurable: true, get: () => size[name] });
     }
-    /** The viewer showing *count* tool steps, in state *now*. */
-    const view = (count: number, now: Transcript["status"]) => (
-      <TranscriptViewer
-        instanceId="tv"
-        config={config()}
-        data={{ transcript: transcriptWith(Array.from({ length: count }, (_, i) =>
-          step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" })), { status: now }) }}
-        actions={{}}
-        capabilities={CAPS}
-      />
+    /** The viewer showing *count* tool steps, in state *now*; *final* labels the last as the answer. */
+    const view = (count: number, now: Transcript["status"], final = false, shown: Partial<Transcript> = {}) => (
+      <Commit seen={() => committed?.(panel)}>
+        <TranscriptViewer
+          instanceId="tv"
+          config={config()}
+          data={{ transcript: transcriptWith(Array.from({ length: count }, (_, i) =>
+            step({ id: `c${i}`, kind: final && i === count - 1 ? "final" : "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" })), { status: now, ...shown }) }}
+          actions={{}}
+          capabilities={CAPS}
+        />
+      </Commit>
     );
     const { rerender } = render(view(1, status), { container: panel });
     /** The view is at *top* and the page reads that scroll. */
     const scrolled = (top: number) => act(() => { panel.scrollTop = top; fireEvent.scroll(panel); });
     /** Draw it again with *count* steps. */
-    const steps = (count: number, now = status) => rerender(view(count, now));
+    const steps = (count: number, now = status, final = false, shown: Partial<Transcript> = {}) => rerender(view(count, now, final, shown));
     return { panel, size, scrolled, steps };
   }
 
@@ -1385,6 +1394,76 @@ describe("a reader at the newest step", () => {
     resized(panel);
     expect(panel.scrollTop).toBe(0);
   });
+
+  it("is put on the end in the same commit that ends the run, though no step was added", () => {
+    let atCommit = -1;
+    const { size, scrolled, steps } = openInPanel("running", (panel) => { atCommit = panel.scrollTop; });
+    scrolled(600);
+    // The run-end header and a loading line change the height; the browser reports its own scroll after the commit.
+    size.scrollHeight = 1046;
+    steps(1, "complete");
+    expect(atCommit).toBe(1046);
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+  });
+
+  it("follows the steps that land after the run has ended", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    steps(1, "complete");
+    size.scrollHeight = 1200;
+    steps(3, "complete");
+    expect(panel.scrollTop).toBe(1200);
+  });
+
+  it("is left alone when the run ends and they had scrolled up", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    scrolled(100);
+    size.scrollHeight = 1046;
+    steps(1, "complete");
+    expect(panel.scrollTop).toBe(100);
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+  });
+
+  it.each([["at the end", 600, 1005], ["scrolled up", 100, 100]])(
+    "keeps a reader %s when a step is relabelled after the run has ended, counting nothing new", (_name, top, after) => {
+      const { panel, size, scrolled, steps } = openInPanel("running");
+      scrolled(600);
+      scrolled(top);
+      steps(1, "complete");
+      // The stream's last frame names the answer: the same rows, one of them taller.
+      size.scrollHeight = 1005;
+      steps(1, "complete", true);
+      expect(panel.scrollTop).toBe(after);
+      expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+    });
+
+  it.each([
+    ["at the end, another trial", 600, { trialId: "trial-b" }, 1000, false],
+    ["scrolled up, another trial", 100, { trialId: "trial-b" }, 100, false],
+    ["at the end, the stored trial of the run it streamed", 600, { trialId: "trial-b", continues: fixtures.transcript.trialId }, 1200, false],
+    ["scrolled up, the stored trial of the run it streamed", 100, { trialId: "trial-b", continues: fixtures.transcript.trialId }, 100, true],
+  ])("follows only the run it watched, a reader %s", (_name, top, next, after, counted) => {
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    scrolled(top);
+    steps(1, "complete");
+    size.scrollHeight = 1200;
+    steps(3, "complete", false, next);
+    expect(panel.scrollTop).toBe(after);
+    expect(Boolean(screen.queryByText(/new step/))).toBe(counted);
+  });
+
+  it.each([["ended", "complete"], ["still running", "running"]] as const)(
+    "counts nothing of another trial as new, one that has %s", (_name, now) => {
+      const { scrolled, steps } = openInPanel("running");
+      scrolled(600);
+      scrolled(100);
+      steps(3);
+      expect(screen.getByText(/2 new steps/)).toBeInTheDocument();
+      steps(5, now, false, { trialId: "trial-b" });
+      expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+    });
 
   it("is still followed when steps land before the scroll of the last write is read", () => {
     const { panel, size, scrolled, steps } = openInPanel("running");

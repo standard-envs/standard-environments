@@ -1,0 +1,75 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T00:57:43.426558Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against web/src/data/hooks.ts (useKeptStream, rowMayBeStreamed, overStoredRow, the read state), modules/transcript-viewer/module.tsx (the follow effect) and components/job-logs.tsx; searched web/src for useWorkspace and JobLogs callers. The rest of the note was not re-read."
+  details: "Turns and following says the transcript follows in the commit; new bullet on the transcript when the run ends; the Logs tab sentence says the text stays while the ended run's log is read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T00:57:50.169260Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against preparedEnabled in web/src/data/hooks.ts. The rest of the note was not re-read."
+  details: "A page that followed a run makes no prepared read while the stream's steps stand in for the stored ones."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T01:30:02.347197Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against the follow effect and fingerprint() in web/src/modules/transcript-viewer/module.tsx. The rest of the note was not re-read."
+  details: "The follow sentence in Turns and following now says any change to the rows is followed and only added or changed steps count as new."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T02:02:52.126035Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against the follow effect in web/src/modules/transcript-viewer/module.tsx and where web/src/data/hooks.ts sets continues. The rest of the note was not re-read."
+  details: "The follow sentence now says another trial shown in the same view does not count as having run, and a stored trial that continues the streamed run does."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T02:09:50.754222Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences of 'Transcript when the run ends' against useKeptStream, rowMayBeStreamed and overStoredRow in web/src/data/hooks.ts and fetchTranscript in web/src/data/client.ts (no finalAnswer, empty steps). The rest of the note was not re-read."
+  details: "Says only cost, failure and the finalAnswer field are never the stream's, and states how the stored trial is matched to the stream."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T02:29:28.678096Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences against useKeptStream's followedRef and the resources memo in web/src/data/hooks.ts, the trial_id the terminal frame publishes there, and the follow effect in web/src/modules/transcript-viewer/module.tsx. The rest of the note was not re-read."
+  details: "The reference is on the rows while the page streams the run too, since the last frame already gives the stored id."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T03:26:36.016740Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against useKeptStream, rowMayBeStreamed and the transcript subscription in web/src/data/hooks.ts, the follow effect in web/src/modules/transcript-viewer/module.tsx, severalTrials in the task workbench.tsx, and live_trial_refs' call in services/api/src/ge_api/routers/jobs.py. The rest of the note was not re-read."
+  details: "An unread stored row is taken to be the stream's only for a job listing one trial and until a read fails, with the one-read window stated; another trial starts with no count; a queued or running row is re-read on its event."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T04:59:48.825421Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against the read-a-trial-run-end block in read-a-trial.json and the runs-list-live-log change in runs.json, and lines 437-466 of the note. The rest of the note was not read."
+  details: "Names the new Read a trial paragraph on a run ending, and the sentence the Runs guide's Execution logs paragraph gained."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T04:59:52.691793Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against placeholderData in web/src/components/job-logs.tsx; searched the note for statements on the logs panel and read lines 254-264 and 2494-2526. The rest of the note was not read."
+  details: "The logs panel keeps the text shown while the read a run's end starts is out."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T04:59:57.008573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/data/client.ts, which now copies harbor._ge_agent_trial_name to agentTrialName on a trial's detail. Searched the note for agent_trial_name, agentTrialName, fetchApiTrial, fetchTranscript, trial detail and client.ts, and read lines 688-700. The rest of the note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T05:00:01.904550Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for web/src/data/client.ts, which now copies harbor._ge_agent_trial_name to agentTrialName on a trial's detail. Searched the note for agent_trial_name, agentTrialName, fetchApiTrial, fetchTranscript, trial detail and client.ts, and read lines 766-778. The rest of the note was not read."

@@ -45,6 +45,8 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
   const logs = useQuery({
     queryKey,
     queryFn: () => fetchJobLogs(jobId),
+    /** The run's end starts a new read; this viewer's text of this job stays until it answers. */
+    placeholderData: (shown, from) => from?.queryKey[1] === identity.userId && from.queryKey[2] === jobId ? shown : undefined,
   });
   useLiveSubjects(terminal ? [] : [liveSubject.job(jobId), liveSubject.jobLog(jobId)], queryKey);
   // A failed re-read keeps the text already shown, but no notice of what a log's state was.

@@ -183,12 +183,16 @@ export function Workbench({
     [router, taskId],
   );
 
+  // Stored and live ids are two listings of one run's trials, so they are never added together.
+  const severalTrials = (run.job?.trialIds.length ?? 0) > 1 || (run.job?.liveTrialIds.length ?? 0) > 1;
   const transcriptContext = useMemo(
     () => ({
       lane: run.job?.environment ?? null,
       terminalError: run.job?.lastError ?? null,
+      jobId: run.job?.id,
+      severalTrials,
     }),
-    [run.job?.environment, run.job?.lastError],
+    [run.job?.environment, run.job?.lastError, run.job?.id, severalTrials],
   );
   const { resources, actions, isLoading, error, transcriptRead, recordedTrial } = useWorkspace(
     taskId,

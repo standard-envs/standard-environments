@@ -10,7 +10,7 @@ import {
   retainedTokenLabel,
 } from "@/lib/retained-metrics";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
 import { ProseText, useRedacted } from "@/components/ui/prose-text";
@@ -219,8 +219,9 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
   const seen = useRef(steps.length);
   const revised = useRef(revision);
   const mounted = useRef(false);
-  const wasRunning = useRef(running);
   const ran = useRef(running);
+  const run = transcript.continues ?? transcript.trialId;
+  const watched = useRef(run);
   const [unseen, setUnseen] = useState(0);
 
   useEffect(() => {
@@ -235,11 +236,18 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
     return () => scroller.removeEventListener("scroll", onScroll);
   }, []);
 
-  useEffect(() => {
-    const added = steps.length - seen.current;
-    const changed = revision !== revised.current;
+  useLayoutEffect(/** Follow what a run adds, in the commit: before the browser reports a scroll of its own. */ () => {
+    const another = watched.current !== run;
+    const added = another ? 0 : steps.length - seen.current;
+    const changed = !another && revision !== revised.current;
     seen.current = steps.length;
     revised.current = revision;
+    watched.current = run;
+    // Another trial shown in this view has not run here, and nothing in it is new, whatever ran before.
+    if (another) {
+      ran.current = false;
+      setUnseen(0);
+    }
     ran.current ||= running;
     if (!mounted.current) {
       // Opened mid-run: start at the tail, not at the oldest rows.
@@ -248,15 +256,12 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       if (scroller) toEnd(scroller, lastTop);
       return;
     }
-    // The terminal trajectory lands in the render that ends `running`; the
-    // reader who was following still wants to see what it added.
-    const live = running || wasRunning.current;
-    wasRunning.current = running;
-    if (!live || (added <= 0 && !changed)) return;
+    if (!ran.current) return;
     const scroller = scrollParent(root.current);
+    // The run's end, and a step relabelled after it, change the height with nothing new to count.
     if (follow.current && scroller) toEnd(scroller, lastTop);
-    else setUnseen((count) => count + Math.max(added, 1));
-  }, [steps.length, revision, running]);
+    else if (added > 0 || changed) setUnseen((count) => count + Math.max(added, 1));
+  }, [steps, revision, running, run]);
 
   useEffect(/** Keep a view that has run on the end when its panel changes size; one opened ended stays put. */ () => {
     const scroller = scrollParent(root.current);

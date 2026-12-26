@@ -2048,6 +2048,18 @@ describe("fetchTranscript / fetchGrade", () => {
     );
   });
 
+  it.each([
+    [{ _ge_agent_trial_name: "task__agent" }, "task__agent"],
+    [{}, undefined],
+  ])("reads the name a two-VM lane's agent pushed under from the row's payload %j", async (payload, name) => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+      trial_id: trialId, task_id: null, agent_name: "codex", model_name: null, exception_type: null,
+      started_at: "2026-08-27T10:00:00Z", finished_at: null, cost_usd: null, harbor_payload: payload,
+    })));
+    expect((await client.fetchApiTrial(trialId, "dev-contributor")).agentTrialName).toBe(name);
+  });
+
   it("reports an API trial as unavailable instead of substituting canned evidence", async () => {
     vi.stubGlobal(
       "fetch",

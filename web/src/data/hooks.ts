@@ -1954,8 +1954,13 @@ export function useWorkspace(
   });
   // A task that names a log streams it: its tab reads that stream while open (ADR-0097), so the page waits for the task.
   const streamsTranscript = !taskId || Boolean(taskData && !taskData.liveLog);
-  const liveTranscript = useLiveTranscript(trialId, devUserId,
-    streamsTranscript && (liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at));
+  const { liveTranscript, kept, followedRef } = useKeptStream(trialId, devUserId, streamsTranscript,
+    liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at, context, recordedDetail);
+  // Once the run has ended only a kept stream's steps are used: its loading and error states are dropped.
+  const streaming = kept ? undefined : liveTranscript;
+  const held = kept && liveTranscript.transcript?.steps.length ? liveTranscript.transcript : undefined;
+  // Whether those steps stand in for the stored ones, which are then not read.
+  const standsIn = Boolean(held && !liveTranscript.partial);
   // A live reference has no recorded row until its terminal event names the ingested trial.
   const recordedTrialId = liveReference ? liveTranscript.recordedTrialId : trialId;
   const transcriptKey = queryKeys.transcript(recordedTrialId ?? "", devUserId);
@@ -1974,10 +1979,10 @@ export function useWorkspace(
     enabled: Boolean(recordedTrialId),
     gcTime: 5 * 60_000,
   });
-  // A queued trial re-reads when it starts, so the page leaves "queued" by itself.
-  useLiveSubjects([transcript.data === null && liveSubject.trial(recordedTrialId)], transcriptKey);
+  // A queued or running trial's row re-reads when the trial changes, so the page leaves that state by itself.
+  useLiveSubjects([(transcript.data === null || transcript.data?.status === "running") && liveSubject.trial(recordedTrialId)], transcriptKey);
   const preparedEnabled = Boolean(recordedTrialId && devUserId && api.isApiTrialId(recordedTrialId) &&
-    transcript.data && transcript.data.status !== "queued" && transcript.data.status !== "running" && transcript.data.steps.length === 0);
+    transcript.data && transcript.data.status !== "queued" && transcript.data.status !== "running" && transcript.data.steps.length === 0 && !standsIn);
   const prepared = usePreparedDisplay(recordedTrialId, devUserId, preparedEnabled);
   const fallback = useQuery({
     queryKey: [...queryKeys.transcript(recordedTrialId ?? "", devUserId), "fallback"],
@@ -2006,14 +2011,21 @@ export function useWorkspace(
       ...(projected.finalAnswer ? { finalAnswer: projected.finalAnswer } : {}),
     };
   }, [transcript.data, legacyTrajectory, prepared.isPending, prepared.trajectory, prepared.hasMore]);
-  const transcriptRead: TranscriptReadState = {
+  // A stream that fell short of the whole run gives way once any stored step loads.
+  const keptSteps = standsIn || !recordedTranscript?.steps.length ? held : undefined;
+  const storedRead: TranscriptReadState = {
     ...prepared.state,
-    isPending: transcript.isPending && transcript.fetchStatus !== "idle" || liveTranscript.isPending || prepared.isPending || prepared.canUseLegacyFallback && fallback.isFetching,
-    error: transcript.error ?? liveTranscript.error ?? (prepared.canUseLegacyFallback ? fallback.error : null) ??
+    isPending: transcript.isPending && transcript.fetchStatus !== "idle" || streaming?.isPending || prepared.isPending || prepared.canUseLegacyFallback && fallback.isFetching,
+    error: transcript.error ?? streaming?.error ?? (prepared.canUseLegacyFallback ? fallback.error : null) ??
       (prepared.canUseLegacyFallback && prepared.metadata.error instanceof PreparedDisplayUnsupported ? null : prepared.error),
     /** Retry the failed panel reads without blocking the loaded task. */
     retry: () => { void transcript.refetch(); if (prepared.canUseLegacyFallback && fallback.isError) void fallback.refetch(); prepared.retry(); },
   };
+  // Steps that stand in leave only the stored row to read.
+  const transcriptRead: TranscriptReadState = standsIn
+    ? { ...storedRead, isPending: false, hasMore: false, isFetching: false, error: transcript.error,
+      retry: /** Read the stored row again. */ () => void transcript.refetch() }
+    : storedRead;
   const grade = useQuery({
     queryKey: queryKeys.grade(trialId ?? "", devUserId),
     queryFn: async () => {
@@ -2146,18 +2158,16 @@ export function useWorkspace(
   const resources: ResourceEnvelope = useMemo(
     () => {
       const workspaceTask = authoringMode ? authoring.data?.task : taskData;
+      const rows = keptSteps
+        ? overStoredRow(keptSteps, transcript.data)
+        : withRecordedVersion(streaming?.transcript, recordedTranscript ?? undefined) ?? recordedTranscript ?? undefined;
       return {
         task: workspaceTask,
         authoringDocument: workspaceTask
           ? { instruction: workspaceTask.instruction }
           : undefined,
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
-        transcript: withTranscriptContext(
-          withRecordedVersion(liveTranscript.transcript, recordedTranscript ?? undefined) ??
-            recordedTranscript ??
-            undefined,
-          context,
-        ),
+        transcript: withTranscriptContext(followedRef && rows ? { ...rows, continues: followedRef } : rows, context),
         grade: grade.data ?? undefined,
       };
     },
@@ -2167,7 +2177,10 @@ export function useWorkspace(
       taskData,
       criteriaData,
       recordedTranscript,
-      liveTranscript.transcript,
+      streaming?.transcript,
+      keptSteps,
+      followedRef,
+      transcript.data,
       grade.data,
       context,
     ],
@@ -2259,6 +2272,8 @@ export interface LiveTranscriptResult {
   readonly isPending: boolean;
   /** The ingested trial a terminal event named, where the recorded row lives. */
   readonly recordedTrialId?: string;
+  /** The stream ended without the run's whole trajectory. */
+  readonly partial?: boolean;
 }
 
 interface LiveTranscriptSnapshot extends LiveTranscriptResult {
@@ -2289,6 +2304,54 @@ function withRecordedVersion(
     reportedAgentVersion: recorded.reportedAgentVersion,
     agentVersionCheck: recorded.agentVersionCheck,
   };
+}
+
+/** The stream this page followed for a trial: who was reading, and the stored trial it said it became. */
+interface FollowedStream { readonly id: string; readonly user?: string; readonly trial?: string }
+
+type StoredTrial = Awaited<ReturnType<typeof api.fetchApiTrial>>;
+
+/** Whether the page's stored trial is the one stream *ref* ran: its row says so, or is being read for a one-trial job. */
+function rowMayBeStreamed(ref: string, page: TranscriptContext | undefined,
+  { data, error }: { readonly data?: StoredTrial; readonly error: unknown }): boolean {
+  // A two-VM lane stores the grader's name; the name the agent pushed under rides in the row.
+  return ref.startsWith(`${page?.jobId}:`) &&
+    (data ? ref === `${data.job_id}:${data.agentTrialName ?? data.trial_name}` : !error && !page?.severalTrials);
+}
+
+/**
+ * The live transcript of *trialId*: *followedRef* names the stream this page follows, *kept* that one past the run's end.
+ * Another job's trial never matches; a refused row or another viewer forgets the stream.
+ */
+function useKeptStream(
+  trialId: string | undefined,
+  devUserId: string | undefined,
+  streams: boolean,
+  unfinished: boolean,
+  page: TranscriptContext | undefined,
+  row: { readonly data?: StoredTrial; readonly error: unknown },
+): { liveTranscript: LiveTranscriptResult; kept?: string; followedRef?: string } {
+  const [followed, setFollowed] = useState<FollowedStream>();
+  const refused = accessFailure(row.error);
+  let stream = followed && (refused || followed.user !== devUserId) ? undefined : followed;
+  const wanted = streams && unfinished;
+  if (wanted && !refused && trialId && stream?.id !== trialId) stream = { id: trialId, user: devUserId };
+  const same = Boolean(streams && stream && trialId && (stream.id === trialId || stream.trial === trialId ||
+    !stream.trial && rowMayBeStreamed(stream.id, page, row)));
+  const kept = !wanted && same ? stream!.id : undefined;
+  const source = kept ?? trialId;
+  const liveTranscript = useLiveTranscript(source, devUserId, wanted || Boolean(kept));
+  const named = source === stream?.id ? liveTranscript.recordedTrialId : undefined;
+  if (stream && named && stream.trial !== named) stream = { ...stream, trial: named };
+  if (stream !== followed) setFollowed(stream);
+  return { liveTranscript, kept, followedRef: wanted ? trialId : kept };
+}
+
+/** A kept stream's steps under the stored row; cost, failure and `finalAnswer` are never the stream's. */
+function overStoredRow(live: Transcript, row: Transcript | null | undefined): Transcript {
+  if (row) return { ...row, steps: live.steps };
+  return { ...live, costUsd: null, costMeasurementSource: null, retainedMetrics: undefined, gatewayCost: undefined,
+    hideMissingCost: true, attemptFailure: null, finalAnswer: undefined };
 }
 
 /** Keep streaming mechanics in the host; modules still receive Transcript. */
@@ -2324,11 +2387,12 @@ export function useLiveTranscript(
     let retry = 0;
     let previewTimer: ReturnType<typeof setTimeout> | undefined;
     let recordedTrialId: string | undefined;
+    let partial = false;
 
     const publish = (transcript: Transcript) => {
       latest = transcript;
       if (active) {
-        setSnapshot({ key, transcript, steps, error: null, isPending: false, recordedTrialId });
+        setSnapshot({ key, transcript, steps, error: null, isPending: false, recordedTrialId, partial });
       }
     };
     const publishPreview = () => {
@@ -2403,6 +2467,7 @@ export function useLiveTranscript(
         );
         return;
       }
+      partial = true;
       if (event.type === "complete") {
         // 419: no ATIF projector for this agent — still `complete`, never
         // "error"; fall back to the recorded transcript for a readable view.
@@ -2495,6 +2560,7 @@ export function useLiveTranscript(
                 steps,
                 error: null,
                 isPending: false,
+                partial: true,
               });
               return;
             }
@@ -2624,6 +2690,10 @@ export interface TranscriptContext {
   readonly phase?: string | null;
   readonly liveTier?: "incremental" | "snapshot" | "raw" | null;
   readonly terminalError?: string | null;
+  /** The page's run: a stream that has named no stored trial is matched to one only within this job. */
+  readonly jobId?: string | null;
+  /** The run lists more than one trial, so a stored row still being read is nobody's stream yet. */
+  readonly severalTrials?: boolean;
   /** False for partial previews or paged displays whose step sum is incomplete. */
   readonly sourceComplete?: boolean;
   /** True when steps come from a structured projector, skipping the raw fallback. */

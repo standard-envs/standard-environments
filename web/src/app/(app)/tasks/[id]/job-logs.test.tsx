@@ -153,3 +153,41 @@ it("keeps following when new text lands before the scroll of its last write is r
   expect(await screen.findByText("line 2")).toBe(box);
   expect(box.scrollTop).toBe(1100);
 });
+
+/** A running job's log on screen, then the run ends with the read of its retained log still unanswered. */
+async function endRun(scrollTop: number) {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+  const read = vi.spyOn(api, "fetchJobLogs").mockResolvedValue(running("line 1"));
+  installFakeEventSource();
+  const { Wrapper } = liveWrapper();
+  const { rerender } = render(<JobLogs jobId="job" terminal={false} />, { wrapper: Wrapper });
+  const box = await screen.findByText("line 1");
+  box.scrollTop = scrollTop;
+  fireEvent.scroll(box);
+  let answer: (logs: ReturnType<typeof running>) => void = () => {};
+  read.mockImplementation(/** Hold the ended run's read open. */ () => new Promise((resolve) => { answer = resolve; }));
+  rerender(<JobLogs jobId="job" terminal />);
+  /** Answer the retained log's read. */
+  const retained = (content: string) => act(async () => { answer(running(content)); });
+  return { box, retained, rerender };
+}
+
+it.each([
+  ["a reader who scrolled up", 100, 100],
+  ["a reader at the end", 600, 900],
+])("keeps the log on screen for %s while the ended run's log is read", async (_reader, from, to) => {
+  const { box, retained } = await endRun(from);
+  expect(screen.getByText("line 1")).toBe(box);
+  expect(screen.queryByText("Loading retained logs…")).not.toBeInTheDocument();
+  await retained("line 2");
+  expect(await screen.findByText("line 2")).toBe(box);
+  expect(box.scrollTop).toBe(to);
+});
+
+it("does not show one job's log while another job's is read", async () => {
+  const { rerender } = await endRun(100);
+  rerender(<JobLogs jobId="other" terminal />);
+  expect(screen.queryByText("line 1")).not.toBeInTheDocument();
+  expect(screen.getByText("Loading retained logs…")).toBeInTheDocument();
+});

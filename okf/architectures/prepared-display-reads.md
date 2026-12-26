@@ -113,7 +113,8 @@ has step records, so of the trials already prepared only a team trial with steps
 again, when someone opens it or an operator backfills it (2026-12-24). A preserved root stays readable
 while a request for a missing member queues preparation. Once the root is current,
 a missing member returns `artifact_absent` when no preparation is active.
-Live runs keep their streaming path.
+Live runs keep their streaming path, and a page that followed one makes no prepared read for its stored trial
+while the stream's steps stand in for the stored ones ([Transcript when the run ends](ui-lab-consoles.md)).
 Preparation caps each source and serialized artifact at 64 MiB and each artifact at
 4096 chunks, and retains at most 128 MiB of prepared metadata and chunk content per trial.
 It checks native source size before folding, checks complete input before scrubbing,

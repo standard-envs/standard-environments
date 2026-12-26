@@ -2535,6 +2535,8 @@ disable submission controls.
 Optional log panels load only when expanded. The visible log panel re-reads when its job's
 status or stage changes and supports explicit refresh at any time; failed pretrial panels
 remain immediately visible.
+The read a run's end starts keeps the text already shown until it answers, for the same viewer
+and job (2026-12-25).
 It distinguishes missing output, oversized sources, read failures, withheld
 subscription history and local execution still pending, labels tail previews,
 and keeps agent/grader logs separate. The API authorizes submitter/admin access.

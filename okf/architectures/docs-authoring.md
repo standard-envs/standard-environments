@@ -438,6 +438,7 @@ access, what a still-visible action does after a share ends, and how to read ret
 The Runs guide covers the individual table and In progress, submitter logs and task-only retries.
 It also says how to cancel one job from an expanded group, what that job ends as, and that Cancel group leaves running agents to finish.
 Its Execution logs paragraph (`runs-list-live-log`, 2026-12-25) says a run's log on the task page gains lines as they are written on GCP Batch, and only when the run's state changes on the Docker lane.
+It also says the text and the reader's place stay when the run ends, while the finished log is read.
 Its Failure traces paragraph (`runs-section-0-failure-trace`, STA-67) says a Runs-list submitter or admin can download the verifier log for the trial whose stored failure matches the run's error, or for the lone trial when the run has one, and offers no download when several trials disagree or the matching trial is hidden from the viewer.
 It also says Retry agent never shows on a regrade, which runs no agent, and that its trial
 page grades that answer again; the trial guide says a regrade that failed at any stage can
@@ -466,6 +467,8 @@ why it ended, a failed seat and its messages, and who sees each; `read-a-trial-n
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an
 error with Retry, and keeps a known grade when only a regrade or the grading details cannot be read.
 Its `read-a-trial-traces-unread-p` paragraph says Traces shows a file list it cannot read as an error with Retry, and keeps one already shown.
+Its `read-a-trial-run-end` paragraph (2026-12-25) says what stays on screen when a run ends while its Transcript is read,
+where the workbench keeps a reader's place, when the saved steps replace the live ones, and that signing out or losing access removes them.
 Since STA-1602 (2026-12-25) `read-a-trial-team-traces` also says `outputs=false` leaves the output files out of the list.
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-grades-void` paragraph says what a void trial's verifier
 panel shows, who sees the recorded failure text and how a criterion with no id is listed.

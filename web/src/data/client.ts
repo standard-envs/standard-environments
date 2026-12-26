@@ -1705,6 +1705,7 @@ export async function fetchApiTrial(trialId: string, devUserId?: string, { gradi
     ...detail,
     hasEmbeddedTrajectory: Boolean(harbor.trajectory || harbor.rollout_details || agent.rollout_details),
     ending: readRunEnding(payload),
+    ...(typeof harbor._ge_agent_trial_name === "string" ? { agentTrialName: harbor._ge_agent_trial_name } : {}),
     imported: importedRead(imported),
   };
 }
