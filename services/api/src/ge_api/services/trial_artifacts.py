@@ -1193,7 +1193,7 @@ def _catalog(
             )
     if resolved.task_log is None:
         return entries
-    # A log that is the raw agent output takes that row's place; any other trace keeps its row.
+    # A log that is the raw agent output takes its row; any other trace keeps its own.
     kept = [
         entry
         for entry in entries
