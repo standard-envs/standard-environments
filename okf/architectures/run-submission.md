@@ -1374,7 +1374,11 @@ since in production they were mostly quotas that reset hours later.
   reads it for every slot that kept a trial, with no bundle read. `regrade_task_choices`
   reads every version's bundle after its queries, and the trial detail route
   (`GET /trials/{trial_id}`) passes `before_io=session.close` so the pooled connection is
-  released across those reads. Other versions stay
+  released across those reads. The route works out `grading_retryable`, the `grading_retry_*`
+  fields, `grading_source_judge`, `grading_task_versions` and `latest_version_rerun` only for
+  the trial's submitter, and `?grading_actions=false` leaves them, and these reads, out
+  (2026-12-25, STA-1602). The web app's own trial read sends it; Retry grading and the Grades
+  panel's regrade lookup ask without it. Other versions stay
   open, since only Harbor can judge their declared inputs. A record nothing has refused
   is still asked of Harbor once. Before this, seven Gemini trials whose agent never ran
   each booted a grader VM that Harbor refused.

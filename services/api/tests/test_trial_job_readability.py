@@ -342,6 +342,27 @@ async def test_get_trial_projects_navigation_task_and_readable_job_in_one_query(
     assert "readable_job_id" not in retained.model_dump()
 
 
+@pytest.mark.parametrize(
+    "asked,expected", [({}, True), ({"grading_actions": False}, False)]
+)
+async def test_get_trial_works_out_the_regrade_fields_unless_told_not_to(
+    monkeypatch: pytest.MonkeyPatch, asked: dict[str, bool], expected: bool
+) -> None:
+    """The route hands its switch to the loader that reads every task version."""
+    trial = _trial()
+    loaded = AsyncMock(
+        return_value=TrialDetail.model_validate(
+            projection.trial_read(trial, OWNER, scored=True).model_dump()
+        )
+    )
+    monkeypatch.setattr(trial_routes, "load_trial_detail", loaded)
+    session = SimpleNamespace(execute=AsyncMock(), close=AsyncMock())
+
+    await trial_routes.get_trial(OWNER, session, None, trial.trial_id, **asked)
+
+    assert loaded.await_args.kwargs["grading_actions"] is expected
+
+
 async def test_get_trial_skips_target_query_when_task_and_job_are_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -67286,7 +67286,7 @@
     },
     "/trials/{trial_id}": {
       "get": {
-        "description": "Return shared trial evidence and its readable task and job targets.",
+        "description": "Return shared trial evidence and its readable task and job targets.\n`grading_actions=false` leaves the regrade fields, and their reads, out.",
         "operationId": "getTrial",
         "parameters": [
           {
@@ -67297,6 +67297,16 @@
               "format": "uuid",
               "title": "Trial Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grading_actions",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Grading Actions",
+              "type": "boolean"
             }
           }
         ],

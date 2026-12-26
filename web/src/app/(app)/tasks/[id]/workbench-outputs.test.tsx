@@ -226,6 +226,8 @@ async function renderActiveWorkbench(options: {
   job?: Partial<api.PlatformJob>;
   task?: Partial<Task>;
   transcript?: Partial<Transcript>;
+  /** The page's transcript read never answers. */
+  transcriptPending?: boolean;
   identity?: Identity;
   gcTime?: number;
   fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -245,6 +247,7 @@ async function renderActiveWorkbench(options: {
     ...TRANSCRIPT,
     ...options.transcript,
   });
+  if (options.transcriptPending) fetchTranscript.mockReturnValue(new Promise(() => undefined));
   vi.spyOn(api, "fetchGrade").mockResolvedValue(GRADE);
   stubAgentRoster({
     items: [],
@@ -606,10 +609,8 @@ it("workbench hides Outputs and grading retry until a retained trial exists, the
 });
 
 it("workbench's grading retry chip follows the replacement job's changes until it lands, without a reload (round 2 finding 2)", async () => {
-  // fetchRecordedTrajectory (useWorkspace's transcript query, since TRANSCRIPT
-  // has no steps) also GETs the bare /trials/{id} path — the identical URL
-  // the retry-state endpoint uses — so the sequence below is keyed off
-  // whether the retry mutation actually fired, not off a raw call count.
+  // The page's own reads ask `?grading_actions=false`; the retry state asks the bare
+  // /trials/{id}. The sequence below is keyed off whether the retry mutation fired.
   // Late Codex review on PR 396: while the replacement runs, each change re-reads
   // the small job row, not the trial detail; the detail is re-read once the
   // job lands.
@@ -618,6 +619,7 @@ it("workbench's grading retry chip follows the replacement job's changes until i
   let retryTriggered = false;
   let jobReads = 0;
   let detailReadsAfterTrigger = 0;
+  let pageReadsAfterTrigger = 0;
   const { fetchJob } = await renderActiveWorkbench({
     fetchImpl: async (input, init) => {
       const url = String(input);
@@ -631,6 +633,10 @@ it("workbench's grading retry chip follows the replacement job's changes until i
           status: "pending",
           retry_of_trial_id: TRIAL_ID,
         });
+      }
+      if (url.endsWith(`/trials/${TRIAL_ID}?grading_actions=false`)) {
+        if (retryTriggered) pageReadsAfterTrigger += 1;
+        return Response.json(TRIAL_DETAIL);
       }
       if (!url.endsWith(`/trials/${TRIAL_ID}`)) {
         return new Response(null, { status: 404 });
@@ -684,9 +690,11 @@ it("workbench's grading retry chip follows the replacement job's changes until i
   // The retry action stays available beside the terminal chip.
   expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
   expect(jobReads).toBe(2);
-  // One detail read to learn of the replacement, one after it landed; the
-  // transcript query shares this URL, so allow its reads but no timed re-read.
-  expect(detailReadsAfterTrigger).toBeLessThanOrEqual(4);
+  // No timed re-read. The retry state is read to learn of the replacement and again once it
+  // lands; the page's own trial read is refreshed with each, and may be read twice on landing.
+  expect(detailReadsAfterTrigger).toBe(2);
+  expect(pageReadsAfterTrigger).toBeGreaterThanOrEqual(2);
+  expect(pageReadsAfterTrigger).toBeLessThanOrEqual(3);
 });
 
 it("workbench hides grading retry while the source job is still running, shows it once terminal (round 3 finding 1)", async () => {
@@ -927,7 +935,9 @@ it.each([
   await waitFor(() =>
     expect(runFolderReads(urls).filter((url) => url.includes("directory="))).toHaveLength(1),
   );
-  expect(urls.filter((url) => url.endsWith(`/trials/${TRIAL_ID}`))).toHaveLength(1);
+  // One page read without the regrade fields, and one for Retry grading with them.
+  expect(urls.filter((url) => url.split("?")[0].endsWith(`/trials/${TRIAL_ID}`)).sort()).toEqual(
+    [`/api/ge/trials/${TRIAL_ID}`, `/api/ge/trials/${TRIAL_ID}?grading_actions=false`]);
 });
 
 it("offers the run folder to its submitter on a retained trial before the run ends", /** STA-876: Outputs opens as soon as the trial is retained, so an unfinished run keeps its folder. */ async () => {
@@ -950,7 +960,7 @@ it.each(["missing", "denied"] as const)("keeps public artifacts visible when the
   const user = userEvent.setup();
   const respond = defaultFetchImpl(LEGACY_TRIAL_DETAIL);
   const { urls, impl } = recordingFetch(/** Refuse only the trial detail in the denied case. */ async (input) => {
-    if (detail === "denied" && String(input).endsWith(`/trials/${TRIAL_ID}`)) {
+    if (detail === "denied" && String(input).split("?")[0].endsWith(`/trials/${TRIAL_ID}`)) {
       return Response.json({ detail: `no trial ${TRIAL_ID}` }, { status: 404 });
     }
     return respond(input);
@@ -1003,7 +1013,7 @@ it("waits for the next retained trial's detail while the previous trial is cache
   const pendingDetail = Promise.withResolvers<Response>();
   const respond = defaultFetchImpl({ ...TRIAL_DETAIL, can_analyze: true, agent_phase_folder: true });
   const { urls, impl } = recordingFetch(/** Hold only the new trial's detail. */ async (input) =>
-    String(input).endsWith(`/trials/${nextTrial}`) ? pendingDetail.promise : respond(input));
+    String(input).endsWith(`/trials/${nextTrial}?grading_actions=false`) ? pendingDetail.promise : respond(input));
   const { client, fetchJob } = await renderActiveWorkbench({
     identity: ADMIN,
     transcript: { canAnalyze: true, agentPhaseFolder: true },
@@ -1031,7 +1041,7 @@ it("removes the folder after the same trial's cached detail is denied on refresh
   let denied = false;
   const respond = defaultFetchImpl({ ...TRIAL_DETAIL, can_analyze: true, agent_phase_folder: true });
   const { urls, impl } = recordingFetch(/** Change the response only for the existing detail endpoint. */ async (input) =>
-    denied && String(input).endsWith(`/trials/${TRIAL_ID}`)
+    denied && String(input).split("?")[0].endsWith(`/trials/${TRIAL_ID}`)
       ? Response.json({ detail: `no trial ${TRIAL_ID}` }, { status: 404 })
       : respond(input));
   const { client } = await renderActiveWorkbench({
@@ -1057,7 +1067,7 @@ it("does not reuse a different viewer's detail for the same retained trial", /**
   let switched = false;
   const respond = defaultFetchImpl();
   const { urls, impl } = recordingFetch(/** Hold the detail response for the second viewer. */ async (input) =>
-    switched && String(input).endsWith(`/trials/${TRIAL_ID}`) ? pendingDetail.promise : respond(input));
+    switched && String(input).endsWith(`/trials/${TRIAL_ID}?grading_actions=false`) ? pendingDetail.promise : respond(input));
   const { client, changeViewer } = await renderActiveWorkbench({ identity: ADMIN, gcTime: Infinity, fetchImpl: impl });
   await user.click(await screen.findByRole("tab", { name: "Outputs" }));
   expect(await screen.findByRole("heading", { name: "run folder" })).toBeVisible();
@@ -1438,4 +1448,98 @@ it.each([
   expect(await screen.findByText("Said in agent/trajectory.json")).toBeVisible();
   expect(screen.queryByRole("group", { name: "Show the transcript of" })).toBeNull();
   expect(asked).toEqual(["agent/trajectory.json"]);
+});
+
+/** A team run's API that notes each trial read and list request; only a full read has the regrade fields. */
+function teamRetryFetch(list?: () => Promise<Response>) {
+  const { fetchImpl } = tracesFetch(TEAM_TRACES, { detail: TEAM });
+  const reads: string[] = [];
+  /** Answer the two trial reads apart and, with *list*, the agents' list its own way. */
+  const impl = async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://test");
+    if (url.pathname.endsWith(`/trials/${TRIAL_ID}`)) {
+      const skipped = url.searchParams.get("grading_actions") === "false";
+      reads.push(skipped ? "skipped" : "full");
+      return Response.json({ ...TRIAL_DETAIL, ...TEAM, ...(skipped ? {} : RETRY_STATE_AVAILABLE_FIELDS) });
+    }
+    if (url.pathname.endsWith("/artifacts") && url.searchParams.get("outputs") === "false") reads.push("list");
+    if (list && url.pathname.endsWith("/artifacts")) return list();
+    return fetchImpl(input);
+  };
+  return { reads, impl, fetchImpl };
+}
+
+const RETRY_STATE_AVAILABLE_FIELDS = { grading_retryable: true, grading_retry_reason: null, grading_retry_job_id: null };
+
+it("draws a team run's agent buttons without waiting for the read that works out Retry grading", async () => {
+  const { impl } = teamRetryFetch();
+  await renderActiveWorkbench({
+    transcript: { agent: "team-harness", model: null },
+    /** The read with the regrade fields never answers. */
+    fetchImpl: async (input) => {
+      const url = new URL(String(input), "http://test");
+      return url.pathname.endsWith(`/trials/${TRIAL_ID}`) && url.searchParams.get("grading_actions") !== "false"
+        ? new Promise<Response>(() => undefined)
+        : impl(input);
+    },
+  });
+
+  expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+  expect(agentButtons()).toEqual(["orchestrator", "agent2", "agent10"]);
+});
+
+it("reads the Retry grading fields of a team run only once its agent list has answered", async () => {
+  const listed = Promise.withResolvers<Response>();
+  const { reads, impl, fetchImpl } = teamRetryFetch(() => listed.promise);
+  await renderActiveWorkbench({ transcript: { agent: "team-harness", model: null }, fetchImpl: impl });
+
+  await waitFor(() => expect(reads).toContain("skipped"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(reads).not.toContain("full");
+  expect(screen.queryByRole("button", { name: "Retry grading" })).toBeNull();
+
+  listed.resolve(await fetchImpl("/artifacts"));
+  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+  expect(reads.filter((read) => read === "full")).toHaveLength(1);
+  // The page waits on the request the agent buttons are drawn from, never on a second one.
+  expect(reads.filter((read) => read === "list")).toHaveLength(1);
+});
+
+it.each([
+  ["is refused", "succeeded", () => Promise.resolve(new Response(null, { status: 503 }))],
+  ["is empty", "succeeded", () => Promise.resolve(Response.json([]))],
+  ["is never asked, on a failed run that opens on Logs", "failed", () => new Promise<Response>(() => undefined)],
+] as const)("still offers Retry grading when a team run's agent list %s", async (_case, status, list) => {
+  const { impl } = teamRetryFetch(list);
+  await renderActiveWorkbench({ job: { status }, transcript: { agent: "team-harness", model: null }, fetchImpl: impl });
+
+  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+});
+
+it("holds the Retry read for a team run known only by the trial read's harness, before its transcript answers", /** An imported regrade stores no seats (ADR-0076). */ async () => {
+  const listed = Promise.withResolvers<Response>();
+  const { reads, impl, fetchImpl } = teamRetryFetch(() => listed.promise);
+  await renderActiveWorkbench({ transcriptPending: true, fetchImpl: impl });
+
+  await waitFor(() => expect(reads).toContain("list"));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(reads).not.toContain("full");
+
+  listed.resolve(await fetchImpl("/artifacts"));
+  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+});
+
+it("keeps Retry grading drawn while a team run's failed agent list is read again", async () => {
+  const again = Promise.withResolvers<Response>();
+  let refuse = true;
+  const { reads, impl } = teamRetryFetch(() => refuse ? Promise.resolve(new Response(null, { status: 503 })) : again.promise);
+  const user = userEvent.setup();
+  await renderActiveWorkbench({ transcript: { agent: "team-harness", model: null }, fetchImpl: impl });
+  await screen.findByRole("button", { name: "Retry grading" });
+
+  refuse = false;
+  const asked = reads.filter((read) => read === "list").length;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(reads.filter((read) => read === "list").length).toBeGreaterThan(asked));
+  expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
 });

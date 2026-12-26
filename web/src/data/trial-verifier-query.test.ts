@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 
 import * as api from "./client";
-import { trialDetailQuery } from "./trial-detail-query";
+import { trialRegradeQuery } from "./trial-detail-query";
 import { rewardsRead, trialDetail } from "./trial.test-support";
 import { trialVerifierQuery } from "./trial-verifier-query";
 
@@ -19,7 +19,7 @@ it("shares an in-flight authorized detail while reading the verifier's current r
     ?? Response.json({ details: null, errors: [], evidence_invalid: false }));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const shared = client.fetchQuery(trialDetailQuery(TRIAL, "owner"));
+  const shared = client.fetchQuery(trialRegradeQuery(TRIAL, "owner"));
   const verifier = client.fetchQuery(trialVerifierQuery(client, TRIAL, "owner"));
   resolveDetail(trialDetail(TRIAL, {
     rewards: [{ dimension: "reward", value: 0.25, status: "scored", error: null }],
@@ -54,6 +54,8 @@ it("follows a successful regrade while sharing the original authorized detail", 
   const wire = api.trialWireSchema.parse(trialDetail(TRIAL));
   const fetch = vi.fn(async (url: RequestInfo | URL) => {
     const path = String(url);
+    // As the API answers: a read that leaves the regrade fields out names no regrade.
+    if (path.endsWith(`/trials/${TRIAL}?grading_actions=false`)) return Response.json(wire);
     if (path.endsWith(`/trials/${TRIAL}`)) return Response.json({ ...wire, grading_retry_trial_id: regrade });
     const rewards = rewardsRead(path, [
       { dimension: "reward", value: path.includes(regrade) ? 0.9 : 0.25, status: "scored" },

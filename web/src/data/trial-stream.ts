@@ -1117,7 +1117,7 @@ export async function fetchRecordedTrajectory(
     "hasEmbeddedTrajectory" in trialDetail && trialDetail.hasEmbeddedTrajectory === true;
   const detail = root
     ? trialDetail === undefined || needsEmbedded
-      ? await traceJson(`/trials/${encodeURIComponent(trialId)}`, signal)
+      ? await traceJson(`/trials/${encodeURIComponent(trialId)}?grading_actions=false`, signal)
       : trialDetail
     : null;
   const retained = retainedMetricsSchema.safeParse(typeof detail === "object" && detail !== null && "retained_metrics" in detail ? detail.retained_metrics : null);

@@ -30,7 +30,7 @@ import {
   type RunGroup,
 } from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
-import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
+import { invalidateTrialDetail, trialRegradeQuery } from "@/data/trial-detail-query";
 import {
   judgeConfigurationRefusal,
   judgeSelectionEnvironment,
@@ -116,7 +116,7 @@ export function TrialGradingRetryControl({
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: async () => {
-      const detail = await queryClient.fetchQuery(trialDetailQuery(trialId, devUserId));
+      const detail = await queryClient.fetchQuery(trialRegradeQuery(trialId, devUserId));
       return fetchTrialRetryState(trialId, detail);
     },
   });
