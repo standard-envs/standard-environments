@@ -230,8 +230,9 @@ def _confirm_personal_keys(
     action: str,
     login: _push.Login,
     client: httpx.Client,
+    always_warn_and_ask: bool = False,
 ) -> list[str]:
-    """Confirm unagreed personal keys in shared workspaces; return all selected."""
+    """Confirm personal keys in shared workspaces; return all selected."""
     org_id, org_name = _sandbox._workspace(login, client)
     is_own = org_id is None and setup.get("organization_id") is None
     if is_own or not effective_names:
@@ -257,26 +258,31 @@ def _confirm_personal_keys(
     )
     explicit = set(explicit_names or ())
     unconfirmed = [name for name in personal if name not in explicit]
-    if unconfirmed:
-        where = (
-            _sandbox._cell(org_name or "your organization")
-            if org_id
-            else "the setup's owner"
-        )
-        for name in unconfirmed:
-            typer.echo(
-                f"{_sandbox._cell(name)}: Members of {where} can use this while the "
-                "sandbox runs.",
-                err=True,
-            )
+    to_warn = personal if always_warn_and_ask else unconfirmed
+    if to_warn:
+        where = _sandbox._cell(org_name or "your organization") if org_id else None
+        for name in to_warn:
+            label = _sandbox._cell(name)
+            if where is not None:
+                message = (
+                    f"{label}: Members of {where} can use this while the sandbox runs."
+                )
+            else:
+                message = (
+                    f"{label}: Others can edit this setup, so they can use this "
+                    "while the sandbox runs."
+                )
+            typer.echo(message, err=True)
         if not _sandbox._is_tty():
-            flags = " ".join(
-                f"--secret {_sandbox._cell(name)}" for name in effective_names
-            )
-            raise _push.PushRefused(
-                f"cannot ask without a terminal, so nothing was {action}; add: {flags}"
-            )
-        if not _sandbox._confirm("Use your own keys?"):
+            if unconfirmed:
+                flags = " ".join(
+                    f"--secret {_sandbox._cell(name)}" for name in effective_names
+                )
+                raise _push.PushRefused(
+                    f"cannot ask without a terminal, so nothing was {action}; "
+                    f"add: {flags}"
+                )
+        elif not _sandbox._confirm("Use your own keys?"):
             raise _push.PushRefused(f"nothing was {action}")
     return personal
 
@@ -339,6 +345,7 @@ def schedule_create(
                 action="saved",
                 login=login,
                 client=http,
+                always_warn_and_ask=True,
             )
             body: dict[str, Any] = {
                 "setup_id": setup["setup_id"],
@@ -522,9 +529,11 @@ def schedule_update(
                 merged = {**stored_overrides, **given_overrides}
                 if prompt is not None:
                     merged.pop("prompt", None)
-                if secret is not None and secret == access["secrets"]:
+                if secret is not None and sorted(secret) == sorted(access["secrets"]):
                     merged.pop("secrets", None)
-                if static_mcp is not None and static_mcp == access["mcp"]:
+                if static_mcp is not None and sorted(static_mcp) == sorted(
+                    access["mcp"]
+                ):
                     merged.pop("mcp", None)
                 effective_secrets = (
                     list(secret)
@@ -538,6 +547,7 @@ def schedule_update(
                     action="saved",
                     login=login,
                     client=http,
+                    always_warn_and_ask=True,
                 )
                 body: dict[str, Any] = {"personal_secrets": personal}
                 if setup_target is not None:
@@ -650,22 +660,14 @@ def schedule_run(
             if secret is not None:
                 body["secrets"] = list(secret)
             advice = f"the sandbox may be running; check `{COMMAND} sandbox ls`"
-            try:
-                with _sandbox._unsure(advice):
-                    launched = _sandbox.request(
-                        "POST",
-                        "/sandboxes",
-                        login=login,
-                        client=http,
-                        json=body,
-                    )
-            except _sandbox.Refused as exc:
-                if exc.status == 409:
-                    raise _push.PushRefused(
-                        "The setup changed; run the command again to launch its "
-                        "current revision."
-                    ) from None
-                raise
+            with _sandbox._unsure(advice):
+                launched = _sandbox.request(
+                    "POST",
+                    "/sandboxes",
+                    login=login,
+                    client=http,
+                    json=body,
+                )
     if as_json:
         typer.echo(json.dumps(launched, indent=2))
         return

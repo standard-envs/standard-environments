@@ -285,11 +285,12 @@ def test_schedule_create_maps_overrides_and_sends_personal_secrets(
     assert "2026-12-28 09:00 UTC" in result.output
 
 
-def test_create_with_explicit_personal_secret_skips_prompt_and_sends_personal_secrets(
+def test_create_with_explicit_personal_secret_three_cases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Explicit `--secret MY_KEY` skips prompting in non-TTY and agrees in payload."""
+    """Explicit `--secret MY_KEY`: TTY warns and asks; non-TTY warns and sends."""
     captured: list[dict[str, Any]] = []
+    prompts: list[str] = []
     entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -309,27 +310,140 @@ def test_create_with_explicit_personal_secret_skips_prompt_and_sends_personal_se
             return httpx.Response(201, json=_schedule_row())
         raise AssertionError(f"unexpected {request.method} {path}")
 
+    def confirm_decline(msg: str) -> bool:
+        """Record the confirmation prompt and decline it."""
+        prompts.append(msg)
+        return False
+
+    def confirm_approve(msg: str) -> bool:
+        """Record the confirmation prompt and approve it."""
+        prompts.append(msg)
+        return True
+
+    _mock_http(monkeypatch, handler)
+    warning = "MY_KEY: Members of Acme can use this while the sandbox runs."
+    args = [
+        "sandbox",
+        "schedule",
+        "create",
+        "build",
+        "--cron",
+        "0 9 * * *",
+        "--secret",
+        "MY_KEY",
+    ]
+
+    # Case 1: terminal and named -> warn and ask; decline sends nothing, approve sends.
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: True)
+    monkeypatch.setattr("ge_cli._sandbox._confirm", confirm_decline)
+    declined = CliRunner().invoke(app, args)
+    assert declined.exit_code == 2
+    assert warning in declined.output
+    assert prompts == ["Use your own keys?"]
+    assert captured == []
+
+    monkeypatch.setattr("ge_cli._sandbox._confirm", confirm_approve)
+    approved = CliRunner().invoke(app, args)
+    assert approved.exit_code == 0, approved.output
+    assert warning in approved.output
+    assert prompts == ["Use your own keys?", "Use your own keys?"]
+    assert len(captured) == 1
+    assert captured[0]["personal_secrets"] == ["MY_KEY"]
+    assert captured[0]["overrides"] == {"secrets": ["MY_KEY"]}
+
+    # Case 2: no terminal and named -> warned and sent.
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+    non_tty = CliRunner().invoke(app, args)
+    assert non_tty.exit_code == 0, non_tty.output
+    assert warning in non_tty.output
+    assert len(captured) == 2
+    assert captured[1]["personal_secrets"] == ["MY_KEY"]
+    assert captured[1]["overrides"] == {"secrets": ["MY_KEY"]}
+
+
+def test_update_with_explicit_personal_secret_warns_and_asks_on_tty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`update --secret MY_KEY` warns and asks on a TTY; warns and sends without one."""
+    captured: list[dict[str, Any]] = []
+    prompts: list[str] = []
+    entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        if path == "/sandbox-schedules":
+            return httpx.Response(200, json=[_schedule_row()])
+        if path == f"/sandbox-setups/{SETUP_ID}":
+            return httpx.Response(200, json=_setup_row(secrets=["MY_KEY"]))
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": ORG_ID, "name": "Acme"})
+        if path == "/sandbox-secrets":
+            return httpx.Response(200, json={"presets": {}, "entries": entries})
+        if request.method == "PATCH" and path == f"/sandbox-schedules/{SCHED_ID}":
+            body = json.loads(request.content)
+            captured.append(body)
+            _assert_agreed(["MY_KEY"], entries, body["personal_secrets"], is_own=False)
+            return httpx.Response(200, json=_schedule_row())
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    def confirm_decline(msg: str) -> bool:
+        """Record the confirmation prompt and decline it."""
+        prompts.append(msg)
+        return False
+
+    _mock_http(monkeypatch, handler)
+    warning = "MY_KEY: Members of Acme can use this while the sandbox runs."
+    args = ["sandbox", "schedule", "update", SCHED_ID, "--secret", "MY_KEY"]
+
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: True)
+    monkeypatch.setattr("ge_cli._sandbox._confirm", confirm_decline)
+    declined = CliRunner().invoke(app, args)
+    assert declined.exit_code == 2
+    assert warning in declined.output
+    assert prompts == ["Use your own keys?"]
+    assert captured == []
+
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+    non_tty = CliRunner().invoke(app, args)
+    assert non_tty.exit_code == 0, non_tty.output
+    assert warning in non_tty.output
+    assert len(captured) == 1
+    assert captured[0]["personal_secrets"] == ["MY_KEY"]
+
+
+def test_personal_workspace_shared_setup_warning_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared setup in a personal workspace uses the page's exact warning sentence."""
+    entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        if path == "/sandbox-setups":
+            return httpx.Response(
+                200, json=[_setup_row(org=ORG_ID, secrets=["MY_KEY"])]
+            )
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": None, "name": None})
+        if path == "/sandbox-secrets":
+            return httpx.Response(200, json={"presets": {}, "entries": entries})
+        raise AssertionError(f"unexpected {request.method} {path}")
+
     _mock_http(monkeypatch, handler)
     monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
 
     result = CliRunner().invoke(
-        app,
-        [
-            "sandbox",
-            "schedule",
-            "create",
-            "build",
-            "--cron",
-            "0 9 * * *",
-            "--secret",
-            "MY_KEY",
-        ],
+        app, ["sandbox", "schedule", "create", "build", "--cron", "0 9 * * *"]
     )
-
-    assert result.exit_code == 0, result.output
-    assert len(captured) == 1
-    assert captured[0]["personal_secrets"] == ["MY_KEY"]
-    assert captured[0]["overrides"] == {"secrets": ["MY_KEY"]}
+    assert result.exit_code == 2
+    assert (
+        "MY_KEY: Others can edit this setup, so they can use this while the "
+        "sandbox runs."
+    ) in result.output
 
 
 def test_create_non_tty_personal_key_refuses_and_lists_all_secrets(
@@ -763,14 +877,65 @@ def test_schedule_run_forwards_all_overrides_and_never_patches_schedule(
     assert "2026-12-25 10:00 UTC" in ok.output
 
 
+def test_schedule_update_drops_reordered_setup_equal_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reordered `--secret` or `--static-mcp` equal to the setup drops the override."""
+    captured: list[dict[str, Any]] = []
+    existing = _schedule_row(overrides={"secrets": ["OLD"], "mcp": ["old-mcp"]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        if path == "/sandbox-schedules":
+            return httpx.Response(200, json=[existing])
+        if path == f"/sandbox-setups/{SETUP_ID}":
+            return httpx.Response(
+                200, json=_setup_row(secrets=["A", "B"], mcp=["linear", "notion"])
+            )
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": None, "name": None})
+        if path == "/sandbox-secrets":
+            return httpx.Response(200, json={"presets": {}, "entries": []})
+        if request.method == "PATCH" and path == f"/sandbox-schedules/{SCHED_ID}":
+            body = json.loads(request.content)
+            captured.append(body)
+            return httpx.Response(200, json=_schedule_row(overrides=body["overrides"]))
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    _mock_http(monkeypatch, handler)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+
+    result = CliRunner().invoke(
+        app,
+        [
+            "sandbox",
+            "schedule",
+            "update",
+            SCHED_ID,
+            "--secret",
+            "B",
+            "--secret",
+            "A",
+            "--static-mcp",
+            "notion",
+            "--static-mcp",
+            "linear",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert captured == [{"personal_secrets": [], "overrides": {}}]
+
+
 def test_schedule_run_secret_override_setup_on_timeout_and_409(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`run --secret` skips prompt, keeps setup `on_timeout`, and exits 2 on 409."""
+    """`run --secret` skips prompt, keeps setup `on_timeout`, and prints 409 detail."""
     launched: list[dict[str, Any]] = []
     entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
     existing = _schedule_row(prompt="hi", overrides={"secrets": ["OLD_KEY"]})
-    status_code = 409
+    detail = "This setup has a newer revision. Load it and try again."
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/api/ge")
@@ -788,9 +953,7 @@ def test_schedule_run_secret_override_setup_on_timeout_and_409(
             return httpx.Response(200, json={"presets": {}, "entries": entries})
         if request.method == "POST" and path == "/sandboxes":
             launched.append(json.loads(request.content))
-            if status_code == 409:
-                return httpx.Response(409, json={"detail": "revision changed"})
-            return httpx.Response(201, json=_sandbox_row())
+            return httpx.Response(409, json={"detail": detail})
         raise AssertionError(f"unexpected {request.method} {path}")
 
     _mock_http(monkeypatch, handler)
@@ -800,7 +963,7 @@ def test_schedule_run_secret_override_setup_on_timeout_and_409(
         app, ["sandbox", "schedule", "run", SCHED_ID, "--secret", "MY_KEY"]
     )
     assert conflict.exit_code == 2
-    assert "setup changed" in conflict.output
+    assert detail in conflict.output
     assert launched == [
         {
             "setup_id": SETUP_ID,
@@ -811,6 +974,40 @@ def test_schedule_run_secret_override_setup_on_timeout_and_409(
         }
     ]
     assert "personal_secrets" not in launched[0]
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "This network setting is not available yet.",
+        "Build this setup before launching it.",
+        "This size has no price now. Choose another size.",
+    ],
+)
+def test_schedule_run_preserves_every_409_detail(
+    monkeypatch: pytest.MonkeyPatch, detail: str
+) -> None:
+    """`run` prints the server's own sentence for every 409 response."""
+    existing = _schedule_row(prompt="hi", overrides={})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandbox-schedules":
+            return httpx.Response(200, json=[existing])
+        if path == f"/sandbox-setups/{SETUP_ID}":
+            return httpx.Response(200, json=_setup_row(secrets=[]))
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": None, "name": None})
+        if request.method == "POST" and path == "/sandboxes":
+            return httpx.Response(409, json={"detail": detail})
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    _mock_http(monkeypatch, handler)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+
+    result = CliRunner().invoke(app, ["sandbox", "schedule", "run", SCHED_ID])
+    assert result.exit_code == 2
+    assert detail in result.output
 
 
 def test_schedule_404_reports_no_sandboxes(monkeypatch: pytest.MonkeyPatch) -> None:
