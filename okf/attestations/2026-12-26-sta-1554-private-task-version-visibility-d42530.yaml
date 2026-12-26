@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1554-private-task-version-visibility"
+  at: "2026-12-26T08:08:44.477550Z"
+  kind: reread
+  status: pass
+  method: "Read the three edited passages (Evidence exclusions recount, What is stored task_ids, Reading a board task-version rule) against analyze_stats._refresh_group, Outside, _benchmark_outside, _recount_groups, _store_outside, leaderboard_totals.attempt_counts, owner_attempts, owner_regrade_tasks, stored_leaderboard.viewer_may_read_stored_page and page_keys._granted. The rest of the note was not re-read."
+  details: "Non-legacy custom benchmark saved group pages now include executed regrade task versions (ran_task_id != slot_task_id) in task_ids on full rebuild and recount so REST and Zero refuse owner pages to readers who cannot see those versions."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-1554-private-task-version-visibility"
+  at: "2026-12-26T08:08:45.752416Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md changed. Searched campaigns.md with rg for analyze_group_stats, exclusions, _recount_groups, viewer_may_read_stored_page, owner_attempts, attempt_counts, ran_task_id and owner_regrade_tasks: no matches. The note was not read."

@@ -346,10 +346,12 @@ the commit (see "Marks and the rebuild"). The writers:
   community's and each custom group's creator's), counts the stored totals' attempts by run
   and by the family that ran, not by `task_key`, which is the slot's family and differs for
   a returned fork's attempt. The benchmark statement returns the owner's runs with their
-  counts, so the page's counts and the runs it names come from one read. A page is written
-  only when either moved, under its group's lock; when the runs moved, its `page_id`,
-  evidence parts and keys move in the same commit, so a reader who may not see a counted run
-  is refused the page ("Which runs a page names" under "Reading a board"). A page marked,
+  counts and regraded task versions (`ran_task_id != slot_task_id`, STA-1554), so the
+  page's counts, named runs and regrade task coverage come from one read. A page is
+  written only when any of them moved, under its group's lock; when runs or task coverage
+  moved, its `page_id`, evidence parts and keys move in the same commit, so a reader who
+  may not see a counted run or regraded task version is refused the page ("Which runs a
+  page names" under "Reading a board"). A page marked,
   replaced or deleted since the count is left alone, and one missing an evidence part is
   marked for a rebuild. `computed_at` stays. An owner whose groups are all marked,
   unbuilt or legacy sends no such read. An owner with no stored totals, as after its last
@@ -1016,6 +1018,10 @@ Since 2026-10-28 the row also stores what Zero and the REST reader need without 
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (every run of the benchmark the owner
 sees, as the page's exclusions count them all, kept current by `_recount_groups`; until
 2026-12-24 a group over selected runs named only its counted, unresolved and selected ones),
+`task_ids` (the tasks the page compares or names, every id in `page.task_keys` on a
+Standard group row, and for non-legacy custom benchmark groups every executed regrade task
+version `ran_task_id != slot_task_id` in the owner's evidence, kept current by both
+`_refresh_group` and `_recount_groups`, STA-1554),
 `page_id` (a UUID of the partition and the sorted trial, run, named-run and task ids it
 covers, so changed coverage changes it),
 `page_trial_ids` (every trial in the page's `items` and `incomplete` evidence, counted or
@@ -2035,9 +2041,17 @@ does not (`viewer_sees_no_extra_run`). `stored_groups_summary` validates every s
 stored default row and coverage first, then calls `viewer_may_read_stored_page` once over the
 combined `StoredCoverage` union (`_union_coverage`, using each row's `trial_ids` when its
 `page_trial_ids` is null, with `include_history=True`), returning `None` if any group is
-missing or refused (STA-1229). It does not compare task versions: the stored page
-is the owner's build, so a regrade on a task version the owner cannot read does not count
-on it, on any lane, even for a reader who may read that version.
+missing or refused (STA-1229). For the reverse direction, a regrade on a task version the
+owner cannot read does not count on the stored page, which is the owner's build, on any
+lane, even for a reader who may read that version. Conversely, when the owner's evidence
+includes a regrade on a task version (`ran_task_id != slot_task_id`, STA-1554), every
+saved non-legacy benchmark group's `task_ids` includes that executed version on both full
+rebuild (`_refresh_group`) and recount (`_recount_groups`), so both REST
+(`viewer_may_read_stored_page` on group pages, missing partitions and group summaries) and
+Zero (`analyze_page_keys`) refuse that owner page to any reader who cannot see the
+version, on every lane; an admitted private version on the group's own tasks was already
+covered in `page_trial_ids` and `task_ids`, and a page stored before this change gets its
+regrade task ids at its owner's next pass.
 
 **Which runs a page names.** A saved group's page names every run its owner sees
 (`_named_runs`), also when the group compares selected runs only, because "Run group not
