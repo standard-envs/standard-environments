@@ -207,7 +207,7 @@ class TrialArtifactRead(BaseModel):
     #: False for an output these routes do not serve: a binary or compressed file over
     #: the cap, a file past its read bound, or a refused archive, with no member listed.
     downloadable: bool = True
-    #: False for a loose output over the cap and for a refused row: no inline preview.
+    #: False for a loose output over the cap, or a file past its read bound: no preview.
     previewable: bool = True
 
 
