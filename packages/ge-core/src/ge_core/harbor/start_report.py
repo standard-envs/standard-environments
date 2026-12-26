@@ -25,6 +25,9 @@ RECORD_TIMEOUT_SEC = 30
 START_REPORT_KEY = "_ge_start"
 
 #: A part's fields a reader who did not submit the run gets; any other is emptied.
+# Review finding (a task can spell out a key in its exit codes) shown invalid: they open
+# no new channel. The same gate answer (`ValidityGateRead`) gives its author that run's
+# `nop_reward` and `oracle_reward`, numbers the task's own verifier writes.
 _FACTS = frozenset(
     {"service", "command", "state", "health", "exit_code", "up", "grader", "passed"}
 )
@@ -40,8 +43,10 @@ def report_path(trial_dir: Path, session_id: str) -> Path:
 
 def output_lines(chunks: Iterable[str]) -> list[str]:
     """Command output as lines, all of it."""
-    # Review (PR 4737), declined: no cap on the lines or their length, as no measured
-    # or experienced incident asks for one (CLAUDE.md Code rule 12).
+    # Review findings (cap the lines; cap the record at what ingest reads) shown
+    # invalid: the owner ruled that a start's log is kept whole, and no recorded
+    # incident asks for a cap (CLAUDE.md Code rule 12). A record past ingest's limit
+    # reads as none.
     return "".join(chunks).splitlines()
 
 

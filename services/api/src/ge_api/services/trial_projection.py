@@ -573,6 +573,9 @@ async def load_trial_detail(
             detail.latest_version_rerun = await _latest_version_rerun(
                 session, principal, root
             )
+    # Review finding (a public trial hides its start from the task's author) shown
+    # invalid: another person's trial record stays theirs. The author reads what a
+    # start of the task does on the task page, from its gate run (`read_gate_start`).
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = await _readable_payload(session, principal, trial)
     if (
