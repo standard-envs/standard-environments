@@ -20,36 +20,51 @@ vi.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
 }));
 
+// A test about the cap or the pages lowers them, so only the rows it asks about render.
+const lowered = vi.hoisted(() => ({ cap: undefined as number | undefined, page: undefined as number | undefined }));
+vi.mock("@/lib/zero-custom-members", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-custom-members")>();
+  return {
+    ...actual,
+    /** The real default page size, unless the running test lowered it. */
+    get DEFAULT_MEMBER_PAGE_SIZE() { return lowered.page ?? actual.DEFAULT_MEMBER_PAGE_SIZE; },
+  };
+});
 /* Both run surfaces have their own suites; here they only echo their props. */
-vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),
-  /** The launcher, reduced to the source, selection and counts it was handed. */
-  BenchmarkRunLauncher: (props: {
-    source: BenchmarkSource;
-    taskSelection: unknown;
-    selectedTaskCount: number;
-    totalTaskCount: number;
-    resultKey?: string;
-    onLaunchingChange?: (launching: boolean) => void;
-  }) => (
-    <section aria-label="Launch benchmark">
-      <output data-testid="result-key">{props.resultKey}</output>
-      <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
-        Start mocked launch
-      </button>
-      <button type="button" onClick={() => props.onLaunchingChange?.(false)}>
-        Finish mocked launch
-      </button>
-      <pre data-testid="launch">
-        {JSON.stringify({
-          source: props.source,
-          selection: props.taskSelection,
-          count: `${props.selectedTaskCount}/${props.totalTaskCount}`,
-        })}
-      </pre>
-    </section>
-  ),
-}));
+vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>();
+  return {
+    ...actual,
+    /** The real cap, unless the running test lowered it. */
+    get MAX_SUBSET_TASKS() { return lowered.cap ?? actual.MAX_SUBSET_TASKS; },
+    /** The launcher, reduced to the source, selection and counts it was handed. */
+    BenchmarkRunLauncher: (props: {
+      source: BenchmarkSource;
+      taskSelection: unknown;
+      selectedTaskCount: number;
+      totalTaskCount: number;
+      resultKey?: string;
+      onLaunchingChange?: (launching: boolean) => void;
+    }) => (
+      <section aria-label="Launch benchmark">
+        <output data-testid="result-key">{props.resultKey}</output>
+        <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
+          Start mocked launch
+        </button>
+        <button type="button" onClick={() => props.onLaunchingChange?.(false)}>
+          Finish mocked launch
+        </button>
+        <pre data-testid="launch">
+          {JSON.stringify({
+            source: props.source,
+            selection: props.taskSelection,
+            count: `${props.selectedTaskCount}/${props.totalTaskCount}`,
+          })}
+        </pre>
+      </section>
+    ),
+  };
+});
 vi.mock("../../../runs/benchmark-runs", () => ({
   /** The runs view, reduced to the source it was handed. */
   BenchmarkRuns: (props: { source: BenchmarkSource }) => (
@@ -75,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   routerPush.mockReset();
+  Object.assign(lowered, { cap: undefined, page: undefined });
 });
 
 
@@ -151,6 +167,7 @@ it("disables the header select-all when every member is not runnable", async () 
 });
 
 it("refuses a header select-all that would exceed the subset cap when a member is blocked", async () => {
+  Object.assign(lowered, { cap: 4, page: 3 });
   const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
   members[0] = { ...members[0], task: { ...members[0].task, runReadiness: blockedReadiness } };
   serve(members);
@@ -232,13 +249,14 @@ it("lets a held launch go once the reader unticks picks that all turned unrunnab
   expect(screen.getByRole("region", { name: "Launch benchmark", hidden: true })).not.toBeVisible();
 });
 
-it("frees a subset slot when a picked member at the 500-task cap turns unrunnable", async () => {
+it("frees a subset slot when a picked member at the subset cap turns unrunnable", async () => {
+  Object.assign(lowered, { cap: 4, page: 3 });
   const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
   serve(members);
   const user = userEvent.setup();
 
   const { client } = renderDetail();
-  // Every member, then two unticked: a 500-task subset, exactly at the cap.
+  // Every member, then two unticked: a subset exactly at the cap.
   await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
   await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
   await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
@@ -262,9 +280,10 @@ it("frees a subset slot when a picked member at the 500-task cap turns unrunnabl
   await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
   expect(launch().count).toBe(`${MAX_SUBSET_TASKS}/${MAX_SUBSET_TASKS + 2}`);
   expect(launch().selection.taskIds).toContain(members[0].task.id);
-}, 60000);
+});
 
 it("keeps a held launch's result shown when a refresh takes the live picks past the cap", async () => {
+  Object.assign(lowered, { cap: 4, page: 3 });
   const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
   serve(members);
   const user = userEvent.setup();
@@ -280,9 +299,10 @@ it("keeps a held launch's result shown when a refresh takes the live picks past 
 
   expect(screen.getByRole("region", { name: "Launch benchmark" })).toBeVisible();
   expect(screen.getByTestId("result-key").textContent).toBe(JSON.stringify({ mode: "all" }));
-}, 60000);
+});
 
 it("lets the header clear a selection whose only pick turned unrunnable past the cap", async () => {
+  Object.assign(lowered, { cap: 4, page: 3 });
   const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
   serve(members);
   const user = userEvent.setup();
@@ -297,4 +317,4 @@ it("lets the header clear a selection whose only pick turned unrunnable past the
   await user.click(header);
 
   expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
-}, 60000);
+});

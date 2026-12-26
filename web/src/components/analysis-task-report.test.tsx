@@ -2,13 +2,24 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisReport, reportFile, type OpenedFile } from "@/components/analysis-report";
-import { CSV_COLUMN_LIMIT, matchUnitCsvRows } from "@/components/analysis-report-layout";
+import { CSV_COLUMN_LIMIT, matchUnitCsvRows, RESULT_PAGE } from "@/components/analysis-report-layout";
 import { COMBINED_RENDER_BUDGET_BYTES } from "@/components/analysis-task-report";
 import * as analysesApi from "@/data/analyses-client";
 import type { ManifestEntry } from "@/data/dataset-client";
+
+// The test about the row limit lowers it, so it draws a few rows instead of 505.
+const rows = vi.hoisted(() => ({ page: undefined as number | undefined }));
+vi.mock("@/components/analysis-report-layout", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/analysis-report-layout")>();
+  return {
+    ...actual,
+    /** The real row limit, unless the running test lowered it. */
+    get RESULT_PAGE() { return rows.page ?? actual.RESULT_PAGE; },
+  };
+});
 
 const ANALYSIS_ID = "8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10";
 const SINGLE_JOB_ID = "2a07e380-8e5d-4365-8277-771c07f81f06";
@@ -432,12 +443,15 @@ describe("CombinedTaskReport and single-task layout", () => {
   });
 
   it("paginates the compact Run summary table at 500 rows and resets state when analysisId changes", async () => {
+    expect(RESULT_PAGE).toBe(500);
+    rows.page = 3;
+    onTestFinished(() => { rows.page = undefined; });
     const user = userEvent.setup();
     const base = "sections/coding_software_maintenance/tasks/alpha/codex-sol-11111111";
     const summaryPath = `${base}/summary.md`;
     const attemptPath = `${base}/attempt-1.md`;
     const rowLines = Array.from(
-      { length: 505 },
+      { length: 5 },
       (_, i) => `org/alpha,codex,${i + 1},scored,1.0,True,${summaryPath},${attemptPath}`,
     );
     const bigCsv = `task_name,configuration,attempt_number,outcome,reward,passed,analysis_path,attempt_path\n${rowLines.join("\n")}\n`;
@@ -450,14 +464,14 @@ describe("CombinedTaskReport and single-task layout", () => {
     });
 
     const table = await screen.findByRole("table", { name: "Run summary" });
-    expect(within(table).getAllByRole("row")).toHaveLength(501);
-    await user.click(screen.getByRole("button", { name: "Show 5 more of 505" }));
-    expect(within(table).getAllByRole("row")).toHaveLength(506);
+    expect(within(table).getAllByRole("row")).toHaveLength(4);
+    await user.click(screen.getByRole("button", { name: "Show 2 more of 5" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(6);
 
     const nextDetail = { ...detail, analysisId: "9c1e3f7b-2d4e-5f6a-0b8c-7d6e5f4a3b21" };
     rerender(<ReportHarness detail={nextDetail} />);
     const resetTable = await screen.findByRole("table", { name: "Run summary" });
-    expect(within(resetTable).getAllByRole("row")).toHaveLength(501);
+    expect(within(resetTable).getAllByRole("row")).toHaveLength(4);
   });
 
   it("rejects untrusted results.csv headers wider than CSV_COLUMN_LIMIT without allocating row objects", () => {

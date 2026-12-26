@@ -16,6 +16,9 @@ class ResizeObserverMock implements ResizeObserver {
 
 globalThis.ResizeObserver = ResizeObserverMock;
 
+// jsdom has no idle callback, so the benchmark pages would load every tab's code 200 ms into whichever test is running.
+globalThis.requestIdleCallback = () => 0;
+
 // jsdom has no sendBeacon, which the page-read beacons use; a fresh stub each test keeps them out of every fetch stub.
 beforeEach(() => {
   if (typeof navigator !== "undefined") Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: vi.fn(() => true) });

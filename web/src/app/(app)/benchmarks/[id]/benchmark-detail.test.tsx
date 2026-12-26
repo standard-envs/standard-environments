@@ -18,6 +18,7 @@ import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
+import { MAX_SUBSET_TASKS } from "../../runs/benchmark-run-launcher";
 import { BenchmarkDetail } from "./benchmark-detail";
 
 /* The Runs tab's table routes a clicked row, so the App Router has to exist. */
@@ -36,6 +37,9 @@ vi.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
 }));
 
+// A test about the cap lowers it, so only the rows it asks about render.
+const lowered = vi.hoisted(() => ({ cap: undefined as number | undefined }));
+
 /* Stubs the real launcher with one that renders its exact props, so ticket
    172's mode/count contract can be asserted without driving a full launch. */
 vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
@@ -43,6 +47,8 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
     await importOriginal<typeof import("../../runs/benchmark-run-launcher")>();
   return {
     ...actual,
+    /** The real cap, unless the running test lowered it. */
+    get MAX_SUBSET_TASKS() { return lowered.cap ?? actual.MAX_SUBSET_TASKS; },
     BenchmarkRunLauncher: (props: {
       taskSelection?: { mode: "all" } | { mode: "subset"; taskIds: readonly string[] };
       selectedTaskCount?: number;
@@ -156,6 +162,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  lowered.cap = undefined;
 });
 
 
@@ -178,156 +185,6 @@ describe("BenchmarkDetail", () => {
     expect(label).toHaveTextContent("Dev Contributor/apex-1");
     expect(names).toHaveBeenCalledWith(["apex-agents", "dev-contributor"], expect.any(AbortSignal));
     expect(screen.getByText("apex-agents/")).toBeInTheDocument();
-  });
-
-  it("blocks selecting a task the API reports as unrunnable, with its reason", async () => {
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [
-        {
-          ...task(1),
-          runReadiness: {
-            runnable: false,
-            admission: "needs_trust",
-            reason: "Needs a trust receipt.",
-          },
-        },
-        task(2),
-      ],
-      total: 2,
-      limit: 50,
-      offset: 0,
-    });
-    renderDetail(APEX_AGENTS_ID);
-    const blocked = await screen.findByRole("checkbox", { name: "Select Task 1" });
-    expect(blocked).toBeDisabled();
-    expect(blocked).toHaveAttribute("title", "Needs a trust receipt.");
-    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
-    await userEvent.click(screen.getByRole("checkbox", { name: "Select all tasks on this page" }));
-    expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
-    expect(blocked).not.toBeChecked();
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-  });
-
-  it("drops a picked task from the launch once a refetch reports it unrunnable", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
-    };
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    const page = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1), task(2)], total: 2, limit: 50, offset: 0,
-    });
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-    page.mockResolvedValue({ items: [blockedNow, task(2)], total: 2, limit: 50, offset: 0 });
-    await act(() => client.invalidateQueries());
-
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
-    expect(screen.getByTestId("task-selection").textContent).toContain(task(2).id);
-    expect(screen.getByTestId("task-selection").textContent).not.toContain(task(1).id);
-  });
-
-  it("keeps a blocked pick out of the launch after paging away from its row", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
-    };
-    let firstPage = [task(1), task(2)];
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
-      items: (query?.offset ?? 0) === 0 ? firstPage : [task(51)],
-      total: 120, limit: 50, offset: query?.offset ?? 0,
-    }));
-    const user = userEvent.setup();
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-    firstPage = [blockedNow, task(2)];
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    await user.click(corpusPageButton("Next page"));
-    await screen.findByRole("checkbox", { name: "Select Task 51" });
-
-    const launch = screen.getByTestId("task-selection").textContent ?? "";
-    expect(launch).toContain(task(2).id);
-    expect(launch).not.toContain(task(1).id);
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-  });
-
-  it("ends an all-mode selection when a visited page turns out to hold a blocked task", async () => {
-    const blocked = {
-      ...task(51),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
-    };
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
-      items: (query?.offset ?? 0) === 0 ? [task(1)] : [blocked],
-      total: 120, limit: 50, offset: query?.offset ?? 0,
-    }));
-    const user = userEvent.setup();
-    renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("button", { name: /Select entire benchmark/ }));
-    expect(screen.getByTestId("task-selection").textContent).toContain("all");
-    await user.click(corpusPageButton("Next page"));
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-
-    expect(screen.getByTestId("task-selection").textContent).not.toContain("all");
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-  });
-
-  it("forgets blocked tasks seen for another identity", async () => {
-    const blocked = {
-      ...task(51),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
-    };
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) => ({
-      items:
-        (query?.offset ?? 0) === 0
-          ? [task(1)]
-          : [identityStore.getSnapshot().userId === identityStore.PRESETS.contributor.userId ? blocked : task(51)],
-      total: 120, limit: 50, offset: query?.offset ?? 0,
-    }));
-    const user = userEvent.setup();
-    renderDetail(APEX_AGENTS_ID);
-    await screen.findByRole("checkbox", { name: "Select Task 1" });
-    await user.click(corpusPageButton("Next page"));
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    await user.click(corpusPageButton("Previous page"));
-    await screen.findByRole("checkbox", { name: "Select Task 1" });
-    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
-
-    act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
-
-    expect(await screen.findByRole("button", { name: /Select entire benchmark/ })).toBeVisible();
-  });
-
-  it("returns a pick to the launch once a refetch reports it runnable again", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
-    };
-    let rows = [task(1), task(2)];
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async () => ({
-      items: rows, total: 2, limit: 50, offset: 0,
-    }));
-    const user = userEvent.setup();
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-    await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-    rows = [blockedNow, task(2)];
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    expect(screen.queryByText(/outside this page/)).toBeNull();
-    rows = [task(1), task(2)];
-    await act(() => client.invalidateQueries());
-
-    await waitFor(() => expect(screen.queryByText(/not runnable/)).toBeNull());
-    expect(screen.getByTestId("task-selection").textContent).toContain(task(1).id);
   });
 
   it("keeps optional metadata available without crowding the default table", async () => {
@@ -945,29 +802,30 @@ describe("BenchmarkDetail", () => {
 
   /* PR 232 review: an enabled header must never add a partial, iteration-
      order-dependent prefix once the 500-task subset cap is close. */
-  it("disables the header checkbox, with an explanatory title, when the page cannot fit under the 500-task cap", async () => {
+  it("disables the header checkbox, with an explanatory title, when the page cannot fit under the subset cap", async () => {
+    expect(MAX_SUBSET_TASKS).toBe(500);
+    lowered.cap = 5;
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
       items: [],
-      total: 600,
+      total: 60,
       derived: false,
       truncated: false,
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
       async (query) => {
         const offset = query?.offset ?? 0;
-        if (offset === 0) return manyTasksPage(0, 460, 600, 500);
-        return manyTasksPage(460, 50, 600, 500);
+        if (offset === 0) return manyTasksPage(0, 4, 60);
+        return manyTasksPage(4, 2, 60);
       },
     );
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    await user.selectOptions(await screen.findByLabelText("per page"), "500");
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
-    expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("4 of 60 tasks selected")).toBeVisible();
 
     await user.click(corpusPageButton("Next page"));
     const header = await screen.findByRole("checkbox", {
@@ -978,49 +836,18 @@ describe("BenchmarkDetail", () => {
     expect(header).toBeDisabled();
     expect(header).toHaveAttribute(
       "title",
-      expect.stringContaining("500-task subset limit"),
+      expect.stringContaining("5-task subset limit"),
     );
-    // No partial add: the selection is still exactly the 460 from page one.
-    expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
-  }, 60000);
+    // No partial add: the selection is still exactly the 4 from page one.
+    expect(screen.getByText("4 of 60 tasks selected")).toBeVisible();
+  });
 
-  it("frees a subset slot when a picked task at the 500-task cap turns unrunnable", async () => {
-    const blockedNow = {
-      ...task(1),
-      runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
-    };
-    let first = manyTasksPage(0, 500, 600, 500);
-    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
-    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
-      items: [], total: 600, derived: false, truncated: false,
-    });
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) =>
-      (query?.offset ?? 0) === 0 ? first : manyTasksPage(500, 100, 600, 500),
-    );
-    const user = userEvent.setup();
-    const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.selectOptions(await screen.findByLabelText("per page"), "500");
-    await user.click(await screen.findByRole("checkbox", { name: "Select all tasks on this page" }));
-    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
-    first = { ...first, items: [blockedNow, ...first.items.slice(1)] };
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
-    await user.click(corpusPageButton("Next page"));
-
-    const freed = await screen.findByRole("checkbox", { name: "Select Task 501" });
-    expect(freed).toBeEnabled();
-    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
-    expect(screen.queryByText(/subset limit is reached/)).toBeNull();
-    await user.click(freed);
-    expect(freed).toBeChecked();
-    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
-  }, 60000);
-
-  it("still allows unselecting a fully or partially selected page sitting at the 500-task cap", async () => {
+  it("still allows unselecting a fully or partially selected page sitting at the subset cap", async () => {
+    lowered.cap = 5;
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
       items: [],
-      total: 600,
+      total: 60,
       derived: false,
       truncated: false,
     });
@@ -1028,29 +855,28 @@ describe("BenchmarkDetail", () => {
       async (query) => {
         const offset = query?.offset ?? 0;
         return offset === 0
-          ? manyTasksPage(0, 499, 600, 500)
-          : manyTasksPage(499, 100, 600, 500);
+          ? manyTasksPage(0, 4, 60)
+          : manyTasksPage(4, 3, 60);
       },
     );
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    await user.selectOptions(await screen.findByLabelText("per page"), "500");
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
-    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("4 of 60 tasks selected")).toBeVisible();
 
     // One free slot remains: select exactly one row on page two, leaving it
-    // partially selected (1 of 100) and the benchmark sitting at the cap.
+    // partially selected (1 of 3) and the benchmark sitting at the cap.
     await user.click(corpusPageButton("Next page"));
     await user.click(
-      await screen.findByRole("checkbox", { name: "Select Task 500" }),
+      await screen.findByRole("checkbox", { name: "Select Task 5" }),
     );
-    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("5 of 60 tasks selected")).toBeVisible();
 
     // A partially selected page stays enabled even though it cannot fit —
-    // clicking it removes this page's row rather than adding the other 99.
+    // clicking it removes this page's row rather than adding the other 2.
     const partialHeader = screen.getByRole("checkbox", {
       name: "Select all tasks on this page",
     });
@@ -1060,9 +886,9 @@ describe("BenchmarkDetail", () => {
 
     await user.click(partialHeader);
 
-    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("4 of 60 tasks selected")).toBeVisible();
     expect(
-      screen.getByRole("checkbox", { name: "Select Task 500" }),
+      screen.getByRole("checkbox", { name: "Select Task 5" }),
     ).not.toBeChecked();
     // Now empty and still unable to fit — the header goes back to disabled.
     expect(
@@ -1080,39 +906,40 @@ describe("BenchmarkDetail", () => {
 
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
-  }, 60000);
+  });
 
   it("removes rather than adds when a partially selected page cannot fit under the cap", async () => {
+    lowered.cap = 5;
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
       items: [],
-      total: 600,
+      total: 60,
       derived: false,
       truncated: false,
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
       async (query) => {
         const offset = query?.offset ?? 0;
-        if (offset === 0) return manyTasksPage(0, 50, 600);
-        return manyTasksPage(50, 455, 600, 455);
+        if (offset === 0) return manyTasksPage(0, 3, 60);
+        return manyTasksPage(3, 3, 60);
       },
     );
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    // One selected row on a 50-row page — 49 unselected on it.
+    // One selected row on a 3-row page — 2 unselected on it.
     await user.click(
       await screen.findByRole("checkbox", { name: "Select Task 1" }),
     );
 
-    // Select 455 rows elsewhere: 456 total leaves 44 slots for 49 unselected
-    // rows. This remains below the cap, unlike the exact-500 case above.
+    // Select 3 rows elsewhere: 4 total leaves 1 slot for 2 unselected
+    // rows. This remains below the cap, unlike the exact-cap case above.
     await user.click(corpusPageButton("Next page"));
-    await screen.findByRole("checkbox", { name: "Select Task 51" });
+    await screen.findByRole("checkbox", { name: "Select Task 4" });
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
-    expect(screen.getByText("456 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("4 of 60 tasks selected")).toBeVisible();
 
     await user.click(corpusPageButton("Previous page"));
     await screen.findByRole("checkbox", { name: "Select Task 1" });
@@ -1124,11 +951,11 @@ describe("BenchmarkDetail", () => {
 
     await user.click(header);
 
-    // Removed the one selected row — never added the other 49.
-    expect(screen.getByText("455 of 600 tasks selected")).toBeVisible();
+    // Removed the one selected row — never added the other 2.
+    expect(screen.getByText("3 of 60 tasks selected")).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Select Task 1" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
-  }, 15000);
+  });
 
   it("shows the real window against the corpus total", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);

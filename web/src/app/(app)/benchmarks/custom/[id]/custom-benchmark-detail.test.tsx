@@ -33,6 +33,7 @@ import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as identityStore from "@/lib/identity-store";
 import * as taskQaApi from "@/data/task-qa-client";
+import { DEFAULT_MEMBER_PAGE_SIZE } from "@/lib/zero-custom-members";
 
 import { MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { CustomBenchmarkDetail } from "./custom-benchmark-detail";
@@ -82,36 +83,51 @@ vi.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
 }));
 
+// A test about the cap or the pages lowers them, so only the rows it asks about render.
+const lowered = vi.hoisted(() => ({ cap: undefined as number | undefined, page: undefined as number | undefined }));
+vi.mock("@/lib/zero-custom-members", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-custom-members")>();
+  return {
+    ...actual,
+    /** The real default page size, unless the running test lowered it. */
+    get DEFAULT_MEMBER_PAGE_SIZE() { return lowered.page ?? actual.DEFAULT_MEMBER_PAGE_SIZE; },
+  };
+});
 /* Both run surfaces have their own suites; here they only echo their props. */
-vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),
-  /** The launcher, reduced to the source, selection and counts it was handed. */
-  BenchmarkRunLauncher: (props: {
-    source: BenchmarkSource;
-    taskSelection: unknown;
-    selectedTaskCount: number;
-    totalTaskCount: number;
-    resultKey?: string;
-    onLaunchingChange?: (launching: boolean) => void;
-  }) => (
-    <section aria-label="Launch benchmark">
-      <output data-testid="result-key">{props.resultKey}</output>
-      <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
-        Start mocked launch
-      </button>
-      <button type="button" onClick={() => props.onLaunchingChange?.(false)}>
-        Finish mocked launch
-      </button>
-      <pre data-testid="launch">
-        {JSON.stringify({
-          source: props.source,
-          selection: props.taskSelection,
-          count: `${props.selectedTaskCount}/${props.totalTaskCount}`,
-        })}
-      </pre>
-    </section>
-  ),
-}));
+vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>();
+  return {
+    ...actual,
+    /** The real cap, unless the running test lowered it. */
+    get MAX_SUBSET_TASKS() { return lowered.cap ?? actual.MAX_SUBSET_TASKS; },
+    /** The launcher, reduced to the source, selection and counts it was handed. */
+    BenchmarkRunLauncher: (props: {
+      source: BenchmarkSource;
+      taskSelection: unknown;
+      selectedTaskCount: number;
+      totalTaskCount: number;
+      resultKey?: string;
+      onLaunchingChange?: (launching: boolean) => void;
+    }) => (
+      <section aria-label="Launch benchmark">
+        <output data-testid="result-key">{props.resultKey}</output>
+        <button type="button" onClick={() => props.onLaunchingChange?.(true)}>
+          Start mocked launch
+        </button>
+        <button type="button" onClick={() => props.onLaunchingChange?.(false)}>
+          Finish mocked launch
+        </button>
+        <pre data-testid="launch">
+          {JSON.stringify({
+            source: props.source,
+            selection: props.taskSelection,
+            count: `${props.selectedTaskCount}/${props.totalTaskCount}`,
+          })}
+        </pre>
+      </section>
+    ),
+  };
+});
 vi.mock("@/components/benchmark-analyze", () => ({
   /** The Analyze view, reduced to whether it may offer Refine. */
   BenchmarkAnalyze: (props: { canRefine?: boolean }) => <p>refine offered: {String(props.canRefine)}</p>,
@@ -160,6 +176,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   routerPush.mockReset();
+  Object.assign(lowered, { cap: undefined, page: undefined });
 });
 
 /** The id `runGroupWith` gives a group when none is named. */
@@ -481,134 +498,6 @@ it("names each fork's original benchmark beside the task", async () => {
   const other = screen.getByRole("link", { name: /task-2-fork/ }).closest("tr")!;
   expect(within(other).getAllByRole("cell")[column]).toHaveTextContent("—");
 });
-
-it("blocks selecting a member the API reports as unrunnable, with its reason", async () => {
-  const blocked = member(1);
-  serve([
-    {
-      ...blocked,
-      task: {
-        ...blocked.task,
-        runReadiness: {
-          runnable: false,
-          admission: "needs_review",
-          reason: "Not accepted yet.",
-        },
-      },
-    },
-    member(2),
-  ]);
-
-  renderDetail();
-  const box = await screen.findByRole("checkbox", { name: "Select Task 1" });
-  expect(box).toBeDisabled();
-  expect(box).toHaveAttribute("title", "Not accepted yet.");
-  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeEnabled();
-  await userEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
-  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
-  expect(box).not.toBeChecked();
-  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
-    selection: { mode: "subset", taskIds: [member(2).task.id] },
-    count: "1/2",
-  });
-});
-
-it("clears the header selection on a second click when a member is not runnable", async () => {
-  const blocked = member(1);
-  serve([
-    {
-      ...blocked,
-      task: {
-        ...blocked.task,
-        runReadiness: {
-          runnable: false,
-          admission: "needs_review",
-          reason: "Not accepted yet.",
-        },
-      },
-    },
-    member(2),
-  ]);
-  const user = userEvent.setup();
-
-  renderDetail();
-  const header = await screen.findByRole("checkbox", { name: "Select every task" });
-  await user.click(header);
-  expect(header).toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).toBeChecked();
-  await user.click(header);
-  expect(header).not.toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
-});
-
-const blockedReadiness = {
-  runnable: false,
-  admission: "needs_review",
-  reason: "Not accepted yet.",
-};
-
-it("disables the header select-all when every member is not runnable", async () => {
-  serve([1, 2].map((i) => ({ ...member(i), task: { ...member(i).task, runReadiness: blockedReadiness } })));
-
-  renderDetail();
-  expect(await screen.findByRole("checkbox", { name: "Select every task" })).toBeDisabled();
-});
-
-it("refuses a header select-all that would exceed the subset cap when a member is blocked", async () => {
-  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
-  members[0] = { ...members[0], task: { ...members[0].task, runReadiness: blockedReadiness } };
-  serve(members);
-
-  renderDetail();
-  const header = await screen.findByRole("checkbox", { name: "Select every task" });
-  expect(header).toBeDisabled();
-  expect(header).toHaveAttribute("title", expect.stringContaining(`${MAX_SUBSET_TASKS}-task subset limit`));
-
-  await userEvent.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-  expect(header).toBeEnabled();
-  await userEvent.click(header);
-  expect(screen.getByRole("checkbox", { name: "Select Task 2" })).not.toBeChecked();
-  expect(header).toBeDisabled();
-});
-
-it("drops a picked member from the launch once a refetch reports it unrunnable", async () => {
-  serve([member(1), member(2), member(3)]);
-  const user = userEvent.setup();
-
-  const { client } = renderDetail();
-  await user.click(await screen.findByRole("checkbox", { name: "Select Task 1" }));
-  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-  serve([{ ...member(1), task: { ...member(1).task, runReadiness: blockedReadiness } }, member(2), member(3)]);
-  await act(() => client.invalidateQueries());
-
-  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
-  expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toEqual({
-    source: { kind: "custom", id: BENCHMARK_ID },
-    selection: { mode: "subset", taskIds: [member(2).task.id] },
-    count: "1/3",
-  });
-});
-
-it("frees a subset slot when a picked member at the 500-task cap turns unrunnable", async () => {
-  const members = Array.from({ length: MAX_SUBSET_TASKS + 2 }, (_, i) => member(i + 1));
-  serve(members);
-  const user = userEvent.setup();
-
-  const { client } = renderDetail();
-  await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
-  await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
-  await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
-  serve([
-    members[0],
-    members[1],
-    { ...members[2], task: { ...members[2].task, runReadiness: blockedReadiness } },
-    ...members.slice(3),
-  ]);
-  await act(() => client.invalidateQueries());
-
-  expect(await screen.findByText("not runnable: Not accepted yet.")).toBeVisible();
-  expect(screen.getByRole("checkbox", { name: "Select Task 1" })).toBeEnabled();
-}, 60000);
 
 it("launches a custom source over the chosen tasks, and waits on an unsaved order", async () => {
   serve([member(1), member(2), member(3)]);
@@ -1098,22 +987,24 @@ it("holds the table and the launcher while an archive is in flight", async () =>
 // Code review, PR 577: every member was rendered at once, and a benchmark forked
 // from a large publication holds thousands; rows now render a page at a time.
 it("renders the members a page at a time, with the whole order kept", async () => {
-  serve(Array.from({ length: 150 }, (_, index) => member(index + 1)));
+  expect(DEFAULT_MEMBER_PAGE_SIZE).toBe(100);
+  lowered.page = 3;
+  serve(Array.from({ length: 5 }, (_, index) => member(index + 1)));
   const user = userEvent.setup();
 
   renderDetail();
   await screen.findByRole("table", { name: "Benchmark tasks" });
-  await waitFor(() => expect(rowNames()).toHaveLength(100));
+  await waitFor(() => expect(rowNames()).toHaveLength(3));
   await user.click(screen.getByRole("checkbox", { name: "Select every task" }));
   await user.click(screen.getByRole("button", { name: "Next page" }));
 
-  expect(rowNames()).toHaveLength(50);
-  expect(rowNames()[0]).toBe("task-101-fork");
-  expect(screen.getByText("101–150 of 150")).toBeInTheDocument();
-  expect(screen.getByRole("checkbox", { name: "Select Task 150" })).toBeChecked();
-  await user.click(screen.getByRole("button", { name: "Move task-101-fork up" }));
+  expect(rowNames()).toHaveLength(2);
+  expect(rowNames()[0]).toBe("task-4-fork");
+  expect(screen.getByText("4–5 of 5")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select Task 5" })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "Move task-4-fork up" }));
   await user.click(screen.getByRole("button", { name: "Previous page" }));
-  expect(rowNames()[99]).toBe("task-101-fork");
+  expect(rowNames()[2]).toBe("task-4-fork");
 });
 
 // Code review, PR 577: an order save and a launch were pending only inside the
@@ -1351,20 +1242,22 @@ it("holds a membership change until a pending launch settles", async () => {
 });
 
 it("holds a subset to the 500-task limit the API enforces", async () => {
-  const members = Array.from({ length: 502 }, (_, index) => member(index + 1));
-  serve(members);
+  expect(MAX_SUBSET_TASKS).toBe(500);
+  Object.assign(lowered, { cap: 4, page: 3 });
+  serve(Array.from({ length: 6 }, (_, index) => member(index + 1)));
   const user = userEvent.setup();
 
   renderDetail();
   await user.click(await screen.findByRole("checkbox", { name: "Select every task" }));
   await user.click(screen.getByRole("checkbox", { name: "Select Task 1" }));
 
-  expect(screen.getByText(/500-task subset limit/)).toBeInTheDocument();
+  expect(screen.getByText(/4-task subset limit/)).toBeInTheDocument();
   expect(screen.getByTestId("launch")).not.toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "Select Task 2" }));
+  expect(screen.getByTestId("launch")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: "Select Task 3" }));
   expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
-    count: "499/502",
+    count: "3/6",
   });
   expect(screen.getByTestId("launch")).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "Select Task 3" })).toBeEnabled();

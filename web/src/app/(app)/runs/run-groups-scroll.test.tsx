@@ -174,7 +174,7 @@ it("keeps a group's Harbor metrics in a measured four-row scroll viewport", asyn
 
 /** The linked group leads the scrollable page and expanded details keep their measured height. */
 it("scrolls run groups, leads with a deep link, and resets on page changes", async () => {
-  const groupIds = Array.from({ length: 50 }, (_, index) =>
+  const groupIds = Array.from({ length: 6 }, (_, index) =>
     `${String(index + 1).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
   );
   const groups = groupIds.map((group_id) => groupWire({ group_id }));
@@ -215,7 +215,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
         status: 200, headers: { "content-type": "application/json" },
       }));
     }
-    return url.includes("offset=50") ? nextPage : Promise.resolve(pageOf(groups, 51, 0));
+    return url.includes("offset=6") ? nextPage : Promise.resolve(pageOf(groups, 7, 0, 6));
   }));
   renderTable(undefined, linkedGroupId);
 
@@ -223,11 +223,11 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   const groupCheckboxes = within(groupsViewport).getAllByRole("checkbox", {
     name: /^Select run group /,
   });
-  expect(groupCheckboxes).toHaveLength(50);
+  expect(groupCheckboxes).toHaveLength(6);
   expect(groupCheckboxes[0]).toHaveAccessibleName(`Select run group ${linkedGroupId.slice(0, 8)}`);
   expect(groupsViewport).toHaveStyle({ maxHeight: "810px" });
   expect(groupsViewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-panel");
-  const pager = within(screen.getByText("1–50 of 51").parentElement!);
+  const pager = within(screen.getByText("1–6 of 7").parentElement!);
   const toolbar = within(screen.getByText("run groups").parentElement!);
   expect(groupsViewport).not.toContainElement(pager.getByRole("button", { name: "Next" }));
   expect(groupsViewport).toHaveProperty("tabIndex", 0);
@@ -240,7 +240,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   expect(loadingViewport.scrollTop).toBe(0);
   loadingViewport.scrollTop = 180;
   await act(async () => {
-    resolveNextPage(pageOf([groupWire({ group_id: "83e9790c-66c5-489b-90de-09fe18ed07fa" })], 51, 50));
+    resolveNextPage(pageOf([groupWire({ group_id: "83e9790c-66c5-489b-90de-09fe18ed07fa" })], 7, 6, 6));
   });
   await screen.findByRole("checkbox", { name: "Select run group 83e9790c" });
   const nextViewport = screen.getByRole("region", { name: "Run groups" });
@@ -248,7 +248,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
 
   nextViewport.scrollTop = 100;
   fireEvent.click(screen.getByRole("button", { name: "Previous" }));
-  await screen.findByText("1–50 of 51");
+  await screen.findByText("1–6 of 7");
   const returnedViewport = screen.getByRole("region", { name: "Run groups" });
   expect(returnedViewport.scrollTop).toBe(0);
   expect(toolbar.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
@@ -256,7 +256,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
 
 /** A deep-linked group's disclosure choice survives paging while the group stays pinned. */
 it("keeps a collapsed pinned group collapsed across run group pages", async () => {
-  const groups = Array.from({ length: 50 }, (_, index) => groupWire({
+  const groups = Array.from({ length: 3 }, (_, index) => groupWire({
     group_id: index === 0 ? GROUP_ID : `${String(index).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
   }));
   const nextGroupId = "83e9790c-66c5-489b-90de-09fe18ed07fa";
@@ -279,13 +279,13 @@ it("keeps a collapsed pinned group collapsed across run group pages", async () =
         status: 200, headers: { "content-type": "application/json" },
       }));
     }
-    return Promise.resolve(url.includes("offset=50")
-      ? pageOf([groupWire({ group_id: nextGroupId })], 51, 50)
-      : pageOf(groups, 51, 0));
+    return Promise.resolve(url.includes("offset=3")
+      ? pageOf([groupWire({ group_id: nextGroupId })], 4, 3, 3)
+      : pageOf(groups, 4, 0, 3));
   }));
   renderTable(undefined, GROUP_ID);
 
-  await screen.findByText("1–50 of 51");
+  await screen.findByText("1–3 of 4");
   const summary = screen.getByText(GROUP_ID.slice(0, 8));
   expect(summary.closest("details")).toHaveAttribute("open");
   fireEvent.click(summary);
@@ -299,13 +299,13 @@ it("keeps a collapsed pinned group collapsed across run group pages", async () =
   })[0]).toHaveAccessibleName(`Select run group ${GROUP_ID.slice(0, 8)}`);
 
   fireEvent.click(screen.getByRole("button", { name: "Previous" }));
-  await screen.findByText("1–50 of 51");
+  await screen.findByText("1–3 of 4");
   expect(screen.getByText(GROUP_ID.slice(0, 8)).closest("details")).not.toHaveAttribute("open");
 });
 
 /** Hold the next list and detail requests after a linked group arrives in a full first page. */
 async function renderDelayedPinnedPage() {
-  const groups = Array.from({ length: 50 }, (_, index) => groupWire({
+  const groups = Array.from({ length: 3 }, (_, index) => groupWire({
     group_id: index === 0 ? GROUP_ID : `${String(index).padStart(8, "0")}-66c5-489b-90de-09fe18ed07fa`,
   }));
   let resolveNextPage!: (response: Response) => void;
@@ -332,7 +332,7 @@ async function renderDelayedPinnedPage() {
       return detailRequests === 2 ? detail : new Promise<Response>(() => {});
     }
     if (!url.includes("/run-groups?")) return new Promise<Response>(() => {});
-    return url.includes("offset=50") ? nextPage.then((response) => response.clone()) : Promise.resolve(pageOf(groups, 51, 0));
+    return url.includes("offset=3") ? nextPage.then((response) => response.clone()) : Promise.resolve(pageOf(groups, 4, 0, 3));
   }));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const rendered = render(
@@ -340,7 +340,7 @@ async function renderDelayedPinnedPage() {
       <RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} initialGroupId={GROUP_ID} />
     </QueryClientProvider>,
   );
-  await screen.findByText("1–50 of 51");
+  await screen.findByText("1–3 of 4");
   const summary = screen.getByText(GROUP_ID.slice(0, 8));
   fireEvent.click(summary);
   await waitFor(() => expect(summary.closest("details")).not.toHaveAttribute("open"));
@@ -348,7 +348,7 @@ async function renderDelayedPinnedPage() {
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(detailRequests).toBe(2));
   return { ...rendered, queryClient, viewport, summary, resolveNextPage, resolveDetail,
-    nextPageResponse: pageOf([groupWire({ group_id: "83e9790c-66c5-489b-90de-09fe18ed07fa" })], 51, 50) };
+    nextPageResponse: pageOf([groupWire({ group_id: "83e9790c-66c5-489b-90de-09fe18ed07fa" })], 4, 3, 3) };
 }
 
 /** Slow list and detail requests keep the linked disclosure mounted in either completion order. */
@@ -365,7 +365,7 @@ it.each(["detail", "list"])("keeps a collapsed linked group while both requests 
     else pending.resolveNextPage(pending.nextPageResponse);
   });
   if (first === "detail") await screen.findByText("awsbatch");
-  else await screen.findByText("51–51 of 51");
+  else await screen.findByText("4–4 of 4");
   expect(screen.getByText(GROUP_ID.slice(0, 8))).toBe(pending.summary);
   expect(pending.summary.closest("details")).not.toHaveAttribute("open");
   await act(async () => {
@@ -373,7 +373,7 @@ it.each(["detail", "list"])("keeps a collapsed linked group while both requests 
     else pending.resolveDetail(detailResponse);
   });
   await screen.findByText("awsbatch");
-  await screen.findByText("51–51 of 51");
+  await screen.findByText("4–4 of 4");
   expect(screen.getByText(GROUP_ID.slice(0, 8))).toBe(pending.summary);
   expect(pending.summary.closest("details")).not.toHaveAttribute("open");
   expect(within(pending.viewport).getAllByRole("checkbox", { name: /^Select run group / })[0])
@@ -391,7 +391,7 @@ it.each([404, 403, 200])("drops the held linked group after a %s detail rejectio
   await screen.findByRole("alert");
   expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
   await act(async () => pending.resolveNextPage(pending.nextPageResponse));
-  await screen.findByText("51–51 of 51");
+  await screen.findByText("4–4 of 4");
   expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
 });
 
@@ -414,7 +414,7 @@ it.each(["viewer", "source", "group"])("drops the held linked group when its %s 
     }));
     pending.resolveNextPage(pending.nextPageResponse);
   });
-  await screen.findByText("51–51 of 51");
+  await screen.findByText("4–4 of 4");
   expect(screen.queryByText(GROUP_ID.slice(0, 8))).not.toBeInTheDocument();
 });
 
