@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useId, useState } from "react";
 
+import { SettingFailure } from "@/components/loop-settings-alert";
 import { useRepoSources } from "@/components/repo-imports";
 import { SourcePaths } from "@/components/source-browser";
 import { fetchRepoTree } from "@/data/repo-sources-client";
@@ -22,7 +23,7 @@ export function WorkflowRepository({ workflowId, userId, repository, owned, embe
   userId: string;
   repository: LinkedRepository | null;
   owned: boolean;
-  /** When true, omits the outer "Repository" label because the enclosing setting row provides its own. */
+  /** Use the setting row’s label and offer Retry on failed repository reads inside the card. */
   embedded?: boolean;
 }) {
   const [picking, setPicking] = useState(false);
@@ -65,11 +66,12 @@ export function WorkflowRepository({ workflowId, userId, repository, owned, embe
           </button>
         ) : null}
       </div>
-      {change.isError ? <p role="alert" className="text-[11.5px] text-err">{change.error.message}</p> : null}
+      {change.isError ? <SettingFailure field="Target" text={change.error.message} /> : null}
       {picking ? (
         <RepositoryPicker
           userId={userId}
           linkedSourceId={repository?.source_id ?? ""}
+          embedded={embedded}
           saving={change.isPending}
           onPick={change.mutate}
         />
@@ -79,7 +81,8 @@ export function WorkflowRepository({ workflowId, userId, repository, owned, embe
 }
 
 /** One of the caller's connected repositories, then a folder from its newest commit or all of it. */
-function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
+function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: {
+  embedded: boolean;
   userId: string;
   linkedSourceId: string;
   saving: boolean;
@@ -94,23 +97,30 @@ function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
     queryFn: ({ signal }) => fetchRepoTree(sourceId, signal),
     enabled: sourceId !== "",
   });
-  if (!sources.data) {
-    return sources.isError ? (
-      <p role="alert" className="text-[11.5px] text-err">Could not load your repositories.</p>
-    ) : (
-      <p className="font-mono text-[11px] text-faint">Loading repositories…</p>
-    );
-  }
-  if (sources.data.length === 0) {
+  const sourceError = sources.isError && (embedded || !sources.data) ? (
+    <SettingFailure text="Could not load your repositories." onRetry={embedded ? () => void sources.refetch() : undefined} />
+  ) : null;
+  const treeError = tree.isError ? (
+    <SettingFailure field="Target" text={tree.error.message} onRetry={embedded ? () => void tree.refetch() : undefined} />
+  ) : null;
+  if (!sources.data?.length) {
     return (
-      <p className="text-[12px] text-muted">
-        You have no connected repositories.{" "}
-        <Link href="/settings?section=repositories" className="underline">Connect one in Settings</Link>
-      </p>
+      <>
+        {sourceError}
+        {embedded ? treeError : null}
+        {!sources.data && !sources.isError ? <p className="font-mono text-[11px] text-faint">Loading repositories…</p> : null}
+        {sources.data ? (
+          <p className="text-[12px] text-muted">
+            You have no connected repositories.{" "}
+            <Link href="/settings?section=repositories" className="underline">Connect one in Settings</Link>
+          </p>
+        ) : null}
+      </>
     );
   }
   return (
     <div className="space-y-2 rounded-lg border border-border p-3 text-[12px]">
+      {sourceError}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={selectId}>Connected repository</label>
         <select
@@ -133,7 +143,7 @@ function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
           Use the whole repository
         </button>
       </div>
-      {tree.isError ? <p role="alert" className="text-err">{tree.error.message}</p> : null}
+      {treeError}
       {tree.isLoading ? <p className="font-mono text-[11px] text-faint">Loading folders…</p> : null}
       {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
       {tree.data?.truncated ? (

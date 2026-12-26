@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -32,6 +32,10 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY] } = 
     connections,
     writes: [] as { method: string; path: string; body?: unknown }[],
     keyReads: 0,
+    databaseReads: 0,
+    failRead: false,
+    failKeys: false,
+    hold: null as Promise<void> | null,
     /** What the next save is refused with, when set. */
     refusal: null as unknown,
   };
@@ -39,6 +43,7 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY] } = 
     const path = String(input).replace(/^.*?(\/refinement\/|\/settings\/)/, "$1");
     if (path === "/settings/tailnets") {
       made.keyReads += 1;
+      if (made.failKeys) return new Response("{}", { status: 503 });
       return new Response(JSON.stringify(keys));
     }
     if (path.startsWith(`/refinement/workflows/${WF}/settings`)) {
@@ -50,6 +55,7 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY] } = 
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       made.writes.push({ method: "PUT", path, body });
+      await made.hold;
       if (made.refusal) return new Response(JSON.stringify({ detail: made.refusal }), { status: 422 });
       const saved = { ...body, lane, saved_at: "2026-12-24T07:00:00Z" };
       delete saved.password;
@@ -58,9 +64,13 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY] } = 
     }
     if (init?.method === "DELETE") {
       made.writes.push({ method: "DELETE", path });
+      await made.hold;
+      if (made.refusal) return new Response("{}", { status: 503 });
       made.connections = others;
       return new Response(null, { status: 204 });
     }
+    made.databaseReads += 1;
+    if (made.failRead) return new Response("{}", { status: 503 });
     return new Response(JSON.stringify({
       is_set: made.connections.length > 0,
       connections: owner === USER ? made.connections : null,
@@ -230,4 +240,83 @@ it("tells a reader who does not own the workflow only whether there is a connect
   expect(shown.queryByRole("button")).toBeNull();
   expect(shown.queryByText(/db\.example\.com/)).toBeNull();
   expect(made.keyReads).toBe(0);
+});
+
+it("retries Database and saved and editing Tailscale reads while folded without submitting the form", async () => {
+  const user = userEvent.setup();
+  const made = app({ connections: [{ ...connection("", "db.example.com"), tailnet_id: KEY.tailnet_id }] });
+  made.failRead = made.failKeys = true;
+  renderPage();
+  const shown = await card();
+  const summary = screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!;
+  expect(summary).toBeVisible();
+  expect(await shown.findByRole("alert")).toHaveTextContent("Could not load the database.");
+  await user.click(summary);
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  made.failRead = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not load Tailscale keys."));
+  expect(screen.getByRole("alert")).toBeVisible();
+  made.failKeys = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await user.click(summary);
+  expect(shown.getByText(/Tailscale · Office/)).toBeVisible();
+  made.failKeys = true;
+  await user.click(shown.getByRole("button", { name: "Change" }));
+  const form = shown.getByLabelText("Password").closest("form")!;
+  const submit = vi.fn();
+  form.addEventListener("submit", submit);
+  fireEvent.change(shown.getByLabelText("Password"), { target: { value: "made-up" } });
+  expect(form.checkValidity()).toBe(true);
+  const inline = await shown.findByRole("button", { name: "Retry" });
+  expect(inline).toHaveAttribute("type", "button");
+  await user.click(inline);
+  await waitFor(() => expect(made.keyReads).toBe(4));
+  await user.click(summary);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeVisible());
+  made.failKeys = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await user.click(summary);
+  expect(shown.getByLabelText("Password")).toHaveValue("made-up");
+  expect(submit).not.toHaveBeenCalled();
+  expect(made.writes).toEqual([]);
+  expect(made.databaseReads).toBe(2);
+  expect(made.keyReads).toBe(5);
+});
+
+it.each(["save", "remove"])("keeps a pending database %s refusal visible when folded", async (action) => {
+  const user = userEvent.setup();
+  const made = app({ connections: [connection("", "db.example.com")] });
+  made.refusal = "Login refused.";
+  let release!: () => void;
+  made.hold = new Promise<void>((resolve) => { release = resolve; });
+  renderPage();
+  const shown = await card();
+  const summary = screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!;
+  expect(summary).toBeVisible();
+  if (action === "save") {
+    await user.click(await shown.findByRole("button", { name: "Change" }));
+    fireEvent.change(shown.getByLabelText("Login"), { target: { value: "new_login" } });
+    fireEvent.change(shown.getByLabelText("Password"), { target: { value: "made-up" } });
+    await user.click(shown.getByRole("button", { name: "Save" }));
+  } else {
+    await user.click(await shown.findByRole("button", { name: "Remove" }));
+    await user.click(shown.getByRole("button", { name: "Confirm removal" }));
+  }
+  await waitFor(() => expect(made.writes).toHaveLength(1));
+  await user.click(summary);
+  release();
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(screen.getByRole("alert")).toHaveTextContent(action === "save" ? "Login refused." : "Could not remove the database.");
+  await user.click(summary);
+  expect(await shown.findByRole("alert")).toBeVisible();
+  if (action === "save") {
+    expect(shown.getByLabelText("Login")).toHaveValue("new_login");
+    expect(shown.getByLabelText("Password")).toHaveValue("");
+  }
+  await user.click(shown.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made.writes).toHaveLength(1);
 });

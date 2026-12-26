@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { repoImportKeys } from "@/components/repo-imports";
 import { agentSettingOf, parseRefinementSettings } from "@/data/refinement-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import type { TraceFolderDetail } from "@/data/traces-client";
@@ -189,6 +190,7 @@ function stubService(doc: RawSettingsDoc, opts: { owner?: boolean; credentials?:
     credReads: 0,
     refusals: {} as Record<string, { status: number; detail: string }>,
     down: false,
+    refresh: null as Promise<Response> | null,
     held: null as Promise<void> | null,
     credentials,
   };
@@ -229,6 +231,7 @@ function stubService(doc: RawSettingsDoc, opts: { owner?: boolean; credentials?:
         return new Response(JSON.stringify(made.doc));
       }
       if (path.startsWith(SAVE)) {
+        if (made.refresh) return made.refresh;
         if (made.down) return new Response("{}", { status: 503 });
         return new Response(JSON.stringify(made.doc));
       }
@@ -242,6 +245,14 @@ function stubService(doc: RawSettingsDoc, opts: { owner?: boolean; credentials?:
 function renderCard(over: Partial<TraceFolderDetail> = {}, lane?: string, userId = USER) {
   const { Wrapper, client } = liveWrapper();
   return { ...render(<LoopSettingsCard folder={folder(over)} userId={userId} lane={lane} />, { wrapper: Wrapper }), client };
+}
+
+/** Toggle the disclosure in one named card, without leaving the current scope. */
+function toggle(name = "Loop settings") {
+  const region = screen.getByRole("region", { name });
+  const summary = region.querySelector("summary");
+  expect(summary).toBeVisible();
+  fireEvent.click(summary!);
 }
 
 beforeEach(() => {
@@ -447,6 +458,13 @@ it("enforces owner vs shared-reader boundaries and keeps Target + Retry usable w
   expect(screen.queryAllByRole("combobox")).toEqual([]);
   expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toBeNull();
+  toggle();
+  expect(screen.getByText("Claude Code")).not.toBeVisible();
+  toggle();
+  expect(screen.getByText("Claude Code")).toBeVisible();
+  expect(screen.getByText("Lanes inherit these settings except Target.")).toBeVisible();
+  expect(screen.queryByText(/You can override them/)).toBeNull();
+  expect(screen.queryAllByRole("combobox")).toEqual([]);
   expect(shared.credReads).toBe(0);
   expect(shared.saves).toEqual([]);
   view.unmount();
@@ -536,8 +554,14 @@ it("does not fall back to the workflow's repository on an unlinked lane or let a
   expect(within(target).queryByText(/acme\/toolkit/)).toBeNull();
   expect(within(target).queryByText("Workflow's")).toBeNull();
   expect(within(target).queryByRole("button", { name: /Link|Change|Unlink/ })).toBeNull();
+  expect(screen.getByText("Empty fields use settings from Rex lanes, except Target.")).toBeVisible();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
+  toggle("Loop settings for control-plane");
+  expect(screen.getByRole("heading", { level: 2 })).toHaveAccessibleName(
+    "Loop settings for control-plane No target: runs wait · stops at The plan, for you to review",
+  );
 });
 
 it("keeps the expanded workflow card and header summary updated when a repository is linked mid-edit", async () => {
@@ -549,6 +573,7 @@ it("keeps the expanded workflow card and header summary updated when a repositor
   );
   await screen.findByRole("combobox", { name: "Stop at" });
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
 
   rerender(
@@ -562,6 +587,7 @@ it("keeps the expanded workflow card and header summary updated when a repositor
     />,
   );
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
   expect(screen.getByText(/Target acme\/toolkit \/ skills/)).toBeInTheDocument();
 });
 
@@ -658,7 +684,8 @@ it("ignores stale historical service target records when no app repository is li
   expect(within(wfTarget).queryByText(/stale\/wf-local-repo/)).toBeNull();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
-  expect(screen.getByText(/except Target/)).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByText("Lanes inherit these settings except Target. You can override them on each lane's page.")).toBeVisible();
   wfView.unmount();
 
   renderCard(
@@ -676,6 +703,7 @@ it("ignores stale historical service target records when no app repository is li
   expect(within(laneTarget).queryByText(/acme\/toolkit/)).toBeNull();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
   expect(screen.getByText(/except Target/)).toBeInTheDocument();
 });
 
@@ -1596,6 +1624,14 @@ it("keeps open Target picker and typed Database form intact across 503 retry and
   fireEvent.change(screen.getByLabelText("Login"), { target: { value: "board_reader" } });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: "synthetic-pass" } });
 
+  const reads = vi.mocked(globalThis.fetch).mock.calls.length;
+  toggle();
+  expect(repoSelect).not.toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  toggle();
+  expect(repoSelect).toBeVisible();
+  expect(screen.getByLabelText("Password")).toHaveValue("synthetic-pass");
+  expect(globalThis.fetch).toHaveBeenCalledTimes(reads);
   made.down = false;
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("combobox", { name: "Agent CLI" });
@@ -1702,7 +1738,9 @@ it("aborts unsent model/effort continuations on viewer switch while keeping same
   );
 
   const { Wrapper: WrapperA } = liveWrapper();
-  const viewA = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: WrapperA });
+  // The interrupted save survives unmount until this owner recovers it.
+  const interruptedOwner = "interrupted-owner";
+  const viewA = render(<LoopSettingsCard folder={folder({ owner_id: interruptedOwner })} userId={interruptedOwner} />, { wrapper: WrapperA });
   await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(madeA.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
 
@@ -2098,6 +2136,7 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
 
   // Case 1: Linked workflow -> owner starts CLI save, switches A -> B -> CLI commits -> returns to A.
   const view = render(tree(ownerId));
+  toggle();
   await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
 
@@ -2120,6 +2159,11 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
     "Not saved: Account changed during a save; review the current settings and choose again.",
   );
 
+  expect(screen.getByRole("combobox", { name: "Model" })).toBeVisible();
+  await user.click(screen.getByText("Loop settings"));
+  expect(screen.getByRole("combobox", { name: "Model" })).not.toBeVisible();
+  expect(screen.getByRole("alert")).toBeVisible();
+  await user.click(screen.getByText("Loop settings"));
   await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -2130,6 +2174,7 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
   serverModel = "claude-opus-5-5";
   saves.length = 0;
   const view2 = render(tree(ownerId));
+  toggle();
   await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
 
@@ -2137,17 +2182,25 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
   await screen.findByText("Loop settings");
   serverCli = "codex";
   view2.rerender(tree(ownerId));
+  toggle();
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
   await act(async () => {
     await Promise.resolve();
   });
   expect(saves.map((s) => s.path)).toEqual([`${SAVE_LINKED}/cli`]);
 
+  await user.click(screen.getByText("Loop settings"));
+  expect(screen.getByRole("combobox", { name: "Model" })).not.toBeVisible();
   act(() => releaseCli());
   await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
   expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
   expect(saves.map((s) => s.path)).toEqual([`${SAVE_LINKED}/cli`]);
 
+  expect(screen.getByRole("combobox", { name: "Model" })).toBeVisible();
+  await user.click(screen.getByText("Loop settings"));
+  expect(screen.getByRole("combobox", { name: "Model" })).not.toBeVisible();
+  expect(screen.getByRole("alert")).toBeVisible();
+  await user.click(screen.getByText("Loop settings"));
   await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -2269,7 +2322,7 @@ it("pre-fills owner workflow defaults for number and Brief while keeping inherit
   expect(laneCompact).toHaveAttribute("placeholder", "Same as Rex lanes: 80");
 });
 
-it("keeps same-owner debounced Compact at and in-flight CLI refusals visible in the expanded section and supports explicit retry", async () => {
+it("keeps same-owner debounced Compact at and in-flight CLI refusals visible while folded and supports explicit retry", async () => {
   const user = userEvent.setup();
   const OWNER_EXPANDED = "user-expanded-owner";
 
@@ -2279,9 +2332,12 @@ it("keeps same-owner debounced Compact at and in-flight CLI refusals visible in 
   const view1 = renderCard({ owner_id: OWNER_EXPANDED }, undefined, OWNER_EXPANDED);
   const compact = await screen.findByRole("textbox", { name: "Compact at" });
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
 
   vi.useFakeTimers();
   fireEvent.change(compact, { target: { value: "999" } });
+  toggle();
+  expect(compact).not.toBeVisible();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(700);
   });
@@ -2293,7 +2349,13 @@ it("keeps same-owner debounced Compact at and in-flight CLI refusals visible in 
     ),
   );
   expect(screen.getByRole("alert")).toBeVisible();
+  expect(compact).not.toBeVisible();
+  toggle();
+  expect(screen.getByRole("alert")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Compact at" })).toHaveValue("999");
+  toggle();
+  expect(screen.getByRole("alert")).toBeVisible();
+  toggle();
 
   delete made1.refusals["compact_at"];
   vi.useFakeTimers();
@@ -2338,12 +2400,16 @@ it("keeps same-owner debounced Compact at and in-flight CLI refusals visible in 
   await user.selectOptions(cliSelect, "codex");
   await waitFor(() => expect(made2.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
 
+  toggle();
   act(() => releaseCli());
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI change refused."),
   );
   expect(screen.getByRole("alert")).toBeVisible();
 
+  expect(cliSelect).not.toBeVisible();
+  toggle();
+  expect(screen.getByRole("alert")).toBeVisible();
   await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -2355,23 +2421,57 @@ it("keeps same-owner debounced Compact at and in-flight CLI refusals visible in 
   ]);
 });
 
-it("keeps load failure and Retry visible and operable for a workflow with a linked repository", async () => {
+it("keeps linked workflow 503 and Retry visible while folded on first load and refresh", async () => {
   const user = userEvent.setup();
   const linkedRepo = { source_id: "src-linked", full_name: "acme/toolkit", folder: "pkg", linked_at: "2026-12-25T10:00:00Z" };
   const made = stubService(serviceDoc());
   made.down = true;
-  renderCard({ owner_id: "user-linked-503", refinement: { repository: linkedRepo } }, undefined, "user-linked-503");
+  const { container } = renderCard({ owner_id: "user-linked-503", refinement: { repository: linkedRepo } }, undefined, "user-linked-503");
 
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Refinement is unavailable. Try again later.");
   expect(alert).toBeVisible();
   const retry = screen.getByRole("button", { name: "Retry" });
   expect(retry).toBeVisible();
+  expect(screen.getByRole("group", { name: "Target" })).not.toBeVisible();
+  const details = container.querySelector("details")!;
+  expect(details).toHaveProperty("open", false);
+  const summary = details.querySelector("summary")!;
+  expect(screen.getByRole("region", { name: "Loop settings" })).toContainElement(retry);
+  expect(summary).toHaveTextContent("Target acme/toolkit / pkg");
 
   made.down = false;
   await user.click(retry);
-  expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toBeVisible();
+  await waitFor(() => expect(summary).toHaveTextContent(/stops at/));
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(details.open).toBe(false);
+  expect(screen.getByRole("heading", { level: 2 })).toHaveAccessibleName(
+    "Loop settings Target acme/toolkit / pkg · stops at The plan, for you to review · new lanes: Separate",
+  );
+  await user.click(summary);
+  expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toBeVisible();
+
+  const fetch = vi.mocked(globalThis.fetch);
+  const before = fetch.mock.calls.length;
+  let release!: (response: Response) => void;
+  made.refresh = new Promise<Response>((resolve) => { release = resolve; });
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(fetch.mock.calls.slice(before).some(([url]) => String(url).endsWith(SAVE))).toBe(true));
+  await user.click(summary);
+  made.refresh = null;
+  release(new Response("{}", { status: 503 }));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(details.open).toBe(false);
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  await user.click(summary);
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  await user.click(summary);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(details.open).toBe(false);
+  expect(fetch.mock.calls.filter(([url]) => String(url).endsWith(SAVE))).toHaveLength(4);
+  expect(made.saves).toEqual([]);
 });
 
 it("serializes same-owner saves across ViewerQueryClient A->B->A replacement without cross-account writes", async () => {
@@ -3429,6 +3529,9 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
     refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) },
   });
   const view = render(<LoopSettingsCard folder={linkedFolder} userId={USER} />, { wrapper: Wrapper });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(view.container.querySelector("details")).not.toHaveAttribute("open");
+  toggle();
   const wfTarget = await screen.findByRole("group", { name: "Target" });
   await user.click(within(wfTarget).getByRole("button", { name: "Change" }));
   expect(within(wfTarget).getByRole("button", { name: "Cancel" })).toBeVisible();
@@ -3437,6 +3540,8 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
   const laneSection = await screen.findByRole("region", { name: "Loop settings for mac" });
   expect(within(laneSection).getByText(/Target acme\/lane-repo \/ skills/)).toBeVisible();
   expect(within(laneSection).queryByText(/acme\/workflow-repo/)).toBeNull();
+  expect(laneSection.querySelector("details")).not.toHaveAttribute("open");
+  toggle("Loop settings for mac");
   const laneTarget = within(laneSection).getByRole("group", { name: "Target" });
   expect(within(laneTarget).getByText("acme/lane-repo · skills")).toBeVisible();
   expect(within(laneTarget).queryByRole("button")).toBeNull();
@@ -3451,6 +3556,8 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
   );
   const sharedSection = await screen.findByRole("region", { name: "Loop settings for mac" });
   expect(await within(sharedSection).findByText(/Target acme\/lane-repo · stops at/)).toBeVisible();
+  expect(sharedSection.querySelector("details")).not.toHaveAttribute("open");
+  toggle("Loop settings for mac");
   const sharedTarget = within(sharedSection).getByRole("group", { name: "Target" });
   expect(within(sharedTarget).getByText("acme/lane-repo · whole repository")).toBeVisible();
   expect(within(sharedTarget).queryByRole("button")).toBeNull();
@@ -3460,7 +3567,134 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
   stubService(serviceDoc({ lane: "linux" }));
   renderCard({ refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) } }, "linux");
   const unlinkedSection = await screen.findByRole("region", { name: "Loop settings for linux" });
+  expect(unlinkedSection.querySelector("details")).toHaveAttribute("open");
   expect(within(unlinkedSection).getByText(/No target: runs wait/)).toBeVisible();
   expect(within(unlinkedSection).getByText("None linked for this lane.")).toBeVisible();
   expect(within(unlinkedSection).queryByText(/acme\/workflow-repo|acme\/lane-repo/)).toBeNull();
+});
+
+it.each(["initial", "empty refresh"])("retries a folded Target source failure on %s without another write", async (stage) => {
+  const made = stubService(serviceDoc());
+  const sources = vi.spyOn(repoSourcesApi, "fetchRepoSources").mockRejectedValue(new Error("Unavailable"));
+  if (stage === "empty refresh") sources.mockResolvedValueOnce([]);
+  const owner = "source-owner";
+  identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: owner });
+  const { client } = renderCard({ owner_id: owner }, undefined, owner);
+  fireEvent.click(screen.getByRole("button", { name: "Link a repository" }));
+  if (stage === "empty refresh") {
+    await screen.findByText("Connect one in Settings");
+    await act(() => client.invalidateQueries({ queryKey: repoImportKeys.sources(owner) }));
+    expect(screen.getByText("Connect one in Settings")).toBeVisible();
+  }
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your repositories.");
+  toggle();
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  sources.mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  toggle();
+  expect(await screen.findByText("Connect one in Settings")).toBeVisible();
+  expect(sources).toHaveBeenCalledTimes(stage === "initial" ? 2 : 3);
+  expect(made.saves).toEqual([]);
+});
+
+it("keeps tree Retry and Target refusals in their folded workflow, away from the other lane and viewer", async () => {
+  const owner = "picker-owner";
+  identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: owner });
+  const made = stubService(serviceDoc({ lane: "mac" }));
+  const fallback = globalThis.fetch;
+  const writes: string[] = [];
+  let refuse!: () => void;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith(`/workflows/${WF}/repository`)) {
+      writes.push(init!.method!);
+      await new Promise<void>((resolve) => { refuse = resolve; });
+      return Response.json({ detail: "Link refused" }, { status: 409 });
+    }
+    return fallback(input, init);
+  }));
+  const repository = { source_id: "src-1", full_name: "acme/toolkit", folder: "pkg", linked_at: "2026-12-25T10:00:00Z" };
+  const sources = vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([{
+    source_id: repository.source_id, full_name: repository.full_name, installation_id: 1, github_repo_id: 101, default_branch: "main", manifest_path: "se.toml",
+    created_at: repository.linked_at, snapshot: null, snapshot_stale_at: null, benchmarks: [],
+  }]);
+  const tree = vi.spyOn(repoSourcesApi, "fetchRepoTree").mockRejectedValueOnce(new Error("Tree failed"))
+    .mockResolvedValue({ commit: "a".repeat(40), truncated: false, paths: ["pkg/a"], sizes: { "pkg/a": 1 } });
+  const { Wrapper, client } = liveWrapper();
+  const view = render(<>
+    <LoopSettingsCard folder={folder({ owner_id: owner, refinement: { repository } })} userId={owner} />
+    <LoopSettingsCard folder={folder({ owner_id: owner })} lane="mac" userId={owner} />
+  </>, { wrapper: Wrapper });
+  const workflow = within(screen.getByRole("region", { name: "Loop settings" }));
+  const lane = within(screen.getByRole("region", { name: "Loop settings for mac" }));
+  toggle();
+  fireEvent.click(workflow.getByRole("button", { name: "Change" }));
+  expect(await workflow.findByRole("alert")).toHaveTextContent("Tree failed");
+  sources.mockRejectedValueOnce(new Error("Refresh failed"));
+  await act(() => client.invalidateQueries({ queryKey: repoImportKeys.sources(owner) }));
+  toggle();
+  await waitFor(() => {
+    const alerts = workflow.getAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    for (const alert of alerts) expect(alert).toBeVisible();
+  });
+  const listError = workflow.getAllByRole("alert").find((alert) => alert.textContent?.includes("Could not load your repositories."));
+  fireEvent.click(within(listError!).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(workflow.getByRole("alert")).toHaveTextContent("Tree failed"));
+  expect(sources).toHaveBeenCalledTimes(3);
+  expect(tree).toHaveBeenCalledTimes(1);
+  fireEvent.click(workflow.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(workflow.queryByRole("alert")).toBeNull());
+  toggle();
+  expect(workflow.getByLabelText("Connected repository")).toHaveValue("src-1");
+  expect(tree).toHaveBeenCalledTimes(2);
+  for (const action of ["Use the whole repository", "Unlink"]) {
+    fireEvent.click(workflow.getByRole("button", { name: action }));
+    await waitFor(() => expect(writes.at(-1)).toBe(action === "Unlink" ? "DELETE" : "PUT"));
+    toggle();
+    refuse();
+    await waitFor(() => expect(workflow.getByRole("alert")).toBeVisible());
+    expect(workflow.getByRole("alert")).toHaveTextContent("Link refused");
+    expect(lane.queryByRole("alert")).toBeNull();
+    if (action !== "Unlink") {
+      toggle();
+      await waitFor(() => expect(within(workflow.getByRole("group", { name: "Target" })).getByRole("alert")).toBeVisible());
+      fireEvent.click(workflow.getByRole("button", { name: "Cancel" }));
+    }
+  }
+  view.rerender(<>
+    <LoopSettingsCard folder={folder({ owner_id: owner, refinement: { repository } })} userId="shared" />
+    <LoopSettingsCard folder={folder({ owner_id: owner })} lane="mac" userId={owner} />
+  </>);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(writes).toEqual(["PUT", "DELETE"]);
+  expect(made.saves).toEqual([]);
+});
+
+it("keeps a linked tree failure visible while the repository list fails and then returns empty", async () => {
+  const owner = "linked-picker-owner";
+  identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: owner });
+  const made = stubService(serviceDoc());
+  const repository = { source_id: "src-1", full_name: "acme/toolkit", folder: "", linked_at: "2026-12-25T10:00:00Z" };
+  const sources = vi.spyOn(repoSourcesApi, "fetchRepoSources").mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValue([]);
+  const tree = vi.spyOn(repoSourcesApi, "fetchRepoTree").mockRejectedValueOnce(new Error("Tree failed"))
+    .mockResolvedValue({ commit: "a".repeat(40), truncated: false, paths: [], sizes: {} });
+  renderCard({ owner_id: owner, refinement: { repository } }, undefined, owner);
+  toggle();
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  const list = await screen.findByText("Could not load your repositories.");
+  expect(tree).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText("Tree failed")).toBeVisible();
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  fireEvent.click(within(list).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Connect one in Settings")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Tree failed");
+  toggle();
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(tree).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(tree).toHaveBeenCalledTimes(2);
+  expect(sources).toHaveBeenCalledTimes(2);
+  expect(made.saves).toEqual([]);
 });

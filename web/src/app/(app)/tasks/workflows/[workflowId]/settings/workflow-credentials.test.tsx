@@ -74,6 +74,7 @@ function app({
     saves: [] as { path: string; body: unknown }[],
     /** What a read of the credential route answers. */
     status: 200,
+    hold: null as Promise<void> | null,
     /** What every save is refused with, when set. */
     refusal: null as { code: string; message: string } | null,
   };
@@ -86,6 +87,7 @@ function app({
     if (!path.startsWith(CREDENTIALS)) throw new Error(`unexpected fetch ${String(input)}`);
     if (init?.method === "PUT") {
       made.saves.push({ path, body: JSON.parse(String(init.body)) });
+      await made.hold;
       if (made.refusal) return new Response(JSON.stringify({ detail: made.refusal }), { status: 409 });
     } else {
       made.reads.push(path);
@@ -300,8 +302,15 @@ it("offers Retry when the read fails for another reason", async () => {
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your sign-ins and keys.");
 
+  const summary = screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!;
+  expect(summary).toBeVisible();
+  await user.click(summary);
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
   made.status = 200;
   await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  await user.click(summary);
+  expect(made.reads).toEqual([CREDENTIALS, CREDENTIALS]);
 
   expect((await select("Planner")).shows).toBe("Your default: work_account");
   expect(screen.queryByRole("alert")).toBeNull();
@@ -383,26 +392,27 @@ it("reads again when another tab saves a pick under Settings, Plugins", async ()
   await waitFor(async () => expect((await select("Planner")).shows).toBe("From Settings, Plugins: work_account"));
 });
 
+const separate = [
+  {
+    workflow: WF, lane: null, name: "cli", type: "choice", label: "Agent CLI", help: "CLI help.",
+    choices: [
+      { value: "claude", label: "Claude Code", models: [{ value: "claude-opus-5-5", efforts: ["high"] }] },
+      { value: "codex", label: "Codex", models: [{ value: "gpt-6.2-sol", efforts: ["high"] }] },
+    ],
+    value: "claude", set: true, inherited_from: "workflow", withheld: null,
+  },
+  {
+    workflow: WF, lane: null, name: "model", type: "model", label: "Model", help: "Model help.",
+    choices: null, value: "claude-opus-5-5", set: true, inherited_from: "workflow", withheld: null,
+  },
+  {
+    workflow: WF, lane: null, name: "effort", type: "effort", label: "Effort", help: "Effort help.",
+    choices: null, value: "", set: false, inherited_from: "default", withheld: null,
+  },
+];
+
 it("keeps RoleSelect clearing and the Settings, Plugins link for separate cli/model/effort records", async () => {
   const user = userEvent.setup();
-  const separate = [
-    {
-      workflow: WF, lane: null, name: "cli", type: "choice", label: "Agent CLI", help: "CLI help.",
-      choices: [
-        { value: "claude", label: "Claude Code", models: [{ value: "claude-opus-5-5", efforts: ["high"] }] },
-        { value: "codex", label: "Codex", models: [{ value: "gpt-6.2-sol", efforts: ["high"] }] },
-      ],
-      value: "claude", set: true, inherited_from: "workflow", withheld: null,
-    },
-    {
-      workflow: WF, lane: null, name: "model", type: "model", label: "Model", help: "Model help.",
-      choices: null, value: "claude-opus-5-5", set: true, inherited_from: "workflow", withheld: null,
-    },
-    {
-      workflow: WF, lane: null, name: "effort", type: "effort", label: "Effort", help: "Effort help.",
-      choices: null, value: "", set: false, inherited_from: "default", withheld: null,
-    },
-  ];
   const made = app({
     settings: separate,
     clis: [canRun("claude-code", [WORK]), canRun("codex", [CODEX])],
@@ -422,4 +432,31 @@ it("keeps RoleSelect clearing and the Settings, Plugins link for separate cli/mo
   await waitFor(() => expect(made.saves).toEqual([
     { path: `${CREDENTIALS}/planner`, body: { lane: "", cli: "claude-code", credential_id: null } },
   ]));
+});
+
+it.each(["Planner", "Builder"] as const)("shows the late %s refusal while folded and clears it on explicit retry", async (role) => {
+  const user = userEvent.setup();
+  const made = app({ settings: role === "Planner" ? [agent("claude")] : separate });
+  made.refusal = { code: "choice_not_offered", message: "Choice refused." };
+  let release!: () => void;
+  made.hold = new Promise<void>((resolve) => { release = resolve; });
+  renderPage();
+  const { box } = await select(role);
+  const summary = screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!;
+  expect(summary).toBeVisible();
+  await user.selectOptions(box, TEAM.credential_id);
+  await waitFor(() => expect(made.saves).toHaveLength(1));
+  await user.click(summary);
+  release();
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(screen.getByRole("alert")).toHaveTextContent("Choice refused.");
+  expect(screen.getByRole("alert")).toHaveTextContent(role);
+  await user.click(summary);
+  expect(await (await signIns()).findByRole("alert")).toBeVisible();
+  expect(box).toHaveValue("");
+  made.refusal = null;
+  await user.selectOptions(box, TEAM.credential_id);
+  expect(await screen.findByText("Saved.")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made.saves.map(({ path }) => path)).toEqual(Array(2).fill(`${CREDENTIALS}/${role.toLowerCase()}`));
 });

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useId } from "react";
 
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
+import { SettingFailure } from "@/components/loop-settings-alert";
 import { refusalOf } from "@/components/workflow-refinement";
 import { SettingRow, type SettingPlace, type SettingSaver } from "@/components/workflow-setting-field";
 import { FieldHelp } from "@/components/ui/field-help";
@@ -145,13 +146,9 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
         <FieldHelp label={LABEL} what="Which of your saved sign-ins, keys or CLI API proxies the planner and the builder run on." />
       </div>
       <div className="min-w-0 space-y-2">
+        {/* Planner and Builder share one credential query per workflow or lane. Each role saves separately. */}
         {credentials.isError ? (
-          <p role="alert" className="flex flex-wrap items-center gap-2 text-[11.5px] text-err">
-            Could not load your sign-ins and keys.
-            <button type="button" className="button-secondary" onClick={() => void credentials.refetch()}>
-              Retry
-            </button>
-          </p>
+          <SettingFailure text="Could not load your sign-ins and keys." onRetry={() => void credentials.refetch()} />
         ) : null}
         {offered && nothing ? <p className="text-[11.5px] text-warn">{noticeOf(undefined, undefined, offered, cliName)}</p> : null}
         {offered && !nothing
@@ -242,7 +239,7 @@ function RoleSelect({ role, label, offered, cliName, choices, pick, place }: {
       {notice ? <p className="text-[11.5px] text-warn">{notice}</p> : null}
       {save.isPending ? <p role="status" className="text-[11px] text-muted">Saving…</p> : null}
       {save.isSuccess ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}
-      {save.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(save.error)}</p> : null}
+      {save.isError ? <SettingFailure field={label} text={refusalOf(save.error)} /> : null}
     </div>
   );
 }
