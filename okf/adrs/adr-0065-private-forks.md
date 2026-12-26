@@ -5,7 +5,7 @@ description: "A new fork can stand alone or join a private benchmark. Publicatio
 resource: "services/api/src/ge_api/services/forks.py"
 tags: [adr, tasks, benchmarks, visibility]
 status: stable
-timestamp: "2026-12-18"
+timestamp: "2026-12-26"
 sources:
   - "services/api/src/ge_api/services/forks.py"
   - "services/api/src/ge_api/services/authoring.py"
