@@ -604,8 +604,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("shares one settings form across two seats on one alias and persists edits", async () => {
-  const server = createServer([
+it("shares one settings form across two seats on one alias", async () => {
+  createServer([
     makeEndpoint({ endpoint_id: EP_1, label: "Studio Box A", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1 })] }),
   ]);
   renderTeam();
@@ -613,11 +613,20 @@ it("shares one settings form across two seats on one alias and persists edits", 
   await pickSeatModel("worker", "Unsloth Studio · Studio Box A", ALIAS_1);
 
   const panel = await screen.findByRole("region", { name: "Shared model settings" });
-  const saveButton = within(panel).getByRole("button", { name: "Save settings" });
   expect(within(panel).getAllByRole("button", { name: "Save settings" })).toHaveLength(1);
   expect(panel).toHaveTextContent("Shared by lead, worker");
   expect(panel).toHaveTextContent(ALIAS_1);
+});
 
+it("persists shared settings edits and untouched defaults for one alias", async () => {
+  const server = createServer([
+    makeEndpoint({ endpoint_id: EP_1, label: "Studio Box A", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1 })] }),
+  ]);
+  renderTeam();
+  await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
+
+  const panel = await screen.findByRole("region", { name: "Shared model settings" });
+  const saveButton = within(panel).getByRole("button", { name: "Save settings" });
   fireEvent.change(within(panel).getByLabelText("Temperature"), { target: { value: "0.3" } });
   fireEvent.change(within(panel).getByLabelText("Top-k"), { target: { value: "0" } });
   fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
@@ -628,7 +637,7 @@ it("shares one settings form across two seats on one alias and persists edits", 
     expect(server.findRow(EP_1, ALIAS_1)?.model.sampling).toEqual({ temperature: 0.3, top_p: 0.9, top_k: 0, reasoning: "on" });
     expect(server.findRow(EP_1, ALIAS_1)?.model.load_options?.requested).toMatchObject({ context_length: 65536, lanes: 2, gguf_variant: "Q4_K_M" });
     expect(saveButton).toBeDisabled();
-  });
+  }, { interval: 10 });
   const samplingPuts = server.calls.filter((c) => c.method === "PUT" && c.path.endsWith("/sampling"));
   expect(samplingPuts.length).toBeGreaterThanOrEqual(1);
   for (const put of samplingPuts) {

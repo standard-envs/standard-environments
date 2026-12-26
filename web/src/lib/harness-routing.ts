@@ -768,6 +768,13 @@ export function withSatisfyingCredential(
   target: RunTargetSelection,
 ): RunTargetSelection {
   if (!agent || target.credentialId) return target;
+  if (
+    target.gateway === "litellm" &&
+    target.providerModelId &&
+    isSelfHostedAlias(target.providerModelId)
+  ) {
+    return target;
+  }
   // The effective route, not the optional `gateway` field: a self-hosted alias
   // is a gateway route without it (Codex, 488).
   if (agentUsesGatewayRoute(agent, target.providerModelId, target.gateway)) return target;
