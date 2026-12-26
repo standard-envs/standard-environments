@@ -2085,9 +2085,10 @@ def read_trajectory_metrics_source(
     step_names: list[str] | None = None,
     member_path: str | None = None,
     max_bytes: int | None = None,
+    report_empty: bool = False,
 ) -> TrajectoryMetricsSource | None:
-    """Read an unscrubbed root/live trace, or combine validated step trajectories.
-    Explicit step names select steps/<name>/agent/trajectory.json; blocking."""
+    """Read root/live or selected step trajectories. With report_empty, distinguish
+    a stored tree with no usable document from a file that failed to read."""
     if member_path is not None:
         member = _team_entry(resolved, member_path)
         if member is None:
@@ -2119,11 +2120,15 @@ def read_trajectory_metrics_source(
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
             return _trajectory_metrics_source(authoritative, [("root", authoritative)])
+    if report_empty and entries and resolved.tree is not None:
+        return _read_bounded_trajectories(
+            entries, max_bytes=max_bytes, report_empty=True
+        )
     return _read_bounded_trajectories(entries, max_bytes=max_bytes)
 
 
 def _read_bounded_trajectories(
-    entries: list[_Entry], *, max_bytes: int | None = None
+    entries: list[_Entry], *, max_bytes: int | None = None, report_empty: bool = False
 ) -> TrajectoryMetricsSource | None:
     """Bound allocations and classify sealed refusals separately from retryable I/O."""
     documents = []
@@ -2139,6 +2144,12 @@ def _read_bounded_trajectories(
         opened = _open_entry(entry)
         value = None
         if opened is None:
+            if (
+                report_empty
+                and entry.tree is not None
+                and entry.stored_path in entry.tree.entries
+            ):
+                report_empty = False
             retryable = True
         else:
             with opened:
@@ -2152,6 +2163,7 @@ def _read_bounded_trajectories(
                 except (OSError, ValueError):
                     payload = None
                 if payload is None:
+                    report_empty = False
                     retryable = True
                 else:
                     structure_remaining = trajectory_structure_budget(
@@ -2167,6 +2179,12 @@ def _read_bounded_trajectories(
                     refused |= value is None
         documents.append(("/".join(entry.segments[:-1]) or "root", value))
     terminal_refusal = refused and not retryable
+    if (
+        report_empty
+        and not terminal_refusal
+        and not any(value is not None for _, value in documents)
+    ):
+        return TrajectoryMetricsSource(None, ())
     # `steps/<step>/agent` alone is a step to combine; a seat's trace stays as written.
     if len(documents) == 1 and len(entries[0].segments) != 3:
         return _trajectory_metrics_source(

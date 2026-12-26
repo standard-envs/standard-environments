@@ -1,0 +1,36 @@
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "codex/sta-1575-empty-traces"
+  at: "2026-12-26T07:49:37.460005Z"
+  kind: reread
+  status: pass
+  method: "Checked Extractor upgrades and the agent fallback paragraph against current_projection, _project_metrics and with_agent_tree. Other sections were not reviewed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1575-empty-traces"
+  at: "2026-12-26T07:49:37.460005Z"
+  kind: reread
+  status: pass
+  method: "Checked Extractor upgrades and the agent fallback paragraph against current_projection, _project_metrics and with_agent_tree. Other sections were not reviewed."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1575-empty-traces"
+  at: "2026-12-26T07:49:38.724364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for trial_artifacts, trajectory, trace metrics and projection references. Reviewed the metrics opt-in and default playback call sites. Did not reread these notes in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1575-empty-traces"
+  at: "2026-12-26T07:49:38.724364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for trial_artifacts, trajectory, trace metrics and projection references. Reviewed the metrics opt-in and default playback call sites. Did not reread these notes in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1575-empty-traces"
+  at: "2026-12-26T07:49:38.724364Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for trial_artifacts, trajectory, trace metrics and projection references. Reviewed the metrics opt-in and default playback call sites. Did not reread these notes in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1575-empty-traces"
+  at: "2026-12-26T07:50:54.062377Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-analyze-implementation links, CSV, trace metrics, cold reads and marker names. Checked the references to export statistics and measured verdicts. Did not read the full board note."

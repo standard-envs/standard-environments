@@ -12,7 +12,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -33,6 +33,7 @@ from ge_api.services.score_drain import leave_to_drain
 from ge_api.services.session_ttft import session_ttft
 from ge_api.services.trace_metrics_missing_output import (
     # Review note: private, as only this module uses them (see owned_run_deletion.py)
+    _empty_trace_marker,
     _local_output_absent,
     _mark_missing_local_output,
     _marker_still_current,
@@ -66,6 +67,7 @@ from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     AGENT_PHASE,
     ResolvedTrialArtifacts,
+    _listed_entries,
     locate_trial_artifacts,
     project_single_step_transcript,
     projection_eligible,
@@ -438,10 +440,11 @@ def compact_trajectory(
 
 @dataclass(frozen=True)
 class MetricsExtraction:
-    """Numeric projection plus reader-owned terminal-refusal cache admission."""
+    """Numeric projection and evidence of a terminal refusal or empty result."""
 
     document: dict[str, Any] | None
     terminal_refusal: bool = False
+    terminal_empty: bool = False
 
 
 def extract_metrics(
@@ -455,11 +458,14 @@ def extract_metrics_result(
     resolved: ResolvedTrialArtifacts, step_names: list[str] | None = None
 ) -> MetricsExtraction:
     """Use the same sealed and native transcript sources as the trajectory viewer."""
-    source = read_trajectory_metrics_source(resolved, step_names=step_names)
+    source = read_trajectory_metrics_source(
+        resolved, step_names=step_names, report_empty=True
+    )
     document = source.document if source is not None else None
     terminal_refusal = source.terminal_refusal if source is not None else False
     readable_source_names = source.readable_source_names if source is not None else ()
     source_finals = list(source.source_final_metrics) if source is not None else []
+    terminal_empty = source is not None and not document and resolved.tree is not None
     if (
         not step_names
         and projection_eligible(resolved.agent_name)
@@ -485,6 +491,12 @@ def extract_metrics_result(
             source_finals.clear()
             readable_source_names = ("root",)
             terminal_refusal = False
+        elif resolved.tree is not None:
+            # A root alongside steps may allow a failed native fold to recover.
+            root = resolved.trial_dir / "agent/trajectory.json"
+            terminal_empty = (
+                terminal_empty and root.as_posix() not in resolved.tree.entries
+            )
     projection = (
         json.loads(
             scrub(
@@ -512,7 +524,11 @@ def extract_metrics_result(
                 projection["metrics"][key] = measurement(
                     value, "the CLI's saved session", timed, calls
                 )
-    return MetricsExtraction(projection, terminal_refusal)
+    return MetricsExtraction(
+        projection,
+        terminal_refusal,
+        terminal_empty=terminal_empty and projection is None and not terminal_refusal,
+    )
 
 
 async def extract_async(
@@ -556,9 +572,14 @@ async def authorized_trial(
 
 
 async def store_metrics(
-    session: AsyncSession, trial_id: UUID, revision: str, document: dict[str, Any]
-) -> None:
-    """Replace the derived cache only; retained evidence is untouched."""
+    session: AsyncSession,
+    trial_id: UUID,
+    revision: str,
+    document: dict[str, Any],
+    *,
+    replace_if: sa.ColumnElement[bool] | None = None,
+) -> bool:
+    """Report whether the upsert wrote a projection under its optional guard."""
     check_projection_limits(document)
     statement = insert(TrialMetricProjection).values(
         trial_id=trial_id,
@@ -566,9 +587,10 @@ async def store_metrics(
         extractor_version=EXTRACTOR_VERSION,
         document=document,
     )
-    await session.execute(
+    result = await session.execute(
         statement.on_conflict_do_update(
             index_elements=["trial_id"],
+            where=replace_if,
             set_={
                 "source_revision": statement.excluded.source_revision,
                 "extractor_version": statement.excluded.extractor_version,
@@ -576,6 +598,7 @@ async def store_metrics(
             },
         )
     )
+    return bool(cast(sa.CursorResult[Any], result).rowcount)
 
 
 async def read_metrics(
@@ -905,6 +928,15 @@ async def trials_missing_metrics(
     )
 
 
+def _has_stored_trajectory(resolved: ResolvedTrialArtifacts) -> bool:
+    """Check the manifest even for trajectories the fallback catalog cannot serve."""
+    tree = resolved.tree
+    return tree is not None and any(
+        entry.kind == "agent-trajectory" and entry.stored_path in tree.entries
+        for entry in _listed_entries(resolved)
+    )
+
+
 async def _project_metrics(
     session: AsyncSession,
     trial_id: UUID,
@@ -937,21 +969,29 @@ async def _project_metrics(
         )
         if isinstance(s.get("step_name"), str)
     ]
+    fits = (
+        sa.func.octet_length(sa.cast(TrialMetricProjection.document, sa.Text))
+        <= MAX_TRACE_PROJECTION_BYTES
+    )
     cached = await session.scalar(
         sa.select(TrialMetricProjection).where(
-            TrialMetricProjection.trial_id == trial_id,
-            sa.func.octet_length(sa.cast(TrialMetricProjection.document, sa.Text))
-            <= MAX_TRACE_PROJECTION_BYTES,
+            TrialMetricProjection.trial_id == trial_id, fits
         )
     )
     if (
         cached
         and cached.source_revision == revision
         and cached.extractor_version == EXTRACTOR_VERSION
-        and cached.document == _PROJECTION_LIMIT_REFUSAL
         and trial.finished_at is not None
     ):
-        return {**_PROJECTION_LIMIT_REFUSAL, "revision": revision}
+        if cached.document == _PROJECTION_LIMIT_REFUSAL:
+            return {**_PROJECTION_LIMIT_REFUSAL, "revision": revision}
+        if (
+            isinstance(cached.document, dict)
+            and "reason" in cached.document
+            and cached.document == _empty_trace_marker(trial, job)
+        ):
+            return {"state": "unavailable", "revision": revision}
     projection = current_projection(cached, revision, allow_prior=not saving)
     if projection is not None and ("skill_reads" in projection or not saving):
         return {"state": "available", "revision": revision, "projection": projection}
@@ -961,16 +1001,34 @@ async def _project_metrics(
     if resolved is None:
         stored_nothing(None)
         return {"state": "unavailable", "revision": revision}
-    limit_refused = False
+    primary = resolved.reference
+    fallback: ResolvedTrialArtifacts | None = None
+    checked_agent = False
+
+    async def agent_tree() -> ResolvedTrialArtifacts | None:
+        """Remember which agent tree was checked even when it had no trajectories."""
+        nonlocal fallback, checked_agent
+        agent = await locate_agent(trial)
+        checked_agent = True
+        if agent is not None and agent.tree is not None:
+            fallback = agent
+        return agent
+
+    limit_refused = terminal_empty = False
     try:
         await session.close()
         # A refused regrade's tree holds no transcript; read the agent phase's.
-        resolved, _paths = await with_agent_tree(resolved, partial(locate_agent, trial))
+        resolved, _paths = await with_agent_tree(resolved, agent_tree)
         # The agent lookup reopened the connection; release it before extraction.
         await session.close()
         extracted = await extract_async(resolved, step_names)
         document = extracted.document
         limit_refused = extracted.terminal_refusal
+        terminal_empty = extracted.terminal_empty
+        if terminal_empty and fallback is not None and resolved is not fallback:
+            terminal_empty = not await run_in_projection_slot(
+                partial(_has_stored_trajectory, fallback)
+            )
         if document is not None:
             check_projection_limits(document)
     except TraceProjectionLimitExceeded:
@@ -1005,6 +1063,43 @@ async def _project_metrics(
         elif limit_refused and current[0].finished_at is not None:
             await store_metrics(session, trial_id, revision, _PROJECTION_LIMIT_REFUSAL)
             await session.commit()
+        elif (
+            terminal_empty
+            and primary is not None
+            and (marker := _empty_trace_marker(*current)) is not None
+            and marker["tree"] == primary.digest
+            and (
+                not checked_agent
+                or marker["agent_tree"]
+                == (
+                    fallback.reference.digest
+                    if fallback and fallback.reference
+                    else None
+                )
+            )
+            and current_projection(cached, revision, allow_prior=True) is None
+            and (cached is None or cached.extractor_version <= EXTRACTOR_VERSION)
+        ):
+            # A concurrent writer may have filled the row while we read the manifest.
+            replace_if = (
+                sa.and_(
+                    ~fits,
+                    TrialMetricProjection.source_revision != revision,
+                    TrialMetricProjection.extractor_version <= EXTRACTOR_VERSION,
+                )
+                if cached is None
+                else sa.and_(
+                    TrialMetricProjection.source_revision == cached.source_revision,
+                    TrialMetricProjection.extractor_version == cached.extractor_version,
+                    TrialMetricProjection.document == cached.document,
+                )
+            )
+            saved = await store_metrics(
+                session, trial_id, revision, marker, replace_if=replace_if
+            )
+            await session.commit()
+            if not saved:
+                stored_nothing(resolved)
         elif not (
             missing_local_output
             and cached is not None

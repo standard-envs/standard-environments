@@ -1369,6 +1369,9 @@ Completed traces with deterministic reader or projection refusals cache a small 
 tied to source revision and extractor version; changed evidence can be retried.
 When readable siblings survive permanent parse refusals, their partial projection is
 cached with coverage unchanged. Missing or transient siblings prevent that admission.
+For a finished trial whose stored tree establishes
+[an empty result](../architectures/run-submission.md#where-run-files-live-2026-10-05-710),
+the next authorized CSV read can return `unavailable` without reopening that tree.
 Running traces remain uncached. Retained coverage counters are normalized to bounded
 nonnegative integers before projection.
 A stale projection marked `files_not_on_host` after a confirmed local absence is
