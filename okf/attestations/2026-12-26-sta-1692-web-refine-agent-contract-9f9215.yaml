@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1692-web-refine-agent-contract"
+  at: "2026-12-26T20:51:50.501207Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow refinement reader passage (okf/architectures/trace-data.md lines 1506-1514 after rebase onto 104e18af) against web/src/data/refinement-client.ts (lines 13-25, 519-522, 600, 736-764, 799, 1131-1144) and web/src/data/refinement-client.test.ts. The rest of trace-data.md was not re-read."
+  details: "Documented RefineAction acceptsAgent projection from optional agent input, non-tightening actionInputSchema metadata, withoutStarts/empty-actions preservation, and optional AgentPick on refineRun omitting agent via strict undefined/null checks while leaving seen and markRun unchanged (STA-1692)."
