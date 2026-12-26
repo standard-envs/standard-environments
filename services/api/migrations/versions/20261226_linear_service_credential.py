@@ -19,6 +19,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Refused while Linear credentials exist; Postgres has no DROP VALUE."""
+    # bounded: Read-only EXISTS check. No rows change.
     op.execute(
         """
         DO $$
