@@ -51,8 +51,7 @@ function pickedModel(row: AgentRosterEntry, pick: RunTargetSelection): AgentCata
 }
 
 /** A harness without what start.sh never sees: the models only our own gateway serves, the keys that cannot go to it,
- *  and every option but effort. The effort list of a *pick* on it holds what the site takes, and says what the *seat*
- *  runs at while none is picked. */
+ *  and every option but effort, whose list holds what a *pick* may name and says what the *seat* keeps with none. */
 export function startShRow(row: AgentRosterEntry, logins: AgentLogins, pick?: RunTargetSelection, seat?: Seat): AgentRosterEntry {
   const { modelCatalog, routing, launchOptions } = row;
   const effort = launchOptions?.filter((option) => option.name === EFFORT_OPTION);

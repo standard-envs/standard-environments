@@ -1674,9 +1674,8 @@ export function AgentSelector({
                       agent.credentialProvider,
                     ) ?? agent.modelCatalog.reason)
                   : undefined;
-          // Only the search below lists an own-key route's models, so any row with one
-          // uses it (a plugin's langgraph, an account with a key beside or without a sign-in).
-          // A card on no login has none of them yet: its key is picked first.
+          // Only the search below lists an own-key route's models, so any row with one uses it (a plugin's
+          // langgraph, an account with a key beside or without a sign-in), but not a card on no login yet.
           const hasOwnKeyRoute = byokRoutes.length > 0 && routeValue !== "unpicked";
           // 193: a gateway-only row searches the same platform OpenRouter
           // catalog a BYO credential does; no credential path is required.

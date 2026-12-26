@@ -1352,9 +1352,8 @@ async def _login_binding(
     stored: dict[str, Any],
     picked: Mapping[str, Any],
 ) -> dict[str, Any] | None:
-    """What *seat* runs on its picked login. Where that needs an effort and none was
-    picked, it is asked with the one the agent keeps, if its command takes one, and with
-    none where its CLI has no name for one."""
+    """What *seat* runs on its picked login, asked, where one is needed and none was
+    picked, with the effort the agent keeps, or with none where its CLI names none."""
     own_cli = _keeps_cli(stored, seat.cli)
     bare = names_no_level(seat.cli, seat.model) and not (
         own_cli and command_inputs(stored)[1]
@@ -1366,9 +1365,10 @@ async def _login_binding(
         unnamed = isinstance(refused.__cause__, EffortUnnamed)
         if not unnamed or not (own_cli or bare):
             raise
-        # Review findings (a KeyError or a 500 below) shown invalid: only a lineup's own
-        # entry raises `EffortUnnamed`, so the seat has one, and a key revoked since the
-        # first read is a 409, as the router answers `CredentialUnusable`.
+        # Review findings (a KeyError or a 500 below) shown invalid: a start.sh launch
+        # takes no `profile_credentials`, so a seat with a login has its own entry, and
+        # a key revoked since the first read is a 409, as the router answers
+        # `CredentialUnusable`.
         own = await context._own_key(seat, launch)
         lists: dict[tuple[Any, ...], ModelCatalog] = {}
         with suppress(JobSubmissionRefused):
@@ -1431,6 +1431,8 @@ async def start_sh_picks(
         )
         if binding is not None and binding["route"] == "byok":
             # The provider knows the model without the prefix our gateway gives it.
+            # Review finding (a pick with no model fails here) shown invalid:
+            # `_gateway_intent` and `_seat_binding` refuse a key with no model first.
             prefix = f"{binding['model'].partition('/')[0]}/"
             new = {**new, "model": new["model"].removeprefix(prefix)}
         if seat.is_override:

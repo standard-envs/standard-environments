@@ -628,7 +628,9 @@ async def list_agent_roster(
         own_credential = bool(runnable) and (
             provider is not CredentialProvider.OPENROUTER
         )
-        # Other providers are available by explicit choice only.
+        # Other providers are available by explicit choice only. Review finding (another
+        # maker's proxies are listed on a CLI's row) shown invalid: a launch takes every
+        # proxy `supports_proxy` allows, and the owner wants each of them offered.
         if definition.error is None and (
             plugin_gateway_channel(definition.name, proxy=True)
             if plugin_picks

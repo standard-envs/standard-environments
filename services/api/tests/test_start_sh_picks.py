@@ -41,11 +41,8 @@ BOXES = {
 MORE = {"few": ("low", "high"), "odd": ("ultra",), "plain": ()}
 FEW = {"provider_model_id": "few", "credential_id": str(PROXY_KEY)}
 ODD = {**FEW, "provider_model_id": "odd"}
-#: One agent for each way a package gives its effort: the command takes it, the model
-#: does not list it, the command takes none (and one is named all the same), nobody
-#: named the one it takes (with a command and without), and the model's name holds it.
-#: The next one's CLI has levels of its own, whatever its model lists. Then one runs
-#: another maker's model, and one has a place for a level its CLI also puts in the name.
+#: One agent for each way a package gives its effort, named by it: `unnamed` and
+#: `unset` name none, `unused` names one its command ignores, `own-list` its CLI's own.
 LEVELS = b"""
 [metadata.team]
 name = "levels"
