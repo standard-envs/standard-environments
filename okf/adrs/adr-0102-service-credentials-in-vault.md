@@ -24,7 +24,7 @@ Workflow refinement needs an owner's Linear personal API key without creating a 
 
 Add a `SERVICE_PROVIDERS` registry (`packages/ge-core/src/ge_core/models/service_providers.py`) with `SERVICE_DELIVERY = "service"`, parallel to `COMPUTE_PROVIDERS` and `TASK_SECRETS`. Register `CredentialProvider.LINEAR` (`"linear"`, Alembic revision `e7c4b2a9d108`) with kind `CredentialKind.API_KEY` and identity endpoint `https://api.linear.app/graphql`.
 
-Validate service keys on save and secret replacement with a read-only GraphQL `viewer { id }` probe (`_graphql_viewer_probe` in `live_probe.py`) using the raw `Authorization: <key>` header and `follow_redirects=False`. Only HTTP 401 or 403 rejects the key (HTTP 422); HTTP 200 responses with a non-empty `errors` array, partial errors, missing `data.viewer.id`, invalid JSON, redirects, rate limits, or upstream outages return `ProbeVerdict.UNAVAILABLE` (HTTP 503) without echoing provider response bodies.
+Validate service keys on save and secret replacement with a read-only GraphQL `viewer { id }` probe (`_graphql_viewer_probe` in `live_probe.py`) using the raw `Authorization: <key>` header and `follow_redirects=False`. Reject secrets containing non-ASCII, whitespace, or control characters (`require_header_safe_secret` -> HTTP 422) before any HTTP request leaves. Only HTTP 401 or 403 rejects the key as invalid (HTTP 422); HTTP 200 responses with a non-empty `errors` array, partial errors, missing `data.viewer.id`, invalid JSON, redirects, rate limits, or upstream outages return `ProbeVerdict.UNAVAILABLE` (HTTP 503) without echoing provider response bodies.
 
 Exclude service credentials from every model, plugin, default, and job-environment path:
 - `env_for` raises `CredentialNotMaterialisable` for every kind on a service provider, and `reject_kind_without_a_path` refuses any kind outside the provider's row before registration or proxy discovery.
@@ -38,4 +38,4 @@ Exclude service credentials from every model, plugin, default, and job-environme
 
 ## Consequences
 
-A second external service credential requires only a new `CredentialProvider` member, its `ALTER TYPE` migration, a `SERVICE_PROVIDERS` row, and its web descriptor. Plugin selection and scoped Linear API calls build on this vault row in follow-up work under STA-1620 without altering model-pick storage or defaults.
+Linear personal API keys use the existing vault's encryption, add, replace, revoke, and exact-value scrubbing without entering model, default, plugin-pick, or job-environment flows. Plugin selection and scoped Linear API calls build on this vault row in follow-up work under STA-1620 without altering model-pick storage or defaults.

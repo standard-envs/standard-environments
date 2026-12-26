@@ -12,7 +12,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Add the provider label; `ADD VALUE` cannot run inside a transaction."""
+    """Add the provider label in autocommit mode so the label commits immediately."""
     with op.get_context().autocommit_block():
         op.execute("ALTER TYPE credential_provider ADD VALUE IF NOT EXISTS 'linear'")
 

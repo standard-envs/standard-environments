@@ -392,11 +392,13 @@ is `linear` (`CredentialProvider.LINEAR`, migration `e7c4b2a9d108`), accepting
 `env_for` raises `CredentialNotMaterialisable` for every kind on a service
 provider, and `reject_kind_without_a_path` refuses kinds outside the row before
 registration and before `discover_proxy` in `_validate_registration_material`.
-Save and secret replacement probe `https://api.linear.app/graphql` with a
-read-only `query ViewerIdentity { viewer { id } }` POST, raw `Authorization`
-header, and `follow_redirects=False` (`_graphql_viewer_probe` in
-`live_probe.py`). Confirmed HTTP 401 or 403 returns `ProbeVerdict.REJECTED`
-(HTTP 422, `"Linear rejected this API key"`). Any other non-2xx status
+Save and secret replacement reject secrets with non-ASCII, whitespace, or control
+characters before sending HTTP (`require_header_safe_secret`, HTTP 422), then
+probe `https://api.linear.app/graphql` with a read-only
+`query ViewerIdentity { viewer { id } }` POST, raw `Authorization` header, and
+`follow_redirects=False` (`_graphql_viewer_probe` in `live_probe.py`). Confirmed
+HTTP 401 or 403 returns `ProbeVerdict.REJECTED` (HTTP 422,
+`"Linear rejected this API key"`). Any other non-2xx status
 (including 3xx redirects and 429), invalid JSON, non-object JSON, non-empty
 GraphQL `errors` (including partial errors alongside `data`), missing or blank
 `data.viewer.id`, or network error returns `ProbeVerdict.UNAVAILABLE`

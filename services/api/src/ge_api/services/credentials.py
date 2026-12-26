@@ -112,7 +112,11 @@ from ge_cli_core.scrubber import (
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
 from ge_core.cli_listing import listing_provider_id, model_to_json
 from ge_core.config import Settings
-from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
+from ge_core.credentials.live_probe import (
+    ProbeVerdict,
+    probe_credential,
+    require_header_safe_secret,
+)
 from ge_core.credentials.oauth_refresh import (
     REQUEST_TIMEOUT_SECONDS,
     SUBSCRIPTION_REFRESH,
@@ -1852,6 +1856,8 @@ def _reject_inadmissible_secret(
 
     if kind is CredentialKind.API_PROXY:
         return
+    if service_credential_kinds(provider):
+        require_header_safe_secret(secret)
     if provider is CredentialProvider.ANTIGRAVITY:
         reject_wrong_antigravity_token(secret)
     if provider is CredentialProvider.XAI:

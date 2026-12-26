@@ -191,6 +191,56 @@ async def test_linear_proxy_kind_refused_before_discover_proxy(
 
 
 @pytest.mark.anyio
+async def test_linear_smart_quote_refused_safely_in_add_and_replace_validation(
+    store: LocalFileSecretStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Smart-quote secret passes shape floor but fails with 422 on add and replace."""
+    smart_quote = "syntheticExample\u201d"
+    seen: list[httpx.Request] = []
+    async with _http_client(
+        200, body={"data": {"viewer": {"id": "usr-1"}}}, seen=seen
+    ) as client:
+        with pytest.raises(CredentialShapeRejected) as exc_info:
+            await validate_credential_material(
+                LINEAR, API_KEY, smart_quote, store, http=client
+            )
+    assert seen == []
+    assert smart_quote not in str(exc_info.value)
+
+    # Verify router add and replace validation boundary maps it to HTTP 422.
+    with pytest.raises(HTTPException) as add_exc, settings_router._material_refusals():
+        await settings_router._validate_registration_material(
+            user_id="owner",
+            provider=LINEAR,
+            kind=API_KEY,
+            secret=smart_quote,
+            store=store,
+        )
+    assert add_exc.value.status_code == 422
+    assert smart_quote not in str(add_exc.value.detail)
+
+    # Verify direct replace_credential_secret refuses non-header-safe material too.
+    existing = stored_key(
+        LINEAR, API_KEY, secret_ref=await store.put(SECRET_1), label="linear"
+    )
+    existing.fingerprint = fingerprint(SECRET_1, salt=SALT)
+    existing.hint = hint(SECRET_1)
+    vault = LockingVault(existing)
+    monkeypatch.setattr(credentials_service, "forget_sign_in", AsyncMock())
+    monkeypatch.setattr(credentials_service, "request_sign_in_listings", AsyncMock())
+    with pytest.raises(CredentialShapeRejected) as replace_exc:
+        await replace_credential_secret(
+            vault.session,
+            store,
+            credential_id=existing.credential_id,
+            user_id="owner",
+            secret=smart_quote,
+            salt=SALT,
+        )
+    assert smart_quote not in str(replace_exc.value)
+
+
+@pytest.mark.anyio
 async def test_linear_save_replace_revoke_and_exact_value_scrubbing(
     store: LocalFileSecretStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

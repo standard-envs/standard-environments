@@ -17,7 +17,11 @@ from ge_cli_core.models.model_providers import (
     ModelProvider,
 )
 from ge_core.models.compute_providers import COMPUTE_PROVIDERS, ComputeProvider
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialShapeRejected,
+)
 from ge_core.models.service_providers import SERVICE_PROVIDERS, ServiceProvider
 
 ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
@@ -164,11 +168,23 @@ def _graphql_viewer_verdict(response: httpx.Response) -> ProbeResult:
     return ProbeResult(ProbeVerdict.UNAVAILABLE, "provider returned missing viewer id")
 
 
+def require_header_safe_secret(secret: str) -> None:
+    """Refuse secrets with non-ASCII, whitespace, or control chars before HTTP."""
+    if not secret.isascii() or any(
+        ch.isspace() or not ch.isprintable() for ch in secret
+    ):
+        raise CredentialShapeRejected(
+            "Enter the API key using printable ASCII characters with no whitespace "
+            "or control characters"
+        )
+
+
 def _graphql_viewer_probe(url: str) -> Probe:
     """A GraphQL service probe using raw Authorization header and no redirects."""
 
     async def probe(secret: str, http: httpx.AsyncClient) -> ProbeResult:
         """Send a minimal read-only viewer query to *url*."""
+        require_header_safe_secret(secret)
         try:
             response = await http.post(
                 url,

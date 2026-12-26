@@ -1157,17 +1157,23 @@ def test_credentials_guide_describes_linear_service_credentials():
         "settings-credentials", "settings-credentials-add-a-credential-table"
     )
     assert "Linear API key" in json.dumps(table)
-    body = _inline(
+    linear_note = _inline(
+        _block("settings-credentials", "settings-credentials-linear-key")["content"]
+    )
+    assert (
+        "never run models, start machines, act as a default, or enter job"
+        in linear_note
+    )
+    assert "read-only viewer check without following redirects" in linear_note
+    assert "existing vault stays unchanged" in linear_note
+    assert "try again later" in linear_note
+    assert "Linear doesn't report usage." in linear_note
+    pricing = _inline(
         _block("settings-credentials", "settings-credentials-add-a-credential-p-2")[
             "content"
         ]
     )
-    assert "Linear personal API keys work as a service credential" in body
-    assert "read-only viewer check without following redirects" in body
-    assert (
-        "cannot run models, start machines, be made a default, or enter a job "
-        "environment" in body
-    )
+    assert "each eligible provider has one default" in pricing
 
 
 def test_run_setup_explains_comparisons_without_live_releases():

@@ -245,6 +245,36 @@ async def test_linear_probe_handles_network_error_without_secret_leak() -> None:
     assert LINEAR_KEY not in result.detail
 
 
+@pytest.mark.parametrize(
+    "bad_secret",
+    [
+        "syntheticExample\u201d",
+        "syntheticExample\x00key",
+        "syntheticExample\nkey",
+        "synthetic Example key",
+    ],
+)
+async def test_linear_probe_refuses_non_header_safe_secret_before_http(
+    bad_secret: str,
+) -> None:
+    """Non-ASCII, control, or whitespace characters fail safely without sending HTTP."""
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Fail if any HTTP request is attempted for an unencodable header."""
+        seen.append(request)
+        return httpx.Response(200, json={"data": {"viewer": {"id": "usr-1"}}})
+
+    async with _client(respond) as http:
+        with pytest.raises(CredentialShapeRejected) as exc_info:
+            await probe_credential(
+                CredentialProvider.LINEAR, CredentialKind.API_KEY, bad_secret, http=http
+            )
+    assert seen == []
+    assert bad_secret not in str(exc_info.value)
+    assert "ASCII" in str(exc_info.value)
+
+
 async def test_the_next_service_row_gets_a_probe_from_its_own_endpoint() -> None:
     """A second service provider is a row whose probe uses its own URL."""
     row = dataclasses.replace(
