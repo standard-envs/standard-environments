@@ -12,8 +12,8 @@ export function useWorkflowLanes(workflowId: string, userId: string, owned: bool
     queryKey: key,
     queryFn: ({ signal }) => fetchWorkflowLanes(workflowId, signal),
   });
-  // Review, shown invalid: "send a folder notice per batch". A list re-reads when a run
-  // starts or ends; an open run's row reads `trace_run` itself, as the runs list's do.
+  // Review, shown invalid: "send a folder notice per batch". Lists re-read on a run's start,
+  // end or reopening; the runs list gets a running run's counts from its row's `trace_run`.
   useLiveSubjects(
     [liveSubject.traceFolder(workflowId), owned ? liveSubject.gatewayCalls(userId) : null],
     key,

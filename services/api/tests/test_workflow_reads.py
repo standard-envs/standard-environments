@@ -1810,7 +1810,7 @@ async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:
         )
         db.runs[run.run_id] = run
 
-    # Still going, started first, its last batch after every other lane's end.
+    # Still going, started first; its batch is after each other lane's newest run.
     add(1, "running", 0, last_event_at=50)
     # Ended late, but not the newest start in its lane, so that end does not count.
     add(2, "tie-b", 1, ended_at=90)
