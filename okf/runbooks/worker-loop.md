@@ -286,7 +286,12 @@ from the trial's `task.toml` at each publication (`read_task_live_log`). When `c
 `TrialWatcher` accepts the trial only when the absolute `task.path` declares a valid
 `live_log`, publishing that log as `agent_name="unknown"` without importing the module, broadcasting
 `import_path`, or selecting a native file from it. The rest of the path is that
-of any raw log: the same scrubbing, stream limit and move to the grader's output.
+of any raw log: the same scrubbing, stream limit and move to the grader's output. When
+`task.toml` declares valid `[[steps]]`, `LiveTrialPublisher` reads archived
+`steps/<name>/{agent,verifier}/` and active root logs in declaration order (keeping `agent/`
+moves, Codex pending turns, per-step instructions, step-scoped judge digests, and root-retained
+`live_log` streams without duplicating or guessing steps, recovering incrementally via local
+`.ge-live/step-state.json` and seek-based `read_step_records`).
 
 Most harness logs never echo the prompt they were started
 with, so the preview used to open on the agent's first message. Since ticket 446

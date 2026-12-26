@@ -1048,7 +1048,14 @@ take a last record with no end yet as it stands, as the stored fold does, once e
 of the file is read, less a character the end of the file cuts short (the stored fold
 refuses such a log; see [the worker loop](../runbooks/worker-loop.md)).
 A tick before phase exit holds a prose line cut inside a character until the agent's next
-write and publishes what it would without that line, as the worker loop does.
+write and publishes what it would without that line, as the worker loop does. For a task
+declaring valid `[[steps]]` in `task.toml`, `LiveTrialPublisher` walks archived
+`steps/<name>/{agent,verifier}/` and active root outputs in declaration order (handling mid-move
+verifier-first archival, skipped steps, cumulative `resume_trajectory` copies, and root-retained
+`live_log` files), tracks multi-step cursors incrementally in local `.ge-live/step-state.json`
+via seek-based `read_step_records`, and attaches `extra.trajectory_name = "steps/<name>"` only
+when proven by Harbor's archive or contiguous step-directory prefix (never on root-retained
+`live_log` or missing/undeclared step dirs).
 Native subscriptions retry a disappearing parent against its surviving ancestor.
 Unsupported or failed native subscriptions log that live publication is unavailable
 and cannot fail a completed Harbor phase; the final snapshot remains authoritative.

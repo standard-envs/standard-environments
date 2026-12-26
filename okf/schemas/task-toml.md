@@ -143,8 +143,9 @@ structurally valid `module:Class` `agent.import_path`, `TrialWatcher` also check
 `_`, with single dots inside it, and starts with a letter or digit (`LOG_FILE_NAME`); `verifier/` is
 left out. Any other value names nothing: a named agent's run shows its own output, while an
 import-path-only run reports the live trial configuration as unavailable, and neither
-`se task validate` nor a launch refuses the task. A task with `[[steps]]` can carry the key, but its
-runs show no live log.
+`se task validate` nor a launch refuses the task. A task with `[[steps]]` also streams the
+declared log across step boundaries and verifiers, both when Harbor archives `agent/` logs into
+`steps/<name>/agent/` and when a log outside `agent/` stays at the trial root.
 
 The page reads a line as `time  source  kind  text` (`web/src/components/live-log.tsx`): a line that
 opens with a time, or with `--:--:--`, starts an entry, and the next word is its source. A date may

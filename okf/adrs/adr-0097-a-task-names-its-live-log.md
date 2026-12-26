@@ -77,9 +77,10 @@ filter needs only the source.
 
 ## What it leaves out
 
-- **Lines written after grading starts.** The live preview then follows the grader's output.
-  The file has them.
-- **A task with `[[steps]]`.** The live preview reads no step's log folder, for any agent.
+- **Lines written after grading starts in a single-step task.** The live preview then follows
+  the grader's output. The file has them. In a declared `[[steps]]` task, `LiveTrialPublisher`
+  resumes across step boundaries and verifiers for both `agent/` logs archived into
+  `steps/<name>/agent/` and root-retained logs outside `agent/`, without guessing step labels.
 - **The output of a second container,** unless the task writes it to the file.
 - **The trial page.** It opens stored trials, where nothing is live. The file is in the
   trial's run folder there.

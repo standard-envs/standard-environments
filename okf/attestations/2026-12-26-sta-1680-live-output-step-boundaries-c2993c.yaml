@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-26T18:48:38.440343Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-86 in full against publisher.py (_tail_multistep) and native_tail.py (inspect_trial_steps, _open_agent_transcript)."
+  details: "STA-1680: document multi-step live streaming for archived agent/ logs and root-retained live_log"
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-26T18:48:40.568166Z"
+  kind: reread
+  status: pass
+  method: "Read lines 970-1060 (Live publication from the agent VM) against publisher.py, native_tail.py, and live_trajectory.py; rest of note not re-read."
+  details: "STA-1680: document step-aware multi-step reading, local step-state.json delta recovery, and no-guess labeling"
+- note: "okf/runbooks/worker-loop.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-26T18:48:42.312945Z"
+  kind: reread
+  status: pass
+  method: "Read lines 250-350 (live preview and live_log sections) against publisher.py, native_tail.py, and live_trajectory.py; rest of note not re-read."
+  details: "STA-1680: document declared [[steps]] reading, archive transitions, and incremental step-state.json"
+- note: "okf/schemas/task-toml.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-26T18:48:44.026259Z"
+  kind: reread
+  status: pass
+  method: "Read lines 90-180 (Live log section) against publisher.py (_tail_multistep) and native_tail.py; rest of note not re-read."
+  details: "STA-1680: update [[steps]] live_log note for archived agent/ and root-retained logs"
+- note: "okf/architectures/security-threat-model.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-26T18:48:46.321185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for live_trajectory|.ge-live|steps.jsonl|native-cursor|live_log (read matched lines 420-423); rest of note not re-read."
+  details: "STA-1680: no new cap or relay object added; step-state.json stays local under .ge-live"
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-26T18:48:48.062685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for live_trajectory|.ge-live|steps.jsonl|native-cursor|live_log (read matched lines 154-159); rest of note not re-read."
+  details: "STA-1680: stream/reset contract and browser rendering unchanged"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-26T18:48:50.425537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for task-format|live_log|live log (0 matches); rest of note not re-read."
+  details: "STA-1680: named only via dependency on services/api/src/ge_api/docs_seed/task-format.json"
