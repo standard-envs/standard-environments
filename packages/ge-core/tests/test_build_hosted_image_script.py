@@ -842,12 +842,12 @@ def test_the_control_plane_image_ships_the_sandbox_shell_digest(
     sha = _init_hosted_repo(hosted)
     paired = tmp_path / "paired"
     paired.mkdir()
-    script._stage_app(
-        paired, hosted=script.HostedPair(hosted, sha, "production")
-    )
+    script._stage_app(paired, hosted=script.HostedPair(hosted, sha, "production"))
     assert (paired / "app" / "sandbox_image" / "shell.digest").read_bytes() == pin
 
-    dockerfile = (SCRIPTS.parent / "images" / "control-plane" / "Dockerfile").read_text()
+    dockerfile = (
+        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
+    ).read_text()
     assert "COPY app /app" in dockerfile
 
 
