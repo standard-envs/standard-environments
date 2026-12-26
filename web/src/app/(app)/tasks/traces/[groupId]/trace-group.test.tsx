@@ -189,7 +189,7 @@ it("lists every lane of a 2,000-level subagent chain, each one level under the l
 
   // A lookup by role reads every one of the 2,000 rows, so the list is found by its label alone.
   const rows = (await appears(() => document.querySelector('nav[aria-label="Lanes"]'))).querySelectorAll("li");
-  expect(document.querySelector("h1")).toHaveTextContent("Refactor session");
+  expect(document.querySelector("h1")?.textContent).toBe("Refactor session");
   expect(rows).toHaveLength(2000);
   expect(rows[1999]).toHaveAttribute("aria-level", "2000");
 });
