@@ -184,10 +184,8 @@ function stubFunction(name: string, source: string): Record<string, string> {
 
 type Slot = 'blue' | 'green' | 'legacy';
 
-/** Curl stub body. A call without --max-time fails, except start.sh's, which ge-zero.service's TimeoutStartSec=900 ends;
- * curl-fails rejects every call, curl-fails-access only the secret fetch;
- * pulls answers each pull in turn, a TIMEOUT line with curl's 28; a header passed as -H @<file> is appended to curl-headers.
- * A reports-stall FIFO stalls each publish (--max-time ends it with 28); a slot port answers /keepalive while listening-<port> exists. */
+/** Serve metadata, storage, Pub/Sub and slot probes from the fixture.
+ * Require request deadlines outside start.sh and record header file contents. */
 function curlStub(): string {
   return `#!/usr/bin/env bash
 test ! -f "$TEST_STATE/curl-fails" || exit 22
