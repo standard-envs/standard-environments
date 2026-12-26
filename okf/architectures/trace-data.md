@@ -934,9 +934,9 @@ trace ingest rule above. The app sends the models in an agent's choices (and the
 builder default (`eval-form.tsx`).
 The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable collapsible
 `LoopSettingsCard` (`web/src/components/loop-settings.tsx`, STA-1647, keyed by `userId`,
-`workflowId`, and `lane` so switching viewer resets local drafts, errors and pending timers
-without replaying the previous viewer's edits, and initialized open when that scope has no
-app-linked repository), drawing each setting from its record's type, label, help, placeholder
+`workflowId`, and `lane` so switching viewer resets local drafts, errors, pending timers and
+unsent in-flight batch continuations without replaying the previous viewer's edits, and
+initialized open when that scope has no app-linked repository), drawing each setting from its record's type, label, help, placeholder
 and choices, so a new setting of a known type needs no change here; someone who may only read
 gets no control and makes zero writes. Target uses app-owned repository links strictly at the
 requested scope (workflow shows `WorkflowRepository` embedded; a lane shows unlinked state with

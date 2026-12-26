@@ -260,8 +260,14 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       .then(async () => {
         let ok = true;
         let anySucceeded = false;
+        let viewerSwitched = false;
         const failedFields = new Set<string>();
         try {
+          if (currentViewer() !== userId) {
+            viewerSwitched = true;
+            ok = false;
+            return;
+          }
           if (dependsOn && scope.failedBatchFields.get(dependsOn.batchId)?.has(dependsOn.field)) {
             ok = false;
             for (const [field] of entries) failedFields.add(field);
@@ -269,6 +275,11 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
             return;
           }
           for (let i = 0; i < entries.length; i += 1) {
+            if (currentViewer() !== userId) {
+              viewerSwitched = true;
+              ok = false;
+              break;
+            }
             const [field, value] = entries[i];
             const passed = await postField(scope, field, value);
             if (passed) {
@@ -280,17 +291,19 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               break;
             }
           }
-          if (anySucceeded) {
+          if (anySucceeded && currentViewer() === userId) {
             await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
           }
         } finally {
           if (isAgent) {
             if (scope.pendingCliBatchId === id) scope.pendingCliBatchId = null;
             if (scope.pendingModelBatchId === id) scope.pendingModelBatchId = null;
-            if (failedFields.has("cli") || failedFields.has("model")) {
-              scope.suppressedRepair = true;
-            } else if (writesModel || (writesCli && !writesModel)) {
-              scope.suppressedRepair = false;
+            if (!viewerSwitched) {
+              if (failedFields.has("cli") || failedFields.has("model")) {
+                scope.suppressedRepair = true;
+              } else if (writesModel || (writesCli && !writesModel)) {
+                scope.suppressedRepair = false;
+              }
             }
           }
           scope.inflight = Math.max(0, scope.inflight - 1);
@@ -307,7 +320,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     });
     scope.chains.set(queueKey, tracked);
     return id;
-  }, [client, postField, scopeKey, userId, workflowId]);
+  }, [client, currentViewer, postField, scopeKey, userId, workflowId]);
 
   const saver = useMemo<SettingSaver>(() => ({
     save: (field, value, wait = 600, onSettled) => {

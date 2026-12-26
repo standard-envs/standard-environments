@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the Loop settings subsection summary in okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed/tasks.json lines 123-136 after Stop 2 revision. The rest of the note was not re-read."
   details: "Aligned Loop settings guide summary with rewritten user-facing save/refusal prose."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1647-loop-settings-editor"
+  at: "2026-12-26T10:56:28.617632Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Loop settings paragraph of okf/architectures/trace-data.md against loop-settings.tsx enqueue viewer-switch guard. The rest of the note was not re-read."
+  details: "Documented stopping unsent in-flight batch continuations on viewer switch."

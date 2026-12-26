@@ -1669,3 +1669,83 @@ it("resets local drafts, status and pending timers on viewer switch without repl
   expect(screen.queryByRole("alert")).toBeNull();
   expect(made.saves.filter((s) => s.path === `${SAVE}/linear`)).toEqual([]);
 });
+
+it("aborts unsent model/effort continuations on viewer switch while keeping same-viewer lane-switch continuations intact", async () => {
+  const user = userEvent.setup();
+  const OTHER_USER = "user-next-viewer";
+
+  // Case A: Viewer switches in the same wrapper while CLI write is held -> model/effort continuations must not fire.
+  let releaseCli!: () => void;
+  const docA = serviceDoc();
+  const madeA = stubService(docA);
+  const baseFetchA = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        madeA.saves.push({ path, body });
+        await new Promise<void>((resolve) => {
+          releaseCli = resolve;
+        });
+        return new Response(JSON.stringify(madeA.doc));
+      }
+      return baseFetchA(input, init);
+    }),
+  );
+
+  const { Wrapper: WrapperA } = liveWrapper();
+  const viewA = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: WrapperA });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(madeA.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+
+  viewA.rerender(<LoopSettingsCard folder={folder({ owner_id: OTHER_USER })} userId={OTHER_USER} />);
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(madeA.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+  viewA.unmount();
+
+  // Case B: Same viewer switches from lane-a to lane-b while lane-a's CLI write is held -> continuations still finish.
+  let releaseLaneCli!: () => void;
+  const docB = serviceDoc({ lane: "lane-a" });
+  const madeB = stubService(docB);
+  const baseFetchB = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string; lane?: string };
+        madeB.saves.push({ path, body });
+        await new Promise<void>((resolve) => {
+          releaseLaneCli = resolve;
+        });
+        return new Response(JSON.stringify(madeB.doc));
+      }
+      return baseFetchB(input, init);
+    }),
+  );
+
+  const { Wrapper: WrapperB } = liveWrapper();
+  const viewB = render(<LoopSettingsCard folder={folder()} userId={USER} lane="lane-a" />, { wrapper: WrapperB });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() =>
+    expect(madeB.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex", lane: "lane-a" } }]),
+  );
+
+  viewB.rerender(<LoopSettingsCard folder={folder()} userId={USER} lane="lane-b" />);
+  act(() => releaseLaneCli());
+  await waitFor(() =>
+    expect(madeB.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex", lane: "lane-a" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol", lane: "lane-a" } },
+      { path: `${SAVE}/effort`, body: { value: "", lane: "lane-a" } },
+    ]),
+  );
+});
