@@ -3064,6 +3064,24 @@ it("gives a View grantee Open on every member and no Fork or editing controls", 
   expect(screen.queryByRole("button", { name: "Actions for task-1-fork" })).toBeNull();
 });
 
+it("offers Fork to a View grantee for a published fork member without opening private ones", /** Published forks stay forkable even when canRun is false. */ async () => {
+  const privateMember = { ...member(1), canRun: false };
+  const publishedMember = {
+    ...member(2),
+    canRun: false,
+    task: { ...member(2).task, visibility: "public_fork" as const },
+  };
+  serve([privateMember, publishedMember]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({ ownerId: "someone-else", canEdit: false, taskCount: 2 }),
+  );
+
+  renderDetail();
+  await screen.findByRole("table", { name: "Benchmark tasks" });
+  expect(screen.queryByRole("button", { name: "Fork dev-contributor/task-1-fork" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Fork dev-contributor/task-2-fork" })).toBeEnabled();
+});
+
 it("still opens members of an archived benchmark", async () => {
   serve([{ ...member(1), canRun: true }], true);
 

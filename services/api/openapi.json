@@ -52243,7 +52243,7 @@
     },
     "/forks": {
       "post": {
-        "description": "Forks up to 50 execution-authorized tasks as private copies.\nThey may join an existing benchmark or a new one.",
+        "description": "Forks up to 50 runnable tasks or published forks as private copies.\nThey may join an existing benchmark or a new one.",
         "operationId": "createForks",
         "requestBody": {
           "content": {
@@ -52279,7 +52279,7 @@
             "description": "The new benchmark's fields are invalid"
           }
         },
-        "summary": "Fork execution-authorized tasks into private copies",
+        "summary": "Fork runnable tasks or published forks into private copies",
         "tags": [
           "forks"
         ]

@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from openapi_contract_support import scoped_openapi
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1125,3 +1126,113 @@ def test_openapi_names_the_contributor_fork_402_on_review_decision() -> None:
     document = scoped_openapi(create_app(), path)
     response = document["paths"][path]["post"]["responses"]["402"]
     assert "contributor's fork was refused" in response["description"].lower()
+
+
+async def test_fork_source_checks_admit_published_forks_not_returned_forks() -> None:
+    """Both one-step forks and fork drafts authorize public_fork without run returns."""
+    from sqlalchemy.dialects import postgresql
+
+    parent = _task("alpha", visibility=TaskVisibility.PUBLIC_FORK)
+    compiled: list[str] = []
+
+    class _CaptureSession(_Session):
+        """Record compiled SQL for each scalars/scalar read."""
+
+        async def scalars(self, statement: Any) -> list[Any]:
+            compiled.append(
+                " ".join(
+                    str(
+                        statement.compile(
+                            dialect=postgresql.dialect(),
+                            compile_kwargs={"literal_binds": True},
+                        )
+                    ).split()
+                )
+            )
+            return await super().scalars(statement)
+
+        async def scalar(self, statement: Any) -> Any:
+            compiled.append(
+                " ".join(
+                    str(
+                        statement.compile(
+                            dialect=postgresql.dialect(),
+                            compile_kwargs={"literal_binds": True},
+                        )
+                    ).split()
+                )
+            )
+            return await super().scalar(statement)
+
+    session = _CaptureSession(scalars=[[parent], [parent.task_id]])
+    await forks.lock_fork_sources(
+        cast(AsyncSession, session), _principal(), [parent.task_id]
+    )
+    fork_sql = compiled[-1]
+    assert "tasks.visibility = 'public_fork'" in fork_sql
+    assert "task_run_returns" not in fork_sql
+
+    draft_session = _CaptureSession(scalar=[parent])
+    await authoring._runnable_fork_parent(
+        cast(AsyncSession, draft_session), _principal(), parent.task_id
+    )
+    draft_sql = compiled[-1]
+    assert "tasks.visibility = 'public_fork'" in draft_sql
+    assert "task_run_returns" not in draft_sql
+
+    from ge_api.services.task_reads import fork_origins_query
+
+    origin_sql = " ".join(
+        str(
+            fork_origins_query(
+                _principal(), sa.select(sa.literal(parent.digest))
+            ).compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    assert "FILTER (WHERE" in origin_sql
+    assert "tasks.visibility = 'public_fork'" in origin_sql
+
+    from ge_api.services import fork_updates
+
+    fork_row = _task(
+        "beta-fork",
+        contributor_id="user-1",
+        forked_from_digest=parent.digest,
+    )
+    newer = _task("alpha", version=2, visibility=TaskVisibility.PUBLIC_FORK)
+    update_session = _CaptureSession(
+        scalar=[fork_row, parent.digest, parent, newer, True]
+    )
+    await fork_updates._sources(
+        cast(AsyncSession, update_session), _principal(), fork_row.task_id, lock=False
+    )
+    update_sql = compiled[-1]
+    assert "tasks.visibility = 'public_fork'" in update_sql
+    assert "task_run_returns" not in update_sql
+
+
+async def test_forking_a_published_fork_still_enforces_billing_admission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A denying billing policy blocks forking a public_fork before any copy."""
+    parent = _task("alpha", visibility=TaskVisibility.PUBLIC_FORK)
+    session = _Session(scalars=[[parent], [], [parent], [parent.task_id]])
+    policy = AsyncMock(side_effect=_refusal())
+    monkeypatch.setattr(
+        forks,
+        "fork_task",
+        AsyncMock(side_effect=AssertionError("copied despite denied billing")),
+    )
+    with (
+        fork_admission_scope(policy),
+        pytest.raises(SpendRefused, match="billing setup required"),
+    ):
+        await forks.fork_for_user(
+            cast(AsyncSession, session),
+            _storage(),
+            _principal(),
+            [parent.task_id],
+        )
+    policy.assert_awaited_once_with(session, user_id="user-1")

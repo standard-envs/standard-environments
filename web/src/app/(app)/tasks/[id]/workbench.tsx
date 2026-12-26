@@ -55,7 +55,7 @@ import { Button } from "@/components/ui/button";
 import { HarborChecks } from "@/components/harbor-checks";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
-import type { AuthorRunStatus, GateCheck } from "@/contracts";
+import { canForkTask, type AuthorRunStatus, type GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
@@ -570,7 +570,7 @@ export function Workbench({
             {openingDraft ? "Opening…" : "Edit"}
           </Button>
         ) : null}
-        {capabilities.canWrite && task.canRun !== false && !ownsPrivately && !offersSubmit ? (
+        {capabilities.canWrite && canForkTask(task.visibility, task.canRun) && !ownsPrivately && !offersSubmit ? (
           <ForkToEditButton taskId={task.id} />
         ) : null}
         {!offersSubmit ? null : (

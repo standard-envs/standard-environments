@@ -639,12 +639,18 @@ describe("editing a private fork", () => {
   it.each([
     { isFork: false },
     { isFork: true, contributorId: "another-owner", canSavePrivate: true },
+    { isFork: true, visibility: "private" as const, contributorId: "another-owner", canRun: false },
     { isFork: true, visibility: "public_fork" as const, contributorId: "another-owner", canRun: false },
-  ])("withholds publication controls for %j", /** Editing rights alone cannot publish. */ async (overrides) => {
+  ])("withholds publication controls for %j", /** Editing rights alone cannot publish; published forks stay forkable. */ async (overrides) => {
     renderTask(forkTask(overrides));
     await screen.findAllByText(/apex-0001-fork/);
     expect(screen.queryByRole("button", { name: /^(un)?publish fork$/i })).not.toBeInTheDocument();
-    if (overrides.canRun === false) expect(screen.queryByRole("button", { name: "Fork to edit" })).not.toBeInTheDocument();
+    if (overrides.visibility === "public_fork") {
+      expect(screen.getByRole("button", { name: "Fork to edit" })).toBeEnabled();
+      expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeDisabled();
+    } else if (overrides.canRun === false) {
+      expect(screen.queryByRole("button", { name: "Fork to edit" })).not.toBeInTheDocument();
+    }
   });
 
   it("opens the owner's draft of their private task", async () => {

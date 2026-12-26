@@ -8,6 +8,9 @@ status: stable
 timestamp: "2026-12-18"
 sources:
   - "services/api/src/ge_api/services/forks.py"
+  - "services/api/src/ge_api/services/authoring.py"
+  - "services/api/src/ge_api/services/fork_updates.py"
+  - "services/api/src/ge_api/services/task_reads.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/services/task_access.py"
   - "services/api/src/ge_api/services/visibility.py"
@@ -17,6 +20,7 @@ sources:
   - "web/src/data/authoring-client.ts"
   - "web/src/data/client.ts"
   - "web/src/app/(app)/tasks/[id]/workbench.tsx"
+  - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
   - "services/api/src/ge_api/services/review.py"
   - "web/src/components/fork-dialog.tsx"
 related:
@@ -70,8 +74,12 @@ creation policy as the server words it; see ADR-0031.
 Open a private fork in the workbench and choose **Publish fork**. Anyone
 signed in can find that version through task search and read it, including
 its files. **Unpublish fork** removes this catalog grant. Publication gives
-no editing or execution rights. Forking the version requires a separate
-right to run it. To edit a published version through the private save
+no editing or direct execution rights. Any signed-in writer (contributor,
+admin or dev) may fork a published fork into their own private copy
+(`forkable_to` in `task_access.py`, checked by `POST /forks`, authoring fork
+drafts and fork updates; surfaced in the workbench and custom benchmark
+tables via `canForkTask`), subject to the `admit_fork` billing admission
+policy when bound. To edit a published version through the private save
 flow, unpublish it first. A new fork version starts private.
 
 `PATCH /tasks/{task_id}/visibility` locks the version and checks its

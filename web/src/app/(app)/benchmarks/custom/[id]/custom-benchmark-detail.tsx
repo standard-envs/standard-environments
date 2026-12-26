@@ -56,6 +56,7 @@ import {
   useCustomBenchmarkMembers,
   useMembersRefreshOnSettle,
 } from "@/data/custom-benchmarks-hooks";
+import { canForkTask } from "@/contracts";
 import { rereadAfterDelete } from "@/data/delete-reread";
 import type { CorpusTask } from "@/data/dataset-client";
 import { usePersonNames } from "@/data/person-names-hooks";
@@ -1118,7 +1119,7 @@ function MemberTable({
             ]}
             actions={({ task, index, canRun }) => (
               <span className="flex items-center gap-1.5">
-                <TaskRowActions task={task} canFork={capabilities.canWrite && canRun} onFork={setForking} />
+                <TaskRowActions task={task} canFork={capabilities.canWrite && canForkTask(task.visibility, canRun)} onFork={setForking} />
                 {editable ? (
                     deleting?.taskId === task.id ? (
                       <TaskDeleteConfirm

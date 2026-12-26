@@ -23,3 +23,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for private forks, publication and task visibility in dependents of the catalog and Zero notes. Checked the builder catalog paragraph. Did not reread campaign mechanics, other builder sections or historical Zero measurements."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "antigravity/fork-e-publish"
+  at: "2026-12-26T02:13:02.563837Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0033-hand-written-llms-txt.md (lines 1-71) and re-read landing/public/llms.txt (lines 75-100) after updating the Custom benchmarks section for FORK-E-FORKABLE."
+  details: "Updated Custom benchmarks section to note signed-in writers can fork a published version while direct runs still require separate execution rights."

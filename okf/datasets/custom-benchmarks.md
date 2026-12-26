@@ -807,9 +807,9 @@ trigger's upsert waits for a first pass creating the part at the same moment.
 
 ## Forking
 
-`POST /forks` takes up to `FORK_BATCH_LIMIT` (50) execution-authorized task ids and, optionally, a target: an
+`POST /forks` takes up to `FORK_BATCH_LIMIT` (50) forkable task ids (`forkable_to`: runnable tasks or owner-published `public_fork` versions) and, optionally, a target: an
 existing live private benchmark the caller owns (`benchmark_id`) or the fields to create
-one (`new_benchmark`). Both `POST /forks` and `POST /tasks/{task_id}/fork` require execution-authorized sources. Benchmark-derived source access requires Edit on a live benchmark: View alone cannot create an owned runnable copy or fork draft. Public, owned, operator and independent task-share access retain their existing behavior. One request is one transaction. For each parent,
+one (`new_benchmark`). Both `POST /forks` and `POST /tasks/{task_id}/fork` require forkable sources (`forkable_to`). Benchmark-derived source access requires Edit on a live benchmark: View alone cannot create an owned runnable copy or fork draft unless the member itself has `public_fork` visibility. Public, owned, operator, owner-published fork and independent task-share access retain their respective behavior. One request is one transaction. For each parent,
 `fork_for_user` runs the one-step `fork_task` under the caller's own org
 (`org = user_id`), which its first fork claims for the caller, since a fork outside
 its parent's org follows the org rules (`task-orgs.md`), naming it `<parent>-fork`, then `-fork-2` and so on while a
@@ -1397,7 +1397,7 @@ launcher's task list and the Task QA task list show runs or tasks to pick, not a
 A draft card and the draft workbench show a draft, which is not a task read. The public benchmark
 page has no Update action for a visitor. `fork_origin.can_update` is true only for the fork's owner
 (`contributor_id`), on a version nobody has superseded, when the newest accepted version is also
-`runnable_to` the reader; the same query takes `max(version)` under both rules. That query is
+`forkable_to` the reader (`runnable_to` or `public_fork`); the same query takes `max(version)` under both rules. That query is
 `task_reads.fork_origins`, which `attach_fork_origin` and Update all's list (third slice, below)
 both call. The web reads a missing `can_update` as false, so a task read from an API one release
 behind still parses. The `manual`/`auto` follow-origin setting's storage, single-chain SQL
@@ -1408,9 +1408,9 @@ A fork's owner can update it to the origin's newer version (#1841, second slice,
 2026-11-15). `GET /forks/{id}/update` previews and
 `POST /forks/{id}/update` (body `to_version`, `keep_fork`) saves; both live in
 `services/fork_updates.py` and refuse anyone but the owner with 403 (an admin included) and a reader
-who cannot open the fork with 404. The newer version must be `runnable_to` the owner, the rule
+who cannot open the fork with 404. The newer version must be `forkable_to` the owner, the rule
 `fork_for_user` applies, since Update copies it into an owned runnable copy; a View-only benchmark
-grant is refused with 409. The preview is a three-way compare of manifest entries (base = the origin
+grant on a non-public version is refused with 409. The preview is a three-way compare of manifest entries (base = the origin
 version the fork names, fork, target = newest accepted visible version): a path only the origin
 changed is `origin`, one only the fork changed is `fork`, and one both changed differently is
 `conflict`. `task.toml` is compared after renaming the origin's copies to the fork's name. A path
@@ -1430,7 +1430,7 @@ access and draft under those locks; a changed source is prepared again after its
 the attempt's locks, while a newer accepted target is refused for a fresh preview. `prepare_update`
 and `apply_prepared_update` expose those steps; Update marks moved boards in its transaction. The save locks both identities (sorted), reads the
 origin the fork follows again once they are held (an Update that held them first may have recorded a
-catch-up, below), then locks the fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
+catch-up, below), then locks the fork and target rows, then, in one `lock_in_id_order` pass before its `forkable_to` check, every
 benchmark it touches: those opening the target to the caller (Edit grants exclusively, publications
 shared; none for an admin or the target's owner) and the owner's benchmarks that hold the fork,
 which `repoint_members` later moves. That is `fork_for_user`'s single sorted source-and-destination

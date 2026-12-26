@@ -29,7 +29,8 @@ copy with the identity and lineage assigned by the platform.
 ## Decision
 
 `se task fork` resolves a visible task version to a UUID and submits one
-`POST /forks` for it. The server checks run access and creates a private
+`POST /forks` for it. The server checks fork access (`forkable_to`: runnable
+tasks or owner-published forks) and creates a private
 version under the contributor's user ID. The CLI prints the returned name,
 version, and UUID as soon as the write is confirmed. It downloads that UUID
 through the existing archive endpoint and verifies the server-written task
@@ -82,8 +83,9 @@ attempted path is occupied, the CLI suggests a vacant directory named after
 the fork UUID or asks the caller to choose a path. Windows uses that relative
 destination to keep the printed command copyable. An unconfirmed write
 directs the caller to their existing forks before trying again, since each
-POST can allocate another name. The server still refuses unrunnable versions
-and legacy tarball sources. A policy-bound operator fork requires an existing
-signable user and a runnable source, and exits 2 on refusal; the unbound
-development command skips both checks, keeps creating its missing admin, and
-forks without a runnable check.
+POST can allocate another name. The server still refuses un-forkable versions
+(such as View-only benchmark shares and returned forks) and legacy tarball
+sources. A policy-bound operator fork requires an existing signable user and a
+forkable source (`forkable_to`), and exits 2 on refusal; the unbound development
+command skips both checks, keeps creating its missing admin, and forks without
+a fork-access check.

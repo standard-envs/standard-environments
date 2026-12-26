@@ -51,7 +51,7 @@ from ge_api.services.forks import ForkRefused, fork_identity, rewrite_task_name
 from ge_api.services.orgs import fork_org, org_refusal
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.upload_secrets import check_written_files
-from ge_api.services.visibility import may_edit, runnable_to
+from ge_api.services.visibility import forkable_to, may_edit
 from ge_cli_core.harbor.scaffold import (
     TaskScaffold,
     build_task_scaffold,
@@ -801,10 +801,10 @@ async def _runnable_fork_parent(
     *,
     for_update: bool = False,
 ) -> Task:
-    """Require execution access, rechecked under source and granting-benchmark locks."""
+    """Require fork access, rechecked under source and granting-benchmark locks."""
     statement = sa.select(Task).where(Task.task_id == parent_task_id)
     if not for_update:
-        statement = statement.where(runnable_to(principal))
+        statement = statement.where(forkable_to(principal))
     else:
         statement = statement.with_for_update(read=True).execution_options(
             populate_existing=True
@@ -818,7 +818,7 @@ async def _runnable_fork_parent(
         sa.select(sa.literal(True)).where(
             sa.exists().where(
                 Task.task_id == parent_task_id,
-                runnable_to(principal),
+                forkable_to(principal),
             )
         )
     ):
