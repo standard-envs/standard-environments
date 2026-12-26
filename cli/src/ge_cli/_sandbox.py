@@ -549,12 +549,18 @@ def _upload_carry_in(
     client: httpx.Client,
 ) -> None:
     """Stream an open carry-in file to the server without reading or logging it."""
+
     # `request()` parses every answer as JSON, and this route answers 204 with
     # none, so the post goes out directly and shares only the status mapping.
+    def _chunks() -> Iterator[bytes]:
+        """Read the file in fixed pieces, so one long line is not one read."""
+        while piece := handle.read(65_536):
+            yield piece
+
     response = client.post(
         f"{login.url}/sandboxes/{sandbox_id}/carry-in",
         headers={**login.headers, "Content-Type": "application/octet-stream"},
-        content=handle,
+        content=_chunks(),
     )
     if response.is_success:
         return

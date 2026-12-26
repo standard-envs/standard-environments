@@ -4165,6 +4165,41 @@ def test_carry_in_503_after_reading_body_covers_both_outcomes(
     assert f"se sandbox rm {SANDBOX}" in res.stderr
 
 
+def test_carry_in_streams_a_file_with_no_newline_in_chunks(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file with no newline is uploaded in pieces, not read whole."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.bin"
+    payload = b"x" * 200_000
+    carry.write_bytes(payload)
+    seen: list[int] = []
+    real_open = Path.open
+
+    def _open(self: Path, mode: str = "r", **kwargs: Any) -> Any:
+        """Wrap the carry-in file's read and open every other path normally."""
+        handle = real_open(self, mode, **kwargs)
+        if self != carry or "b" not in mode:
+            return handle
+        original = handle.read
+
+        def _read(size: int = -1) -> bytes:
+            """Record how much each read asks for."""
+            seen.append(size)
+            return original(size)
+
+        handle.read = _read  # type: ignore[method-assign]
+        return handle
+
+    monkeypatch.setattr(Path, "open", _open)
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 0, res.output
+    assert server.carry_in_calls == [(payload, "application/octet-stream")]
+    assert seen and max(seen) <= 65_536
+
+
 def test_carry_in_opens_file_before_launch_and_sends_unlinked_handle(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
