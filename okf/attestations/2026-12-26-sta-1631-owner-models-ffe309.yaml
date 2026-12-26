@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: OKF impact names in-app-docs.md through sources entry line 9 for live-events.md. Searched for refinement and model subjects and read the docs and docs_drafts section at lines 68\u201379. The remainder of the note was not reread."
   details: "The new refinement model subject and its delivery do not change documentation subjects."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T08:01:59.098803Z"
+  kind: reread
+  status: pass
+  method: "OKF freshness names live_changes.py as the source. Read the revised batching passage in ADR-0081 against live_changes.py:183\u2013223,531\u2013563,590\u2013623 and routers/live.py:174\u2013181,197\u2013219,286\u2013304. Benchmark notice tests ran on 7c7d190 in the 316-test affected selection. The historical measurements were not rerun."
+  details: "Record the benchmark companion-notice grouping that the shared live stream continues to use."
