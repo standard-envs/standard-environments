@@ -16,19 +16,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("reads a workflow's lanes again when a run of it starts or ends", async () => {
+it("reads a workflow's lanes again when a run of it starts or ends, and on no other notice", async () => {
   const read = vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([]);
-  renderHook(() => useWorkflowLanes(WORKFLOW, "owner", true), { wrapper: liveWrapper().Wrapper });
-  await waitFor(() => expect(streamSubjects()).toEqual(["gateway_calls:owner", `trace_folder:${WORKFLOW}`]));
+  renderHook(() => useWorkflowLanes(WORKFLOW, "owner"), { wrapper: liveWrapper().Wrapper });
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
   expect(read).toHaveBeenCalledWith(WORKFLOW, expect.anything());
+  await waitFor(() => expect(streamSubjects()).toEqual([`trace_folder:${WORKFLOW}`]));
 
   act(() => emitChange([`trace_folder:${WORKFLOW}`]));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-});
-
-it("asks for no gateway notices for a reader who does not own the workflow", async () => {
-  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([]);
-  renderHook(() => useWorkflowLanes(WORKFLOW, "sharee", false), { wrapper: liveWrapper().Wrapper });
-  await waitFor(() => expect(streamSubjects()).toEqual([`trace_folder:${WORKFLOW}`]));
 });
