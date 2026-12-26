@@ -58,6 +58,23 @@ def application_name() -> str:
     return f"{APPLICATION_PREFIX}{socket.gethostname()}:{os.getpid()}"[:63]
 
 
+async def _close_connection(connection: asyncpg.Connection, context: str) -> None:
+    """Close a lease connection, logging and terminating if graceful close fails."""
+    try:
+        await connection.close()
+    except asyncio.CancelledError:
+        connection.terminate()
+        raise
+    except Exception as error:
+        logger.warning(
+            "control lease connection could not close during %s: %s: %s",
+            context,
+            type(error).__name__,
+            error,
+        )
+        connection.terminate()
+
+
 @dataclass
 class ControlLease:
     """Held while its connection stays open; `release` is idempotent."""
@@ -166,17 +183,22 @@ class ControlLease:
             )
 
     async def release(self) -> None:
+        """Stop watching, best-effort unlock, and close or terminate the connection."""
         if self._watch is not None:
             self._watch.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._watch
         async with self._session_lock:
             if not self.connection.is_closed():
-                with contextlib.suppress(Exception):
-                    await self.connection.execute(
-                        "SELECT pg_advisory_unlock($1)", self.key
-                    )
-                await self.connection.close()
+                try:
+                    with contextlib.suppress(Exception):
+                        await self.connection.execute(
+                            "SELECT pg_advisory_unlock($1)", self.key
+                        )
+                except asyncio.CancelledError:
+                    self.connection.terminate()
+                    raise
+                await _close_connection(self.connection, "release")
 
 
 async def acquire_control_lease(
@@ -204,7 +226,7 @@ async def acquire_control_lease(
             )
             raise ControlLeaseHeld(deployment, holder)
     except BaseException:
-        await connection.close()
+        await _close_connection(connection, "acquire cleanup")
         raise
     lease = ControlLease(connection, key)
     lease._watch = asyncio.create_task(

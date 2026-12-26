@@ -1,0 +1,35 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "antigravity/sta-1626-control-lease-close"
+  at: "2026-12-26T05:41:18.037101Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stall watchdog paragraph (line 2336) against control_lease.py (_close_connection, release, acquire_control_lease) and task_share_invalidation.py (_close_connection, _connect, close); rest of note not re-read."
+  details: "Updated the unexpected connection_lost() sentence to cover dropped listener UNLISTEN, listener close and _connect() cleanup, and control-lease release and acquire cleanup."
+- note: "okf/runbooks/main-vm.md"
+  by: "antigravity/sta-1626-control-lease-close"
+  at: "2026-12-26T05:41:19.692428Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GE critical log line bullet (line 1820) against control_lease.py (_close_connection, release, acquire_control_lease) and task_share_invalidation.py (_close_connection, _connect, close); rest of note not re-read."
+  details: "Updated the unexpected connection_lost() sentence to cover listener UNLISTEN, listener close and _connect() cleanup, and control-lease close failures."
+- note: "okf/architectures/live-events.md"
+  by: "antigravity/sta-1626-control-lease-close"
+  at: "2026-12-26T05:41:21.292487Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Worker cancellation paragraph (lines 1025-1037) against task_share_invalidation.py (_close_connection, _connect, close); rest of note not re-read."
+  details: "Documented that _connect() cleanup shares the guarded close and terminate fallback and its warning carries type and message without a traceback."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-1626-control-lease-close"
+  at: "2026-12-26T05:41:22.790120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched task-qa.md for task_share, TaskShare, listener, LISTEN, unlisten, UNLISTEN, terminate, and connection.close; hits (lines 115, 380-391, 421-428, 1040) describe LISTEN reconnect and health probe only, not close() or _connect() cleanup. Not otherwise re-read."
+  details: "No claim in task-qa.md depends on listener close() or _connect() cleanup error handling."
+- note: "okf/architectures/in-app-docs.md"
+  by: "antigravity/sta-1626-control-lease-close"
+  at: "2026-12-26T05:43:10.861232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because live-events.md changed. Searched in-app-docs.md for task_share, TaskShare, listener, LISTEN, unlisten, UNLISTEN, terminate, control_lease, and connect_one (no matches). Not otherwise re-read."
+  details: "Attestation only: live-events.md gained wording on _connect() cleanup; in-app-docs.md makes no claim about listener or control-lease close handling."
