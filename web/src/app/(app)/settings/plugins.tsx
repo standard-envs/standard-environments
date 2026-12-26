@@ -313,7 +313,7 @@ function HarborChecksSettingsForm({ saved, admin }: { saved: HarborChecksPick; a
       </Panel>
       <div className="flex flex-wrap items-center gap-3">
         {/* Off saves even when the saved pick went bad, as a plugin's form does. */}
-        <Button type="submit" variant="primary" disabled={save.isPending || (Boolean(report?.blocked) && launch !== "off")}>
+        <Button type="submit" variant="primary" disabled={save.isPending || (Boolean(report?.block) && launch !== "off")}>
           {save.isPending ? "Saving…" : "Save"}
         </Button>
         {!isSet(saved) ? (
@@ -378,8 +378,8 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 /** What one role's picker reports upward: the pick to save, or why it cannot be saved. */
 interface RoleReport {
   readonly pick: PluginPick | null;
-  /** A pick was made that cannot be saved as it stands. */
-  readonly blocked: boolean;
+  /** Why the pick is currently unsavable, if anything. */
+  readonly block: "loading" | "invalid" | null;
 }
 
 /** The key a plugin with one pick reports under. */
@@ -443,10 +443,10 @@ function PickSelector({
   const picked = keyless ? null : routed;
   const agents = pick.picker.agents.filter((agent) => clis.includes(agent.name));
   // Until a picked harness is read, `chosen` still holds the one before it, which Save would store.
-  const blocked = harnessLoading || (chosen !== null && !picked);
-  const reported = JSON.stringify([picked, blocked]);
+  const block = harnessLoading ? "loading" : chosen !== null && !picked ? "invalid" : null;
+  const reported = JSON.stringify([picked, block]);
   useEffect(() => {
-    onReport({ pick: picked, blocked });
+    onReport({ pick: picked, block });
     // The report is the pick's content, so it repeats only when that changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reported]);
@@ -599,7 +599,10 @@ function PluginForm({
     [],
   );
   const keys = roles.length > 0 ? roles.map((role) => role.role) : [SINGLE];
-  const blocked = keys.some((key) => (!targeted || editedRoles.has(key)) && reports[key]?.blocked);
+  const blocked = keys.some((key) => {
+    const block = reports[key]?.block;
+    return block === "loading" || (block === "invalid" && (!targeted || editedRoles.has(key)));
+  });
   const switchEdited = admin && launch !== plugin.launch;
   const hasEdits = switchEdited || editedRoles.size > 0 || Object.keys(serviceEdits).length > 0;
   const save = useMutation({
@@ -638,6 +641,8 @@ function PluginForm({
     },
   });
   const setUp = isSetUp(plugin);
+  // Legacy cards let admins save Off over a bad pick.
+  const canSave = !save.isPending && (targeted ? hasEdits && !blocked : !blocked || launch === "off");
 
   return (
     <>
@@ -647,7 +652,7 @@ function PluginForm({
           className="flex min-w-0 flex-col gap-4 text-[12px]"
           onSubmit={(event) => {
             event.preventDefault();
-            save.mutate();
+            if (canSave) save.mutate();
           }}
         >
           {admin ? (
@@ -696,8 +701,7 @@ function PluginForm({
             </Panel>
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            {/* Legacy cards let admins save Off over a bad pick. */}
-            <Button type="submit" variant="primary" disabled={save.isPending || (targeted ? !hasEdits || blocked : blocked && launch !== "off")}>
+            <Button type="submit" variant="primary" disabled={!canSave}>
               {save.isPending ? "Saving…" : "Save"}
             </Button>
             {!setUp && !plugin.ownPicks ? (
