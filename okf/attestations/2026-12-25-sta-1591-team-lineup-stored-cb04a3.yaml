@@ -159,3 +159,10 @@
   status: pass
   method: "Read the sentence on the trial guide's team figures against read-a-trial.json. The rest of the note was not read."
   details: "The guide says where an imported trial's plan comes from."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T01:07:10.482477Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, and its Decision section against evaluation_config.py: ROUND_EXCLUDED_PATHS, ROUND_OPTIONAL_KEYS, round_identity_document and round_identity_digest, and that dataset_leaderboard.py reads the same registry. The sections on compaction and consequences were not checked against code."
+  details: "evaluation_config.py gained has_own_effort, which only effort labels use; round identity did not change."
