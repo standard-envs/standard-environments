@@ -604,7 +604,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("shares one settings form across two seats on one alias, persists edits, and keeps it on reset", async () => {
+it("shares one settings form across two seats on one alias and persists edits", async () => {
   const server = createServer([
     makeEndpoint({ endpoint_id: EP_1, label: "Studio Box A", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1 })] }),
   ]);
@@ -613,6 +613,7 @@ it("shares one settings form across two seats on one alias, persists edits, and 
   await pickSeatModel("worker", "Unsloth Studio · Studio Box A", ALIAS_1);
 
   const panel = await screen.findByRole("region", { name: "Shared model settings" });
+  const saveButton = within(panel).getByRole("button", { name: "Save settings" });
   expect(within(panel).getAllByRole("button", { name: "Save settings" })).toHaveLength(1);
   expect(panel).toHaveTextContent("Shared by lead, worker");
   expect(panel).toHaveTextContent(ALIAS_1);
@@ -621,19 +622,65 @@ it("shares one settings form across two seats on one alias, persists edits, and 
   fireEvent.change(within(panel).getByLabelText("Top-k"), { target: { value: "0" } });
   fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
   fireEvent.change(within(panel).getByLabelText("Lanes"), { target: { value: "2" } });
-  fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
+  fireEvent.click(saveButton);
 
   await waitFor(() => {
     expect(server.findRow(EP_1, ALIAS_1)?.model.sampling).toEqual({ temperature: 0.3, top_p: 0.9, top_k: 0, reasoning: "on" });
     expect(server.findRow(EP_1, ALIAS_1)?.model.load_options?.requested).toMatchObject({ context_length: 65536, lanes: 2, gguf_variant: "Q4_K_M" });
-    expect(within(panel).getByRole("button", { name: "Save settings" })).toBeDisabled();
+    expect(saveButton).toBeDisabled();
   });
+  const samplingPuts = server.calls.filter((c) => c.method === "PUT" && c.path.endsWith("/sampling"));
+  expect(samplingPuts.length).toBeGreaterThanOrEqual(1);
+  for (const put of samplingPuts) {
+    expect((put.body as { sampling: Record<string, unknown> }).sampling).toEqual({
+      temperature: 0.3, top_p: 0.9, top_k: 0, reasoning: "on",
+    });
+  }
+});
 
+it("keeps shared saved settings open when resetting one seat and submits only the remaining seat", async () => {
+  const savedRequest: WireLoadRequest = {
+    context_length: 65536,
+    lanes: 2,
+    gguf_variant: "Q4_K_M",
+    cache_type_kv: null,
+    speculative_type: null,
+    gpu_memory_mode: null,
+    llama_extra_args: [],
+  };
+  const server = createServer([
+    makeEndpoint({
+      endpoint_id: EP_1,
+      label: "Studio Box A",
+      models: [makeModel({
+        model_id: MODEL_ID,
+        gateway_alias: ALIAS_1,
+        context_length: 65536,
+        parallel_slots: 2,
+        sampling: { temperature: 0.3, top_p: 0.9, top_k: 0, reasoning: "on" },
+        load_options: {
+          requested: savedRequest,
+          native_context_length: 131072,
+          context_length: 65536,
+          parallel_slots: 2,
+          gguf_variant: "Q4_K_M",
+          speculative_decoding: false,
+          server_build: "b5000",
+          settings: {},
+        },
+      })],
+    }),
+  ]);
+  renderTeam();
+  await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
+  await pickSeatModel("worker", "Unsloth Studio · Studio Box A", ALIAS_1);
+
+  const panel = await screen.findByRole("region", { name: "Shared model settings" });
   fireEvent.click(screen.getByRole("button", { name: "Configure lead" }));
   fireEvent.click(screen.getByRole("button", { name: "Use task default" }));
-  expect(screen.getByRole("region", { name: "Shared model settings" })).toHaveTextContent("Shared by worker");
-  expect(within(screen.getByRole("region", { name: "Shared model settings" })).getByLabelText("Temperature")).toHaveValue("0.3");
-  expect(within(screen.getByRole("region", { name: "Shared model settings" })).getByLabelText("Top-k")).toHaveValue("0");
+  expect(panel).toHaveTextContent("Shared by worker");
+  expect(within(panel).getByLabelText("Temperature")).toHaveValue("0.3");
+  expect(within(panel).getByLabelText("Top-k")).toHaveValue("0");
 
   fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
   await screen.findByRole("region", { name: "Trial preview" });
