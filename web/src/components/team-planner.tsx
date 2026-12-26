@@ -95,7 +95,10 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   // same selection. A verified non-team response restores ordinary submission.
   if (!initial.data) return <>
     <div className="p-3 text-xs text-muted">
-      {initial.isError ? <Button type="button" onClick={() => void initial.refetch()}>Retry team setup</Button> : "Reading team workflows…"}
+      {initial.isError ? <>
+        <p role="alert" className="mb-2 text-err">{initial.error.message}</p>
+        <Button type="button" onClick={() => void initial.refetch()}>Retry team setup</Button>
+      </> : "Reading team workflows…"}
     </div>
     {/* A start.sh run needs none of this read, so its names stay when it fails. Review finding (show
         them while it loads too) declined, PR 4762: the panel fills some of these names, so their

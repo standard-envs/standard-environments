@@ -1,6 +1,7 @@
 import { BENCHMARK_PAGE_SIZES } from "@/components/page-size-select";
 import type { CredentialProvider, RunTargetSelection } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
+import { detailMessage } from "./request-detail";
 
 export type SeatPick = RunTargetSelection | { credentialId: string };
 export type Choices = { seats?: Record<string, SeatPick> };
@@ -57,7 +58,9 @@ async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<(Pre
   });
   if (response.status === 413) return null;
   if (!response.ok) {
-    throw new Error(response.status === 422 ? "Check the selected seats and judge." : "Could not read the selected task versions.");
+    // A 409 says why, in the words the launch would use.
+    const why = response.status === 409 ? detailMessage(await response.json().catch(() => null)) : undefined;
+    throw new Error(why ?? (response.status === 422 ? "Check the selected seats and judge." : "Could not read the selected task versions."));
   }
   return response.json();
 }

@@ -670,6 +670,25 @@ it("retries unavailable team files without handing the selection to ordinary sub
   expect(await screen.findByText("Ordinary submit")).toBeVisible();
 });
 
+it("says on the first read why the launch would refuse the team", async () => {
+  const detail = "task acme/team: a hosted team cannot use terminal";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ detail }, { status: 409 })));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task]} devUserId="owner"><button>Ordinary submit</button></TeamSetup>
+  </QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+  expect(screen.getByText("Retry team setup")).toBeVisible();
+});
+
+it.each([
+  [409, null, "Could not read the selected task versions."],
+  [422, { detail: "Check the team configuration for an id" }, "Check the selected seats and judge."],
+])("keeps its own words for a %i that gives none to show", async (status, body, message) => {
+  const { preview } = await import("@/data/team-plans-client");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(body && JSON.stringify(body), { status })));
+  await expect(preview({ tasks: { a: {} }, rounds: 1, concurrency: 1 }, new AbortController().signal)).rejects.toThrow(message);
+});
+
 it("previews a full benchmark in disjoint pages and preserves exact totals", async () => {
   const { preview } = await import("@/data/team-plans-client");
   const tasks = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [String(i), {}]));
