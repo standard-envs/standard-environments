@@ -4083,6 +4083,48 @@ def test_carry_in_402_exits_3(
     assert "may not have arrived" in res.stderr
     assert f"se sandbox rm {SANDBOX}" in res.stderr
 
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", "--json", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 3, res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+
+
+def test_carry_in_read_error_during_upload_names_the_sandbox(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read error while streaming still names the sandbox and how to end it."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    carry.write_bytes(b"data")
+
+    real_open = Path.open
+    handle = real_open(carry, "rb")
+
+    def _open(self: Path, mode: str = "r", **kwargs: Any) -> Any:
+        """Hand back a reader that fails, and open every other path normally."""
+        if self == carry and "b" in mode:
+            return handle
+        return real_open(self, mode, **kwargs)
+
+    def _fail(size: int = -1) -> bytes:
+        """Break the stream once the upload starts reading."""
+        raise OSError("disk went away")
+
+    handle.read = _fail  # type: ignore[method-assign]
+    monkeypatch.setattr(Path, "open", _open)
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", "--json", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 2, res.output
+    assert "disk went away" in res.stderr
+    assert "may not have arrived" in res.stderr
+    assert f"se sandbox rm {SANDBOX}" in res.stderr
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    # The stand-in records a path only after its body is read, so a read that
+    # raises mid-upload leaves no carry-in entry. The launch is the proof.
+    assert server.launch_calls
+
 
 def test_carry_in_503_after_reading_body_covers_both_outcomes(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch

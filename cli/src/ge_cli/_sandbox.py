@@ -630,9 +630,11 @@ def _create(
                 try:
                     _upload_carry_in(sandbox_id, carry_in, login=login, client=http)
                 except CreditRefused as exc:
+                    if as_json:
+                        _emit_row(row)
                     # Kept as CreditRefused so `_errors` exits 3, not 2.
                     raise CreditRefused(f"{exc}; {note}", exc.status) from exc
-                except (Refused, httpx.HTTPError) as exc:
+                except (Refused, httpx.HTTPError, OSError) as exc:
                     if as_json:
                         _emit_row(row)
                     raise _push.PushRefused(f"{exc}; {note}") from exc
