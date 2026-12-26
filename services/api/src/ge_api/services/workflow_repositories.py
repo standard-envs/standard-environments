@@ -152,39 +152,20 @@ async def link_workflow_repository(
     cleaned = target_lane(lane)
     await require_owned_folder(session, principal, workflow_id)
     source = await load_own_repo_source(session, principal, body.source_id, lock=True)
+    shared = {"source_id": source.source_id, "folder": body.folder}
+    updated = {**shared, "linked_at": sa.func.now()}
     if cleaned:
         statement = (
             insert(WorkflowLaneRepository)
-            .values(
-                workflow_id=workflow_id,
-                lane=cleaned,
-                source_id=source.source_id,
-                folder=body.folder,
-            )
-            .on_conflict_do_update(
-                index_elements=["workflow_id", "lane"],
-                set_={
-                    "source_id": source.source_id,
-                    "folder": body.folder,
-                    "linked_at": sa.func.now(),
-                },
-            )
+            .values(workflow_id=workflow_id, lane=cleaned, **shared)
+            .on_conflict_do_update(index_elements=["workflow_id", "lane"], set_=updated)
             .returning(WorkflowLaneRepository.linked_at)
         )
     else:
         statement = (
             insert(WorkflowRepository)
-            .values(
-                workflow_id=workflow_id, source_id=source.source_id, folder=body.folder
-            )
-            .on_conflict_do_update(
-                index_elements=["workflow_id"],
-                set_={
-                    "source_id": source.source_id,
-                    "folder": body.folder,
-                    "linked_at": sa.func.now(),
-                },
-            )
+            .values(workflow_id=workflow_id, **shared)
+            .on_conflict_do_update(index_elements=["workflow_id"], set_=updated)
             .returning(WorkflowRepository.linked_at)
         )
     linked_at = await session.scalar(statement)

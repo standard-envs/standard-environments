@@ -326,13 +326,15 @@ async def test_without_the_services_address_there_is_no_refinement(store, call):
     assert (store.links, store.log) == before
 
 
-def _table_takes(folder: str) -> bool:
-    """Whether the table's own CHECK, read as Postgres would, lets *folder* in."""
-    table = cast(sa.Table, WorkflowRepository.__table__)
+def _table_takes(folder: str, model: type[Any] = WorkflowRepository) -> bool:
+    """Whether *model*'s `folder_inside_repository` CHECK lets *folder* in."""
+    table = cast(sa.Table, model.__table__)
     (check,) = (
         constraint
         for constraint in table.constraints
         if isinstance(constraint, sa.CheckConstraint)
+        and isinstance(constraint.name, str)
+        and constraint.name.endswith("folder_inside_repository")
     )
     refused = re.fullmatch(r"folder = '' OR folder !~ '(.+)'", str(check.sqltext))
     assert refused is not None
@@ -357,7 +359,8 @@ async def test_a_folder_git_can_hold_is_linked_as_written(store, call, folder):
     answer = await call(OWNER, "PUT", _path(), source_id=str(SOURCE), folder=folder)
     assert answer.status_code == 200
     assert store.links == [(WORKFLOW, SOURCE, folder)]
-    assert _table_takes(folder)
+    assert _table_takes(folder, WorkflowRepository)
+    assert _table_takes(folder, WorkflowLaneRepository)
 
 
 @pytest.mark.parametrize(
@@ -369,7 +372,8 @@ async def test_a_path_that_leaves_the_repository_is_refused(store, call, folder)
     table refuses the same, but for a NUL, which no Postgres text can hold."""
     answer = await call(OWNER, "PUT", _path(), source_id=str(SOURCE), folder=folder)
     assert (answer.status_code, store.links, store.log) == (422, [], [])
-    assert "\x00" in folder or not _table_takes(folder)
+    assert "\x00" in folder or not _table_takes(folder, WorkflowRepository)
+    assert "\x00" in folder or not _table_takes(folder, WorkflowLaneRepository)
 
 
 async def test_removing_a_repository_tells_each_linked_workflow_first(store, call):
@@ -678,29 +682,16 @@ async def test_read_lane_repository_refuses_empty_lane(store):
         )
 
 
-def test_lane_table_constraints_enforce_nonempty_lane_and_folder_rule():
-    """WorkflowLaneRepository defines lane_not_empty and folder_inside_repository."""
-    table = cast(sa.Table, WorkflowLaneRepository.__table__)
-    checks = {
-        c.name: str(c.sqltext)
-        for c in table.constraints
-        if isinstance(c, sa.CheckConstraint)
-    }
-    assert checks["ck_workflow_lane_repositories_lane_not_empty"] == "lane <> ''"
-    assert checks["ck_workflow_lane_repositories_folder_inside_repository"] == (
-        r"folder = '' OR folder !~ '(^|/)\.{0,2}(/|$)'"
-    )
-
-
 async def test_removing_a_source_notifies_each_workflow_once_across_default_and_lanes(
     store,
 ):
-    """Deleting a source notifies each linked workflow once, leaves disconnected lanes
-    unlinked with no fallback, and keeps pinned rounds reporting disconnected."""
-    other_wf = _workflow(UUID(int=20), OWNER)
+    """Deleting a source notifies each linked workflow once across both tables, leaves
+    disconnected lanes unlinked with no fallback, and disconnects pinned rounds."""
+    both_wf = _workflow(UUID(int=20), OWNER)
     third_wf = _workflow(UUID(int=21), OWNER)
-    store.rows += [other_wf, third_wf]
+    store.rows += [both_wf, third_wf]
     store.rows += [
+        # WORKFLOW keeps a different default (NEW_SOURCE) while its lanes use SOURCE.
         WorkflowRepository(
             workflow_id=WORKFLOW, source_id=SOURCE, folder="root", linked_at=NOW
         ),
@@ -718,11 +709,18 @@ async def test_removing_a_source_notifies_each_workflow_once_across_default_and_
             folder="apps/linux",
             linked_at=NOW,
         ),
+        # both_wf stays linked to SOURCE in BOTH tables at deletion (cross-table dedup).
+        WorkflowRepository(
+            workflow_id=both_wf.folder_id,
+            source_id=SOURCE,
+            folder="both-root",
+            linked_at=NOW,
+        ),
         WorkflowLaneRepository(
-            workflow_id=other_wf.folder_id,
+            workflow_id=both_wf.folder_id,
             lane="ci",
             source_id=SOURCE,
-            folder="",
+            folder="both-ci",
             linked_at=NOW,
         ),
         WorkflowLaneRepository(
@@ -746,7 +744,7 @@ async def test_removing_a_source_notifies_each_workflow_once_across_default_and_
         created_at=NOW,
     )
     store.rows.append(pinned)
-    # Pinned round keeps its own source/folder even if another lane or default changes.
+    # Pinned round keeps its source/folder when WORKFLOW's default moves to NEW_SOURCE.
     await workflow_repositories.link_workflow_repository(
         store,
         OWNER,
@@ -761,14 +759,21 @@ async def test_removing_a_source_notifies_each_workflow_once_across_default_and_
     await repo_sources.delete_repo_source(store, OWNER, SOURCE)
     assert store.log == [
         ("notice", WORKFLOW),
-        ("notice", other_wf.folder_id),
+        ("notice", both_wf.folder_id),
         "write",
     ]
+    assert store.links == [(WORKFLOW, NEW_SOURCE, "other")]
     assert store.lane_links == [(third_wf.folder_id, "ci", NEW_SOURCE, "")]
     # Workflow default is still NEW_SOURCE, yet disconnected lane "mac" has NO fallback.
     with pytest.raises(RefinementRefused) as after_disconnect:
         await refinement_jobs.linked_repository(store, WORKFLOW, lane="mac")
     assert after_disconnect.value.code == "no_repository"
+    with pytest.raises(RefinementRefused) as both_default_gone:
+        await refinement_jobs.linked_repository(store, both_wf.folder_id)
+    assert both_default_gone.value.code == "no_repository"
+    with pytest.raises(RefinementRefused) as both_lane_gone:
+        await refinement_jobs.linked_repository(store, both_wf.folder_id, lane="ci")
+    assert both_lane_gone.value.code == "no_repository"
     default_source, default_folder = await refinement_jobs.linked_repository(
         store, WORKFLOW
     )
