@@ -12,7 +12,8 @@ import { mount, preparedRevision, RefinementComposer, row } from "./refinement-t
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 // The panel reads the viewer's own list: every card for an admin, those open to everyone otherwise.
-vi.mock("@/data/plugin-settings-client", () => ({
+vi.mock("@/data/plugin-settings-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/plugin-settings-client")>(),
   fetchPluginSettings: vi.fn().mockResolvedValue([{ plugin: "skill-refinement", agent: "claude-code", model: "sonnet" }]),
   fetchOwnPluginPicks: vi.fn().mockResolvedValue([{ plugin: "skill-refinement", agent: "codex", model: "mine" }]),
 }));
