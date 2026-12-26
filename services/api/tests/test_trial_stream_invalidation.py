@@ -29,6 +29,7 @@ class _FakeListenerConnection:
         self.terminate_calls = 0
 
     async def add_listener(self, *_args) -> None:
+        """Raise `add_error` when configured, else accept the subscription."""
         if self.add_error is not None:
             raise self.add_error
         return None
@@ -46,12 +47,14 @@ class _FakeListenerConnection:
         return self.closed
 
     async def close(self) -> None:
+        """Count the close attempt, raising `close_error` or terminating."""
         self.close_calls += 1
         if self.close_error is not None:
             raise self.close_error
         self.terminate()
 
     def terminate(self) -> None:
+        """Count the termination, mark closed, and notify listeners once."""
         self.terminate_calls += 1
         if self.closed:
             return
@@ -153,6 +156,7 @@ async def test_connect_returns_false_and_terminates_when_close_raises(
     )
 
     async def fake_connect_one(*_args, **_kwargs) -> _FakeListenerConnection:
+        """Return the scripted fake listener connection for _connect."""
         return conn
 
     monkeypatch.setattr(invalidation_module, "connect_one", fake_connect_one)
@@ -189,6 +193,7 @@ async def test_connect_preserves_cancel_and_terminates_when_close_raises(
     )
 
     async def fake_connect_one(*_args, **_kwargs) -> _FakeListenerConnection:
+        """Return the scripted fake listener connection for _connect."""
         return conn
 
     monkeypatch.setattr(invalidation_module, "connect_one", fake_connect_one)
@@ -223,6 +228,7 @@ async def test_connect_terminates_and_reraises_when_close_cancelled(
     )
 
     async def fake_connect_one(*_args, **_kwargs) -> _FakeListenerConnection:
+        """Return the scripted fake listener connection for _connect."""
         return conn
 
     monkeypatch.setattr(invalidation_module, "connect_one", fake_connect_one)

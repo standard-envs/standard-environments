@@ -38,26 +38,31 @@ class _FakeConnection:
         self.terminate_calls = 0
 
     def is_closed(self) -> bool:
+        """Return whether the fake connection has been closed or terminated."""
         return self.closed
 
     async def fetchval(self, *_args: object) -> object:
+        """Return the configured lock result or raise `lock_error`."""
         if self.lock_error is not None:
             raise self.lock_error
         return self.lock_result
 
     async def execute(self, *args: object) -> str:
+        """Record the executed statement or raise `unlock_error`."""
         self.executed.append(args)
         if self.unlock_error is not None:
             raise self.unlock_error
         return "OK"
 
     async def close(self) -> None:
+        """Count the close attempt and raise `close_error` when configured."""
         self.close_calls += 1
         if self.close_error is not None:
             raise self.close_error
         self.closed = True
 
     def terminate(self) -> None:
+        """Count the termination and mark the fake connection closed."""
         self.terminate_calls += 1
         self.closed = True
 
@@ -165,6 +170,7 @@ async def test_acquire_preserves_original_error_when_close_raises(
     )
 
     async def fake_connect_one(*_args: object, **_kwargs: object) -> _FakeConnection:
+        """Return the scripted fake connection for acquire_control_lease."""
         return conn
 
     monkeypatch.setattr(control_lease, "connect_one", fake_connect_one)
@@ -198,6 +204,7 @@ async def test_acquire_terminates_and_reraises_when_close_cancelled(
     )
 
     async def fake_connect_one(*_args: object, **_kwargs: object) -> _FakeConnection:
+        """Return the scripted fake connection for acquire_control_lease."""
         return conn
 
     monkeypatch.setattr(control_lease, "connect_one", fake_connect_one)
