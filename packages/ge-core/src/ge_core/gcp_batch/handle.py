@@ -61,6 +61,15 @@ class TerminalFailure(BaseModel):
     error: str | None = None
 
 
+class PreemptedSliceRecord(BaseModel):
+    """Persisted timestamps for one Spot execution ended by exit 50001."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    running_at: datetime | None = None
+    ended_at: datetime | None = None
+
+
 class PhaseRecord(BaseModel):
     """Persisted phase execution and placement state within the handle schema."""
 
@@ -78,6 +87,18 @@ class PhaseRecord(BaseModel):
     machine_started_at: datetime | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    #: Earlier Spot executions ended by exit 50001 before the phase's final run.
+    preempted_slices: list[PreemptedSliceRecord] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    #: True when the phase's final execution ended by Spot exit 50001.
+    preempted: bool = Field(default=False, exclude_if=lambda value: not value)
+    #: Final execution's RUNNING time, set only when prior slices were preempted.
+    final_running_at: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    #: Guards against re-reading task events once a terminal Spot phase was checked.
+    preemption_checked: bool = Field(default=False, exclude_if=lambda value: not value)
     #: A VM was secured (reservation held, or Batch's own RUNNING as the
     #: fallback signal) — distinct from `running_at`'s container boot (183).
     capacity_acquired_at: datetime | None = None
