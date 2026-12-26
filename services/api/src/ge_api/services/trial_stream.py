@@ -639,6 +639,7 @@ async def relay_final_trajectory(
 
     agent_name = resolved.meta.agent_name
     try:
+        await session.close()
         availability, scrubbed = await run_in_projection_slot(read)
         if scrubbed is None:
             return availability, None, None

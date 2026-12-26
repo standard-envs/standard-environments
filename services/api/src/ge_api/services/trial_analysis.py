@@ -783,6 +783,8 @@ async def prepare_trial_analysis(
         return {name: read_artifact(resolved, name) for name in names}
 
     try:
+        if resolved.tree is None and before_recovery is not None:
+            await before_recovery()
         sources = await run_in_projection_slot(read_sources)
     finally:
         await resolved.aclose()

@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched temporal-orchestration.md body (past frontmatter) for PROJECTION_SLOTS, _TRAJECTORY_READ_SLOTS, open_job_trial, LaneOutputUnavailable, trial_artifacts, trial_analysis, shared-CAS, and CLI-imported: zero matches. Body not otherwise re-read."
   details: "STA-1583: dependency-only check for dataset-loading-pipeline.md edit."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "antigravity/sta-1583-trajectory-read-slots"
+  at: "2026-12-26T06:44:39.298739Z"
+  kind: reread
+  status: pass
+  method: "Read dataset-loading-pipeline.md lines 720-740 against trial_artifacts.py (open_job_trial, _locate_job_trial) at this head; rest of note not re-read."
+  details: "STA-1583 review fix: updated shared-CAS snapshot sentence to include TooLarge alongside CorruptObject and LayerManifestError returning None."

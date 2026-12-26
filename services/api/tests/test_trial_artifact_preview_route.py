@@ -34,7 +34,7 @@ STEP = "steps/step-1/agent/trajectory.json"
 TRAJECTORY_PATHS = [COMBINED, ROOT, STEP]
 
 
-def _make_app() -> FastAPI:
+def _make_app(*, session: Any = None) -> FastAPI:
     """Mount the trials router with every dependency the preview route takes mocked."""
     app = FastAPI()
     app.include_router(trials.router)
@@ -45,7 +45,7 @@ def _make_app() -> FastAPI:
 
     async def _db():
         """Yield a session stand-in; the resolver is patched out."""
-        yield SimpleNamespace()
+        yield session if session is not None else SimpleNamespace(close=AsyncMock())
 
     app.dependency_overrides[get_current_user] = _user
     app.dependency_overrides[get_session] = _db
@@ -356,8 +356,12 @@ async def test_trajectory_preview_and_download_queue_on_projection_slots(
         trials, "_trial_download_transfer", AsyncMock(return_value=meta)
     )
 
+    session_close = AsyncMock()
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_make_app()), base_url="http://test"
+        transport=httpx.ASGITransport(
+            app=_make_app(session=SimpleNamespace(close=session_close))
+        ),
+        base_url="http://test",
     ) as client:
         preview_task = asyncio.create_task(
             client.get(
@@ -368,6 +372,7 @@ async def test_trajectory_preview_and_download_queue_on_projection_slots(
         await asyncio.sleep(0.05)
         assert not preview_task.done()
         assert not preview_called
+        session_close.assert_awaited_once()
 
         # Non-trajectory artifact must not wait on PROJECTION_SLOTS.
         other_resp = await client.get(
@@ -413,10 +418,11 @@ async def test_cancelled_queued_trajectory_preview_closes_tree(monkeypatch) -> N
 
     monkeypatch.setattr(trials, "_resolve_trial_artifacts", resolve_once)
     monkeypatch.setattr(trials, "read_artifact", reader)
+    session_close = AsyncMock()
     task = asyncio.create_task(
         trials.get_trial_artifact(
             principal=USER,
-            session=SimpleNamespace(),  # type: ignore[arg-type]
+            session=SimpleNamespace(close=session_close),  # type: ignore[arg-type]
             services=SimpleNamespace(secrets=None),  # type: ignore[arg-type]
             artifact_storage=None,  # type: ignore[arg-type]
             original_artifact_storage=None,  # type: ignore[arg-type]
@@ -429,6 +435,7 @@ async def test_cancelled_queued_trajectory_preview_closes_tree(monkeypatch) -> N
     await asyncio.wait_for(resolved_evt.wait(), timeout=2)
     await asyncio.sleep(0.05)
     assert not task.done()
+    session_close.assert_awaited_once()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

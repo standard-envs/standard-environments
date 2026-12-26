@@ -378,6 +378,7 @@ async def test_prepare_trial_analysis_queues_source_reads_on_projection_slots(
     bundles = tmp_path / "bundles"
     _assembly(monkeypatch, tmp_path)
     rows = _first_launch(monkeypatch)
+    _resolving(monkeypatch, _resolved(stored=False))
     read_called = False
     real_read = trial_analysis.read_artifact
 
@@ -388,10 +389,14 @@ async def test_prepare_trial_analysis_queues_source_reads_on_projection_slots(
         return real_read(tree, name)
 
     monkeypatch.setattr(trial_analysis, "read_artifact", tracking_read)
-    task = asyncio.create_task(_prepare(rows, bundle_root=bundles))
+    release_db = AsyncMock()
+    task = asyncio.create_task(
+        _prepare(rows, bundle_root=bundles, before_recovery=release_db)
+    )
     await asyncio.sleep(0.02)
     assert not task.done()
     assert not read_called
+    release_db.assert_awaited_once()
 
     slots.release()
     wrapper = await task

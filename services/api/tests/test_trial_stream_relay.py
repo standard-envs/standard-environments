@@ -777,6 +777,7 @@ async def test_final_trajectory_read_queues_on_projection_slots(
     await asyncio.sleep(0.02)
     assert not task.done()
     assert not read_called
+    session.close.assert_awaited_once()
 
     slots.release()
     availability, document, _ = await task

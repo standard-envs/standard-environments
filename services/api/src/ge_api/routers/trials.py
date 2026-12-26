@@ -1953,8 +1953,15 @@ async def get_trial_artifact(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
+    slotted = name == "agent/trajectory.json"
+    if slotted:
+        try:
+            await session.close()
+        except BaseException:
+            await resolved.aclose()
+            raise
     artifact = await _read_resolved_artifact(
-        resolved, read_artifact, name, slotted=name == "agent/trajectory.json"
+        resolved, read_artifact, name, slotted=slotted
     )
     if artifact is None:
         from ge_api.services.trial_display import valid_artifact_path

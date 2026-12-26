@@ -530,13 +530,13 @@ async def open_job_trial(
             trial_name=trial_name,
             agent_name=agent_name,
         )
-    except (CorruptObject, LayerManifestError) as exc:
+    except (CorruptObject, LayerManifestError, TooLarge) as exc:
         await located.close()
         if located.owned:
             raise LaneOutputUnavailable(
                 f"the job's bucket could not be read: {type(exc).__name__}"
             ) from exc
-        logger.warning("stored trial tree manifest is corrupt", exc_info=True)
+        logger.warning("stored trial tree manifest was refused", exc_info=True)
         return None
     except Exception as exc:  # noqa: BLE001 -- a store read fault is an outage
         await located.close()

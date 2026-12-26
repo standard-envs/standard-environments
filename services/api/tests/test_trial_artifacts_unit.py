@@ -1232,9 +1232,10 @@ async def test_the_list_asked_without_outputs_never_opens_an_archive(
 async def test_open_job_trial_raises_outage_on_shared_cas_and_keeps_corrupt_none(
     monkeypatch,
 ) -> None:
-    """STA-1583: shared-CAS outages raise LaneOutputUnavailable; corrupt stays None."""
+    """STA-1583: shared-CAS outages raise LaneOutputUnavailable; refusals stay None."""
     from ge_api.services.run_outputs import JobOutputReference, LaneOutputUnavailable
     from ge_core.layer_manifest import LayerManifestError
+    from ge_core.storage_stream import TooLarge
 
     ref = JobOutputReference(None, cast(ObjectStorage, object()), "sha256:" + "a" * 64)
     assert ref.owned is False
@@ -1252,13 +1253,17 @@ async def test_open_job_trial_raises_outage_on_shared_cas_and_keeps_corrupt_none
     owned_ref = JobOutputReference(
         None, cast(ObjectStorage, object()), "sha256:" + "a" * 64, owned=True
     )
-    for corrupt in (CorruptObject("bad sha"), LayerManifestError("bad manifest")):
+    for refused in (
+        CorruptObject("bad sha"),
+        LayerManifestError("bad manifest"),
+        TooLarge("manifest exceeds cap"),
+    ):
 
-        async def fail_corrupt(_ref, exc=corrupt):
-            """Simulate a corrupt manifest object."""
+        async def fail_refused(_ref, exc=refused):
+            """Simulate a corrupt or oversized manifest object."""
             raise exc
 
-        monkeypatch.setattr(ta, "load_stored_tree", fail_corrupt)
+        monkeypatch.setattr(ta, "load_stored_tree", fail_refused)
         assert (
             await ta.open_job_trial(
                 ref, trial_id=uuid4(), trial_name="trial-1", agent_name="codex"
