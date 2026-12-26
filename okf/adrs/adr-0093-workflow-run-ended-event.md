@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/services/workflow_events.py"
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/db/tables/traces.py"
+  - "web/src/data/workflow-runs-client.ts"
 related:
   - "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
   - "okf/adrs/adr-0079-live-agent-tracing.md"
@@ -27,6 +28,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1364"
   - "https://linear.app/standard-environments/issue/STA-1372"
   - "https://linear.app/standard-environments/issue/STA-1421"
+  - "https://linear.app/standard-environments/issue/STA-1616"
 ---
 
 # ADR-0093: A workflow's owner says when a run has ended, and the app delivers it
@@ -56,8 +58,10 @@ nothing to show why.
    are in [trace data](../architectures/trace-data.md#the-run-ended-event-sta-1364).
    `se workflow done` counts as the owner saying it, since the user or their agent runs it
    because the work is over. So it sends the event (decided 2026-12-25), also when it had to
-   save the end and the hooks send it later. The end a closing session sends and the page's
-   End run button stay plain.
+   save the end and the hooks send it later. The page's End run button also counts as the
+   owner saying it and sends the event while signed in (STA-1616; no
+   `workflow_run_event_calls` row is written since no API key is used). The end a closing
+   session sends stays plain.
 2. **`type` and `version` make the difference.** Without them the call is a plain end, as
    before: it ends the run and nothing comes of it. The answer's `event_id` is then null.
    One without the other, another value, or the two with a CLI session is a 422.

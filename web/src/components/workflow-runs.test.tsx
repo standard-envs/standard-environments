@@ -171,7 +171,11 @@ it("asks before ending a run and shows it ended once the server accepts", async 
   renderList(true);
   const row = await screen.findByRole("listitem", { name: "nightly" });
   await userEvent.click(within(row).getByRole("button", { name: "End run" }));
-  expect(within(row).getByText(/does not stop the agent/)).toBeInTheDocument();
+  expect(
+    within(row).getByText(
+      "This closes the run here. It does not stop the agent: steps it still sends are saved. Ending it can start refinement if the lane is on.",
+    ),
+  ).toBeInTheDocument();
   expect(end).not.toHaveBeenCalled();
 
   list.mockResolvedValue([{ ...open, ended_at: "2026-12-22T01:00:00Z" }]);

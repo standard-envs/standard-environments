@@ -232,7 +232,7 @@ function newer(
   return detail.dataUpdatedAt >= seededAt ? detail.data : run;
 }
 
-/** Close a run here. It does not stop the agent: steps it still sends are saved. */
+/** Close a run here and send its run-ended event. Later steps still save; an active lane may refine it. */
 export function EndRun({
   workflowId,
   lane,
@@ -273,7 +273,7 @@ export function EndRun({
   return (
     <span className="ml-auto flex flex-wrap items-center gap-2">
       <span className="text-[11px] text-muted">
-        This closes the run here. It does not stop the agent: steps it still sends are saved.
+        This closes the run here. It does not stop the agent: steps it still sends are saved. Ending it can start refinement if the lane is on.
       </span>
       <button
         type="button"

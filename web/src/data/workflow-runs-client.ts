@@ -246,7 +246,10 @@ export async function fetchWorkflowLanes(
   return workflowLaneListSchema.parse(payload).lanes;
 }
 
-/** End a run by its lane and name. Ending one that already ended returns its first time. */
+/** Event fields sent with an explicit owner end so refinement can act on it (ADR-0093). */
+const RUN_ENDED_EVENT = { type: "workflow.run.ended", version: 1 } as const;
+
+/** End a run and record its v1 run-ended event (ADR-0093). Repeat ends return the first time. */
 export async function endWorkflowRun(
   workflowId: string,
   lane: string,
@@ -257,7 +260,7 @@ export async function endWorkflowRun(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lane, run }),
+      body: JSON.stringify({ ...RUN_ENDED_EVENT, lane, run }),
     },
   );
   const payload: unknown = await response.json().catch(() => null);
