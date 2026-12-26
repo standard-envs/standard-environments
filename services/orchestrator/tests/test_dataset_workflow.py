@@ -939,6 +939,66 @@ async def test_a_worker_shutdown_retries_the_stage_and_never_cancels_the_run() -
     assert not shutdown.non_retryable
 
 
+class _OneFailureFollowup:
+    """Fail the first follow-up pass with the error the test asks for."""
+
+    def __init__(self, error: Exception) -> None:
+        """Remember the error and that no pass has run."""
+        self.error = error
+        self.attempts: list[int] = []
+
+    @activity.defn(name="dataset_cli_run_followup")
+    async def cli_run_followup(self, run_id: str) -> None:
+        """Raise once, then let the pass finish."""
+        self.attempts.append(activity.info().attempt)
+        if len(self.attempts) == 1:
+            raise self.error
+
+
+async def test_an_import_failure_runs_once_and_a_shutdown_retries() -> None:
+    """An ApplicationError ends the pass; a WorkerShutdown failure runs it again."""
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    refused = _OneFailureFollowup(ApplicationError("import failed", non_retryable=True))
+    interrupted = _OneFailureFollowup(
+        ApplicationError("worker shutdown", type="WorkerShutdown")
+    )
+    async with await WorkflowEnvironment.start_local(
+        dev_server_existing_path=temporal_bin, ui=False
+    ) as env:
+        queue = f"followup-retry-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetCliRunFollowupWorkflow],
+            activities=[refused.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            with pytest.raises(WorkflowFailureError):
+                await env.client.execute_workflow(
+                    DatasetCliRunFollowupWorkflow.run,
+                    "run-1",
+                    id=f"followup-refused-{uuid4()}",
+                    task_queue=queue,
+                )
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetCliRunFollowupWorkflow],
+            activities=[interrupted.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            await env.client.execute_workflow(
+                DatasetCliRunFollowupWorkflow.run,
+                "run-2",
+                id=f"followup-retried-{uuid4()}",
+                task_queue=queue,
+            )
+    assert refused.attempts == [1]
+    assert interrupted.attempts == [1, 2]
+
+
 async def test_a_history_recorded_before_the_heartbeat_timeout_replays() -> None:
     """Run 711463c3's history, recorded mid-run without a heartbeat timeout, replays,
     so runs open at deploy time carry on."""
