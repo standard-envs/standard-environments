@@ -138,15 +138,23 @@ class BatchEvent:
 
 
 def event_times(view: BatchJobView) -> tuple[datetime | None, datetime | None]:
-    """When *view*'s status events first say the job ran, and first say it ended."""
-    running_at = ended_at = None
+    """When *view*'s status events first say the job ran, and first say it ended;
+    a CANCELLED job ends when cancellation began."""
+    running_at = ended_at = cancelling_at = None
     for event in view.events:
         if running_at is None and "to RUNNING" in event.description:
             running_at = event.time
+        elif (
+            cancelling_at is None
+            and f"to {CANCELLATION_IN_PROGRESS}" in event.description
+        ):
+            cancelling_at = event.time
         elif ended_at is None and any(
             f"to {s}" in event.description for s in TERMINAL_STATES
         ):
             ended_at = event.time
+            if "to CANCELLED" in event.description and cancelling_at is not None:
+                ended_at = cancelling_at
     return running_at, ended_at
 
 

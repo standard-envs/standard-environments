@@ -83,12 +83,17 @@ RESERVED = [
 
 #: The machine every job here is admitted with, and has unless a test says otherwise.
 ADMITTED = BatchMachine("n2-standard-4", "us-east1", "STANDARD", 100, True)
+CANCELLING = ENDED - timedelta(seconds=60)
 
 
 def _view(*states: str, why: str = "") -> BatchJobView:
     """A job as Batch has it after going through *states*, the last one for *why*;
     Batch touched it once more after its end."""
-    times = {"RUNNING": STARTED, "SCHEDULED": STARTED - timedelta(minutes=2)}
+    times = {
+        "RUNNING": STARTED,
+        "SCHEDULED": STARTED - timedelta(minutes=2),
+        "CANCELLATION_IN_PROGRESS": CANCELLING,
+    }
     name = "projects/453345977606/locations/us-east1/jobs/x"
     events, before = [], "QUEUED"
     for state in states:
@@ -319,6 +324,20 @@ async def test_nobody_pays_for_a_machine_google_lost(
     )
     assert world.booked() == [("job-1", outcome, payer, STARTED, ENDED)]
     assert world.charges() == (not lost)
+
+
+async def test_a_cancelled_job_is_booked_from_cancellation_in_progress(
+    world: World,
+) -> None:
+    """Batch reports CANCELLED after stopping the VM; the close ends when cancellation
+    began, not when Batch called the job CANCELLED."""
+    view = _view("RUNNING", "CANCELLATION_IN_PROGRESS", "CANCELLED")
+    await world.admit(view=view)
+    await world.check()
+    assert world.booked() == [
+        ("job-1", AttemptOutcome.CANCELLED, Payer.USER, STARTED, CANCELLING)
+    ]
+    assert world.charges() == 1
 
 
 async def test_an_end_missing_from_the_history_is_the_jobs_last_update(

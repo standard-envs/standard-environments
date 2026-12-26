@@ -20,8 +20,11 @@ from ge_core.adapters.batch_plugin_jobs import (
 )
 from ge_core.adapters.cloud_run_jobs import ExecutionState, JobShape
 from ge_core.gcp_batch.client import (
+    CANCELLATION_IN_PROGRESS,
+    CANCELLED,
     HOST_CA_REFRESH,
     METADATA_GUARD,
+    RUNNING,
     BatchJobMissing,
     GoogleBatchClient,
 )
@@ -113,6 +116,22 @@ async def test_get_maps_each_batch_state(state: str, expected: ExecutionState) -
         batch.set_state(name, state)
     view = await jobs.get(name)
     assert view is not None and view.state is expected
+
+
+async def test_get_ends_a_cancelled_job_at_cancellation_in_progress() -> None:
+    """Batch stops the VM before CANCELLED; the plugin run ends at cancellation."""
+    batch = FakeBatch()
+    jobs = _jobs(batch)
+    name = await jobs.run({}, timeout_seconds=60, record=_ignore)
+    t0 = datetime(2026, 12, 22, 20, 40, tzinfo=UTC)
+    batch.set_state(name, RUNNING, at=t0)
+    batch.set_state(name, CANCELLATION_IN_PROGRESS, at=t0 + timedelta(seconds=60))
+    view = await jobs.get(name)
+    assert view is not None and view.completion_time is None
+    batch.set_state(name, CANCELLED, at=t0 + timedelta(seconds=130))
+    view = await jobs.get(name)
+    assert view is not None
+    assert view.completion_time == t0 + timedelta(seconds=60)
 
 
 async def test_a_failed_job_carries_batchs_last_description() -> None:

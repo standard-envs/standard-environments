@@ -348,6 +348,8 @@ days earlier. The worker's `geBatchReserver` role carries `compute.zoneOperation
   (`record_missing_starts`) is the RUNNING time. The close still uses the machine's.
 - A job whose machine booted and never reached RUNNING is closed as never started.
 - The time between a job's end and Google deleting its machine is not metered.
+- A cancelled Batch attempt ends at its `CANCELLATION_IN_PROGRESS` event once the job reaches
+  `CANCELLED`.
 - Cloud Run attempts keep the start Cloud Run reports.
 - An attempt closed before this change keeps the time it was closed with.
 

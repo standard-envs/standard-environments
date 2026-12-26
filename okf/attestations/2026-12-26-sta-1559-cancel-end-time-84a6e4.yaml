@@ -1,0 +1,28 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-1559-cancel-end-time"
+  at: "2026-12-26T01:29:18.048187Z"
+  kind: reread
+  status: pass
+  method: "Read the 'When a Batch machine's time starts' section (lines 327-354) against event_times in packages/ge-core/src/ge_core/gcp_batch/client.py:140-158 and the new tests; the rest of the note was not re-read."
+  details: "STA-1559: a cancelled Batch attempt ends at CANCELLATION_IN_PROGRESS once the job reaches CANCELLED; other ends keep their event time and live cancelling attempts stay open."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "agent9/sta-1559-cancel-end-time"
+  at: "2026-12-26T01:29:22.141296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/client.py changed. Searched for event_times, CANCELLATION_IN_PROGRESS, CANCELLED, ended_at and cancel: only line 64 names event_times, for mark_batch_looks recording running starts, and the note states no end time for cancelled jobs. Not re-read."
+  details: "STA-1559 changes only the ended_at event_times reports for CANCELLED jobs; running_at and the start-time decision are unchanged."
+- note: "okf/architectures/review-runners.md"
+  by: "agent9/sta-1559-cancel-end-time"
+  at: "2026-12-26T01:29:25.614430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/client.py changed. Searched for event_times, CANCELLATION_IN_PROGRESS, CANCELLED, ended_at, metering, usage and compute_usage. Cancelled Batch states appear only in delivery eligibility (lines 53, 55, 80, 88); no passage states attempt end times or event_times metering. Not re-read."
+  details: "STA-1559 changes only the ended_at event_times reports for CANCELLED jobs; Batch state mapping is unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-1559-cancel-end-time"
+  at: "2026-12-26T01:29:28.374704Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because gcp_batch/client.py changed. Searched for event_times, CANCELLATION_IN_PROGRESS, CANCELLED, ended_at, metering, usage, compute_usage and billing. TM-16 (line 460) covers Batch cancellation drift and TM-40 (line 476) says the owner is charged the times Google Batch gives via refinement_ends; neither names event_times or cancelled end times. Not re-read."
+  details: "STA-1559 changes only the ended_at event_times reports for CANCELLED jobs; no trust boundary or charge rule changes."
