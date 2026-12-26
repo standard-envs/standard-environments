@@ -97,6 +97,7 @@ from ge_api.services.task_access import visible_to as task_visible_to
 from ge_api.services.visibility import (
     public_task_trial_clause,
     run_group_evidence_allowed,
+    run_group_evidence_for,
     trial_evidence_allowed,
     visible_to,
 )
@@ -132,8 +133,8 @@ def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGrou
 
 
 def attempted_benchmarks(benchmark_ids: Sequence[UUID]) -> sa.Select[tuple[UUID]]:
-    """Those of *benchmark_ids* with an eligible attempt in one of their runs, in a
-    shared run once live published, as `private_group_scope` counts them."""
+    """Benchmark IDs with a candidate attempt in a shared group when live public,
+    otherwise in a group open to the owner under the owner-only rule."""
     launched = group_job_membership(
         group_ids=sa.select(RunGroup.group_id).where(
             RunGroup.custom_benchmark_id == sa.any_(uuid_array(benchmark_ids))
@@ -153,7 +154,13 @@ def attempted_benchmarks(benchmark_ids: Sequence[UUID]) -> sa.Select[tuple[UUID]
             TrialOutcome.eligible,
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.purged_at.is_(None),
-            sa.or_(~public_benchmark(), shared_group(None, RunGroup)),
+            sa.or_(
+                sa.and_(
+                    ~public_benchmark(),
+                    run_group_evidence_for(CustomBenchmark.owner_id),
+                ),
+                shared_group(None, RunGroup),
+            ),
         )
         .distinct()
     )

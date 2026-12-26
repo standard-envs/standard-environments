@@ -1376,9 +1376,15 @@ stored whole once a drain's `mark_family_boards` returns it (a setup or a `/roun
 One read per kind finds the owners with an attempt (`_storable`, `BoardOwner.attempted`; since
 2026-12-24). An owner without one keeps no totals row, so before that each start picked it
 again, read it whole and stored nothing (a start that day picked 399 owners in 49 s). Its
-first attempt makes the next start store it, unless a drain that marks its board has. `attempted` asks for
-an eligible attempt of an unpurged Harbor run: on a dataset a public one, on a published
-benchmark one in a shared run. The full read leaves out more, for example a regrade whose
+first qualifying attempt lets the next start pick it unless a drain has stored it.
+`attempted` requires an eligible outcome from an unpurged Harbor run. For a dataset,
+the trial must pass `public_task_trial_clause` and match a member through `_member_trials`.
+For a benchmark, the outcome's root agent job must belong to one of its run groups.
+If the benchmark is public, unarchived and not being deleted, the group must pass
+`shared_group(None)`, which excludes owner-only groups, groups with draft revisions
+and groups containing an unapproved generated task. Otherwise, an owner-only group
+qualifies only if the benchmark owner submitted it. The full read leaves out more,
+for example a regrade whose
 first run is outside the owner, and on a benchmark a regrade that crosses a private version, a
 run its owner may not read, a task or version that is not one of the run's slots, and every run
 once the owner's account is gone. An owner with only such attempts is still picked at each

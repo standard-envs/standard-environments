@@ -89,3 +89,10 @@
   status: pass
   method: "Read the start-pass passage (from 'Every queue row' to 'release that changes Zero') again after its last edit against project_queued, START_PASS and the worker's two shutdown lines in ge_worker/main.py. The rest of the note was not re-read."
   details: "The worker's line at shutdown names the whole start pass, not the queue half."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/start-pass-ends"
+  at: "2026-12-26T02:10:20.261443Z"
+  kind: reread
+  status: pass
+  method: "Read the totals backfill paragraph against _storable, attempted_datasets, attempted_benchmarks, group_job_membership, shared_group and run_group_evidence_for. The rest of the note was not rechecked."
+  details: "The benchmark selector now excludes other submitters\u2019 owner-only groups outside live publication. Live public benchmarks still require shared groups."

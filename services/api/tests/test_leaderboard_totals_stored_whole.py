@@ -4,6 +4,7 @@ totals are stored: the start pass, a creator's first save, the dataset rebuild."
 import logging
 import re
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -11,17 +12,21 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from selected_reads_support import passes
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     CustomBenchmark,
+    JobSubmission,
     RunGroup,
     Trial,
+    TrialOutcome,
 )
 from ge_api.services import (
     analyze_rebuild,
     analyze_stats,
     dataset_groups,
+    leaderboard_groups,
     leaderboard_model_groups,
     leaderboard_model_refresh,
     leaderboard_totals,
@@ -309,6 +314,47 @@ def _asks_only(sql: str, conditions: list[str]) -> None:
     assert where.split() == ["AND"] * (len(conditions) - 1)
 
 
+@pytest.mark.parametrize(
+    "visibility,closed,submitter,owner_only,shared,expected",
+    [
+        ("private", None, "other", True, False, False),
+        ("private", None, "owner", True, False, True),
+        ("private", None, "other", False, False, True),
+        ("public", None, "owner", True, False, False),
+        ("public", None, "other", False, False, False),
+        ("public", None, "other", False, True, True),
+        ("public", "archived_at", "other", True, False, False),
+        ("public", "deletion_started_at", "owner", True, False, True),
+    ],
+)
+def test_backfill_respects_owner_only_groups(
+    monkeypatch, visibility, closed, submitter, owner_only, shared, expected
+):
+    """A hidden owner-only run cannot keep an empty benchmark in the start pass."""
+    benchmark = CustomBenchmark(
+        benchmark_id=uuid4(), owner_id="owner", visibility=visibility
+    )
+    if visibility == "public":
+        benchmark.published_at = datetime(2026, 12, 23, tzinfo=UTC)
+    if closed:
+        setattr(benchmark, closed, datetime(2026, 12, 24, tzinfo=UTC))
+    group = RunGroup(
+        custom_benchmark_id=benchmark.benchmark_id,
+        submitted_by=submitter,
+        owner_only=owner_only,
+    )
+    # The evaluator cannot run the sharing subqueries. The full SQL is checked below.
+    monkeypatch.setattr(
+        leaderboard_groups, "shared_group", Mock(return_value=sa.literal(shared))
+    )
+    statement = leaderboard_groups.attempted_benchmarks([benchmark.benchmark_id])
+    job = JobSubmission(job_id=uuid4(), kind="harbor_run")
+    attempt = TrialOutcome(
+        job_id=job.job_id, root_agent_job_id=job.job_id, eligible=True
+    )
+    assert passes((benchmark, group, job, attempt), statement) is expected
+
+
 def test_an_attempt_the_backfill_looks_for_is_one_the_full_read_counts():
     """Each kind's check asks only what the owner's full read asks as well, so it never
     leaves an owner that read would store; a published benchmark's runs are shared."""
@@ -323,13 +369,17 @@ def test_an_attempt_the_backfill_looks_for_is_one_the_full_read_counts():
     public = _alone(Trial, public_task_trial_clause())
     shared = _alone(RunGroup, shared_group(None, RunGroup))
     live = _alone(CustomBenchmark, public_benchmark())
+    allowed = (
+        "(run_groups.owner_only IS false OR "
+        "run_groups.submitted_by = custom_benchmarks.owner_id)"
+    )
     asked = {
         "dataset": [
             f"({public})",
             *KEPT,
             f"canonical_dataset_tasks.dataset_id = ANY (ARRAY['{owner_id}'])",
         ],
-        "benchmark": [f"(NOT ({live}) OR {shared})", *KEPT],
+        "benchmark": [f"(NOT ({live}) AND {allowed} OR {shared})", *KEPT],
     }
     counted = {"dataset": [*KEPT, public], "benchmark": [*KEPT, live, shared]}
     for kind, scope in scopes.items():
