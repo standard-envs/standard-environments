@@ -468,7 +468,7 @@ def _emit_row(row: dict[str, Any]) -> None:
     typer.echo(json.dumps({**row, **extra}, indent=2))
 
 
-def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
+def _report_start(row: dict[str, Any], *, as_json: bool, existing: bool = False) -> int:
     """Print how the start ended and return the exit code."""
     name, state = _cell(row["name"]), row["state"]
     sandbox_id = _cell(row["sandbox_id"])
@@ -477,9 +477,10 @@ def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
         typer.echo("Starting ... ready", err=as_json)
     elif state == "running":
         _print_error(_cell(row["error"]))
+        verb, tool = ("Stop", "stop") if existing else ("Delete", "rm")
         typer.echo(
-            f"{name} still runs and costs money. Delete it with "
-            f"`{COMMAND} sandbox rm {sandbox_id}`.",
+            f"{name} still runs and costs money. {verb} it with "
+            f"`{COMMAND} sandbox {tool} {sandbox_id}`.",
             err=True,
         )
         code = 1
@@ -658,6 +659,22 @@ def create(
     raise typer.Exit(code)
 
 
+#: A row a start can still bring back. `stopping` is not one of them: the server
+#: refuses a start until the row has stopped (workflow.py `start` validator).
+_STARTABLE = frozenset({"stopped", "resuming"})
+
+
+def _named_existing(target: str) -> dict[str, Any] | None:
+    """The stopped or stopping sandbox *target* names, for `run --detach`."""
+    if Path(target).name != target or target == "..":
+        return None
+    rows = request("GET", "/sandboxes")
+    named = _matches(target, rows)
+    if named and named[0]["state"] in (*_STARTABLE, "stopping"):
+        return find(target, rows=named)
+    return None
+
+
 def _named_running(target: str) -> dict[str, Any] | None:
     """The sandbox *target* names that a shell opens on, or None to create one."""
     if Path(target).name != target or target == "..":
@@ -674,6 +691,8 @@ def _named_running(target: str) -> dict[str, Any] | None:
     ]
     if running:
         return find(target, rows=running)
+    if named and named[0]["state"] in (*_STARTABLE, "stopping"):
+        return find(target, rows=named)
     if named:
         state = named[0]["state"]
         # Running with neither is still starting.
@@ -685,21 +704,21 @@ def _named_running(target: str) -> dict[str, Any] | None:
     return None
 
 
-def _note_running(target: str, fields: dict[str, Any]) -> None:
+def _note_running(target: str, row: dict[str, Any], fields: dict[str, Any]) -> None:
     """Say so when `run NAME` leaves options, or a folder of that name, unused."""
     unused = ["the options are not used"] if fields else []
     if Path(target).is_dir():
         unused.append(f"to start from the folder, write ./{_cell(target)}")
     if unused:
-        said = f"{_cell(target)} is running: opening its shell"
-        typer.echo("; ".join([said, *unused]), err=True)
+        state = "running" if row["state"] == "running" else "already there"
+        typer.echo(f"{_cell(target)} is {state}; " + "; ".join(unused), err=True)
 
 
 @app.command("run")
 def run_sandbox(
     target: Annotated[
         str,
-        typer.Argument(help="Repository root, or a running sandbox's name or id."),
+        typer.Argument(help="Repository root, or a sandbox's name or id."),
     ] = ".",
     detach: Annotated[
         bool,
@@ -720,7 +739,7 @@ def run_sandbox(
         bool, typer.Option("--json", help="Emit JSON (with --detach).")
     ] = False,
 ) -> None:
-    """Start a sandbox and open its shell, or open the shell of a running one."""
+    """Start a sandbox and open its shell, or open one that is already there."""
     with _errors():
         fields = _launch_fields(
             name=name,
@@ -740,10 +759,17 @@ def run_sandbox(
                 "--json needs --detach (-d): without it `run` opens a shell"
             )
         if not detach and (running := _named_running(target)):
-            _note_running(target, fields)
-            if running.get("error"):
-                _print_error(_cell(running["error"]))
-            code = _sandbox_ssh.run(running["sandbox_id"], [])
+            if running["state"] in (*_STARTABLE, "stopping"):
+                _note_running(target, running, fields)
+                code = _open_existing(running, detach=False)
+            else:
+                _note_running(target, running, fields)
+                if running.get("error"):
+                    _print_error(_cell(running["error"]))
+                code = _sandbox_ssh.run(running["sandbox_id"], [])
+        elif detach and (existing := _named_existing(target)):
+            _note_running(target, existing, fields)
+            code = _open_existing(existing, detach=True, as_json=as_json)
         else:
             row, code = _create(Path(target), fields, as_json=as_json)
             if not detach and _connectable(row):
@@ -832,6 +858,17 @@ def request(
         raise InvalidResponse(
             f"invalid JSON from server: {exc}", response.status_code
         ) from exc
+
+
+def _row_for_attach(name: str) -> dict[str, Any]:
+    """The live sandbox *name* has, or the newest ended one, to say why it ended."""
+    rows = request("GET", "/sandboxes")
+    if not _matches(name, rows):
+        # Newest first, so one ended row is enough to say why.
+        rows = _matches(name, request("GET", "/sandboxes", params={"ended": "true"}))[
+            :1
+        ]
+    return find(name, rows=rows)
 
 
 def find(
@@ -1235,6 +1272,107 @@ def rm(
     )
 
 
+def _settled(row: dict[str, Any]) -> bool:
+    """True when the row has a setup result, so a shell needs no live stream."""
+    return bool(row.get("ready_at") or row.get("error"))
+
+
+def _why_not(row: dict[str, Any]) -> str:
+    """Why *row* cannot be opened: it ended, or the state it is still in."""
+    name = _cell(row["name"])
+    if row["state"] in ("ended", "failed"):
+        reason = _cell(row.get("error") or row.get("end_reason") or row["state"])
+        return f"{name} has ended: {reason}"
+    # Running with neither mark is still being set up.
+    state = "starting" if row["state"] == "running" else row["state"]
+    return f"{name} is {_cell(state)}"
+
+
+def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) -> int:
+    """Start the sandbox *row* names, once, and open its shell unless *detach*."""
+    login, sandbox_id = _push.load_login(), row["sandbox_id"]
+    note = "Nothing was started."
+    try:
+        with _push.client() as http:
+            user_id = _push.whoami(login, http)
+            row = request("GET", f"/sandboxes/{sandbox_id}", login=login, client=http)
+            mine = row["user_id"] == user_id
+            if row["state"] == "stopping" and mine:
+                _follow_start(row, user_id=user_id, login=login, client=http)
+            to_start = row["state"] in _STARTABLE
+            started = to_start and row["state"] == "stopped"
+            if to_start:
+                note = (
+                    f"The start of {_cell(row['name'])} may have been sent; check "
+                    f"`{COMMAND} sandbox ls`."
+                )
+                try:
+                    row = _ask_move(row, "start", login=login, client=http)
+                except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+                    raise _push.PushRefused(
+                        f"{exc}; the start may have been sent, check "
+                        f"`{COMMAND} sandbox ls`"
+                    ) from exc
+                stop_cmd = f"`{COMMAND} sandbox stop {_cell(sandbox_id)}`"
+                note = (
+                    f"{_cell(row['name'])} may be running and costs money; stop "
+                    f"it with {stop_cmd}."
+                )
+            if mine and (
+                row["state"] == "resuming"
+                or (row["state"] in ("starting", "running") and not _settled(row))
+            ):
+                try:
+                    _follow_start(row, user_id=user_id, login=login, client=http)
+                except _push.PushRefused as exc:
+                    if not started:
+                        raise
+                    if as_json:
+                        _emit_row(row)
+                    stop_cmd = f"`{COMMAND} sandbox stop {_cell(sandbox_id)}`"
+                    raise _push.PushRefused(
+                        f"{exc}; {_cell(row['name'])} may still be running, stop "
+                        f"it with {stop_cmd}"
+                    ) from exc
+    except KeyboardInterrupt:
+        typer.echo(note, err=True)
+        if as_json and row:
+            _emit_row(row)
+        raise typer.Exit(130) from None
+    if row["state"] == "running" and _settled(row):
+        if detach:
+            return _report_start(row, as_json=as_json, existing=True)
+        if row.get("error"):
+            _print_error(_cell(row["error"]))
+        typer.echo(f"Opening {_cell(row['name'])}.", err=True)
+        return _sandbox_ssh.run(sandbox_id, [])
+    if detach and not mine and to_start and row["state"] in ("running", "resuming"):
+        if as_json:
+            _emit_row(row)
+        else:
+            typer.echo(f"{_cell(row['name'])} is starting.", err=True)
+        return 0
+    if (
+        not detach
+        and started
+        and not mine
+        and row["state"]
+        in (
+            "starting",
+            "running",
+            "resuming",
+        )
+    ):
+        stop_cmd = f"`{COMMAND} sandbox stop {_cell(sandbox_id)}`"
+        raise _push.PushRefused(
+            f"The start of {_cell(row['name'])} was sent; {_why_not(row)}. Check "
+            f"`{COMMAND} sandbox ls` or stop it with {stop_cmd}."
+        )
+    if detach and to_start and row["state"] in ("stopped", "failed", "ended", "saving"):
+        return _report_start(row, as_json=as_json, existing=True)
+    raise _push.PushRefused(_why_not(row))
+
+
 def _ask_move(
     row: dict[str, Any], route: str, *, login: _push.Login, client: httpx.Client
 ) -> dict[str, Any]:
@@ -1326,6 +1464,16 @@ def exec_command(
     """Run one command inside a sandbox, over SSH."""
     with _errors():
         code = _sandbox_ssh.run(find(name)["sandbox_id"], command, join=True, tty=False)
+    raise typer.Exit(code)
+
+
+@app.command()
+def attach(
+    name: Annotated[str, typer.Argument(help="Sandbox name or id.")],
+) -> None:
+    """Open a sandbox's shell, starting it first when it is stopped."""
+    with _errors():
+        code = _open_existing(_row_for_attach(name), detach=False)
     raise typer.Exit(code)
 
 

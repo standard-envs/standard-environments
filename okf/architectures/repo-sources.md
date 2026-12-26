@@ -173,9 +173,9 @@ the rest, and `--secret` or `--static-mcp` replaces the file's list. In a shared
 organization, the caller's own keys that the file names are confirmed once before
 anything is built; with no terminal the command exits 2 and prints every
 `--secret` to add. `--on-timeout stop|delete` on either is sent only when given,
-so the setup's own choice stands without it. `run NAME` of a ready sandbox opens
-its shell and launches
-nothing, and says so when that leaves options or a folder of that name unused.
+so the setup's own choice stands without it. `run NAME` of a running sandbox that
+is ready opens its shell and launches nothing, and says so when that leaves
+options or a folder of that name unused.
 `run --json` is refused without `--detach`. The `ssh` and `rm` commands they
 print for a new sandbox carry its id, never its name: your own and your
 organization's sandbox can share a name, and `ssh` and `rm` refuse such a name.
@@ -185,9 +185,23 @@ settings before anything is sent. The file's scan for keys refuses no option,
 is not held to the file's disk, which neither command sends. Both name the
 sandbox's secrets before the build. The file's secrets are not asked about in
 your own workspace: most keys go in as a made-up value, a plain one as itself.
-`run NAME` of a live sandbox that is not ready exits 2 and launches nothing, even
-with a folder of that name, which `./NAME` starts from. A running sandbox with a
-start error is the exception: `run NAME` prints the error and opens the shell.
+`run NAME` of a stopped or resuming sandbox, and of a stopping one that is the
+caller's own, starts that sandbox once (after a stop finishes) and follows the
+live stream to ready before opening its shell; `--detach` starts it without a
+shell and prints the start's outcome, the row under `--json`. `attach NAME` opens
+the live sandbox of that name, or the newest ended one to say why it ended; it
+starts a stopped or resuming sandbox, or a stopping one of the caller's, the same
+way. A start that answers `resuming` is followed to ready. `run NAME` without
+`--detach` of a starting or saving sandbox exits 2 and launches nothing, even with
+a folder of that name, which `./NAME` starts from. A running sandbox with a start error is the
+exception: `run NAME` prints the error and opens the shell. A followed start that
+ends stopped or failed prints why and opens no shell; for `--detach`, a failed
+start prints the row under `--json` and exits 1. A lost, unreadable or 5xx start
+answer says the start may have been sent and names `ls`. A non-detached start of
+a sandbox that is not the caller's says the start was sent and names `ls` and
+its `stop` command. Ctrl-C during the start
+or follow says what may be running, prints the row under `--json`, and exits 130;
+once the start is answered it names the `stop` command.
 
 Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
 `small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile
