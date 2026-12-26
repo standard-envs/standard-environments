@@ -582,3 +582,109 @@ it("tells an owner whom Settings, Plugins leaves out why there is no form", asyn
   expect(await screen.findByText("This is not switched on for your account. An admin can switch it on under Settings, Plugins.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Start eval" })).toBeNull();
 });
+
+it("starts the builder from separate cli, model and effort records, and falls back when default or absent", async () => {
+  /** Build split cli, model and effort records for one level, with an optional model replacement. */
+  const split = (
+    lane: string | null,
+    cli: string,
+    model: string,
+    effort: string,
+    inherited: readonly [string, string, string],
+    instead?: string,
+  ) => [
+    {
+      lane,
+      name: "cli",
+      type: "choice",
+      label: "Agent CLI",
+      help: "",
+      placeholder: null,
+      choices: [
+        { value: "claude", label: "Claude Code", models: [{ value: "made-up-opus", efforts: ["high"] }] },
+        { value: "codex", label: "Codex", models: [{ value: "made-up-codex", efforts: ["low", "high"], added: true }] },
+      ],
+      value: cli,
+      set: true,
+      inherited_from: inherited[0],
+      withheld: null,
+    },
+    {
+      lane,
+      name: "model",
+      type: "model",
+      label: "Model",
+      help: "",
+      placeholder: null,
+      choices: null,
+      value: model,
+      ...(instead !== undefined ? { instead } : {}),
+      set: true,
+      inherited_from: inherited[1],
+      withheld: null,
+    },
+    {
+      lane,
+      name: "effort",
+      type: "effort",
+      label: "Effort",
+      help: "",
+      placeholder: null,
+      choices: null,
+      value: effort,
+      set: Boolean(effort),
+      inherited_from: inherited[2],
+      withheld: null,
+    },
+  ];
+  const pick = {
+    plugin: "eval-creator",
+    role: "builder",
+    agent: { cli: "claude-code", model: "picked-builder", effort: "low" },
+    credential: null,
+    problem: null,
+  };
+  const made = app(formDoc(), [
+    ...split(null, "claude", "made-up-opus", "high", ["workflow", "workflow", "workflow"]),
+    ...split("web", "codex", "made-up-codex", "low", ["lane", "lane", "lane"]),
+  ]);
+  made.keys = { ...KEYS, picks: [pick] };
+  renderForm();
+  await startButton();
+  expect(part("Builder").getByLabelText("Harness")).toHaveValue("codex");
+  expect(part("Builder").getByRole("button", { name: "Model: made-up-codex" })).toBeVisible();
+  expect(part("Builder").getByLabelText("Effort")).toHaveValue("low");
+
+  // When a lane overrides only CLI and the service sends model.instead, Builder uses that replacement model.
+  cleanup();
+  window.sessionStorage.clear();
+  made.settings = [
+    ...split(null, "claude", "made-up-opus", "high", ["workflow", "workflow", "workflow"]),
+    ...split("web", "codex", "made-up-opus", "", ["lane", "workflow", "default"], "made-up-codex"),
+  ];
+  renderForm();
+  await startButton();
+  expect(part("Builder").getByLabelText("Harness")).toHaveValue("codex");
+  expect(part("Builder").getByRole("button", { name: "Model: made-up-codex" })).toBeVisible();
+
+  // When all three split records inherit default, Builder uses the Eval creator Plugins pick.
+  cleanup();
+  window.sessionStorage.clear();
+  made.settings = [
+    ...split(null, "codex", "made-up-codex", "low", ["default", "default", "default"]),
+    ...split("web", "codex", "made-up-codex", "low", ["default", "default", "default"]),
+  ];
+  renderForm();
+  await startButton();
+  expect(part("Builder").getByLabelText("Harness")).toHaveValue("claude-code");
+  expect(part("Builder").getByRole("button", { name: "Model: picked-builder" })).toBeVisible();
+
+  // When agent settings are absent altogether, Builder falls back cleanly without crashing.
+  cleanup();
+  window.sessionStorage.clear();
+  made.settings = [];
+  renderForm();
+  await startButton();
+  expect(part("Builder").getByLabelText("Harness")).toHaveValue("claude-code");
+  expect(part("Builder").getByRole("button", { name: "Model: picked-builder" })).toBeVisible();
+});

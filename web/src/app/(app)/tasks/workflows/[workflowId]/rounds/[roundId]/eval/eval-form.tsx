@@ -10,6 +10,7 @@ import { useRefinementCredentials } from "@/components/workflow-credential-field
 import { Failure, SwitchedOn, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
+  agentSettingOf,
   appCli,
   fetchEvalForm,
   fetchRefinementSettings,
@@ -166,7 +167,7 @@ function EvalLoad(place: Place) {
       workflowName={workflowName}
       lane={lane}
       form={form.data}
-      agentSetting={level?.find((setting) => setting.name === "agent" && setting.type === "agent")}
+      agentSetting={agentSettingOf(level)}
       credentials={credentials.data}
     />
   );
@@ -187,10 +188,13 @@ function setupOf(role: EvalFormRole, saved: RefinementSetting | undefined): Refi
       return { value: cli.value, label: cli.label, models: [...own, ...listed] };
     }),
     value: null,
+    instead: null,
     set: false,
     inheritedFrom: "",
     withheld: null,
     text: null,
+    placeholder: null,
+    defaultText: null,
   };
 }
 

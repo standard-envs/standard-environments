@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1613-loop-settings-card"
+  at: "2026-12-26T09:39:05.426446Z"
+  kind: reread
+  status: pass
+  method: "Read the edited settings read paragraph (trace-data.md lines 859-878, rebased atop 9388a4686) after editing against web/src/data/refinement-client.ts (lines 125-160, 380-445, 910-945) and web/src/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/eval/eval-form.tsx (lines 135-205). The rest of the note was not re-read."
+  details: "Documented parseRefinementSettings (placeholder, setting_defaults, models[].added) and agentSettingOf in eval-form.tsx supporting split cli/model/effort and legacy type=agent records."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1613-loop-settings-card"
+  at: "2026-12-26T09:51:51.850159Z"
+  kind: reread
+  status: pass
+  method: "Read the updated settings read paragraph (trace-data.md lines 859-878) after editing against web/src/data/refinement-client.ts (lines 125-165, 380-450, 910-950) and web/src/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/eval/eval-form.tsx (lines 165-205). The rest of the note was not re-read."
+  details: "Preserved optional model.instead on parsed settings and used it in agentSettingOf for split builder defaults while keeping raw saved value intact."
