@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     RepoSource,
     TraceFolder,
     TraceRun,
+    WorkflowLaneRepository,
     WorkflowRepository,
 )
 from ge_api.services.gateway_cleanup import end_refinement_routes
@@ -57,6 +58,7 @@ from ge_api.services.repo_sources import (
     authorize_source_access,
     authorize_source_write,
 )
+from ge_api.services.workflow_repositories import target_lane
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
@@ -932,11 +934,25 @@ async def tell_of_job_changes(
 
 
 async def linked_repository(
-    session: AsyncSession, workflow_id: UUID
+    session: AsyncSession, workflow_id: UUID, lane: str = ""
 ) -> tuple[RepoSource, str]:
-    """The repository and folder *workflow_id* is linked to."""
-    row = (
-        await session.execute(
+    """The repository and folder explicitly linked to *workflow_id* or its *lane*;
+    never falls back from a lane to the workflow."""
+    cleaned = target_lane(lane)
+    if cleaned:
+        statement = (
+            sa.select(RepoSource, WorkflowLaneRepository.folder)
+            .join(
+                WorkflowLaneRepository,
+                WorkflowLaneRepository.source_id == RepoSource.source_id,
+            )
+            .where(
+                WorkflowLaneRepository.workflow_id == workflow_id,
+                WorkflowLaneRepository.lane == cleaned,
+            )
+        )
+    else:
+        statement = (
             sa.select(RepoSource, WorkflowRepository.folder)
             .join(
                 WorkflowRepository,
@@ -944,10 +960,11 @@ async def linked_repository(
             )
             .where(WorkflowRepository.workflow_id == workflow_id)
         )
-    ).one_or_none()
+    row = (await session.execute(statement)).one_or_none()
     if row is None:
+        subject = "this lane" if cleaned else "this workflow"
         raise RefinementRefused(
-            "no_repository", "this workflow is not linked to a repository"
+            "no_repository", f"{subject} is not linked to a repository"
         )
     return row[0], row[1]
 

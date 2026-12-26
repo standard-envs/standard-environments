@@ -22,6 +22,7 @@ from ge_api.db.tables import (
     GithubInstallationGrant,
     RepoBenchmark,
     RepoSource,
+    WorkflowLaneRepository,
     WorkflowRepository,
 )
 from ge_api.services.live_changes import notify_trace_folder
@@ -329,11 +330,15 @@ async def delete_repo_source(
     )
     if locked is None:
         raise RepoSourceNotFound(f"no repository source {source_id}")
-    for workflow_id in await session.scalars(
-        sa.select(WorkflowRepository.workflow_id)
-        .where(WorkflowRepository.source_id == source_id)
-        .order_by(WorkflowRepository.workflow_id)
-    ):
+    linked = sa.union(
+        sa.select(WorkflowRepository.workflow_id).where(
+            WorkflowRepository.source_id == source_id
+        ),
+        sa.select(WorkflowLaneRepository.workflow_id).where(
+            WorkflowLaneRepository.source_id == source_id
+        ),
+    )
+    for workflow_id in sorted(await session.scalars(linked)):
         await notify_trace_folder(session, workflow_id)
     await session.delete(source)
 

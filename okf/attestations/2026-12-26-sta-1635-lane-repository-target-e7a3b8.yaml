@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:19.813222Z"
+  kind: reread
+  status: pass
+  method: "Read edited adr-0088 (lines 1-120), trace-data.md (lines 700-735) and repo-sources.md (lines 115-126) after editing against traces.py (lines 115-180), workflow_repositories.py (lines 1-224), repo_sources.py (lines 315-350) and refinement_jobs.py (lines 930-990). Unchanged sections of trace-data.md and repo-sources.md were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories, explicit lane link/unlink/read helpers, deduplicated union source-deletion notices and exact-scope linked_repository(lane) with no fallback."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:19.813222Z"
+  kind: reread
+  status: pass
+  method: "Read edited adr-0088 (lines 1-120), trace-data.md (lines 700-735) and repo-sources.md (lines 115-126) after editing against traces.py (lines 115-180), workflow_repositories.py (lines 1-224), repo_sources.py (lines 315-350) and refinement_jobs.py (lines 930-990). Unchanged sections of trace-data.md and repo-sources.md were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories, explicit lane link/unlink/read helpers, deduplicated union source-deletion notices and exact-scope linked_repository(lane) with no fallback."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:19.813222Z"
+  kind: reread
+  status: pass
+  method: "Read edited adr-0088 (lines 1-120), trace-data.md (lines 700-735) and repo-sources.md (lines 115-126) after editing against traces.py (lines 115-180), workflow_repositories.py (lines 1-224), repo_sources.py (lines 315-350) and refinement_jobs.py (lines 930-990). Unchanged sections of trace-data.md and repo-sources.md were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories, explicit lane link/unlink/read helpers, deduplicated union source-deletion notices and exact-scope linked_repository(lane) with no fallback."
+- note: "okf/adrs/adr-0085-app-write-token.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/architectures/run-submission.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."
+- note: "okf/architectures/task-qa.md"
+  by: "agent4/sta-1635-lane-repository-target"
+  at: "2026-12-26T06:12:21.804090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 9 notes with rg for workflow_repositories, workflow_lane_repositories, WorkflowLaneRepository, WorkflowRepository, linked_repository, link_workflow_repository, unlink_workflow_repository and delete_repo_source (0 matches). Bodies were not re-read."
+  details: "STA-1635 adds workflow_lane_repositories and service-level lane helpers without changing existing job callers, routes, write-token checks, run events, deletion dates, collection, metering, docs or task-qa."

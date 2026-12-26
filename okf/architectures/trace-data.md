@@ -714,6 +714,18 @@ workflow, then the source `FOR KEY SHARE`, so a source being removed at that mom
 not found. `workflow_repositories` keeps one row per workflow and cascades from both
 `trace_folders` and `repo_sources`.
 
+`workflow_lane_repositories` keeps explicit per-lane links `(workflow_id, lane)`
+(STA-1635, [ADR-0088](../adrs/adr-0088-workflow-repository-link.md)) with `lane <> ''`,
+the same `folder_inside_repository` check, and cascades from both `trace_folders` and
+`repo_sources`, leaving `workflow_repositories` unchanged through rollout.
+`link_workflow_repository`, `unlink_workflow_repository` and `linked_repository` take an
+optional `lane` (`""` for `workflow_repositories`; any other string is validated by
+`clean_lane` before selecting a table and targets `workflow_lane_repositories` alone),
+and `read_lane_repository` and `read_workflow_lane_repositories` apply the same
+owner-only `source_id` visibility. A lane with no row in `workflow_lane_repositories`
+(absent, unlinked or disconnected) has no repository and never falls back to
+`workflow_repositories`; existing `RefinementRound` pins stay independent.
+
 `workflow_databases` keeps a workflow's team database (STA-1431,
 [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): one row for the workflow, whose
 `lane` is empty, and one for each lane that has its own. The password is in the vault and
