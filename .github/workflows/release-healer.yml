@@ -1,0 +1,39 @@
+name: Release healer
+
+# Arms a single one-shot deadline on beast after a CI push or non-success Build images
+# run on main (ADR-0028 decision 7, STA-1135).
+on:
+  workflow_run:
+    workflows: [CI, Build images]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: release-healer-arm
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  arm:
+    # Owner push CI success catches dropped Build/landing events; failed/cancelled/timed-out
+    # Build images runs (owner or release-trigger App) arm a repair deadline.
+    if: >-
+      github.ref == 'refs/heads/main'
+      && ((github.event.workflow_run.path == '.github/workflows/ci.yml'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.actor_id == '130847618')
+      || (github.event.workflow_run.path == '.github/workflows/build-images.yml'
+      && github.event.workflow_run.conclusion != 'success'
+      && github.event.workflow_run.conclusion != 'skipped'
+      && (github.actor_id == '130847618'
+      || (vars.RELEASE_TRIGGER_ACTOR_ID != '' && github.actor_id == vars.RELEASE_TRIGGER_ACTOR_ID))))
+    runs-on: [self-hosted, beast]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Arm one-shot release healer deadline
+        run: ./infra/beast/arm-release-healer.sh
