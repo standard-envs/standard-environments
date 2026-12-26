@@ -6177,8 +6177,15 @@ holds a judge selector, a `JUDGE_ENV_*` name or a name
 name `[verifier.env]` requires that is not in `env`, not a judge name the runner leaves empty
 (`JUDGE_FILL_NAMES`) and not a saved task secret: `REWARDKIT_JUDGE` when no judge is picked. It
 writes the judge's names into `start_sh.env`, and its login's names only for a launcher
-that grades. The task page sends the judge in `env` and `judge_credential_id` when the task
-has a separate verifier and no `[[steps]]` (`siteCanGrade`), and in `start_sh.env` otherwise.
+that grades. `GET /tasks/{id}/start-env` (`read_start_env`) runs `resolve_sandbox(...,
+start_sh=True, image_publisher=None)` and the same `_verifier_rules` helper, failing closed
+to `site_grades: false` on transient errors, and returns `site_grades`,
+`verifier_in_place_names`, `verifier_required_names` and `judge_env_prefix`. The task page
+sends the judge in `env` and `judge_credential_id` when `site_grades` is true, the task has
+a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact arguments** is off,
+no filled `.env` name outside the picked judge triggers `verifier_in_place_names` or
+`judge_env_prefix`, and any picked judge satisfies `verifier_required_names`
+(`startShSiteGrades`), and in `start_sh.env` otherwise.
 `resolve_sandbox` also stores `STANDARD` when the request names no
 `sandbox.provisioning_model`, whatever the deployment's default, since Batch reruns a
 preempted SPOT task and the launcher would start the whole team again. A request that names

@@ -114,6 +114,8 @@ describe("workbench run actions", () => {
     vi.spyOn(startEnvApi, "fetchStartEnv").mockResolvedValue({
       names: [{ name: "JUDGE", optional: false }], logins: [],
       agent_logins: [{ credential_id: credentialId, clis: ["aider"] }], judge_logins: [],
+      site_grades: true, verifier_in_place_names: ["REWARDKIT_JUDGE"], verifier_required_names: [],
+      judge_env_prefix: "JUDGE_ENV_",
     });
     const posted = vi.spyOn(api, "startRun").mockRejectedValue(new Error("Batch is full"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -135,7 +135,7 @@ from ge_core.models.self_hosted import (
     ServerKind,
     validate_public_base_url,
 )
-from ge_core.models.start_env import LoginPart, StartEnv
+from ge_core.models.start_env import JUDGE_ENV_PREFIX, LoginPart, StartEnv
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -2976,6 +2976,10 @@ class TaskStartEnvRead(BaseModel):
     logins: list[StartEnvLoginRead]
     agent_logins: list[StartEnvAgentLoginRead]
     judge_logins: list[StartEnvJudgeLoginRead]
+    site_grades: bool = False
+    verifier_in_place_names: list[str] = Field(default_factory=list)
+    verifier_required_names: list[str] = Field(default_factory=list)
+    judge_env_prefix: str = JUDGE_ENV_PREFIX
 
 
 class TaskTreeRead(BaseModel):

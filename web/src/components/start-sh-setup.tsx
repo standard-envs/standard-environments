@@ -9,7 +9,7 @@ import type { RunLaunchRequest } from "@/data/run-setup";
 import { fetchStartEnv, type StartEnv, type StartEnvOptions } from "@/data/start-env-client";
 import type { Choices } from "@/data/team-plans-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { siteCanGrade } from "@/lib/start-sh-picks";
+import { startShSiteGrades } from "@/lib/start-sh-picks";
 
 /** The page's own way to start a run, and why it cannot right now. */
 type Launch = {
@@ -29,12 +29,28 @@ export type Panel = {
   seats?: Choices["seats"]; env?: StartEnv; judge?: { env: Record<string, string>; judgeCredentialId: string };
   names: ReadonlySet<string>; refusal: string | null;
 };
-/** A start.sh run being set up: what it can take, whether the site can grade it, and the form that starts it. */
-export type StartSh = { offer: StartEnvOptions; siteGrades: boolean; form: (panel?: Panel) => ReactNode };
+/** A start.sh run being set up: what it can take, whether the site grades it, and its form. */
+export type StartSh = {
+  offer: StartEnvOptions;
+  siteGradesFor: (hiddenJudgeNames: ReadonlySet<string>, suppliedJudgeNames?: ReadonlySet<string>) => boolean;
+  form: (panel?: Panel) => ReactNode;
+};
 
 /** A login's option value: the credential and which part of it the name takes. */
 function loginId({ credential_id, part }: StartEnvOptions["logins"][number]) {
   return `${credential_id}:${part}`;
+}
+
+/** The `.env` names currently filled in the form, excluding declared names hidden by the judge panel. */
+function filledEnvNames(offer: StartEnvOptions, names: Names, hiddenJudgeNames: ReadonlySet<string>): Set<string> {
+  const filled = new Set<string>();
+  const declared = offer.names.filter(({ name }) => !hiddenJudgeNames.has(name) && !names.added.includes(name));
+  for (const name of [...declared.map((row) => row.name), ...names.added]) {
+    const pick = names.picks[name];
+    const hasLogin = Boolean(pick?.login && offer.logins.some((login) => loginId(login) === pick.login));
+    if (hasLogin || pick?.value) filled.add(name);
+  }
+  return filled;
 }
 
 /** The option to run this version's own start.sh, over the setup that shows its form. */
@@ -60,7 +76,9 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, v
       {offer.error.message} <Button type="button" size="sm" onClick={() => void offer.refetch()}>Retry</Button>
     </p>}
     {children(options ? {
-      offer: options, siteGrades: siteCanGrade(verifierModes) && !args.exact,
+      offer: options,
+      siteGradesFor: (hidden, supplied) =>
+        startShSiteGrades(options, verifierModes, args.exact, filledEnvNames(options, names, hidden), supplied),
       form: (panel) => <StartEnvForm offer={options} names={names} onNames={setNames} args={args} onArgs={setArgs} panel={panel} {...launch} />,
     } : undefined)}
   </>;

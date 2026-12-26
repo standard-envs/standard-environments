@@ -723,19 +723,43 @@ async def test_the_sweep_removes_a_lost_jobs_judge_login(tmp_path: Path) -> None
     }
 
 
-@pytest.mark.parametrize("why", ["an ordinary run", "the script grades"])
+@pytest.mark.parametrize(
+    "why",
+    [
+        "an ordinary run",
+        "the script grades",
+        "literal empty args",
+        "nonempty args",
+        "no judge login",
+    ],
+)
 async def test_a_run_whose_agent_phase_needs_the_judge_keeps_one_secret(
     tmp_path: Path, why: str
 ) -> None:
-    """A task's Compose service may name the judge's login in either phase."""
+    """A task's Compose service, literal-arg in-place launcher, or unjudged run keeps
+    one secret without a distinct held grader secret."""
     h = Harness(tmp_path)
     in_place = {GRADED_IN_PLACE: True} if why == "the script grades" else {}
     spec = _judged(h, "key", **in_place)
     if why == "an ordinary run":
         del spec.harbor_job_config["start_sh"]
+    elif why == "literal empty args":
+        spec.harbor_job_config["start_sh"] = {"args": [], "literal_args": True}
+    elif why == "nonempty args":
+        spec.harbor_job_config["start_sh"] = {"args": ["--preflight"]}
+    elif why == "no judge login":
+        spec.judge_credential = None
+        spec.judge_gateway_runtime = None
     await h.launch(spec)
     assert set(h.secrets.payloads) == {f"ge-job-{spec.job_id}"}
-    assert b"made-up-judge" in h.secrets.payloads[f"ge-job-{spec.job_id}"]
+    if why == "no judge login":
+        assert b"made-up-judge" not in h.secrets.payloads[f"ge-job-{spec.job_id}"]
+        assert await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    else:
+        assert b"made-up-judge" in h.secrets.payloads[f"ge-job-{spec.job_id}"]
+    if why in ("literal empty args", "nonempty args"):
+        with pytest.raises(NamedObjectMissing):
+            await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
 
 
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])

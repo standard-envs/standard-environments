@@ -147,7 +147,11 @@ from ge_core.gcp_batch.shape import (
 from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
 )
-from ge_core.gcp_batch.start_sh import START_SH_KEY, start_sh_args
+from ge_core.gcp_batch.start_sh import (
+    START_SH_KEY,
+    literal_start_sh_args,
+    start_sh_args,
+)
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.attempt_outcome import ARTIFACT_COLLECTION_FAILED
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
@@ -260,6 +264,18 @@ def _foreign_regrade_reference(config: dict[str, Any]) -> _RegradeReference | No
         except ValueError:
             continue
     return None
+
+
+def _graded_in_place(spec: JobSpec, kwargs: Mapping[str, Any]) -> bool:
+    """Whether *spec* grades on the agent machine: explicit flag, literal `start.sh`
+    arguments (including `args: []` with `literal_args: true`), or hosted team job."""
+    chosen = spec.harbor_job_config.get(START_SH_KEY)
+    return (
+        bool(kwargs.get(GRADED_IN_PLACE))
+        or (isinstance(chosen, Mapping) and literal_start_sh_args(chosen) is not None)
+        or is_team_job_config(spec.harbor_job_config)
+        or spec.team_execution is not None
+    )
 
 
 class GcpBatchRefused(ValueError):
@@ -3002,11 +3018,7 @@ class GcpBatchRunner:
             )
 
         digests = self._task_digests(spec.harbor_job_config)
-        graded_in_place = (
-            bool(kwargs.get(GRADED_IN_PLACE))
-            or is_team_job_config(spec.harbor_job_config)
-            or spec.team_execution is not None
-        )
+        graded_in_place = _graded_in_place(spec, kwargs)
         agent_config = self._agent_config(
             spec, digests, graded_in_place=graded_in_place
         )
@@ -3574,7 +3586,7 @@ class GcpBatchRunner:
                 host_kernel_min=declared.host_kernel_min,
             )
         team_job = is_team_job_config(spec.harbor_job_config)
-        in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
+        in_place = _graded_in_place(spec, kwargs)
         trials = trial_count(spec.harbor_job_config)
         at_once = (
             1

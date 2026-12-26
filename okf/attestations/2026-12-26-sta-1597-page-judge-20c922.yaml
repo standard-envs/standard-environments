@@ -96,3 +96,31 @@
   status: pass
   method: "Read the passage on the Import from GitHub guide's start.sh sections against the guide's judge item. It says the guide covers the ordinary picker and what is not offered, not which picks fail. The rest of the note was not re-read."
   details: "No note text changes: the guide's judge item names a third pick that works only when the platform grades."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:16.845314Z"
+  kind: reread
+  status: pass
+  method: "Read changed start.sh judge picker and grading sections against read_start_env, _verifier_rules, _can_site_grade (start_env.py), startShSiteGrades (start-sh-picks.ts), StartShSetup (start-sh-setup.tsx), and resolvedSiteGrades (team-planner.tsx). Rest of ADR not re-read."
+  details: "Documents server-resolved site_grades, verifier_in_place_names, verifier_required_names, judge_env_prefix, Pass exact arguments, and verifier .env fallback/restore."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:18.709101Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh launch section against read_start_env, _verifier_rules, _can_site_grade (start_env.py), startShSiteGrades (start-sh-picks.ts), and _graded_in_place (gcp_batch_runner.py). Rest of note not re-read."
+  details: "Documents GET /tasks/{id}/start-env server-resolved site_grades and verifier rules shared with start_sh_grading."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:20.604004Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh workbench bullets against start-sh-setup.tsx, team-planner.tsx, start-sh-picks.ts, and start-env-client.ts. Rest of note not re-read."
+  details: "Documents startShSiteGrades combining server site_grades, verifierModes, Pass exact arguments, and verifier .env inputs with restore and no leaked hidden values."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:22.413455Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh Grading bullet against _graded_in_place and submit in gcp_batch_runner.py and literal_start_sh_args in start_sh.py. Rest of note not re-read."
+  details: "Documents literal_args in-place guard alongside two-secret judge-login isolation on distinct judge payload."

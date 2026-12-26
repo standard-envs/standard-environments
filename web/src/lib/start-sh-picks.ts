@@ -133,11 +133,32 @@ function graderCanCall(source: JudgeSourceCatalog): boolean {
   return source.credentialRequired && !source.judgeRoutePrefix?.includes("/");
 }
 
-/** Whether a task's own file lets our grader grade what its start.sh leaves; the launch asks the same.
- *  Review finding (ask the resolved mode, as images or Compose can keep the grading in the script) shown invalid:
- *  only submit resolves it, and the guide names the picks that cannot run in the script then. */
+/** Whether a task's verifier mode allows separated platform grading (no `[[steps]]`). */
 export function siteCanGrade(modes?: VerifierModes | null): boolean {
   return modes?.task === "separate" && !modes.steps.length;
+}
+
+/** Whether the site grades this start.sh run: server admission, verifier mode, default
+ *  args, and no filled `.env` or unmet `[verifier.env]` need forcing script grading. */
+export function startShSiteGrades(
+  offer: StartEnvOptions,
+  modes: VerifierModes | null | undefined,
+  exactArgs: boolean,
+  filledNames: ReadonlySet<string>,
+  suppliedJudgeNames?: ReadonlySet<string>,
+): boolean {
+  if (!offer.site_grades || !siteCanGrade(modes) || exactArgs) return false;
+  const inPlace = new Set(offer.verifier_in_place_names ?? []);
+  const prefix = offer.judge_env_prefix ?? "";
+  for (const name of filledNames) {
+    if (suppliedJudgeNames?.has(name)) continue;
+    if (inPlace.has(name) || (prefix && name.startsWith(prefix))) return false;
+  }
+  const required = offer.verifier_required_names ?? [];
+  if (suppliedJudgeNames?.size && required.some((name) => !suppliedJudgeNames.has(name))) {
+    return false;
+  }
+  return true;
 }
 
 /** The judge picker of a start.sh run. Where the site grades it is the ordinary one, less the judges that take no login.
@@ -164,6 +185,6 @@ export function startShJudge<Judge extends JudgePick>(judge: Judge, startSh?: { 
 export function judgeNames(sources: readonly JudgeSourceCatalog[], offer: StartEnvOptions): ReadonlySet<string> {
   return new Set([
     "REWARDKIT_JUDGE", "REWARDKIT_MODEL", ...sources.flatMap((source) => source.effortSelector ?? []),
-    ...offer.judge_logins.flatMap((login) => Object.keys(login.env)),
+    ...(offer.judge_logins ?? []).flatMap((login) => Object.keys(login.env)),
   ]);
 }
