@@ -76,3 +76,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for team_lineup, team-plan, team-run, seat choices, profile_credentials, seat_keys, team launch and related terms. Checked the nearby wheel and sizing references. Did not reread these notes in full."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T21:55:38.997340Z"
+  kind: reread
+  status: pass
+  method: "Compared the passages on source checks and proof provenance with rederive_harness_provider_support, provider_support_drift and _apply_gateway_smoke_proofs. The change to resolve_team_seat leaves those checks unchanged. I did not review each historical route or rerun the trials."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "codex/sta-1682-authored-team-command"
+  at: "2026-12-26T21:55:38.997340Z"
+  kind: reread
+  status: pass
+  method: "Compared the passages on source checks and proof provenance with rederive_harness_provider_support, provider_support_drift and _apply_gateway_smoke_proofs. The change to resolve_team_seat leaves those checks unchanged. I did not review each historical route or rerun the trials."
