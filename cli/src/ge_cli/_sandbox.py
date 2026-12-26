@@ -1521,6 +1521,10 @@ def cp(
             if ends[1] is not None
             else _local_word(dst),
         ]
+        # Review (Codex security PR 4810, symlinks), invalid: links are followed on
+        # purpose, as `scp -r` does and the help says. Refusing links breaks ordinary
+        # folders (node_modules/.bin, venvs), and remote links arrive as files, so a
+        # download writes only through a link already in the caller's destination.
         try:
             code = subprocess.run(["scp", "-s", "-r", "-F", config, *words]).returncode
         except FileNotFoundError:
