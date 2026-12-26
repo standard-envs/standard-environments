@@ -899,6 +899,8 @@ export interface Task {
   readonly gatePassed?: boolean;
   /** The gate row's rung rewards and canary; null while no gate row exists. */
   readonly gateEvidence?: TaskGateEvidence | null;
+  /** What the newest gate run's start did; null for anyone but the author or an admin. */
+  readonly gateStart?: GateStart | null;
   /** Exact authored revision run state; original benchmark references are exempt. */
   readonly authorRunStatus?: AuthorRunStatus | null;
   readonly provenance: TaskProvenance;
@@ -951,6 +953,32 @@ export interface ForkUpdatePlan {
   readonly fromVersion: number;
   readonly toVersion: number;
   readonly files: readonly { readonly path: string; readonly source: ForkUpdateSource }[];
+}
+
+/** What a run's start did, part by part; *log* holds a part's whole output. */
+export interface GateStart {
+  readonly containers: readonly {
+    readonly service: string;
+    readonly state: string;
+    readonly health: string;
+    readonly exitCode: number | null;
+    readonly up: boolean;
+    readonly grader: boolean;
+    readonly log: readonly string[];
+  }[];
+  readonly startup: {
+    readonly passed: boolean;
+    readonly error: string | null;
+    readonly log: readonly string[];
+  } | null;
+  readonly collectors: readonly {
+    readonly service: string;
+    readonly command: string;
+    readonly exitCode: number | null;
+    readonly error: string | null;
+    readonly log: readonly string[];
+  }[];
+  readonly missingFiles: readonly string[];
 }
 
 /** What the gate row recorded for its no-op and oracle rungs and the canary. */

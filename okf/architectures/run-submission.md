@@ -3622,6 +3622,11 @@ not appear in a run's files or downloads. `/logs/artifacts`, traces and logs are
 separate grader keeps the copies in its own image, so a package the agent installed does not reach
 it. Runs stored earlier keep their files.
 
+Since 2026-12-24 (STA-1574) a trial folder from our Docker environment class also holds a hidden
+`.ge-start-<session id>.json` for each environment that recorded its start. It ships with the run's
+tree, no listing or download of trial files serves it, and ingest reads it
+([what a run's start did](run-outcome-classification.md#what-a-runs-start-did-2026-12-24-sta-1574)).
+
 Completed trial playback also has a derived Postgres copy: scrubbed ATIF metadata
 and ordered step fragments, each at most 128 KiB, in `trial_display_projections`
 and `trial_display_chunks`. The control worker prepares root and per-step playback

@@ -74,6 +74,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
+from ge_api.services.gate_read import shown_start
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.imported_runs import imported_run_read
 from ge_api.services.jobs import (
@@ -126,6 +127,7 @@ from ge_core.harbor.attempt_outcome import (
     SCORE_REASON_KEY,
 )
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, source_agent_refusal
+from ge_core.harbor.start_report import START_REPORT_KEY
 from ge_core.harbor.trajectory_metrics import metric_number
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -152,6 +154,23 @@ def apply_trial_grade_summary(
     read.reward_dimension = reward_dimension
     read.reward = reward
     read.solved = solved
+
+
+async def _readable_payload(
+    session: AsyncSession, principal: Principal, trial: Trial
+) -> dict:
+    """The stored trial document, with as much of its recorded start as *principal*
+    reads (`shown_start`)."""
+    payload = trial.harbor_payload
+    if START_REPORT_KEY not in payload:
+        return payload
+    author = await session.scalar(
+        sa.select(Task.contributor_id).where(Task.task_id == trial.task_id)
+    )
+    rest = {key: value for key, value in payload.items() if key != START_REPORT_KEY}
+    record = payload[START_REPORT_KEY]
+    start = shown_start(principal, trial.submitted_by, author or "", record)
+    return rest if start is None else {**rest, START_REPORT_KEY: start}
 
 
 def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead:
@@ -554,8 +573,11 @@ async def load_trial_detail(
             detail.latest_version_rerun = await _latest_version_rerun(
                 session, principal, root
             )
+    # Review finding (a public trial hides its start from the task's author) shown
+    # invalid: another person's trial record stays theirs. The author reads what a
+    # start of the task does on the task page, from its gate run (`read_gate_start`).
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
-        detail.harbor_payload = trial.harbor_payload
+        detail.harbor_payload = await _readable_payload(session, principal, trial)
     if (
         source_job is not None
         and source_job.imported_history is not None

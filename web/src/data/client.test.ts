@@ -1799,6 +1799,19 @@ function present<T>(value: T | null): T {
 }
 
 describe("fetchTranscript / fetchGrade", () => {
+  it("keeps the trial record's start, and none for a record without one", async () => {
+    const start = { containers: [], startup: null, collectors: [], missing_files: ["/app/report.md"] };
+    const wire = apiTrialWire({ harbor_payload: { _ge_start: start } });
+    const bare = apiTrialWire();
+    for (const [sent, missing] of [[wire, ["/app/report.md"]], [bare, undefined]] as const) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(sent), {
+        status: 200, headers: { "content-type": "application/json" },
+      })));
+      const read = await client.fetchApiTrial(sent.trial_id, "dev-contributor");
+      expect(read.start?.missingFiles).toEqual(missing);
+    }
+  });
+
   it("shows a successfully graded timeout as complete with its earned score", async () => {
     const wire = apiTrialWire({
       exception_type: null,

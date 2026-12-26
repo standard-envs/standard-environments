@@ -12,6 +12,7 @@ tags:
 timestamp: "2026-10-12T12:58:57.515593+00:00"
 status: stable
 sources:
+  - resource: "packages/ge-core/src/ge_core/harbor/start_report.py"
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
   - resource: "web/src/components/benchmark-freshness.tsx"
   - resource: "web/src/lib/benchmark-session.tsx"
@@ -3297,3 +3298,79 @@ from transcripts or the gateway when the hub knew of more, because the larger am
 Harbor's sum counts as known although it holds token-price estimates when it cannot be shown to be a
 copy: a seat or trial has no cost, a trial was not read, the seats' files are missing, or the run is a
 regrade.
+
+## What a run's start did (2026-12-24, STA-1574)
+
+Our Docker environment class (`packages/ge-core/src/ge_core/harbor/guarded_environment.py`) records a
+run's start beside the trial, one hidden file per environment (`.ge-start-<session id>.json`, so no
+listing or download of trial files serves it). A grader can share the task's folders, and a GCP Batch
+grading machine restarts the task's containers as `<trial>__env` too, so only the reader decides: the
+task's own record is `.ge-start-<trial>__env.json` in the agent machine's trial folder, every other
+one is a grader's, and without the task's own there is no start at all. A file holds three things:
+
+- each Compose service from one `ps` after the start, one that failed or was cancelled included, with
+  the whole log of a service that is neither running (healthy, or with no health check) nor
+  exited 0. A start that raised with no service listed (a Compose file our check refuses, an image
+  recipe or Compose build that fails, an early Compose failure, or a `ps` that failed) gets one row
+  instead, `environment`, `did not start`, with the whole error
+  (`start_report.not_started`). A log that cannot be read is left empty and its row stays;
+- the `[environment.healthcheck]` step: passed, or its error and whole output, a step ended by
+  its time limit included;
+- each declared `[[verifier.collect]]` command's exit or error and whole output.
+
+Before a file is written, each log, output and error in it is masked for the judge credentials the run's
+containers can get (`GuardedDockerEnvironment._masked`), with Harbor's own `scrub_file_text`. Harbor scrubs
+the trial folder too, when the trial ends, but it compares raw text, and a login that is JSON no longer
+matches once the report has escaped it and split it into lines.
+
+Only the task environment's start-up step is shown; a grader's own is not. Recording changes nothing
+Harbor raises or returns, and a failure to record is only logged.
+No log or output is shortened, in the record, the stored trial, the API's answers or on the page, where a
+long one scrolls in its box (decided 2026-12-26). Ingest reads each file under the shared limit for a
+trial's JSON (`safe_read.MAX_INGEST_JSON_BYTES`, 64 MiB); a larger one counts as no record.
+
+Ingest (`services/api/src/ge_api/services/results.py`) reads the files from the trial folder, on GCP
+Batch from both the agent's and the grader's, and keeps the result as `harbor_payload["_ge_start"]`,
+masked by the run's credential scrubber. A NUL, an unpaired surrogate or a NaN in it is replaced, so
+Postgres never refuses the trial's row (`trial_records.storable`). It adds each artifact whose latest
+manifest row for that service, source and destination says `absent`, `failed` or `skipped`, except the
+row every manifest has for Harbor's own `/logs/artifacts` when it is `absent`. Harbor skips an artifact
+whose place in the trial folder another one already took, or that its folder's `exclude` left out.
+A part or row that is not an object, or that holds anything deeper than a list of plain values, as an
+uploaded run's file can, is skipped.
+
+A grading-only job (an added judge, a regrade or a grading retry) names the job that ran the agents in
+`source_agent_job_id`, and on GCP Batch it reads that job's trial folder, start record included. Ingest
+keeps a start on such a trial only when both jobs have the same submitter, on every lane
+(`results._own_starts_only`). When another person ran the agents, or that job is not found, the grading
+trial shows no start: its own submitter would otherwise read log lines that can hold the other person's
+key. The run it grades keeps its own record. A frozen grading retry copies its source's submitter, so it
+keeps the start, which is the only copy when the source stored no trial.
+
+A multi-step task's step healthcheck writes the same start-up entry. A failed one ends the trial, so
+a later step never replaces it.
+
+A container can print what a task keeps private, so only the task's author and admins get it:
+
+- `GET /tasks/{id}` and `/tasks/{id}/workspace` set `validity_gate.start` from the newest nop or
+  Harbor checks run; while that run has no record there is none, never an earlier run's. They read
+  the run's `nop` trial alone, never the oracle's.
+- On those answers, the draft's and the trial record, a run submitted by neither the viewer nor the
+  task's or draft's author gets the facts alone (`gate_read.shown_start`, the one rule for who reads
+  what), because a task's containers can print the key that paid the run. `start_report.facts_only`
+  is an allow-list: service, command, state, health, exit code, up, grader and passed. Every other
+  field of a part is emptied, log lines and error messages among them, and no missing file is named,
+  since a container can write rows into the manifest under `/logs/artifacts`. A Harbor checks run is
+  submitted as its key's owner.
+- A draft's gate sets it for the draft's author or an admin, not for someone who may only edit its
+  base task.
+- `GET /trials/{id}`, whose `harbor_payload` already goes only to the trial's owner
+  (`visibility.viewer_owns`: the submitter, or an admin unless the trial is owner-only), drops
+  `_ge_start` unless that viewer wrote the task or is an admin, and gives an admin the facts alone of
+  a run that neither they nor the author submitted. A trial that names no task keeps it only for an
+  admin.
+- Trial analysis is never given it.
+
+Lanes: `docker` and `gcpbatch` record it for every launch that uses our environment class, not only
+gate runs. Team launches (Harbor's team environment), the `gke` lane (Harbor's own environment) and
+`se task validate` on a user's machine do not record it.

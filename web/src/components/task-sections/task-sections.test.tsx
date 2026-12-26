@@ -230,6 +230,15 @@ it("heads each section with its plain label and counts, as the instruction and c
   }
 });
 
+it("shows what the gate run's start did under its checks, only when one is recorded", () => {
+  const gateStart = { containers: [], startup: null, collectors: [], missingFiles: ["/app/report.md"] };
+  const first = show(<TaskGateEvidence task={task()} />);
+  expect(screen.queryByRole("region", { name: "Files for the grader" })).toBeNull();
+  first.unmount();
+  show(<TaskGateEvidence task={{ ...task(), gateStart }} />);
+  expect(screen.getByRole("region", { name: "Files for the grader" })).toHaveTextContent("/app/report.md");
+});
+
 describe("TaskEnvironment", () => {
   it("surfaces the runtime and the MCP servers the task declares in task.toml", async () => {
     show(<TaskEnvironment task={task()} />);

@@ -236,10 +236,17 @@ def artifact_manifests[P: TaskPath](trial_dir: P) -> dict[str, P]:
 # Review finding shown invalid: the trial dir records no OS, so either dir counts.
 # Harbor writes the row at the task OS's dir, and a record with only the other OS's
 # row still fails at regrade as `batch_grader_incomplete`.
-_CONVENTION_ROWS = frozenset(
+CONVENTION_ROWS = frozenset(
     (MAIN_SERVICE_NAME, EnvironmentPaths.for_os(task_os).artifacts_dir.as_posix())
     for task_os in TaskOS
 )
+
+
+def copy_key(
+    service: str | None, source: str, destination: str
+) -> tuple[str, str, str]:
+    """One declared copy in a manifest, whose latest row is the one that counts."""
+    return (service or MAIN_SERVICE_NAME, source.rstrip("/"), destination)
 
 
 def collection_failed(trial_dir: TaskPath) -> bool:
@@ -269,18 +276,14 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         collected = {
             (e.service or MAIN_SERVICE_NAME, e.source.rstrip("/")) for e in entries
         }
-        if not collected & _CONVENTION_ROWS:
+        if not collected & CONVENTION_ROWS:
             return True
         # Review finding shown invalid: Harbor's regrade groups rows by service and
         # source, then takes the latest row at each declared destination (regrade.py's
         # `_artifact_coverage_problems`), so a later `ok` at one destination never
         # clears a `failed` one at another destination the task also declares.
         latest = {
-            (
-                entry.service or MAIN_SERVICE_NAME,
-                entry.source.rstrip("/"),
-                entry.destination,
-            ): entry.status
+            copy_key(entry.service, entry.source, entry.destination): entry.status
             for entry in entries
         }
         if "failed" in latest.values():

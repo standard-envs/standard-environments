@@ -258,6 +258,7 @@ def _draft_validity_gate_response(
             update={
                 "quality_check_status": state.quality_check_status,
                 "quality_failed_criteria": list(state.quality_failed_criteria),
+                "start": state.start,
             }
         )
         if state.gate is not None
@@ -293,7 +294,12 @@ async def read_task_workspace(
     )
     return TaskWorkspaceRead(
         task=task_read,
-        validity_gate=await read_task_validity_gate(session, task_id),
+        validity_gate=await read_task_validity_gate(
+            session,
+            task_id,
+            principal=principal,
+            contributor_id=workspace.task.contributor_id,
+        ),
         instruction=workspace.instruction,
         task_toml=workspace.task_toml,
         config=config,

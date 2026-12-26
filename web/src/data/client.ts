@@ -73,6 +73,7 @@ import { modelOrFallback, readRunEnding, TEAM_HARNESS } from "@/lib/team-run";
 import { sandboxStageSchema, type SandboxStage } from "./runs-client";
 import type { StartEnv } from "./start-env-client";
 import { type Choices, wireLineup } from "./team-plans-client";
+import { startWireSchema } from "./start-report";
 
 export type PlatformJobStatus =
   | "pending"
@@ -1700,12 +1701,14 @@ export async function fetchApiTrial(trialId: string, devUserId?: string, { gradi
   const harbor = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {};
   const agent = typeof harbor.agent_result === "object" && harbor.agent_result !== null
     ? harbor.agent_result as Record<string, unknown> : {};
+  const start = startWireSchema.safeParse(harbor._ge_start);
   // Keep large embedded trajectories out of the metadata cache; playback can read them on demand.
   return {
     ...detail,
     hasEmbeddedTrajectory: Boolean(harbor.trajectory || harbor.rollout_details || agent.rollout_details),
     ending: readRunEnding(payload),
     ...(typeof harbor._ge_agent_trial_name === "string" ? { agentTrialName: harbor._ge_agent_trial_name } : {}),
+    ...(start.success ? { start: start.data } : {}),
     imported: importedRead(imported),
   };
 }

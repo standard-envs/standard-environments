@@ -34,6 +34,7 @@ import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
 import { TrialGradings } from "@/components/trial-gradings";
 import { TrialHumanPreference } from "@/components/trial-human-preference";
+import { StartReport } from "@/components/start-report";
 import { TrialTeam } from "@/components/trial-team";
 import {
   RunFolder,
@@ -375,6 +376,12 @@ export function TrialReview({ trialId }: { trialId: string }) {
                    where the seats and the hub wrote (`trial_artifacts.agent_phase_source`). */
                 phase={transcript?.agentPhaseFolder ? "agent" : undefined}
               />
+              {detail.data?.start ? (
+                <details className="border-t border-border px-3 py-2">
+                  <summary className="section-label cursor-pointer">What the start did</summary>
+                  <StartReport start={detail.data.start} />
+                </details>
+              ) : null}
               <Traces
                 trialId={trialId}
                 devUserId={identity.userId}
