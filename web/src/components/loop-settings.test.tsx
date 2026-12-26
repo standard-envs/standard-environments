@@ -2510,3 +2510,94 @@ it("clears legacy agent dirty marker on card unmount and field unmount alone wit
   );
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
 });
+
+it("surfaces interruption notice when an in-flight model POST fails after account switch following an accepted CLI step", async () => {
+  const user = userEvent.setup();
+  const WF_FAIL_SWITCH = "f0000000-0000-4000-8000-000000000098";
+  const SAVE_FS = `/refinement/workflows/${WF_FAIL_SWITCH}/settings`;
+  const ownerId = { userId: "user-fs-owner", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-fs-other", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseModel!: () => void;
+  let failModelOnce = true;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const saves: { path: string; body: { value: string } }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_FS}/cli`) {
+          serverCli = body.value;
+          return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+        }
+        if (path === `${SAVE_FS}/model` && failModelOnce) {
+          failModelOnce = false;
+          await new Promise<void>((resolve) => {
+            releaseModel = resolve;
+          });
+          return new Response(JSON.stringify({ detail: "Model refused during switch." }), { status: 422 });
+        }
+        if (path === `${SAVE_FS}/model`) serverModel = body.value;
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_FAIL_SWITCH, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_FAIL_SWITCH, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_FAIL_SWITCH, owner_id: ownerId.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() =>
+    expect(saves).toEqual([
+      { path: `${SAVE_FS}/cli`, body: { value: "codex" } },
+      { path: `${SAVE_FS}/model`, body: { value: "gpt-6.2-sol" } },
+    ]),
+  );
+
+  // Account switches while model POST is in flight; model POST then fails with 422.
+  view.rerender(tree(otherId));
+  await screen.findByText("Loop settings");
+  act(() => releaseModel());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Returning owner must see interruption alert and zero rogue auto-repair, then recover cleanly.
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+  expect(saves).toHaveLength(2);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});

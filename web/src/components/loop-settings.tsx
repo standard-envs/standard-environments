@@ -32,9 +32,10 @@ interface ScopeCoordinator {
   readonly failedBatchFields: Map<number, Set<string>>;
   suppressedRepair: boolean;
   inflight: number;
+  agentInflight: number;
   readonly failed: Record<string, string>;
   readonly versions: Record<string, number>;
-  readonly dirty: Map<string, Set<object>>;
+  readonly dirty: Set<string | object>;
   readonly listeners: Set<(savedNow: boolean) => void>;
 }
 
@@ -50,8 +51,6 @@ interface ScopeLifecycle {
 const SCOPE_COORDINATORS = new WeakMap<QueryClient, Map<string, ScopeCoordinator>>();
 /** Per-scope lifecycle surviving QueryClient replacement (viewer/workflow/lane key; no values or secrets). */
 const SCOPE_LIFECYCLES = new Map<string, ScopeLifecycle>();
-/** Shared owner token for timer-backed typed drafts in `ScopeCoordinator.dirty`. */
-const TIMER_DIRTY = {};
 const INTERRUPTED_NOTICE = "Account changed during a save; review the current settings and choose again.";
 
 /** Return the coordinator map for *client*, creating one on first use. */
@@ -100,31 +99,15 @@ function coordinatorFor(client: QueryClient, scopeKey: string): ScopeCoordinator
       failedBatchFields: new Map(),
       suppressedRepair: false,
       inflight: 0,
+      agentInflight: 0,
       failed: {},
       versions: {},
-      dirty: new Map(),
+      dirty: new Set(),
       listeners: new Set(),
     };
     map.set(scopeKey, scope);
   }
   return scope;
-}
-
-/** Record or clear one mounted draft owner's dirty marker for *field* without disturbing others. */
-function setDirty(scope: ScopeCoordinator, field: string, dirty: boolean, owner: object = TIMER_DIRTY): void {
-  if (dirty) {
-    let owners = scope.dirty.get(field);
-    if (!owners) {
-      owners = new Set();
-      scope.dirty.set(field, owners);
-    }
-    owners.add(owner);
-    return;
-  }
-  const owners = scope.dirty.get(field);
-  if (!owners) return;
-  owners.delete(owner);
-  if (owners.size === 0) scope.dirty.delete(field);
 }
 
 /** Drop an idle coordinator once no in-flight saves, listeners, refusals, dirty drafts or repair state remain. */
@@ -265,7 +248,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       for (const [field, entry] of pending) {
         clearTimeout(entry.timer);
         if (allowFlush) entry.flush();
-        else setDirty(scope, field, false);
+        else scope.dirty.delete(field);
       }
       pruneCoordinator(client, scopeKey, scope);
     };
@@ -282,7 +265,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     try {
       await saveRefinementSetting(workflowId, field, value, lane);
       delete scope.failed[field];
-      if (!timersRef.current[field] && scope.versions[field] === version) setDirty(scope, field, false);
+      if (!timersRef.current[field] && scope.versions[field] === version) scope.dirty.delete(field);
       if ((field === "group" || field === "master_start") && !isViewerClientRetired(client)) {
         const refetchType = viewerStillActive() ? "active" : "none";
         void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId), refetchType });
@@ -312,6 +295,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     if (isAgent) {
       // Record pending synchronously before dispatch so a fresh remount cannot auto-repair before response.
       life.pendingAgentBatches += 1;
+      scope.agentInflight += 1;
       if (writesCli) dependsOn = undefined;
       else if (writesModel && scope.pendingCliBatchId !== null) dependsOn = { batchId: scope.pendingCliBatchId, field: "cli" };
       else if (!writesModel && scope.pendingModelBatchId !== null) dependsOn = { batchId: scope.pendingModelBatchId, field: "model" };
@@ -361,21 +345,25 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               anySucceeded = true;
             } else {
               ok = false;
-              for (const [name] of entries.slice(i)) failedFields.add(name);
-              scope.failedBatchFields.set(id, failedFields);
+              if (isAgent) {
+                for (const [name] of entries.slice(i)) failedFields.add(name);
+                scope.failedBatchFields.set(id, failedFields);
+              }
               break;
             }
           }
           if (anySucceeded) {
-            const partialSwitch = viewerSwitched && skippedBySwitch.length > 0;
-            if (isAgent && !viewerSwitched && failedFields.size === 0) {
+            const viewerInactive = viewerSwitched || !viewerStillActive();
+            const partialSwitch =
+              isAgent && viewerInactive && (skippedBySwitch.length > 0 || failedFields.size > 0);
+            if (isAgent && !viewerInactive && failedFields.size === 0) {
               const life = SCOPE_LIFECYCLES.get(scopeKey);
               if (life) life.interrupted = false;
             }
             if (partialSwitch) {
               lifecycleFor(scopeKey).interrupted = true;
             }
-            if (viewerStillActive()) {
+            if (!viewerInactive) {
               await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
             } else {
               const views = SCOPE_LIFECYCLES.get(scopeKey)?.views;
@@ -387,13 +375,16 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
             }
           }
         } finally {
+          const viewerInactive = viewerSwitched || !viewerStillActive();
           if (isAgent) {
             if (scope.pendingCliBatchId === id) scope.pendingCliBatchId = null;
             if (scope.pendingModelBatchId === id) scope.pendingModelBatchId = null;
-            if (!viewerSwitched) {
+            if (!viewerInactive) {
               if (failedFields.has("cli") || failedFields.has("model")) scope.suppressedRepair = true;
               else if (writesModel || (writesCli && !writesModel)) scope.suppressedRepair = false;
             }
+            scope.agentInflight = Math.max(0, scope.agentInflight - 1);
+            if (scope.agentInflight === 0) scope.failedBatchFields.clear();
             const life = SCOPE_LIFECYCLES.get(scopeKey);
             if (life) life.pendingAgentBatches = Math.max(0, life.pendingAgentBatches - 1);
             pruneLifecycle(scopeKey);
@@ -405,11 +396,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       });
     const tracked = run.finally(() => {
       const currentLife = SCOPE_LIFECYCLES.get(scopeKey);
-      const isLastOnChain = currentLife?.chains.get(queueKey) === tracked;
-      if (isLastOnChain) currentLife.chains.delete(queueKey);
-      if (queueKey === "agent" && (isLastOnChain || scope.inflight === 0)) {
-        scope.failedBatchFields.clear();
-      }
+      if (currentLife?.chains.get(queueKey) === tracked) currentLife.chains.delete(queueKey);
       pruneLifecycle(scopeKey);
       pruneCoordinator(client, scopeKey, scope);
     });
@@ -454,7 +441,9 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     markDirty: (field, dirty, owner) => {
       const scope = coordinatorFor(client, scopeKey);
       scope.versions[field] = (scope.versions[field] ?? 0) + 1;
-      setDirty(scope, field, dirty, owner);
+      const key = owner ?? field;
+      if (dirty) scope.dirty.add(key);
+      else scope.dirty.delete(key);
       notifyScope(scope, false);
       if (!dirty) pruneCoordinator(client, scopeKey, scope);
     },
