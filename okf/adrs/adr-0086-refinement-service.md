@@ -3,13 +3,14 @@ type: adr
 title: "ADR-0086: One separate private service refines workflows"
 description: "One private service with its own build and deploy may run beside the app. The app keeps the pages, access, keys, balance and GitHub access, and each side proves who it is on every call to the other."
 tags: [adr, hosting, workflows, authorization]
-timestamp: "2026-12-22"
+timestamp: "2026-12-25"
 status: stable
 related:
   - "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
   - "okf/adrs/adr-0083-combined-hosted-release.md"
   - "okf/adrs/adr-0046-prepaid-launch-gate.md"
   - "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  - "okf/adrs/adr-0100-workflows-and-refinements-pages-are-the-local-dashboards.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1356"
   - "https://linear.app/standard-environments/issue/STA-1241"
@@ -98,7 +99,9 @@ processes that serve every page.
    service holds for it: its jobs are told to stop at once and the rest goes 30 days later
    ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)).
 8. **Without the service.** A copy of the app with no service address shows none of this:
-   no page, no button, no error.
+   no page, no button, no error. Changed on 2026-12-25 for the Workflows levels alone: they are
+   to show from the app's own rows, with refinement's controls off
+   ([ADR-0100](adr-0100-workflows-and-refinements-pages-are-the-local-dashboards.md)).
 9. **One download.** A workflow's owner can download everything kept of it, the service's
    part included, as one zip (STA-1417). The app asks for that part with the call of
    decision 3 and stores none of it. When the service gives no answer there is no download,
