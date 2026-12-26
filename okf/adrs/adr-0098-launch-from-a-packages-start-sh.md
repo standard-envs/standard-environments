@@ -112,9 +112,18 @@ name with another is written by its own name. So Cursor picked for a Grok agent 
 package calls `cursor-agent` arrives as `cursor-cli`, with no command. A login becomes entries of `start_sh.env`,
 so it travels as every other login there does. The machine sets the fields in the run's
 own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
-that file, and the stored version never changes. The page writes the judge to
-`start_sh.env`, so a launch from it that names a judge is graded in place. An agent nobody changed keeps the package's CLI, model, effort and
-login.
+that file, and the stored version never changes. An agent nobody changed keeps the
+package's CLI, model, effort and login.
+
+When `task.toml` has a separate verifier and no `[[steps]]`, the page uses the ordinary
+judge picker and sends the judge in `env` and `judge_credential_id`, for a package with no
+team too. It fills in the default login and holds Start while the picked judge has none.
+Self-hosted judges are left out, as they take no login. Otherwise the script grades: the
+page offers what a script can take, asks for no login, and writes the judge to
+`start_sh.env`. The page cannot tell when the images or the Compose file make the launcher
+grade. The API then writes the picked login into `.env`. A sign-in that is a file does not
+fit there, nor does a Codex judge's API proxy, whose address needs `/v1` added. A judge only
+our gateway serves cannot be reached from there. None of these three judges can run then.
 
 Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's

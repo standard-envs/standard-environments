@@ -6133,8 +6133,9 @@ has `args` or when `start_sh.env` holds a judge selector, a `JUDGE_ENV_*` name o
 name `[verifier.env]` requires that is not in `env`, not a judge name the runner leaves empty
 (`JUDGE_FILL_NAMES`) and not a saved task secret: `REWARDKIT_JUDGE` when no judge is picked. It
 writes the judge's names into `start_sh.env`, and its login's names only for a launcher
-that grades. The task page sends the judge in `start_sh.env`, so its launches that name one
-are graded in place. `resolve_sandbox` also stores `STANDARD` when the request names no
+that grades. The task page sends the judge in `env` and `judge_credential_id` when the task
+has a separate verifier and no `[[steps]]` (`siteCanGrade`), and in `start_sh.env` otherwise.
+`resolve_sandbox` also stores `STANDARD` when the request names no
 `sandbox.provisioning_model`, whatever the deployment's default, since Batch reruns a
 preempted SPOT task and the launcher would start the whole team again. A request that names
 no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes the task

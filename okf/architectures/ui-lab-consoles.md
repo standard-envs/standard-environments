@@ -95,19 +95,24 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - **Run discovery**: published-task and draft workbenches re-read the active job when one of the viewer's runs appears, finishes or goes (a `user_runs:` live event, `okf/architectures/live-events.md`), and the shown job when it changes (`job:`). The web lookup asks `GET /jobs/active` with `empty_if_idle=true`, so no active run answers 204 and the page shows Set up a run; a request without it still answers 404 with the no-active-job detail, and the page reads that the same way (2026-12-12, STA-875). Launching from the page refreshes discovery immediately; a run started elsewhere appears as soon as its job is written. An exact-run page skips discovery and stops listening to its job once terminal. On a run someone else started, an account that is not an admin gets New run and no Cancel (2026-12-08, STA-598).
 - Recheck readiness in Set up a run refreshes the lane picker on both task and draft workbenches.
 - **Run the package's start.sh (`/tasks/{id}`, STA-1585)**: `StartShSetup` (`components/start-sh-setup.tsx`) sits over
-  Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and shows
-  its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it shows a form with
-  one row per `.env` name (a saved login or a typed value, the commented names folded, and an added name), and the
-  header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
-  (`TeamSetup`) over the form, which takes the place of Rounds, Max concurrent trials and Preview trials; the Preview only
-  chip, the trial count and Download TOML go too. A task with no team shows the form in place of the agent, judge and
-  lane pickers. The form's Run sends `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names, and the
-  agents changed as `team_lineup`. The judge picker fills its own names (`judgeNames`), so the form does not ask for
-  them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled in.
-  Switching the option loses nothing picked or typed. An edit made in the panel while it is on changes that agent alone
-  (`editedChoices`), so another agent keeps a pick start.sh cannot take for an ordinary run. When the team cannot be read,
-  the form stays under Retry team setup, without the panel's picks. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the
-  API runs a stored version's launcher only.
+  Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and
+  shows its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it shows a
+  form with one row per `.env` name (a saved login or a typed value, the commented names folded, and an added name), and
+  the header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
+  (`TeamSetup`) over the form, which takes the place of Rounds, Max concurrent trials and Preview trials; the Preview
+  only chip, the trial count and Download TOML go too. A task with no team shows the form in place of the agent and lane
+  pickers, under the judge picker when the site grades (`StartShAlone`). The form's Run sends `team-harness` on
+  `gcpbatch` with `start_sh.env`, leaving out empty names, and the agents changed as `team_lineup`. Where the task's own
+  file lets our grader grade (`siteCanGrade`: a separate verifier and no `[[steps]]`; STA-1597, 2026-12-25), the judge
+  picker is the ordinary one: none in place of Task default, the default login filled in, a sign-in that is a file
+  offered, and Run held while a picked judge has no login. The judge then goes in the request's `env` and
+  `judge_credential_id`. Where the script grades, the picker keeps to what the script can take. Either way the judge
+  picker fills its own names (`judgeNames`), so the form does not ask for them, and its value wins over the same name
+  added by hand. A refused start keeps the form and what was filled in. Switching the option loses nothing picked or
+  typed. An edit made in the panel while it is on changes that agent alone (`editedChoices`), so another agent keeps a
+  pick start.sh cannot take for an ordinary run. When the team cannot be read, the form stays under Retry team setup,
+  without the panel's agents, and with the judge picker when the site grades. The list of logins re-reads on the
+  viewer's `credentials:` live event. Drafts do not offer it: the API runs a stored version's launcher only.
 - **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
   an agent nobody changed shows the package's CLI, model and effort, and Task default as its login. A changed one keeps
   Task default until a login is picked, also when several fit and an ordinary card would ask for one, and names an effort
@@ -126,11 +131,11 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
     list is that gateway's, such as pi for the owner, offers no model. An agent put on such a route before the option
     went on shows Task default;
   - for an agent, each login `GET /tasks/{id}/start-env` does not list for its CLI (`agent_logins`);
-  - each judge only our gateway serves (`graderCanCall`): one that needs no saved login, or whose route prefix holds
-    a `/`, as the gateway's own do;
-  - for the judge, each login the same answer does not list (`judge_logins`), because the stored task's verifier network
-    does not allow its address or it cannot be written as plain variables. A `task.toml` Harbor cannot read lists none.
-    A judge picked while the option is on starts on Task default.
+  - each judge that needs no saved login, such as a self-hosted one, and where the script grades each other one only our
+    gateway serves, whose route prefix holds a `/` (`graderCanCall`);
+  - for the judge, where the script grades, each login the same answer does not list (`judge_logins`), because the
+    stored task's verifier network does not allow its address or it cannot be written as plain variables. A
+    `task.toml` Harbor cannot read lists none. A judge picked while the option is on then starts on Task default.
 - The retained-run toolbar wraps its grading actions within the run pane, including Recheck readiness.
   The workbench places the shared grading control's judge picker in a scrollable panel
   that stays reachable when task.toml shares the pane.
