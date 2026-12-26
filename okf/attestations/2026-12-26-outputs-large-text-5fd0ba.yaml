@@ -60,3 +60,17 @@
   status: pass
   method: "Read the sentences on what a first page reads, as reworded, against list_artifacts, _output_catalog, _run_serves and _run_file_read. The rest of the note was not re-read."
   details: "A first page also reads the head of each loose output over the member cap."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:41:15.416163Z"
+  kind: reread
+  status: pass
+  method: "Re-read at 75307102a after the by-name lookup change: the large-output paragraph against classify, _output_catalog, _run_serves, _run_file_read, open_artifact_download, _run_entry_download, _manifest_row and _stored_entry, trial_slice and trial_readable_to. The rest of the note was not re-read."
+  details: "Outputs downloads a text output over the member cap, without a preview."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:41:17.713369Z"
+  kind: reread
+  status: pass
+  method: "Re-read at 75307102a after the by-name lookup change: the sentences on what a first page reads against list_artifacts, _output_catalog, _run_serves and _run_file_read. The rest of the note was not re-read."
+  details: "A first page also reads the head of each loose output over the member cap."
