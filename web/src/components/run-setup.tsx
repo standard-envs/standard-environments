@@ -706,7 +706,13 @@ export function useRunSetupController(
   >(new Map());
   const [sandboxProvider, setSandboxProvider] =
     useState<SandboxProvider>("docker");
-  const [sandboxDiskGb, setSandboxDiskGb] = useState<number | undefined>();
+  // The disk stays with the lane it was typed for: a lane that sizes none refuses it and shows no field.
+  const [disk, setDisk] = useState<{ lane: SandboxProvider; gb: number }>();
+  const sandboxDiskGb = disk?.lane === sandboxProvider ? disk.gb : undefined;
+  const setSandboxDiskGb = useCallback(
+    (gb: number | undefined) => setDisk(gb === undefined ? undefined : { lane: sandboxProvider, gb }),
+    [sandboxProvider],
+  );
   const judge = useJudgeSetup(devUserId);
   const {
     judgeSources,

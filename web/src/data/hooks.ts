@@ -367,19 +367,9 @@ export function usePlatformRun(
 
   const launchAsync = launch.mutateAsync;
   const start = useCallback(
-    async ({
-      selection,
-      model,
-      agentOptions,
-      credentialId,
-      judgeCredentialId,
-      env,
-      sandbox,
-      gateway,
-      compaction,
-      startEnv,
-      teamSeats,
-    }: RunLaunchRequest) => {
+    async ({ selection, model, ...picks }: RunLaunchRequest) => {
+      // Every other field is forwarded; one `StartRunInput` does not name fails the type check.
+      const sent: Pick<api.StartRunInput, keyof typeof picks> = picks;
       const requestKey = `${subjectKey}\u0000${devUserId}`;
       setPending((current) => ({
         ...current,
@@ -405,15 +395,7 @@ export function usePlatformRun(
                   providerModelId: target.providerModelId,
                 })),
               }),
-          ...(agentOptions ? { agentOptions } : {}),
-          ...(credentialId ? { credentialId } : {}),
-          ...(judgeCredentialId ? { judgeCredentialId } : {}),
-          ...(env ? { env } : {}),
-          ...(sandbox ? { sandbox } : {}),
-          ...(gateway ? { gateway } : {}),
-          ...(compaction ? { compaction } : {}),
-          ...(startEnv ? { startEnv } : {}),
-          ...(teamSeats ? { teamSeats } : {}),
+          ...sent,
         });
         await queryClient.invalidateQueries({
           queryKey: queryKeys.activeRun(subjectKey, devUserId),

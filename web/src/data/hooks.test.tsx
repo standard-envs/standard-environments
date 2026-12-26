@@ -20,6 +20,7 @@ import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
 import { settingsLayout } from "./layouts";
+import type { RunLaunchRequest } from "./run-setup";
 import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { createQueryClient } from "@/lib/query-client";
 import { MODULE_REGISTRY } from "@/modules/registry";
@@ -991,6 +992,40 @@ describe("usePlatformRun", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("launches with every field the run setup holds", async () => {
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
+    vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
+    const start = vi.spyOn(api, "startRun").mockResolvedValue(pendingJob);
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => usePlatformRun(fixtures.TASK_ID, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(mounted.result.current.canStart).toBe(true));
+    // Required, so a field added to the request fails the type check until it is listed here.
+    const held: Required<Omit<RunLaunchRequest, "selection" | "model">> = {
+      agentOptions: { reasoning_effort: "high" },
+      credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+      judgeCredentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      env: { REWARDKIT_JUDGE: "codex" },
+      sandbox: "gcpbatch",
+      sandboxDiskGb: 80,
+      gateway: "litellm",
+      compaction: { codex: true },
+      startEnv: { JUDGE: { value: "claude-code" } },
+      teamSeats: {},
+    };
+
+    await act(async () => {
+      await mounted.result.current.start({ selection: "codex", model: "openai/gpt-5.4", ...held });
+    });
+
+    expect(start.mock.calls[0]?.[0]).toEqual({
+      taskId: fixtures.TASK_ID,
+      agent: "codex",
+      model: "openai/gpt-5.4",
+      ...held,
+    });
   });
 
   it("tracks a launched job through server authority without browser storage", async () => {

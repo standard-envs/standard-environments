@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:45.413806Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against useRunSetupController (web/src/components/run-setup.tsx), usePlatformRun.start (web/src/data/hooks.ts), sandboxBody and startRun (web/src/data/client.ts) and SandboxSelection (services/api/src/ge_api/schemas.py); the new boot disk test in tasks/[id]/workbench.test.ts fails without the fix and without the lane rule, and passes with both. The rest of the note was not re-read."
+  details: "The task and draft pages now send the picked boot disk, only while the lane it was typed for is picked."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/t6-boot-disk"
+  at: "2026-12-26T05:01:49.096630Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for boot disk, disk_gb, sandboxDiskGb, usePlatformRun, useRunSetupController, run setup, run-setup, sandbox., startRun, start(), RunLaunchRequest, hooks.ts and the task page's Run: no passage says what the task or draft page sends when a run starts. Not re-read otherwise."
+  details: "usePlatformRun.start forwards every run setup field, and run setup keeps the boot disk with its lane."
