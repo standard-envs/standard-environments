@@ -229,7 +229,8 @@ class LiveTrialPublisher:
         as in `publish`."""
         previous = _batch_progress(read_latest_step_batch(trial))
         latest: LiveStreamMeta | None = None
-        for _ in range(_MAX_FINAL_DRAIN_POLLS):
+        max_polls = _MAX_FINAL_DRAIN_POLLS + 2 * len(_declared_steps(task_dir))
+        for _ in range(max_polls):
             latest = self.publish(
                 trial,
                 job_id=job_id,

@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 
 import ge_core.live.native_tail as native_tail_module
+import ge_core.live.publisher as publisher_module
 import ge_core.live_trajectory as live_trajectory_module
 from ge_cli_core.scrubber import Scrubber
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
@@ -1185,3 +1186,61 @@ def test_multistep_confinement_refuses_symlinks_and_seals_terminal(
     ]
     assert read_meta(ok_trial) is not None
     assert not (ok_trial / ".ge-live" / "step-state.json").exists()
+
+
+def test_inspect_trial_steps_allows_declared_steps_past_native_entry_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`inspect_trial_steps` imposes no MAX_NATIVE_ENTRIES cap on `trial/steps/`."""
+    monkeypatch.setattr(native_tail_module, "MAX_NATIVE_ENTRIES", 2)
+    declared = ("s1", "s2", "s3", "s4")
+    trial = tmp_path / "task__trial"
+    for name in declared:
+        _start_step_dirs(trial, name)
+        (trial / "steps" / name / "agent" / "a.txt").write_text("ok", encoding="utf-8")
+
+    state = native_tail_module.inspect_trial_steps(trial, declared)
+
+    assert state.existing == frozenset(declared)
+    assert state.archived_agent == frozenset(declared)
+    assert state.has_undeclared is False
+
+
+def test_drain_completes_all_declared_step_archives_past_base_poll_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`drain()` scales past `_MAX_FINAL_DRAIN_POLLS` so every step seals whole."""
+    monkeypatch.setattr(publisher_module, "_MAX_FINAL_DRAIN_POLLS", 2)
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    declared = [(f"step-{i}", f"Prompt {i}.\n") for i in range(4)]
+    task = _make_multistep_task(tmp_path, declared, live_log="agent/team.log")
+    trial = _make_trial(output_dir, task, agent_name="team-harness")
+    for i, (name, _) in enumerate(declared):
+        _start_step_dirs(trial, name)
+        (trial / "steps" / name / "agent" / "team.log").write_text(
+            f"10:00:0{i}  lead  step {i}\n", encoding="utf-8"
+        )
+        (trial / "steps" / name / "verifier" / "test-stdout.txt").write_text(
+            f"v{i}\n", encoding="utf-8"
+        )
+
+    job_id = uuid4()
+    sealed = TrialWatcher().reconcile_job(
+        output_dir,
+        job_id=job_id,
+        trial_ids={trial.name: uuid4()},
+        state=LiveStreamState.COMPLETE,
+    )
+
+    assert len(sealed) == 1
+    assert sealed[0].state is LiveStreamState.COMPLETE
+    steps = read_steps(trial)
+    agent_msgs = [s["message"] for s in steps if s["source"] == "agent"]
+    verifier_msgs = [
+        s["message"]
+        for s in steps
+        if s["source"] == "system" and s["message"] != "Verifier started."
+    ]
+    assert agent_msgs == [f"10:00:0{i}  lead  step {i}\n" for i in range(4)]
+    assert verifier_msgs == [f"v{i}\n" for i in range(4)]
