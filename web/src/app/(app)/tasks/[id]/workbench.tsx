@@ -730,6 +730,7 @@ export function Workbench({
               start={startPackage}
               disabled={runBlocked}
               refusal={taskRunRefusal ?? run.unavailableReason}
+              verifierModes={task.verifierModes}
             >{(startSh) =>
             <TeamSetup devUserId={identity.userId} tasks={[task]} startSh={startSh}>
               <EmptyRun

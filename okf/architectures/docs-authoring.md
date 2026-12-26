@@ -616,7 +616,8 @@ who grades the run and when the script does (`start_sh_grading`, STA-1597), what
 and what a regrade does. "Pick its agents and judge" follows: what the team panel's
 picks change in the run's `task.toml`, when an agent needs an effort and Run start.sh
 waits for it, the names a picked login and judge are written
-under, which this guide alone lists, what the trial page shows of the judge and what Retry
+under, which this guide alone lists, when the judge picker is an ordinary run's (`siteCanGrade`),
+what the trial page shows of the judge and what Retry
 grading takes from it, and what is not offered. The `start_sh` request of
 `POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
 hold, what may stand beside it, and that a regrade of a run its script graded checks the task's images first and what its 409

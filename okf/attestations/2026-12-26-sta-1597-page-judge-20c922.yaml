@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:43.527231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:46.103504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:49.197418Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:53.448010Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:55.992528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:27.192610Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh launch section's changed sentence against siteCanGrade (web/src/lib/start-sh-picks.ts) and judgePanel (web/src/components/team-planner.tsx). The rest of the note was not re-read."
+  details: "The task page sends a start.sh run's judge in env and judge_credential_id when the task has a separate verifier and no steps."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:30.039783Z"
+  kind: reread
+  status: pass
+  method: "Read the two start.sh bullets against start-sh-setup.tsx, team-planner.tsx and start-sh-picks.ts, and walked the task page of three made-up packages on this worktree's servers. The rest of the note was not re-read."
+  details: "Where the site can grade, the start.sh judge picker is the ordinary one, for a package with no team too, and its judge goes in the ordinary fields."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:33.198695Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the Import from GitHub guide against the guide's start.sh sections as changed. The rest of the note was not re-read."
+  details: "Names siteCanGrade, which decides whether the guide's judge picker text is an ordinary run's."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:35.901438Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs on the page against siteCanGrade, startShJudge, judgeRequest, judgePanel and StartShAlone, and against start_env.start_sh_grading for what the API writes when the script grades. The rest was not re-read."
+  details: "Says which judge picker the page shows, where the judge goes, and which picks cannot run when the launcher grades after all."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:40.745645Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for judge and planner and read those lines against team-planner.tsx. The rest of the note was not re-read."
+  details: "A start.sh run's judge goes to our grader when the site grades it."
