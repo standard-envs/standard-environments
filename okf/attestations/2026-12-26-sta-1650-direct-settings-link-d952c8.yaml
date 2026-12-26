@@ -9,6 +9,13 @@
   by: "antigravity/sta-1650-direct-settings-link"
   at: "2026-12-26T16:54:41.537826Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read lines 335-370 (added direct links summary sentence at 354-355) against tasks-agent-traces-loop-settings-links-p in services/api/src/ge_api/docs_seed/tasks.json:132 (lines 130-137 read post-edit) and pytest test_docs_seed_content.py + test_docs_seed_guides.py (132 passed, 9 warnings in 18.61s). Rest of note not read."
-  details: "Index tasks-agent-traces-loop-settings-links-p with space, plus and percent encoding examples after rebasing onto origin/main 3e0328326."
+  details: "Index tasks-agent-traces-loop-settings-links-p with space, plus and percent encoding examples after rebasing onto origin/main 3e0328326.\nRetraction: Superseded after orchestrator copy edit to tasks-agent-traces-loop-settings-links-p in services/api/src/ge_api/docs_seed/tasks.json:132."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1650-direct-settings-link"
+  at: "2026-12-26T17:01:30.423275Z"
+  kind: reread
+  status: pass
+  method: "Read lines 350-358 post-edit (direct links summary sentence at 354-355) against tightened tasks-agent-traces-loop-settings-links-p in services/api/src/ge_api/docs_seed/tasks.json:132 (lines 130-136 read post-edit) and pytest test_docs_seed_content.py + test_docs_seed_guides.py (132 passed, 9 warnings in 11.37s). Rest of note not read."
+  details: "Confirm docs-authoring.md summary still accurately indexes the tightened tasks-agent-traces-loop-settings-links-p copy."
