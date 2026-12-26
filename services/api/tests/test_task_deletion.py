@@ -243,6 +243,47 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
     assert "submitted_by" not in compiled
 
 
+async def test_version_removal_rechecks_the_shared_scope_a_private_group_joins(
+    monkeypatch,
+):
+    """A private captured scope also resets the benchmark's shared groups."""
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.services import task_deletion
+
+    benchmark_id = uuid4()
+    session = AsyncMock()
+    scopes = Mock(all=Mock(return_value=[(benchmark_id, "owner-1", True, "local")]))
+    empty = Mock(all=Mock(return_value=[]))
+
+    def answer(statement, *_a, **_k):
+        """The scope read selects the benchmark first; the run read selects org."""
+        first = (
+            next(iter(statement.selected_columns), None)
+            if isinstance(statement, sa.Select)
+            else None
+        )
+        return (
+            scopes if getattr(first, "name", None) == "custom_benchmark_id" else empty
+        )
+
+    session.execute = AsyncMock(side_effect=answer)
+    session.scalars.return_value = []
+    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
+    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
+    task = Task(task_id=uuid4(), org="acme", name="report", version=2)
+    await task_deletion.remove_version(session, task, [])
+    (reset,) = [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Update)
+        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
+    ]
+    compiled = " ".join(str(reset.compile()).split())
+    assert "submitted_by = :submitted_by_1" in compiled
+    assert "NOT (run_groups.owner_only IS true" in compiled
+
+
 async def test_version_removal_skips_the_reset_when_no_scope_held_it(monkeypatch):
     """No captured pin of the deleted version means no surviving pin is reset."""
     from unittest.mock import AsyncMock, Mock

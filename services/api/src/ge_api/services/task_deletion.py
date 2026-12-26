@@ -32,10 +32,7 @@ from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.benchmark_access import private_group
 from ge_api.services.bundles import lock_task_identities
 from ge_api.services.fork_run_returns import undo_return
-from ge_api.services.human_review_access import (
-    lock_review_families,
-    task_versions,
-)
+from ge_api.services.human_review_access import lock_review_families, task_versions
 from ge_api.services.job_deployment import launch_deployment
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
@@ -487,10 +484,8 @@ async def remove_version(
             .distinct()
         )
     ).all()
-    # A group the deleted version made private joins the benchmark's shared
-    # scope once its draft revision cascades away, so those groups count too.
-    # Kept as a subquery: a scope's groups go back to the reset as SQL, not as
-    # one bind parameter per group.
+    # A group this version made private joins the shared scope once its draft
+    # revision cascades away, so that scope's groups are selected too.
     affected_groups = (
         sa.select(RunGroup.group_id)
         .where(
