@@ -1,0 +1,769 @@
+{
+  "format": 1,
+  "settings": [
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "target",
+      "type": "label",
+      "label": "Target",
+      "help": "What each round refines. A round works in a new worktree of its repo and opens nothing until its plan is approved (or at once, with Stop at = pull request). With no target, runs wait.",
+      "placeholder": null,
+      "choices": null,
+      "value": "not set",
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "linear",
+      "type": "text",
+      "label": "Linear",
+      "help": "Linear issues or projects every round also reads, such as the board the lanes work from. Each round already looks up the issues its run worked and reads their handoffs.",
+      "placeholder": "STA-123, or a project or issue link",
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "stop_at",
+      "type": "choice",
+      "label": "Stop at",
+      "help": "Where a separate lane's round stops. A lane in the group stops at its plan, and the master's Stop at applies.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "plan",
+          "label": "The plan, for you to review"
+        },
+        {
+          "value": "pr",
+          "label": "A pull request, built and opened (never merged)"
+        }
+      ],
+      "value": "plan",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "group",
+      "type": "choice",
+      "label": "New lanes",
+      "help": "What a lane does until its row picks otherwise, a lane first seen included. Group: its round stops at its plan and the master combines it. Group after review: its plan waits for you in Review, and Send to the master puts it in, with your comments. Separate: its round is its own and stops at Stop at.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "on",
+          "label": "Group"
+        },
+        {
+          "value": "review",
+          "label": "Group after review"
+        },
+        {
+          "value": "off",
+          "label": "Separate"
+        }
+      ],
+      "value": "off",
+      "set": true,
+      "inherited_from": "workflow",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "master_start",
+      "type": "choice",
+      "label": "Master starts",
+      "help": "On its own: once every lane in the group that is on has a finished plan (a failed one is tried once more), the master plans from all of them. When you press: the plans wait in the group, so you can review and send each one, and the master plans only when you press Plan the master now.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "auto",
+          "label": "On its own, once every lane in the group is in"
+        },
+        {
+          "value": "button",
+          "label": "When you press Plan the master now"
+        }
+      ],
+      "value": "auto",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "master_stop_at",
+      "type": "choice",
+      "label": "Master stops at",
+      "help": "Where the master round stops.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "plan",
+          "label": "The plan, for you to review"
+        },
+        {
+          "value": "pr",
+          "label": "A pull request, built and opened (never merged)"
+        }
+      ],
+      "value": "plan",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "master_planners",
+      "type": "number",
+      "label": "Master planner helpers",
+      "help": "How many helper agents the master's planner may start. With 0 it reads every lane plan itself.",
+      "placeholder": "0",
+      "choices": null,
+      "value": 0,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "master_builders",
+      "type": "number",
+      "label": "Master helper builders",
+      "help": "How many helper agents may edit beside the master's builder. With 0 it makes every change itself.",
+      "placeholder": "0",
+      "choices": null,
+      "value": 0,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "cli",
+      "type": "choice",
+      "label": "Agent CLI",
+      "help": "What each round's planner and builder run on.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "claude",
+          "label": "Claude Code",
+          "models": [
+            {
+              "value": "claude-opus-5-5",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-opus-5-6",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-fable-5-2",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-sonnet-5-5",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-haiku-5-5",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ]
+        },
+        {
+          "value": "codex",
+          "label": "Codex",
+          "models": [
+            {
+              "value": "gpt-6.3-astra",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent"
+              ]
+            },
+            {
+              "value": "gpt-6.2-sol",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra"
+              ]
+            }
+          ]
+        },
+        {
+          "value": "agy",
+          "label": "Antigravity (agy)",
+          "models": [
+            {
+              "value": "gemini-4-neon",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ]
+            }
+          ]
+        }
+      ],
+      "value": "claude",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "model",
+      "type": "model",
+      "label": "Model",
+      "help": "The planner's and the builder's model.",
+      "placeholder": null,
+      "choices": null,
+      "value": "claude-opus-5-5",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "effort",
+      "type": "effort",
+      "label": "Effort",
+      "help": "How hard the model reasons. With none picked, Antigravity runs at high, where the model has it.",
+      "placeholder": null,
+      "choices": null,
+      "value": "",
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "compact_at",
+      "type": "number",
+      "label": "Compact at",
+      "help": "The percent of its 1M-token context window a Claude planner or builder fills before it compacts. 80 is about 800K. Codex and agy compact as they do by default.",
+      "placeholder": "80",
+      "choices": null,
+      "value": 80,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "planners",
+      "type": "number",
+      "label": "Planner helpers",
+      "help": "How many helper agents a round's planner may start to read the run's agents, a whole seat each. With 0 it reads them all itself.",
+      "placeholder": "1",
+      "choices": null,
+      "value": 1,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "builders",
+      "type": "number",
+      "label": "Helper builders",
+      "help": "How many helper agents may edit beside a separate lane's builder. With 0 it reads and makes every change itself; more split the files between them.",
+      "placeholder": "0",
+      "choices": null,
+      "value": 0,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "brief",
+      "type": "long_text",
+      "label": "Brief",
+      "help": "What each round is asked to look for. The run's traces and board come with it.",
+      "placeholder": "Cleared, the brief goes back to the default.",
+      "choices": null,
+      "value": null,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "wrong",
+      "type": "long_text",
+      "label": "What went wrong",
+      "help": "Each point goes to the planner as written, as on the build form; the plan gives each a cause and a fix.",
+      "placeholder": "Optional: points to fix every round, such as lanes stopped without reporting back",
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "notes",
+      "type": "long_text",
+      "label": "Notes",
+      "help": "Anything else each round's planner should know.",
+      "placeholder": "Optional",
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "rules",
+      "type": "long_text",
+      "label": "Rules for this repo",
+      "help": "The planner and the builder hold to these like the repo's own rules files. Every round already follows those files, and gives a new way to do something the old way's checks.",
+      "placeholder": "Optional: rules only this target has, such as testing every option order its CLI accepts",
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "extras",
+      "type": "folders",
+      "label": "Skills and plugins to bundle",
+      "help": "Folders in the linked repository that each round reads and plans with.",
+      "placeholder": "Optional: one folder a line",
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": null,
+      "name": "hide_off",
+      "type": "choice",
+      "label": "Hide the lanes that are off",
+      "help": "Kept for this workflow.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "on",
+          "label": "Hidden"
+        },
+        {
+          "value": "off",
+          "label": "Shown"
+        }
+      ],
+      "value": "off",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "target",
+      "type": "label",
+      "label": "Target",
+      "help": "What each round refines. A round works in a new worktree of its repo and opens nothing until its plan is approved (or at once, with Stop at = pull request). With no target, runs wait.",
+      "placeholder": null,
+      "choices": null,
+      "value": "not set",
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "linear",
+      "type": "text",
+      "label": "Linear",
+      "help": "Linear issues or projects every round also reads, such as the board the lanes work from. Each round already looks up the issues its run worked and reads their handoffs.",
+      "placeholder": null,
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "stop_at",
+      "type": "choice",
+      "label": "Stop at",
+      "help": "Where a separate lane's round stops. A lane in the group stops at its plan, and the master's Stop at applies.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "plan",
+          "label": "The plan, for you to review"
+        },
+        {
+          "value": "pr",
+          "label": "A pull request, built and opened (never merged)"
+        }
+      ],
+      "value": "plan",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "group",
+      "type": "choice",
+      "label": "Grouping",
+      "help": "Group: its round stops at its plan and the master combines it. Group after review: its plan waits for you in Review, and Send to the master puts it in, with your comments. Separate: its round is its own and stops at Stop at.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "on",
+          "label": "Group"
+        },
+        {
+          "value": "review",
+          "label": "Group after review"
+        },
+        {
+          "value": "off",
+          "label": "Separate"
+        }
+      ],
+      "value": "off",
+      "set": true,
+      "inherited_from": "workflow",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "cli",
+      "type": "choice",
+      "label": "Agent CLI",
+      "help": "What each round's planner and builder run on.",
+      "placeholder": null,
+      "choices": [
+        {
+          "value": "claude",
+          "label": "Claude Code",
+          "models": [
+            {
+              "value": "claude-opus-5-5",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-opus-5-6",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-fable-5-2",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-sonnet-5-5",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            {
+              "value": "claude-haiku-5-5",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ]
+        },
+        {
+          "value": "codex",
+          "label": "Codex",
+          "models": [
+            {
+              "value": "gpt-6.3-astra",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent"
+              ]
+            },
+            {
+              "value": "gpt-6.2-sol",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra"
+              ]
+            }
+          ]
+        },
+        {
+          "value": "agy",
+          "label": "Antigravity (agy)",
+          "models": [
+            {
+              "value": "gemini-4-neon",
+              "efforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ]
+            }
+          ]
+        }
+      ],
+      "value": "claude",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "model",
+      "type": "model",
+      "label": "Model",
+      "help": "The planner's and the builder's model.",
+      "placeholder": null,
+      "choices": null,
+      "value": "claude-opus-5-5",
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "effort",
+      "type": "effort",
+      "label": "Effort",
+      "help": "How hard the model reasons. With none picked, Antigravity runs at high, where the model has it.",
+      "placeholder": null,
+      "choices": null,
+      "value": "",
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "compact_at",
+      "type": "number",
+      "label": "Compact at",
+      "help": "The percent of its 1M-token context window a Claude planner or builder fills before it compacts. 80 is about 800K. Codex and agy compact as they do by default.",
+      "placeholder": null,
+      "choices": null,
+      "value": 80,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "planners",
+      "type": "number",
+      "label": "Planner helpers",
+      "help": "How many helper agents a round's planner may start to read the run's agents, a whole seat each. With 0 it reads them all itself.",
+      "placeholder": null,
+      "choices": null,
+      "value": 1,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "builders",
+      "type": "number",
+      "label": "Helper builders",
+      "help": "How many helper agents may edit beside a separate lane's builder. With 0 it reads and makes every change itself; more split the files between them.",
+      "placeholder": null,
+      "choices": null,
+      "value": 0,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "brief",
+      "type": "long_text",
+      "label": "Brief",
+      "help": "What each round is asked to look for. The run's traces and board come with it.",
+      "placeholder": null,
+      "choices": null,
+      "value": null,
+      "set": true,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "wrong",
+      "type": "long_text",
+      "label": "What went wrong",
+      "help": "Each point goes to the planner as written, as on the build form; the plan gives each a cause and a fix.",
+      "placeholder": null,
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "notes",
+      "type": "long_text",
+      "label": "Notes",
+      "help": "Anything else each round's planner should know.",
+      "placeholder": null,
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "rules",
+      "type": "long_text",
+      "label": "Rules for this repo",
+      "help": "The planner and the builder hold to these like the repo's own rules files. Every round already follows those files, and gives a new way to do something the old way's checks.",
+      "placeholder": null,
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    },
+    {
+      "workflow": "new",
+      "lane": "new",
+      "name": "extras",
+      "type": "folders",
+      "label": "Skills and plugins to bundle",
+      "help": "Folders in the linked repository that each round reads and plans with.",
+      "placeholder": null,
+      "choices": null,
+      "value": null,
+      "set": false,
+      "inherited_from": "default",
+      "withheld": null
+    }
+  ],
+  "setting_texts": []
+}

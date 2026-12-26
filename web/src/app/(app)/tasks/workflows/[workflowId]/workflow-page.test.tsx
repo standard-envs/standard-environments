@@ -118,6 +118,15 @@ function service(answer: { status?: number; body: unknown } = doc()) {
         { status: 200 },
       );
     }
+    if (path.includes("/settings")) {
+      return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
+    }
+    if (path.endsWith("/database")) {
+      return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
+    }
+    if (path.includes("/credentials")) {
+      return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }), { status: 200 });
+    }
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
   return made;
@@ -438,7 +447,11 @@ it("reads the rounds when the list had cached the workflow without them", async 
   client.setQueryData(refinementKeys.workflow(USER, WF), recordsOf([listed as never], WF));
   renderPage(client);
   expect(await screen.findByText("12 runs · 3 not refined yet")).toBeInTheDocument();
-  expect(made.calls.filter((path) => !path.endsWith("/refinements"))).toEqual([`/refinement/workflows/${WF}`]);
+  expect(
+    made.calls.filter(
+      (path) => !path.endsWith("/refinements") && !path.includes("/settings") && !path.endsWith("/database") && !path.includes("/credentials"),
+    ),
+  ).toEqual([`/refinement/workflows/${WF}`]);
 });
 
 it.each([true, false])("links the workflow's name on level 1 to level 2 whether refinement is set up (%s)", async (setUp) => {
@@ -679,4 +692,52 @@ it("keeps the Master plan card visible with no start buttons when Settings Plugi
   expect(await screen.findByRole("region", { name: "Master plan" })).toBeVisible();
   expect(screen.queryAllByRole("button", { name: /Plan the master|Plan/ })).toEqual([]);
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
+});
+
+it("mounts the read-only Loop settings defaults card on level 2 before switch-on with zero refinement calls", async () => {
+  app({ setUp: false, lanes: [laneRow("mac", 2)] });
+  const made = service();
+  renderPage();
+
+  const card = await screen.findByRole("region", { name: "Loop settings" });
+  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
+  expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
+
+  const brief = within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox");
+  expect(brief).toHaveAttribute("readonly");
+  expect(brief).toHaveAttribute("placeholder", "Default");
+
+  const stopAt = within(within(card).getByRole("group", { name: "Stop at" })).getByRole("combobox");
+  expect(stopAt).not.toBeDisabled();
+  expect(stopAt).toHaveValue("plan");
+  const options = within(stopAt).getAllByRole("option") as HTMLOptionElement[];
+  expect(options.filter((option) => option.value !== "plan").every((option) => option.disabled)).toBe(true);
+  expect(made.calls).toEqual([]);
+});
+
+it("unmounts cached workflow and Loop settings immediately on live 403 access loss with no Retry", async () => {
+  const { folder } = app({ setUp: false, lanes: [laneRow("mac", 1)] });
+  service();
+  renderPage();
+
+  expect(await screen.findByRole("region", { name: "Loop settings" })).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
+
+  folder.mockRejectedValue(new DatasetRequestError("Forbidden", 403));
+  act(() => emitChange([`trace_folder:${WF}`]));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access to this workflow.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Loop settings" })).toBeNull();
+});
+
+it("omits the Loop settings card on the Event log view", async () => {
+  app({ lanes: [laneRow("mac", 1)] });
+  service();
+  const { Wrapper } = liveWrapper();
+  render(<WorkflowPageView workflowId={WF} log />, { wrapper: Wrapper });
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Event log" })).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Loop settings" })).toBeNull();
 });

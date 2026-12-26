@@ -129,8 +129,12 @@ processes that serve every page.
 7. **Deletion.** Deleting a workflow or an account in the app also deletes what the
    service holds for it: its jobs are told to stop at once and the rest goes 30 days later
    ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)).
-8. **Without the service.** A copy of the app with no service address shows none of this:
-   no page, no button, no error.
+8. **Without the service.** A copy of the app with no service address makes zero calls to the
+   refinement service and shows no standalone refinement pages, action buttons, or errors. Since
+   STA-1632, workflow and lane pages show the read-only Loop settings defaults card from the
+   public `print_settings.py` snapshot (`web/src/data/loop-settings-defaults.json`, `"Default"`
+   for Brief, `"—"` for unfetched Target and Database, no private brief or secrets) labeled
+   `"Refinement is not switched on yet."`.
 9. **One download.** A workflow's owner can download everything kept of it, the service's
    part included, as one zip (STA-1417). The app asks for that part with the call of
    decision 3 and stores none of it. When the service gives no answer there is no download,

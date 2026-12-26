@@ -147,6 +147,15 @@ function service(answer: Answer = doc()) {
       return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
     }
     made.calls.push(path);
+    if (path.includes("/settings")) {
+      return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
+    }
+    if (path.endsWith("/database")) {
+      return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
+    }
+    if (path.includes("/credentials")) {
+      return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }), { status: 200 });
+    }
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
   return made;
@@ -846,4 +855,28 @@ it("draws its owner's buttons once an admin lets them in from another tab", asyn
   rendered.rerender(<WorkflowLaneView workflowId={WF} lane="control-plane" />);
 
   expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
+});
+
+it("mounts read-only Loop settings defaults on level 3 before switch-on with zero refinement or trace_run traffic", async () => {
+  const made = service();
+  setup({ lane: "control-plane", setUp: false });
+
+  const card = await screen.findByRole("region", { name: "Loop settings for control-plane" });
+  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
+  expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
+  expect(within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox")).toHaveAttribute("placeholder", "Default");
+  expect(made.calls).toEqual([]);
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
+  expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
+});
+
+it("passes exact escaped lane scope to Loop settings on level 3 with no workflow repository fallback", async () => {
+  const made = service();
+  setup({ lane: "a%20b", setUp: true, workflowLinked: true, linked: false });
+
+  const card = await screen.findByRole("region", { name: "Loop settings for a%20b" });
+  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("None linked for this lane.")).toBeInTheDocument();
+  await waitFor(() => expect(made.calls).toContain(`/refinement/workflows/${WF}/settings?lane=a%2520b`));
+  expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
 });

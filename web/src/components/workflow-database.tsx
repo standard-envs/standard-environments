@@ -46,15 +46,30 @@ export function WorkflowDatabase({ place, embedded = false }: {
   embedded?: boolean;
 }) {
   const { workflowId, userId, lane } = place;
+  const serviceOn = place.serviceOn ?? true;
   const key = refinementKeys.database(userId, workflowId);
-  const databases = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchWorkflowDatabases(workflowId, signal) });
+  const databases = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => fetchWorkflowDatabases(workflowId, signal),
+    enabled: serviceOn,
+  });
   // A save and a removal are announced as a change of the workflow's folder.
-  useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
+  useLiveSubjects([serviceOn && liveSubject.traceFolder(workflowId)], key);
   const heading = lane ? `Database · ${lane}` : "Database";
-  const { data } = databases;
-  const content = (
+  const errStatus = databases.error instanceof DatasetRequestError ? databases.error.status : null;
+  const accessLost = serviceOn && databases.isError && (errStatus === 403 || errStatus === 404);
+  const data = accessLost ? undefined : databases.data;
+  const content = !serviceOn ? (
+    <span className="font-mono text-[11px] text-faint">—</span>
+  ) : (
     <div className="space-y-2 text-[12px]">
-      {databases.isError ? <SettingFailure text="Could not load the database." onRetry={() => void databases.refetch()} /> : null}
+      {accessLost ? (
+        <SettingFailure
+          text={errStatus === 403 ? "You don't have access to this database." : "Database settings were not found."}
+        />
+      ) : databases.isError ? (
+        <SettingFailure text="Could not load the database." onRetry={() => void databases.refetch()} />
+      ) : null}
       {!data && !databases.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading database…</p> : null}
       {data?.connections ? <OwnerDatabase connections={data.connections} place={place} /> : null}
       {data && !data.connections ? (

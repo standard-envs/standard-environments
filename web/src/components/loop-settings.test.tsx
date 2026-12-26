@@ -3698,3 +3698,223 @@ it("keeps a linked tree failure visible while the repository list fails and then
   expect(sources).toHaveBeenCalledTimes(2);
   expect(made.saves).toEqual([]);
 });
+
+it("shows read-only pre-switch-on defaults for owner and shared reader with single off indicator visible when folded and zero fetches", async () => {
+  const fetchSpy = vi.fn(() => {
+    throw new Error("no network fetch allowed while refinement is off");
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+
+  // Owner workflow off-mode: single off indicator, Default brief placeholder, locked selects, — for Target & Database.
+  const { Wrapper } = liveWrapper();
+  const ownerView = render(<LoopSettingsCard folder={folder({ refinement: null })} userId={USER} credentialMode="summary" />, {
+    wrapper: Wrapper,
+  });
+  const card = await screen.findByRole("region", { name: "Loop settings" });
+  expect(within(card).getAllByRole("status")).toHaveLength(1);
+  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
+  expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
+  expect(card.textContent).not.toMatch(/No target: runs wait|None linked|No database connected/);
+
+  const brief = within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox");
+  expect(brief).toHaveAttribute("readonly");
+  expect(brief).toHaveAttribute("placeholder", "Default");
+
+  const cliSelect = within(within(card).getByRole("group", { name: "Agent CLI" })).getByRole("combobox");
+  const cliOptions = within(cliSelect).getAllByRole("option") as HTMLOptionElement[];
+  expect(cliOptions.filter((option) => option.value !== "claude").every((option) => option.disabled)).toBe(true);
+  fireEvent.change(cliSelect, { target: { value: "codex" } });
+  expect(cliSelect).toHaveValue("claude");
+  expect(within(card).queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  // Folding the card keeps the single off indicator visible in the region.
+  const summary = card.querySelector("summary")!;
+  fireEvent.click(summary);
+  expect(within(card).getByRole("status")).toBeVisible();
+  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(streamSubjects()).toEqual([]);
+  ownerView.unmount();
+
+  // Shared reader lane off-mode: plain text Default brief, no controls, no model catalog, zero fetches.
+  render(<LoopSettingsCard folder={folder({ owner_id: "owner-other", refinement: null })} userId={USER} lane="mac" credentialMode="summary" />, {
+    wrapper: liveWrapper().Wrapper,
+  });
+  const laneCard = await screen.findByRole("region", { name: "Loop settings for mac" });
+  expect(within(laneCard).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(within(laneCard).getByRole("group", { name: "Brief" })).getByText("Default")).toBeInTheDocument();
+  expect(within(laneCard).queryAllByRole("combobox")).toEqual([]);
+  expect(within(laneCard).queryAllByRole("textbox")).toEqual([]);
+  expect(laneCard.textContent).not.toContain("gpt-6.2-sol");
+  expect(laneCard.textContent).not.toContain("gemini-4-neon");
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("summarizes only actual saved credential overrides inline across workflow, lane, mixed and legacy agent rows and keeps errors visible when folded", async () => {
+  // 1. No saved override (Plugins pick only) -> inline summary hidden (header owns Plugins pick/link).
+  const docNoOverride = serviceDoc();
+  const madeNoOverride = stubService(docNoOverride);
+  madeNoOverride.credentials = {
+    clis: [{ cli: "claude-code", credentials: [{ credential_id: "c1", label: "Work Claude", kind: "api_key" }], default_id: "c1", default_problem: null }],
+    choices: [],
+    picks: [{ plugin: "workflow-refinement", role: "builder", agent: { cli: "claude-code", model: "claude-opus-5-5", effort: "high" }, credential: { credential_id: "c1", label: "Work Claude", kind: "api_key" }, problem: null }],
+  };
+  const view1 = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: liveWrapper().Wrapper });
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /Settings, Plugins/ })).toBeNull();
+  view1.unmount();
+
+  // 2. Mixed scopes on a lane: Planner has lane-own removed override, Builder inherits workflow override -> BOTH links.
+  const docMixed = serviceDoc({ lane: "a%20b" });
+  const madeMixed = stubService(docMixed);
+  madeMixed.credentials = {
+    clis: [{ cli: "claude-code", credentials: [{ credential_id: "c1", label: "Work Claude", kind: "api_key" }], default_id: "c1", default_problem: null }],
+    choices: [
+      { lane: "a%20b", role: "planner", cli: "claude-code", credential: { credential_id: "c-old", label: "Old Key", kind: "api_key" }, problem: "choice_removed" },
+      { lane: "", role: "builder", cli: "claude-code", credential: { credential_id: "c1", label: "Work Claude", kind: "api_key" }, problem: null },
+    ],
+    picks: [],
+  };
+  const view2 = render(<LoopSettingsCard folder={folder()} userId={USER} lane="a%20b" credentialMode="summary" />, {
+    wrapper: liveWrapper().Wrapper,
+  });
+  const signIn = await screen.findByRole("group", { name: "Sign-in or key" });
+  expect(signIn).toHaveTextContent("Planner Old Key (removed)");
+  expect(signIn).toHaveTextContent("This one was removed. The next refinement won't start until you choose another.");
+  expect(signIn).toHaveTextContent("Builder Same as Rex lanes: Work Claude");
+  expect(within(signIn).getByRole("link", { name: "Edit or clear in lane settings" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/settings?lane=a%2520b`,
+  );
+  expect(within(signIn).getByRole("link", { name: "Edit or clear in workflow settings" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/settings`,
+  );
+  expect(within(signIn).queryAllByRole("combobox")).toEqual([]);
+  view2.unmount();
+
+  // 3. Legacy combined type="agent" row with workflow override uses summary inline too.
+  const legacyDoc: RawSettingsDoc = {
+    format: 1,
+    settings: [
+      rec("agent", "agent", {
+        label: "Agent",
+        value: { cli: "claude", model: "claude-opus-5-5", effort: "high" },
+        set: true,
+        inherited_from: "workflow",
+        choices: CLI_CHOICES,
+      }),
+    ],
+    setting_texts: [],
+    setting_defaults: [],
+  };
+  const madeLegacy = stubService(legacyDoc);
+  madeLegacy.credentials = {
+    clis: [{ cli: "claude-code", credentials: [{ credential_id: "c1", label: "Work Claude", kind: "api_key" }], default_id: "c1", default_problem: null }],
+    choices: [{ lane: "", role: "planner", cli: "claude-code", credential: { credential_id: "c1", label: "Work Claude", kind: "api_key" }, problem: null }],
+    picks: [],
+  };
+  const view3 = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: liveWrapper().Wrapper });
+  const legacySignIn = await screen.findByRole("group", { name: "Sign-in or key" });
+  expect(legacySignIn).toHaveTextContent("Planner Work Claude");
+  expect(within(legacySignIn).getByRole("link", { name: "Edit or clear in Settings" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/settings`,
+  );
+  view3.unmount();
+
+  // 4. Credential summary read outage stays visible with Retry when the card is folded.
+  const docErr = serviceDoc();
+  stubService(docErr);
+  const baseFetch = globalThis.fetch;
+  let credStatus = 503;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/credentials") && credStatus !== 200) {
+        return new Response(JSON.stringify({ detail: "Unavailable" }), { status: credStatus });
+      }
+      return baseFetch(input, init);
+    }),
+  );
+  render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: liveWrapper().Wrapper });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your sign-ins and keys.");
+  const summary = screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!;
+  fireEvent.click(summary);
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  credStatus = 200;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("hides cached private rows and drops delayed writes on 403/404 access loss, switch-off, and distinguishes 200-empty", async () => {
+  // 1. 200 empty scope does not fall back to DEFAULT_LOOP_SETTINGS.
+  stubService({ format: 1, settings: [], setting_texts: [], setting_defaults: [] });
+  const emptyView = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, {
+    wrapper: liveWrapper().Wrapper,
+  });
+  expect(await screen.findByText("No settings returned for this scope.")).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Brief" })).toBeNull();
+  emptyView.unmount();
+
+  // 2. Live 403 access loss hides previously cached private rows, stays visible when folded, and cancels pending debounced writes.
+  let settingsStatus = 200;
+  const docLive = serviceDoc({
+    wfOverrides: { notes: { set: true, inherited_from: "workflow" } },
+    texts: [{ lane: null, field: "notes", value: "Private owner note" }],
+  });
+  const made = stubService(docLive);
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes(SAVE) && (!init?.method || init.method === "GET") && settingsStatus !== 200) {
+        return new Response(JSON.stringify({ detail: "Forbidden" }), { status: settingsStatus });
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  const { Wrapper } = liveWrapper();
+  const view = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: Wrapper });
+  const notes = await screen.findByRole("textbox", { name: "Notes" });
+  expect(notes).toHaveValue("Private owner note");
+
+  vi.useFakeTimers();
+  fireEvent.change(notes, { target: { value: "unsent-after-revoke" } });
+  settingsStatus = 403;
+  act(() => emitChange([`refinement:${WF}`]));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access to these settings.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByDisplayValue("Private owner note")).toBeNull();
+  expect(screen.queryByRole("group", { name: "Target" })).toBeNull();
+  // Still visible after folding.
+  fireEvent.click(screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!);
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(made.saves).toEqual([]);
+  view.unmount();
+
+  // 3. Switch-off while a debounced timer is pending drops the write and shows off-mode defaults.
+  settingsStatus = 200;
+  const madeOff = stubService(serviceDoc());
+  const offView = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, {
+    wrapper: liveWrapper().Wrapper,
+  });
+  const linear = await screen.findByRole("textbox", { name: "Linear" });
+  vi.useFakeTimers();
+  fireEvent.change(linear, { target: { value: "unsent-after-off" } });
+  offView.rerender(<LoopSettingsCard folder={folder({ refinement: null })} userId={USER} credentialMode="summary" />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+  expect(await screen.findByText("Refinement is not switched on yet.")).toBeInTheDocument();
+  expect(madeOff.saves).toEqual([]);
+});

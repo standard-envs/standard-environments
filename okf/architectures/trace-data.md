@@ -984,13 +984,34 @@ enabled and shared viewers disabled. Selects and legacy controls clear local dra
 for retry; typed inputs keep refused text with 600 ms debounce and same-viewer unmount flush. The card re-reads on `refinement:<id>` and, for the
 owner, `refinement_models:<user>`.
 
-Standalone direct-link handling lives in `settings/page.tsx` (`resolveSettingsLane`).
+Standalone direct-link handling lives in `settings/page.tsx` (`resolveSettingsLane`) and level 3
+lane path handling in `lanes/[lane]/page.tsx` (`resolvePathLane`), sharing `trimLane` in
+`web/src/app/(app)/tasks/workflows/workflow-lane-name.ts` (STA-1650, STA-1632).
 Omitted or empty `?lane=` opens workflow scope. Repeated `?lane=` (same name, different names,
-or empty plus named) and whitespace-only values render `Failure("This page was not found.")`
-without mounting `WorkflowSettingsView`. A single padded name is trimmed with Unicode
-`White_Space` plus `U+001C`–`U+001F` to match Python `str.strip()` in `clean_lane`, leaving
-`U+FEFF` and all other `clean_lane` checks to the API. The route performs no second URL decode,
-keeping internal spaces, Unicode, `+` (`%2B`), and literal `%2F` (`%252F`) intact.
+or empty plus named) and whitespace-only values (on `?lane=` or `/lanes/<lane>`) render
+`Failure("This page was not found.")` without mounting the page. A single padded name is trimmed
+with Unicode `White_Space` plus `U+001C`–`U+001F` to match Python `str.strip()` in `clean_lane`,
+leaving `U+FEFF` and all other `clean_lane` checks to the API. Neither route performs a second
+URL decode (level 3 decodes its Next.js path param once), keeping internal spaces, Unicode, `+`,
+literal `%2F`, and legacy `/` trace lanes intact.
+
+Both level 2 (`workflow-page.tsx`, when `!log`) and level 3 (`lane-page.tsx`) mount
+`LoopSettingsCard` with `credentialMode="summary"` (STA-1632). When `folder.refinement` is
+absent (`serviceOn === false`), the card renders verbatim `DEFAULT_LOOP_SETTINGS`
+(`web/src/data/loop-settings-defaults.json`) read-only with `"Refinement is not switched on yet."`
+visible in the outer card status area, `"Default"` for Brief, `"—"` for unfetched Target and
+Database (no absent-repo/DB claims), locked non-selected choice options, read-only typed inputs,
+and zero `/refinement/*` or `/credentials` requests (shared readers see plain values with no
+model list). When `serviceOn === true`, the card never substitutes defaults during errors or
+empty responses, distinguishes `403` denied, `404` missing (hiding cached private rows and
+dropping delayed writes without Retry, visible even when folded via outer alerts and
+`SettingFailure`), `200` empty scope, and retryable outages (`503`/standalone `422`), and
+`WorkflowFolder` unmounts stale private views on `404`, `401`, and `403`. On mounted workflow
+and lane pages (`credentialMode="summary"`), the header `WorkflowProxyLine` remains the single
+Plugins pick/link while `WorkflowCredentialSummary` appears inline only when an actual saved
+workflow or lane override exists for the active CLI (both split and legacy agent rows, including
+mixed lane-own and workflow-inherited scopes with direct `workflowSettingsHref` edit/clear links;
+`403`/outage errors route through `SettingFailure`).
 
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
 record and not the service's (ADR-0092), together with a read-only link to `Settings, Plugins,
