@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -768,3 +769,136 @@ def test_read_meta_ignores_fields_a_newer_writer_added(tmp_path: Path) -> None:
     assert restored is not None
     assert restored.last_step_id == 1
     assert not hasattr(restored, "field_from_the_future")
+
+
+def test_step_records_read_only_bytes_after_offset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relay with an offset skips old batches and reads nothing at EOF."""
+    trial = _trial(tmp_path)
+    path = trial / ".ge-live" / "steps.jsonl"
+    append_step_batch(trial, _batch(1))
+    first = path.stat().st_size
+    append_step_batch(trial, _batch(2))
+    data = path.read_bytes()
+    consumed = bytearray()
+    read = os.read
+
+    def track_read(fd: int, size: int) -> bytes:
+        """Count the bytes the relay actually reads from the file."""
+        chunk = read(fd, size)
+        consumed.extend(chunk)
+        return chunk
+
+    monkeypatch.setattr(os, "read", track_read)
+    assert live_module.read_step_records(trial, after_offset=first) == (
+        [data[first:]],
+        len(data),
+    )
+    assert len(consumed) == len(data) - first
+    consumed.clear()
+    assert live_module.read_step_records(trial, after_offset=len(data)) == (
+        [],
+        len(data),
+    )
+    assert not consumed
+
+
+def test_step_records_preserve_partial_bytes_and_restart_on_rewrite(
+    tmp_path: Path,
+) -> None:
+    """Count complete records in bytes, restarting after a shorter replacement."""
+    trial = _trial(tmp_path)
+    read = live_module.read_step_records
+    assert read(trial, after_offset=9) == ([], 9)
+    append_step_batch(trial, _batch(1))
+    path = trial / ".ge-live" / "steps.jsonl"
+    first = path.read_bytes()
+    second = '{"step_id":2,"message":"λ"}\n'.encode()
+    path.write_bytes(first + second[:-3])
+    assert read(trial, after_offset=len(first)) == ([], len(first))
+    path.write_bytes(first + second)
+    assert read(trial, after_offset=len(first)) == ([second], len(first + second))
+    path.write_bytes(first)
+    assert read(trial, after_offset=len(first + second)) == ([first], len(first))
+
+
+def test_step_checkpoint_tracks_the_saved_position_and_stream(tmp_path: Path) -> None:
+    """An append preserves the checkpoint and the index belongs to one stream."""
+    trial = _trial(tmp_path)
+    ref = make_stream_ref(JOB_ID, trial.name)
+    append_step_batch(trial, _batch(1))
+    path = trial / ".ge-live" / "steps.jsonl"
+    first = path.read_bytes()
+    append_step_batch(trial, _batch(2))
+    st = path.stat()
+    digest = "sha256:" + hashlib.sha256(first[-64:]).hexdigest()
+    assert live_module.read_steps_checkpoint(trial, offset=len(first)) == (
+        st.st_dev,
+        st.st_ino,
+        st.st_size,
+        digest,
+    )
+    state = live_module.LiveStepState(
+        stream_ref=ref,
+        steps_device=st.st_dev,
+        steps_inode=st.st_ino,
+        steps_offset=len(first),
+        steps_checkpoint_sha256=digest,
+        cursors_by_source={"sessions/rollout.jsonl": _cursor(offset=100, events=1)},
+    )
+    live_module.write_step_state(trial, state)
+    index = path.with_name("step-state.json")
+    assert stat.S_IMODE(index.stat().st_mode) == 0o600
+    assert live_module.read_step_state(trial, stream_ref=ref) == state
+    assert (
+        live_module.read_step_state(
+            trial, stream_ref=make_stream_ref(uuid4(), trial.name)
+        )
+        is None
+    )
+    index.write_bytes(b"{")
+    assert live_module.read_step_state(trial, stream_ref=ref) is None
+    live_module.remove_step_state(trial)
+    assert not index.exists()
+    live_module.remove_step_state(trial)
+
+
+def test_step_readers_check_whole_file_budget_and_short_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A small delta cannot bypass the file budget or validate a short checkpoint."""
+    trial = _trial(tmp_path)
+    append_step_batch(trial, _batch(1))
+    size = (trial / ".ge-live" / "steps.jsonl").stat().st_size
+    with monkeypatch.context() as patch:
+        patch.setattr(live_module, "_MAX_TRAJECTORY_BYTES", size - 1)
+        assert live_module.read_step_records(trial, after_offset=size - 1) == (
+            [],
+            size - 1,
+        )
+        assert live_module.read_steps_checkpoint(trial, offset=size) is None
+    monkeypatch.setattr(os, "pread", lambda fd, count, offset: b"")
+    assert live_module.read_steps_checkpoint(trial, offset=size) is None
+
+
+def test_step_checkpoint_drops_a_file_replaced_during_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unlinked descriptor cannot identify a replacement checkpoint."""
+    trial = _trial(tmp_path)
+    append_step_batch(trial, _batch(1))
+    path = trial / ".ge-live" / "steps.jsonl"
+    replacement = path.with_name("replacement")
+    replacement.write_bytes(path.read_bytes())
+    replacement.chmod(0o600)
+    pread = os.pread
+
+    def swap(fd: int, count: int, offset: int) -> bytes:
+        """Replace the path after the reader has copied its bytes."""
+        data = pread(fd, count, offset)
+        replacement.replace(path)
+        return data
+
+    monkeypatch.setattr(os, "pread", swap)
+    assert live_module.read_steps_checkpoint(trial, offset=path.stat().st_size) is None

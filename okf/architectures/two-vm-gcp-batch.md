@@ -1029,6 +1029,11 @@ flushes final output (`test_a_failing_tick_does_not_end_the_publication_loop`).
 The watcher processes every trial before reporting a local publication failure to
 the VM. Successful trials reach the relay on that tick; the failed trial retries
 without another source write. Other watcher callers retain isolated-failure results.
+The relay seeks to its saved byte offset in `.ge-live/steps.jsonl` under a shared lock.
+It advances past complete lines and starts at zero if the file is shorter than the offset.
+The native log readers can also resume from an explicit cursor in a Harbor step archive.
+A Codex reader asked to finalize a turn waits until it has read through the end of the file.
+
 Each wake drains the current bounded transcript input before waiting again; a fully
 read unfinished turn waits for new input rather than repeating projection work.
 An empty exhausted agent source receives one follow-up to select verifier output;

@@ -1,0 +1,19 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1701"
+  at: "2026-12-26T22:39:47.132829Z"
+  kind: reread
+  status: pass
+  method: "Compared the relay and drain paragraphs with LiveRelayPush._sync_trial, read_step_records, _control_reader, _resume_cursor and the Codex EOF flush. Other sections were outside the review."
+  details: "The relay seeks past complete lines. Native readers accept a step cursor and an explicit final call."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1701"
+  at: "2026-12-26T22:39:48.983614Z"
+  kind: reread
+  status: pass
+  method: "Checked the transcript budget row against _control_reader, read_latest_step_batch and _stream_payload. The full file size still governs a seek. Other rows and job log limits were outside the review."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1701"
+  at: "2026-12-26T22:39:50.795265Z"
+  kind: reread
+  status: pass
+  method: "Checked the stored replay paragraph against trial_artifacts.read_live_control, trial_stream lines 840\u2013845, LIVE_CONTROL_CAPS and parse_step_records. The API still parses complete stored records. Other sections were outside the review."

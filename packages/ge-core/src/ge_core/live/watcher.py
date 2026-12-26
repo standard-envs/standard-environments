@@ -16,6 +16,7 @@ from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.live.publisher import LiveTrialPublisher
 from ge_core.live.task_log import read_task_live_log
 from ge_core.live_trajectory import (
+    MAX_CONFIG_BYTES,
     LiveStreamMeta,
     LiveStreamState,
     make_stream_ref,
@@ -25,7 +26,6 @@ logger = logging.getLogger(__name__)
 
 MAX_TRIALS = 256
 MAX_OUTPUT_ENTRIES = 4096
-MAX_CONFIG_BYTES = 128 * 1024
 
 
 class TrialDiscoveryError(ValueError):
