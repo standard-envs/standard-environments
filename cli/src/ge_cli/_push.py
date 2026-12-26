@@ -1132,9 +1132,32 @@ def trust(
 def _detail(response: httpx.Response) -> str:
     """The API's `detail`, or the status line when the body has none."""
     try:
-        return str(response.json()["detail"])
+        detail = response.json()["detail"]
     except (ValueError, KeyError, TypeError):
         return f"HTTP {response.status_code}"
+    return detail_text(detail)
+
+
+def detail_text(detail: Any) -> str:
+    """A refusal's `detail` in words: `<field>: <msg>` per field, else the value."""
+    if (
+        isinstance(detail, list)
+        and detail
+        and all(
+            isinstance(entry, dict) and isinstance(entry.get("msg"), str)
+            for entry in detail
+        )
+    ):
+        return "; ".join(_refusal_part(entry) for entry in detail)
+    return str(detail)
+
+
+def _refusal_part(entry: dict[str, Any]) -> str:
+    """One refused field as `<field>: <msg>`; `input` and `ctx` are never read."""
+    loc = entry.get("loc")
+    field = ".".join(str(part) for part in loc[1:]) if isinstance(loc, list) else ""
+    message = entry["msg"].removeprefix("Value error, ")
+    return f"{field}: {message}" if field else message
 
 
 def archive_error_detail(response: httpx.Response) -> str:

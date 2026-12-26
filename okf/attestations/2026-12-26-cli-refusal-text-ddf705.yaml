@@ -1,0 +1,25 @@
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "claude/cli-refusal-text"
+  at: "2026-12-26T00:32:50.529413Z"
+  kind: reread
+  status: pass
+  method: "Read lines 66-76 in full at the cherry-pick head; checked line 68 against detail_text (cli/src/ge_cli/_push.py:1141-1152) and the field/message lines (1158-1160). Line 75 names the web forkTasks error (web/src/...), which this change does not touch, so it is unchanged. Rest of the note not read: unchanged."
+  details: "Line 68 now says the CLI words a list of refused fields as <field>: <message> (message alone when no field), joined by '; '. Line 75 unchanged."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/cli-refusal-text"
+  at: "2026-12-26T00:32:53.457848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because _push.py or _gateway_trace.py changed. Searched each note with rg -i for detail, refus, words and msg: no matches. Not re-read in full; the note states no refusal rendering."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "claude/cli-refusal-text"
+  at: "2026-12-26T00:32:53.457848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because _push.py or _gateway_trace.py changed. Searched each note with rg -i for detail, refus, words and msg: no matches. Not re-read in full; the note states no refusal rendering."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "claude/cli-refusal-text"
+  at: "2026-12-26T00:32:53.457848Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because _push.py or _gateway_trace.py changed. Searched each note with rg -i for detail, refus, words and msg: no matches. Not re-read in full; the note states no refusal rendering."
