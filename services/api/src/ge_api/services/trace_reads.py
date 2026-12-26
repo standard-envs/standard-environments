@@ -91,7 +91,7 @@ class WorkflowLaneRead(BaseModel):
 
 
 class WorkflowLanesRead(BaseModel):
-    """A workflow's lanes that have a run, the latest active first."""
+    """A workflow's lanes that have a run, ordered by their newest run's activity."""
 
     lanes: list[WorkflowLaneRead]
 
@@ -446,7 +446,7 @@ def _last_activity(run: WorkflowRunRead) -> datetime:
 async def list_workflow_lanes(
     session: AsyncSession, principal: Principal, workflow_id: UUID
 ) -> list[WorkflowLaneRead]:
-    """Each lane's run count and newest run, the latest active first, ties by name."""
+    """Each lane's run count and newest run, by that run's activity, then by name."""
     owned = await _require_workflow_read(session, principal, workflow_id)
     rows = (
         await session.execute(
@@ -462,6 +462,8 @@ async def list_workflow_lanes(
         WorkflowLaneRead(name=run.lane, runs=count, newest=run)
         for run, (_, count) in zip(newest, rows, strict=True)
     ]
+    # Review, shown invalid: "rank a lane by all its runs". By design its newest run
+    # alone places it: an older run still going does not move it up.
     return sorted(
         lanes,
         key=lambda lane: (-_last_activity(lane.newest).timestamp(), lane.name),

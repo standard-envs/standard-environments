@@ -77,7 +77,7 @@ export const workflowRunListSchema = z.object({
   runs: z.array(workflowRunSchema),
 });
 
-/** Response body of `GET /workflows/{workflow_id}/lanes`, the latest active lane first. */
+/** Response body of `GET /workflows/{workflow_id}/lanes`, by each newest run's activity. */
 export const workflowLaneListSchema = z.object({
   lanes: z.array(
     z.object({
