@@ -3650,3 +3650,31 @@ it("keeps tree Retry and Target refusals in their folded workflow, away from the
   expect(writes).toEqual(["PUT", "DELETE"]);
   expect(made.saves).toEqual([]);
 });
+
+it("keeps a linked tree failure visible while the repository list fails and then returns empty", async () => {
+  const owner = "linked-picker-owner";
+  identityStore.setIdentity({ ...identityStore.PRESETS.contributor, userId: owner });
+  const made = stubService(serviceDoc());
+  const repository = { source_id: "src-1", full_name: "acme/toolkit", folder: "", linked_at: "2026-12-25T10:00:00Z" };
+  const sources = vi.spyOn(repoSourcesApi, "fetchRepoSources").mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValue([]);
+  const tree = vi.spyOn(repoSourcesApi, "fetchRepoTree").mockRejectedValueOnce(new Error("Tree failed"))
+    .mockResolvedValue({ commit: "a".repeat(40), truncated: false, paths: [], sizes: {} });
+  renderCard({ owner_id: owner, refinement: { repository } }, undefined, owner);
+  toggle();
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  const list = await screen.findByText("Could not load your repositories.");
+  expect(tree).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText("Tree failed")).toBeVisible();
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  fireEvent.click(within(list).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Connect one in Settings")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Tree failed");
+  toggle();
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(tree).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(tree).toHaveBeenCalledTimes(2);
+  expect(sources).toHaveBeenCalledTimes(2);
+  expect(made.saves).toEqual([]);
+});

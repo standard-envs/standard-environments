@@ -100,17 +100,21 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
   const sourceError = sources.isError && (embedded || !sources.data) ? (
     <SettingFailure text="Could not load your repositories." onRetry={embedded ? () => void sources.refetch() : undefined} />
   ) : null;
-  if (!sources.data) {
-    return sourceError ?? <p className="font-mono text-[11px] text-faint">Loading repositories…</p>;
-  }
-  if (sources.data.length === 0) {
+  const treeError = tree.isError ? (
+    <SettingFailure field="Target" text={tree.error.message} onRetry={embedded ? () => void tree.refetch() : undefined} />
+  ) : null;
+  if (!sources.data?.length) {
     return (
       <>
         {sourceError}
-        <p className="text-[12px] text-muted">
-          You have no connected repositories.{" "}
-          <Link href="/settings?section=repositories" className="underline">Connect one in Settings</Link>
-        </p>
+        {embedded ? treeError : null}
+        {!sources.data && !sources.isError ? <p className="font-mono text-[11px] text-faint">Loading repositories…</p> : null}
+        {sources.data ? (
+          <p className="text-[12px] text-muted">
+            You have no connected repositories.{" "}
+            <Link href="/settings?section=repositories" className="underline">Connect one in Settings</Link>
+          </p>
+        ) : null}
       </>
     );
   }
@@ -139,7 +143,7 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
           Use the whole repository
         </button>
       </div>
-      {tree.isError ? <SettingFailure field="Target" text={tree.error.message} onRetry={embedded ? () => void tree.refetch() : undefined} /> : null}
+      {treeError}
       {tree.isLoading ? <p className="font-mono text-[11px] text-faint">Loading folders…</p> : null}
       {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
       {tree.data?.truncated ? (
