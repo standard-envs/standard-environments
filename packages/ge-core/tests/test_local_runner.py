@@ -3143,6 +3143,9 @@ async def test_pinned_harbor_holds_the_host_sign_in_only_while_a_prompt_runs(
     resolved_agent_env = config["agents"][0]["env"]
     selected_path = Path(resolved_agent_env[path_env])
 
+    # `grok_trial_session` re-dumps a Grok session; agy's token lands verbatim.
+    parse = json.loads if module == "grok_build" else str
+    assert parse(selected_path.read_text()) == parse(secret)
     assert selected_path != Path("/contributor/wrong-file")
     assert stat.S_IMODE(os.stat(selected_path).st_mode) == 0o600
     assert ambient not in resolved_agent_env
