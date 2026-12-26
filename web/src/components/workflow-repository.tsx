@@ -17,11 +17,15 @@ interface Pick {
 }
 
 /** The repository and folder a workflow is linked to; its owner can link, change or unlink it. */
-export function WorkflowRepository({ workflowId, userId, repository, owned }: {
+export function WorkflowRepository({ workflowId, userId, repository, owned, embedded = false, disabledReason }: {
   workflowId: string;
   userId: string;
   repository: LinkedRepository | null;
   owned: boolean;
+  /** When true, omits the outer "Repository" label because the enclosing setting row provides its own. */
+  embedded?: boolean;
+  /** When set, shows disabled actions with this tooltip and sends no request. */
+  disabledReason?: string;
 }) {
   const [picking, setPicking] = useState(false);
   const client = useQueryClient();
@@ -40,10 +44,11 @@ export function WorkflowRepository({ workflowId, userId, repository, owned }: {
     setPicking(!picking);
     if (change.isError) change.reset();
   };
+  const locked = Boolean(disabledReason);
   return (
-    <div className="mb-2 space-y-2">
+    <div className={embedded ? "space-y-2" : "mb-2 space-y-2"}>
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        <span className="text-muted">Repository</span>
+        {embedded ? null : <span className="text-muted">Repository</span>}
         {repository ? (
           <span className="break-all font-mono text-[11.5px]">
             {repository.full_name} · {repository.folder || "whole repository"}
@@ -52,19 +57,32 @@ export function WorkflowRepository({ workflowId, userId, repository, owned }: {
           <span className="font-mono text-[11px] text-faint">None linked.</span>
         )}
         {owned ? (
-          <button type="button" className="button-secondary" aria-expanded={picking} onClick={togglePicker}>
+          <button
+            type="button"
+            className="button-secondary"
+            aria-expanded={locked ? false : picking}
+            disabled={locked}
+            title={disabledReason}
+            onClick={togglePicker}
+          >
             {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
-            {picking ? "Cancel" : repository ? "Change" : "Link a repository"}
+            {picking && !locked ? "Cancel" : repository ? "Change" : "Link a repository"}
           </button>
         ) : null}
         {owned && repository ? (
-          <button type="button" className="button-secondary" disabled={change.isPending} onClick={/** Remove the link. */ () => change.mutate(null)}>
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={locked || change.isPending}
+            title={disabledReason}
+            onClick={/** Remove the link. */ () => change.mutate(null)}
+          >
             Unlink
           </button>
         ) : null}
       </div>
       {change.isError ? <p role="alert" className="text-[11.5px] text-err">{change.error.message}</p> : null}
-      {picking ? (
+      {picking && !locked ? (
         <RepositoryPicker
           userId={userId}
           linkedSourceId={repository?.source_id ?? ""}

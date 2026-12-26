@@ -1,0 +1,28 @@
+- note: "okf/architectures/trace-data.md"
+  by: "gemini/sta-1613-loop-settings-card"
+  at: "2026-12-26T01:04:37.373170Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:815-865 against loop-settings.tsx:1-344, workflow-setting-field.tsx:1-572, workflow-credential-field.tsx:1-91, workflow-database.tsx:1-323, workflow-repository.tsx:1-164, loop-settings-defaults.ts:1-6, refinement-client.ts:105-150,370-445,890-960, workflow-settings.tsx:1-63, and eval-form.tsx:155-215 at commit d219cf958. The rest of the note was not re-read."
+  details: "Updated Loop settings and credential summary paragraphs for LoopSettingsCard, pre-switch-on defaults copy, three CLI/Model/Effort lists, Your models, embedded Database, and removal of Sign-in or key selects from the card."
+- note: "okf/architectures/docs-authoring.md"
+  by: "gemini/sta-1613-loop-settings-card"
+  at: "2026-12-26T01:04:39.801663Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:310-335 against tasks.json:120-135 at commit d219cf958. The rest of the note was not re-read."
+  details: "Updated Loop settings guide summary for STA-1613."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "gemini/sta-1613-loop-settings-card"
+  at: "2026-12-26T01:04:42.766341Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0086-refinement-service.md:25-120 against loop-settings.tsx:1-344 and loop-settings-defaults.ts:1-6 at commit d219cf958. The rest of the ADR was not re-read."
+  details: "Updated Status and Decision 8 (Without the service) for pre-switch-on LoopSettingsCard defaults copy."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "gemini/sta-1613-loop-settings-card"
+  at: "2026-12-26T01:04:44.920186Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0092-refinement-job-admission.md:395-425 against workflow-credential-field.tsx:1-91 and workflow-setting-field.tsx:1-572 at commit d219cf958. The rest of the ADR was not re-read."
+  details: "Updated Decision 16 settings paragraph for removal of Sign-in or key selects, effective credential summary, Settings > Plugins link, and Plugins agent pick display."

@@ -122,19 +122,25 @@ const documentSchema = z.object({
   rounds: z.array(roundSchema).optional(),
 });
 
+const settingModelSchema = z.object({
+  value: z.string(),
+  efforts: z.array(z.string()),
+  added: z.boolean().optional(),
+});
 const settingSchema = z.object({
   lane: z.string().nullable(),
   name: z.string(),
   type: z.string(),
   label: z.string(),
   help: z.string(),
+  placeholder: z.string().nullable().optional().default(null),
   choices: z
     .array(
       z.object({
         value: z.string(),
         label: z.string(),
         // An agent's CLI lists its models; the app's API leaves them out for anyone but the owner.
-        models: z.array(z.object({ value: z.string(), efforts: z.array(z.string()) })).optional(),
+        models: z.array(settingModelSchema).optional(),
       }),
     )
     .nullable(),
@@ -146,6 +152,7 @@ const settingSchema = z.object({
 const settingsSchema = z.object({
   settings: z.array(settingSchema),
   setting_texts: z.array(z.object({ lane: z.string().nullable(), field: z.string(), value: z.string() })),
+  setting_defaults: z.array(z.object({ field: z.string(), value: z.string() })).optional().default([]),
 });
 
 // The app's own read of a workflow's event log (ADR-0093): its rows, with what the service says came of each.
@@ -369,6 +376,7 @@ export async function sendPlan(workflowId: string, roundId: string, edited?: Pla
 export type RefinementDocument = z.infer<typeof documentSchema>;
 
 export type SettingChoice = NonNullable<z.infer<typeof settingSchema>["choices"]>[number];
+export type SettingModel = z.infer<typeof settingModelSchema>;
 
 /** One setting of a workflow or of one of its lanes, as the service describes it. */
 export interface RefinementSetting {
@@ -377,6 +385,8 @@ export interface RefinementSetting {
   readonly type: string;
   readonly label: string;
   readonly help: string;
+  /** What the workflow's empty box says; null on a lane or a select. */
+  readonly placeholder: string | null;
   readonly choices: readonly SettingChoice[];
   readonly value: unknown;
   readonly set: boolean;
@@ -386,6 +396,8 @@ export interface RefinementSetting {
   readonly withheld: string | null;
   /** What was typed at the level that saved it, where it is sent. */
   readonly text: string | null;
+  /** The engine's own default text, sent to the owner alone (such as the default brief). */
+  readonly defaultText: string | null;
 }
 
 /** A workflow's settings, and those of the lane asked for. */
@@ -393,6 +405,32 @@ export interface RefinementSettings {
   readonly workflow: readonly RefinementSetting[];
   /** Empty when no lane was asked for. */
   readonly lane: readonly RefinementSetting[];
+}
+
+/** One combined agent setting from *settings*, reading either legacy `agent` or separate `cli`/`model`/`effort`. */
+export function agentSettingOf(settings: readonly RefinementSetting[] | undefined): RefinementSetting | undefined {
+  if (!settings) return undefined;
+  const legacy = settings.find((setting) => setting.name === "agent" && setting.type === "agent");
+  if (legacy) return legacy;
+  const cli = settings.find((setting) => setting.name === "cli");
+  if (!cli) return undefined;
+  const model = settings.find((setting) => setting.name === "model");
+  const effort = settings.find((setting) => setting.name === "effort");
+  const levels = [cli.inheritedFrom, model?.inheritedFrom ?? "default", effort?.inheritedFrom ?? "default"];
+  let inheritedFrom = "default";
+  if (levels.includes("lane")) inheritedFrom = "lane";
+  else if (levels.includes("workflow")) inheritedFrom = "workflow";
+  return {
+    ...cli,
+    name: "agent",
+    type: "agent",
+    value: {
+      cli: String(cli.value ?? ""),
+      model: String(model?.value ?? ""),
+      effort: String(effort?.value ?? ""),
+    },
+    inheritedFrom,
+  };
 }
 
 /** What an agent setting is saved as: the three together. */
@@ -863,11 +901,9 @@ export async function removeWorkflowDatabase(workflowId: string, lane: string): 
   await datasetJson(`/refinement/workflows/${encodeURIComponent(workflowId)}/database${query}`, undefined, true, "DELETE");
 }
 
-/** The settings of *workflowId*, and those of *lane* when one is asked for. */
-export async function fetchRefinementSettings(workflowId: string, lane?: string, signal?: AbortSignal): Promise<RefinementSettings> {
-  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
-  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/settings${query}`;
-  const document = settingsSchema.parse(await datasetJson(path, signal));
+/** Parse one settings document, from the service or the printed defaults copy, for *lane* if asked. */
+export function parseRefinementSettings(payload: unknown, lane?: string): RefinementSettings {
+  const document = settingsSchema.parse(payload);
   /** The settings of one level: the lane named, or the workflow for null. */
   const level = (name: string | null): RefinementSetting[] =>
     document.settings
@@ -877,14 +913,32 @@ export async function fetchRefinementSettings(workflowId: string, lane?: string,
         type: setting.type,
         label: setting.label,
         help: setting.help,
+        placeholder: setting.placeholder ?? null,
         choices: setting.choices ?? [],
         value: setting.value,
         set: setting.set,
         inheritedFrom: setting.inherited_from,
         withheld: setting.withheld?.summary ?? null,
         text: document.setting_texts.find((text) => text.lane === name && text.field === setting.name)?.value ?? null,
+        defaultText: document.setting_defaults.find((item) => item.field === setting.name)?.value ?? null,
       }));
   return { workflow: level(null), lane: lane ? level(lane) : [] };
+}
+
+/** The settings of *workflowId*, and those of *lane* when one is asked for. */
+export async function fetchRefinementSettings(workflowId: string, lane?: string, signal?: AbortSignal): Promise<RefinementSettings> {
+  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/settings${query}`;
+  return parseRefinementSettings(await datasetJson(path, signal), lane);
+}
+
+/** Add a custom model to a CLI's list, or remove one that was added; the list is shared across the owner's workflows. */
+export async function saveRefinementModel(
+  workflowId: string,
+  body: { cli: string; model: string; efforts?: readonly string[]; remove?: boolean },
+): Promise<RefinementSettings> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/models`;
+  return parseRefinementSettings(await datasetJson(path, undefined, false, "POST", body));
 }
 
 /** The service's records of every workflow the caller can read, without runs or rounds. */

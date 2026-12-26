@@ -311,15 +311,17 @@ where the refinement service is turned on. It covers Group, Group after review a
 Separate, the card's lists of the gathering group, the owner's two buttons and the pick
 list, what each charges for, what a failed master says, and how a master's plan page and a
 grouped lane's link to each other.
-Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) covers opening a
-workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
-how each kind of value saves and is refused, and what a lane or workflow shows for a value it
-has not saved itself. Since STA-1441 it also covers the owner's Sign-in or key under the agent,
-for the planner and the builder: a lane's own pick, what the first entry falls back to, what
-a removed, expired or unusable one stops, and what a public CLI proxy sends to the refinement's
-machine and a private one does not. Since STA-1431
-it also covers the database of a workflow or a lane: saving, changing and removing it, what
-others see, a login that can only read it, and both ways to reach the server.
+Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in
+STA-1613) covers the collapsible Loop settings card (open while no target is linked, folded once
+linked, and showing read-only defaults with openable lists and "Refinement is not switched on
+yet." before switch-on), all workflow and lane settings in dev's order with inline help
+underneath, Target via the linked repository, Database embedded after Linear, plain Agent CLI /
+Model / Effort lists and Your models, 600 ms debounced auto-save with one bottom status line,
+clearing by emptying or picking Same as, the effective credential summary and link to Settings →
+Plugins → Workflow refinement in place of on-card Sign-in or key selects, and what shared
+readers see. Since STA-1431 it also covers the database of a workflow or a lane: saving,
+changing and removing it, what others see, a login that can only read it, and both ways to reach
+the server.
 Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
 where the refinement service is turned on. It covers the Runs and Event log views, which calls
 write an event and which do not, each line a row can show, the search by run, outcome and days,

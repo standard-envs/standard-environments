@@ -76,9 +76,9 @@ function renderPage(lane?: string) {
   return client;
 }
 
-/** The page's database card, by its heading. */
-async function card(name = "Database") {
-  return within(await screen.findByRole("region", { name }));
+/** The embedded database row inside the Loop settings card. */
+async function card() {
+  return within(await screen.findByRole("group", { name: "Database" }));
 }
 
 /** Type into the form's four fields that start empty. */
@@ -203,7 +203,7 @@ it("gives a lane the workflow's connection until it has its own, and again once 
   const user = userEvent.setup();
   const made = app({ connections: [connection("", "db.example.com")] });
   renderPage("mac");
-  const shown = await card("Database · mac");
+  const shown = await card();
 
   expect(await shown.findByText("Uses the workflow's database: db.example.com:5432, boards.")).toBeInTheDocument();
   await user.click(shown.getByRole("button", { name: "Connect one for this lane" }));

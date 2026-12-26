@@ -818,25 +818,38 @@ with the answer's `next`. It says an event's result is unknown only where `resul
 `trace_folder:<id>`. Its search and loaded pages are not kept in the page's address, as the
 runs list's are not.
 
-A fourth read, `GET /refinement/workflows/{id}/settings` with an optional `lane` (STA-1396),
-passes on the service's settings records under the same rules as the other three. Only the
-owner is sent the models in an agent's choices: the app drops them from anyone else's answer.
-The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, draws each setting from its
-record's type, label, help and choices, so a new one of a known type needs no change here, and
-saves one at a time through the settings route above; someone who may only read gets no
-control. It leaves the repository to the app's own row, and a lane's grouping and the hiding
-of lanes that are off to the list of workflows. It re-reads on `refinement:<id>`.
+A fourth read, `GET /refinement/workflows/{id}/settings` with an optional `lane` (STA-1396,
+updated in STA-1613), passes on the service's settings records under the same rules as the
+other three, including `placeholder`, per-model `added`, and owner-only `setting_defaults`.
+Only the owner is sent the models in a CLI's choices: the app drops them from anyone else's
+answer. `LoopSettingsCard` (`web/src/components/loop-settings.tsx`, mounted at
+`/tasks/workflows/{id}/settings` with `?lane=` until levels 2 and 3 land) renders a collapsible
+`<details>` card open while no target repository is linked and folded once one is linked. It
+draws every setting from its record's type, label, help, placeholder and choices -- Target via
+`WorkflowRepository`, Database embedded via `WorkflowDatabase` right after Linear, three plain
+lists for Agent CLI, Model and Effort (saving CLI -> first model -> empty effort in order on
+CLI change, resetting incompatible effort on model change, and auto-correcting a model listed
+only under another CLI for the owner), `Your models` on the workflow card via
+`POST /refinement/workflows/{id}/models`, 600 ms debounced auto-save on typed fields with one
+ordered per-field queue and one bottom status line (`Saving…`, `Saved.`, `Not saved: …`), and
+inline help always visible underneath. Before the refinement service is switched on
+(`folder.refinement === null`), the card reads a verbatim printed copy of `print_settings.py`
+(`web/src/data/loop-settings-defaults.json`, deleted after the service's first release), shows
+`Refinement is not switched on yet.`, keeps every list openable with non-selected options
+disabled and text boxes read-only, and sends no request. It leaves `hide_off` and a lane's
+`group` to level 2, gives shared viewers plain text with no controls, and re-reads on
+`refinement:<id>`.
 
-Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
-record and not the service's (ADR-0092). The page reads
-`GET /refinement/workflows/{id}/credentials` with the lane, saves one role's pick through
-`PUT /refinement/workflows/{id}/credentials/{role}`, re-reads on `credentials:<owner>`, on
-`refinement:<id>`, which a saved or cleared choice queues, and draws no row where that read
-answers 404. That read also has the owner's picks under Settings, Plugins: a workflow or lane
-with no agent of its own shows the picked one, and the first entry of each list names the picked
-sign-in or key. The eval form starts its roles on them too. An owner's page that is open follows
-a pick or a switch changed there from another tab (`useFollowPlugins`); with Zero off it shows it
-once it is opened again.
+Under Effort, the owner sees no `Sign-in or key` pickers on the Loop settings card (STA-1613;
+keys, sign-ins and proxies are picked in Settings, Plugins, Workflow refinement, ADR-0092).
+Instead, when the service is on, the card reads `GET /refinement/workflows/{id}/credentials`
+with the lane, re-reads on `credentials:<owner>` and `refinement:<id>` (and follows
+`useFollowPlugins`), shows one line naming which credential really runs for the chosen CLI
+(saved choice, Settings, Plugins pick, or default, or a warning), links to
+`/settings?section=plugins&plugin=workflow-refinement`, and shows the Settings, Plugins agent
+pick where `cli`, `model` and `effort` all report `inherited_from: "default"`. The eval form
+reads both legacy `agent` and separate `cli`/`model`/`effort` records through `agentSettingOf`
+and starts its roles on the saved agent or Plugins picks as before.
 
 A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
 the workflow's page links to from each round whose planner has started, and an event log

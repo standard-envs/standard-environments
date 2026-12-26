@@ -34,8 +34,9 @@ comment on a plan, since STA-1422 for a plan's revise, edit, approve and send, s
 one person's evals and Cancel, since STA-1401 for a pull request's retry and a round's patch and,
 since STA-1402, for a group's master now and again
 ([runbook](../runbooks/refinement-service.md)). Of decision 2's pages, one workflow's
-own (STA-1395) shows its runs and their rounds from those reads, and its loop settings page
-(STA-1396) shows and saves the workflow's and each lane's. The owner's buttons on the first are
+own (STA-1395) shows its runs and their rounds from those reads, and its Loop settings card
+(STA-1396, updated to dev's full collapsible card in STA-1613) shows and saves the workflow's
+and each lane's settings from the service's records. The owner's buttons on the first are
 drawn from the records' actions, those of its Master plan card (STA-1402) among them, and so are
 the comment box of a round's plan page (STA-1398), its buttons and editor (STA-1422) and its build
 buttons (STA-1401).
@@ -97,8 +98,12 @@ processes that serve every page.
 7. **Deletion.** Deleting a workflow or an account in the app also deletes what the
    service holds for it: its jobs are told to stop at once and the rest goes 30 days later
    ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)).
-8. **Without the service.** A copy of the app with no service address shows none of this:
-   no page, no button, no error.
+8. **Without the service.** A copy of the app with no service address sends no request to the
+   refinement service and saves nothing. Since STA-1613, the Loop settings card still renders
+   from a temporary printed copy of the service's default records
+   (`web/src/data/loop-settings-defaults.json`, deleted after the service's first release),
+   saying `Refinement is not switched on yet.` with openable lists (other choices disabled) and
+   read-only text boxes.
 9. **One download.** A workflow's owner can download everything kept of it, the service's
    part included, as one zip (STA-1417). The app asks for that part with the call of
    decision 3 and stores none of it. When the service gives no answer there is no download,

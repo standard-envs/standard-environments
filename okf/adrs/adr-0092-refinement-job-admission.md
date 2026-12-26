@@ -400,10 +400,14 @@ another: every job's machine runs as the same Google account.
     The same answer has the owner's picks under Settings, Plugins (`picks`): for each role of a
     refinement and of an eval, its picks in the order an admission takes them.
 
-    The settings page shows the choice under the agent, for the CLI that level's agent runs.
-    Where neither level has saved an agent, it shows the one picked under Settings, Plugins.
-    The service's records name a CLI as it does itself (`claude`, `codex`, `agy`), so the page
-    maps each to the app's name, and draws nothing for one it can't name.
+    Since STA-1613, the Loop settings card carries no `Sign-in or key` pickers of its own:
+    keys, sign-ins and proxies are picked under Settings, Plugins, Workflow refinement, and the
+    card links there while showing one line naming which credential really runs for the chosen
+    CLI (any saved choice, the Settings, Plugins pick, or the CLI default, or a warning). Where
+    neither level has saved a CLI, model or effort (`inherited_from: "default"` on all three),
+    the card shows the agent picked under Settings, Plugins. The service's records name a CLI as
+    it does itself (`claude`, `codex`, `agy`), so the card maps each to the app's name and shows
+    no credential line for one it can't name.
 
 17. **A job opens the team database itself.** A workflow's owner may save one Postgres
     connection for the workflow, and another for any of its lanes. A job asks for it and gets
