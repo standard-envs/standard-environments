@@ -24,3 +24,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because gcp-control-plane.md, which this note lists as a dependency, changed. Not re-read in full. Searched for the same terms: line 68 lists main_vm.tftest.hcl as a source, this change adds sandbox test cases to that file, and the billing text does not name them; line 257 (GE_WORKER_USAGE_CLOSE_ENABLED on the main VM) and lines 429-431 (billing export READER grant in main_vm.tf) do not name any sandbox setting. Not read: the metering rules against the code."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T04:07:34.162559Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 1 (lines 65-73), decision 7 (lines 105-133, the VM holds nothing else), the alternative Releases through instance metadata (lines 148-150), and consequences (lines 152-169) at this tree. Predicates: main_vm.tf adds only the sandbox_deployment local and two subscription lookups (git diff origin/main, added lines read); no iam, role, member or grant line is added to main_vm.tf or compose.yaml (grep on the diff); compose.yaml adds two env keys to the api and worker anchor (lines 68-69, merged at 78 and 111); the startup.sh diff adds two pairs to the sandbox loop and no release step; the release path (release.json, generation precondition, guest attribute report) is untouched. Not read: decisions 2-6, the other alternatives, consequences after line 169, the Cloudflare and Temporal config, and the Deploy workflow files."
+  details: "No text change. The ADR says nothing about the sandbox keys; the change adds config keys that api and worker read, and decision 1 already describes both as running under compose."
