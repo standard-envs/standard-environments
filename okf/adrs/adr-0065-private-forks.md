@@ -91,6 +91,8 @@ different sharing state, or a missing security approval on publication.
 The task list and workspace clients both decode `public_fork` using
 `TASK_VISIBILITIES`. The database enforces lineage. Revision `c2ecf5e0a471` adds the label
 and updates the [stored read keys](../architectures/zero-display-sync.md).
+Publishing a fork preserves author-scoped on-demand source-build and owner-trust
+admission (`owner_trust.TRUSTABLE_VISIBILITY`) for execution-authorized users.
 
 These rules apply across Docker, GKE and GCP Batch. The grant creates
 no benchmark membership or public-site listing and exposes no run results.

@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-12-24"
+timestamp: "2026-12-26"
 status: stable
 verified:
   - by: "codex/harbor-analyze"
@@ -3477,10 +3477,11 @@ and GCP Batch apply this exception to standalone and grouped submissions; a
 missing or invalidated receipt refuses the run on every lane, and since revalidation was
 removed on 2026-11-21 that refusal is permanent. Execution keeps the task
 private and does not grant security approval for sharing.
-A contributed private, shared or collaborative version that passed the server's schema
-check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its
-exact digest and only while it keeps one of those visibilities; the launch still checks its
-image sources against the approved bases. An author's trust receipt (`task_owner_trusts`,
+A contributed private, shared, collaborative or public-fork version that passed the
+server's schema check is admitted the same way, with no receipt
+(`owner_trust.author_scoped_tasks`), for its exact digest and only while it keeps one
+of those visibilities; the launch still checks its image sources against the approved
+bases. An author's trust receipt (`task_owner_trusts`,
 `POST /tasks/{task_id}/trust`, `se push --trust`) records their local nop and oracle scores
 for the exact version. A draft revision builds the same way, alone or in a run-group slot
 (`sandbox._trusted_runtime`): both draft routes run a draft only for its own submitter, and a

@@ -8,7 +8,7 @@ tags:
   - source-builds
   - images
   - supply-chain
-timestamp: "2026-10-12T09:05:46Z"
+timestamp: "2026-12-26"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
@@ -64,10 +64,11 @@ task with a trusted creation or runtime-validation receipt for that exact task
 ID and digest. Creation evidence binds the stored archive and originating job,
 and grants no runtime-validation status. Missing or invalid evidence requires
 revalidation before external work; edits and forks invalidate the receipt. This execution exception does not approve
-publication or sharing. A contributed private, shared or collaborative version is admitted the same
+publication or sharing. A contributed private, shared, collaborative or public-fork version is admitted the same
 way, with no receipt, once it passes the server schema check: admission binds the exact digest,
 the source approval and the isolated builder carry the safety, and it stops while the version holds
-any wider visibility. Anyone the version is visible to may run it through the isolated builder. A
+any wider visibility. Anyone authorized to run the version (`runnable_to`) may run it through the
+isolated builder. A
 trust receipt (`POST /tasks/{task_id}/trust`, `se push --trust`) records the author's local
 gate scores (nop 0.0, oracle 1.0). Docker and GCP Batch use that receipt to authorize the
 exact version's privileged separate verifier. If the task store is unreachable while

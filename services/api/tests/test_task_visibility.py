@@ -243,6 +243,64 @@ async def test_unapproved_fork_cannot_be_published() -> None:
     assert task.visibility is TaskVisibility.PRIVATE
 
 
+async def test_published_fork_keeps_author_scoped_source_build_and_readiness() -> None:
+    """Publishing a fork preserves on-demand source-build admission and readiness."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.schemas import RunAdmission
+    from ge_api.services.owner_trust import author_scoped_tasks
+    from ge_api.services.run_admission import run_readiness
+
+    task = _version(TaskVisibility.PUBLIC_FORK)
+    task.archive_digest = DIGEST_A
+    task.runtime_image_policy = "on_demand"
+
+    session = AsyncMock(spec=AsyncSession)
+    session.scalars.return_value = [task.task_id]
+    trusted = await author_scoped_tasks(session, [(task.task_id, task.digest)])
+    assert trusted == {task.task_id}
+    sql = str(
+        session.scalars.call_args.args[0].compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "'public_fork'" in sql
+
+    with (
+        patch(
+            "ge_api.services.run_admission.author_scoped_tasks",
+            new=AsyncMock(return_value=set()),
+        ),
+        patch(
+            "ge_api.services.run_admission.marked_generated_origins",
+            new=AsyncMock(return_value={}),
+        ),
+    ):
+        failed_schema = (await run_readiness(session, [task]))[task.task_id]
+    assert (failed_schema.runnable, failed_schema.admission) == (
+        False,
+        RunAdmission.NEEDS_TRUST,
+    )
+
+
+async def test_owner_trust_admits_published_fork_visibility() -> None:
+    """Owner trust passes the visibility check on a published fork."""
+    from ge_api.services.owner_trust import TrustRefused, trust_task
+
+    task = _version(TaskVisibility.PUBLIC_FORK)
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+    session.get.return_value = None
+    with pytest.raises(TrustRefused, match="failed the server's schema check"):
+        await trust_task(
+            session,
+            AsyncMock(),
+            task,
+            _principal(AUTHOR),
+            {"nop_reward": 0.0, "oracle_reward": 1.0},
+        )
+
+
 # --------------------------------------------------------------------------
 # the stranger
 # --------------------------------------------------------------------------

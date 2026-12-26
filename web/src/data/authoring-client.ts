@@ -427,6 +427,8 @@ export const REVIEWED_VISIBILITIES: ReadonlySet<TaskVisibility> = new Set<TaskVi
 
 /** Change the signed-in catalog grant on one owned fork version. */
 export async function setForkPublication(taskId: string, publish: boolean): Promise<void> {
+  // Review finding shown invalid: literal path stays inline like every call here so
+  // web/scripts/rest-inventory.mjs (noResolve AST scan) attributes it to this file.
   await authoringJson(`/tasks/${taskId}/visibility`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },

@@ -1,8 +1,8 @@
 """Which author-scoped task versions build their images on demand, and trust receipts.
 
-A private, shared or collaborative version that passed the server's schema check builds
-through the same isolated build as Skill2Env, its image sources checked at each launch.
-A trust receipt records the author's local nop and oracle scores for that version.
+A private, shared, collaborative or public-fork version that passed the server's schema
+check builds through the same isolated build as Skill2Env, its image sources checked at
+each launch. A trust receipt records the author's local nop and oracle scores for it.
 """
 
 from __future__ import annotations
@@ -38,7 +38,12 @@ from ge_core.ports.storage import ObjectStorage
 
 #: The rungs an author picked, which run unreviewed; every wider audience needs review.
 TRUSTABLE_VISIBILITY = frozenset(
-    {TaskVisibility.PRIVATE, TaskVisibility.SHARED, TaskVisibility.COLLABORATIVE}
+    {
+        TaskVisibility.PRIVATE,
+        TaskVisibility.SHARED,
+        TaskVisibility.COLLABORATIVE,
+        TaskVisibility.PUBLIC_FORK,
+    }
 )
 
 
@@ -82,7 +87,7 @@ async def trust_task(
     if task.visibility not in TRUSTABLE_VISIBILITY:
         raise TrustRefused(
             f"a {task.visibility.value} task runs only after review; trust is for "
-            "private, shared or collaborative versions"
+            "private, shared, collaborative or public-fork versions"
         )
     if task.state is ReviewState.ACCEPTED:
         raise TrustRefused("an accepted version already builds its images on demand")
