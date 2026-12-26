@@ -1,14 +1,21 @@
 - note: "okf/architectures/run-outcome-classification.md"
   by: "deepseek-flash/sta-1351-fix-usage-wait"
-  at: "2026-12-26T07:47:18.246455Z"
+  at: "2026-12-26T07:49:09.954932Z"
   kind: reread
   status: pass
-  method: "Reread run-outcome-classification.md lines 1812-1819 against web/src/data/runs-hooks.ts lines 116-159, web/src/components/four-row-scroll.tsx lines 51-56, and web/src/app/(app)/benchmarks/completed-runs-table.tsx lines 278-291; reread docs-authoring.md lines 68-78 against services/api/src/ge_api/docs_seed/runs.json block runs-row-updates-p-4 and the same table/hook code. Not reread: the rest of either note or other code."
-  details: "Run outcome note says a table reads summaries for its first four group rows (best trials and any expanded trials) before remaining deferred summaries; docs-authoring records the Runs guide sentence that Tokens and Cost for a table first four group rows fill first and remaining rows fill as reads finish."
+  method: "Reread run-outcome-classification.md lines 1812-1819 and task-qa.md lines 179-185 against web/src/data/runs-hooks.ts lines 116-159, web/src/components/four-row-scroll.tsx lines 51-56, and web/src/app/(app)/benchmarks/completed-runs-table.tsx lines 278-291; reread docs-authoring.md lines 68-78 against services/api/src/ge_api/docs_seed/runs.json block runs-row-updates-p-4 and the same table/hook code. Not reread: the rest of these notes or other code."
+  details: "Run outcome note says a table reads summaries for its first four group rows (best trials and any expanded trials) before remaining deferred summaries; docs-authoring records the Runs guide sentence that Tokens and Cost for a table first four group rows fill first and remaining rows fill as reads finish; task-qa note records the shared FOUR_ROW_SCROLL_DEFAULT_ROWS export."
 - note: "okf/architectures/docs-authoring.md"
   by: "deepseek-flash/sta-1351-fix-usage-wait"
-  at: "2026-12-26T07:47:18.246455Z"
+  at: "2026-12-26T07:49:09.954932Z"
   kind: reread
   status: pass
-  method: "Reread run-outcome-classification.md lines 1812-1819 against web/src/data/runs-hooks.ts lines 116-159, web/src/components/four-row-scroll.tsx lines 51-56, and web/src/app/(app)/benchmarks/completed-runs-table.tsx lines 278-291; reread docs-authoring.md lines 68-78 against services/api/src/ge_api/docs_seed/runs.json block runs-row-updates-p-4 and the same table/hook code. Not reread: the rest of either note or other code."
-  details: "Run outcome note says a table reads summaries for its first four group rows (best trials and any expanded trials) before remaining deferred summaries; docs-authoring records the Runs guide sentence that Tokens and Cost for a table first four group rows fill first and remaining rows fill as reads finish."
+  method: "Reread run-outcome-classification.md lines 1812-1819 and task-qa.md lines 179-185 against web/src/data/runs-hooks.ts lines 116-159, web/src/components/four-row-scroll.tsx lines 51-56, and web/src/app/(app)/benchmarks/completed-runs-table.tsx lines 278-291; reread docs-authoring.md lines 68-78 against services/api/src/ge_api/docs_seed/runs.json block runs-row-updates-p-4 and the same table/hook code. Not reread: the rest of these notes or other code."
+  details: "Run outcome note says a table reads summaries for its first four group rows (best trials and any expanded trials) before remaining deferred summaries; docs-authoring records the Runs guide sentence that Tokens and Cost for a table first four group rows fill first and remaining rows fill as reads finish; task-qa note records the shared FOUR_ROW_SCROLL_DEFAULT_ROWS export."
+- note: "okf/architectures/task-qa.md"
+  by: "deepseek-flash/sta-1351-fix-usage-wait"
+  at: "2026-12-26T07:49:09.954932Z"
+  kind: reread
+  status: pass
+  method: "Reread run-outcome-classification.md lines 1812-1819 and task-qa.md lines 179-185 against web/src/data/runs-hooks.ts lines 116-159, web/src/components/four-row-scroll.tsx lines 51-56, and web/src/app/(app)/benchmarks/completed-runs-table.tsx lines 278-291; reread docs-authoring.md lines 68-78 against services/api/src/ge_api/docs_seed/runs.json block runs-row-updates-p-4 and the same table/hook code. Not reread: the rest of these notes or other code."
+  details: "Run outcome note says a table reads summaries for its first four group rows (best trials and any expanded trials) before remaining deferred summaries; docs-authoring records the Runs guide sentence that Tokens and Cost for a table first four group rows fill first and remaining rows fill as reads finish; task-qa note records the shared FOUR_ROW_SCROLL_DEFAULT_ROWS export."
