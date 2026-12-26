@@ -1328,8 +1328,9 @@ running or ended, as the list returns it, with its session sums and, for the own
 Lanes are ordered by the later of their newest run's `last_event_at` and `ended_at`, latest first,
 then by name. A workflow the caller may not open gets the list's 404.
 `web/src/components/use-workflow-lanes.ts` reads it again on `trace_folder:<workflow_id>` and, for the
-owner, on `gateway_calls:<user_id>`. A stored batch sends no `trace_folder` notice, so a running
-`newest` keeps the counts of the last read until another notice arrives. No page calls the hook yet.
+owner, on `gateway_calls:<user_id>`. A batch for a run already going sends no `trace_folder` notice,
+so a running `newest` keeps the counts and place of the last read until another notice arrives. No
+page calls the hook yet.
 
 **Cancelled replies (STA-1462).** A session reader sets `extra.stop_reason` to `aborted` on
 a step its log or hook says the user cancelled, the value Harbor writes for a saved Pi run. Claude

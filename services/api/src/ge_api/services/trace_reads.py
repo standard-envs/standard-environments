@@ -439,7 +439,7 @@ async def list_workflow_runs(
 
 
 def _last_activity(run: WorkflowRunRead) -> datetime:
-    """The later of the run's last batch and its end; a batch can follow the end."""
+    """The later of the run's last event and its end; a batch can follow the end."""
     return max(run.last_event_at, run.ended_at or run.last_event_at)
 
 
