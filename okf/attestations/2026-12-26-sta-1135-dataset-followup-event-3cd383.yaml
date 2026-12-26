@@ -40,3 +40,80 @@
   status: pass
   method: "Re-read live-events.md lines 1730-1738 after the edit. A publication that reaches cleanup starts DatasetCliRunFollowupWorkflow detached, one attempt per pass. The child id is fixed and reusable: a publication that finishes while one is open signals another pass, and one that finishes after it closed starts it again. The activity finds the script through the worker checkout and runs only on the dataset host's checkout. A failed start or run leaves the publication succeeded."
   details: "Replaced the skip claim with the ask signal and a reusable child id."
+- note: "okf/architectures/in-app-docs.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/adrs/adr-0078-dataset-recovery.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/adrs/adr-0087-classification-through-the-gateway.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/architectures/security-threat-model.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:26:08.785623Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for follow-up, followup and cli-run. docs-authoring.md line 516 says 'PR 2700 follow-up' about a harness list, and dataset-loading-pipeline.md lines 524, 644 and 928-942 describe the existing ge-ingest --follow-up flag and dated source follow-ups. Neither describes who starts the import. The other nine notes have no match. None were read in full."
+  details: "The follow-up child workflow does not change what these notes say."
