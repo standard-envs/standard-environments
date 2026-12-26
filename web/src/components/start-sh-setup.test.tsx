@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -73,7 +73,7 @@ it("is off by default and swaps the agent and judge pickers for the package's na
 
   expect(screen.getByText("Agent and judge")).not.toBeVisible();
   expect(screen.getByRole("textbox", { name: "PROXY value" })).toHaveAccessibleDescription(
-    "Saved with the run and visible to anyone who can open it. Pick a saved login for a key.",
+    "Plain values and arguments are saved with the run and visible to anyone who can open it. Pick a saved login for a key.",
   );
   const folded = screen.getByText("Optional names (1)").closest("details")!;
   expect(folded).not.toHaveAttribute("open");
@@ -176,4 +176,86 @@ it("cannot start while the page cannot start a run", async () => {
   await switchOption();
   expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeDisabled();
   expect(screen.getByText("This run cannot start.")).toBeVisible();
+});
+
+it("sends zero exact arguments only when opted in, and notes that start.sh grades the run", async () => {
+  show();
+  await switchOption();
+  const exact = screen.getByRole("checkbox", { name: "Pass exact arguments" });
+  expect(exact).not.toBeChecked();
+
+  await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
+  expect(start.mock.lastCall?.[0]).not.toHaveProperty("startArgs");
+
+  await userEvent.click(exact);
+  expect(screen.getByText("start.sh receives 0 arguments. The platform adds no flags. The script grades the run.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
+  expect(start.mock.lastCall?.[0]).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {}, startArgs: [] });
+});
+
+it("keeps exact literal arguments including empty strings, spaces, LF, duplicates, quotes, flags and Unicode", async () => {
+  show();
+  await switchOption();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  const tokens = ["", "  two words  ", "line 1\nline 2", "--flag", "--flag", '"quoted"', "café 🚀"];
+  for (let i = 0; i < tokens.length; i += 1) {
+    await userEvent.click(screen.getByRole("button", { name: "Add argument" }));
+    const field = screen.getByRole("textbox", { name: `Argument ${i + 1}` });
+    expect(field.tagName).toBe("TEXTAREA");
+    expect(field).toHaveAttribute("rows", "1");
+    expect(field).toHaveAccessibleDescription(
+      "Plain values and arguments are saved with the run and visible to anyone who can open it. Pick a saved login for a key.",
+    );
+    fireEvent.change(field, { target: { value: tokens[i] } });
+    if (i === 0) {
+      expect(screen.getByText("start.sh receives 1 argument. The platform adds no flags. The script grades the run.")).toBeVisible();
+    }
+  }
+  expect(screen.getByText("start.sh receives 7 arguments. The platform adds no flags. The script grades the run.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
+  expect(start.mock.lastCall?.[0].startArgs).toEqual(tokens);
+
+  await userEvent.click(screen.getByRole("button", { name: "Remove argument 3" }));
+  await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
+  expect(start.mock.lastCall?.[0].startArgs).toEqual(["", "  two words  ", "--flag", "--flag", '"quoted"', "café 🚀"]);
+});
+
+it("preserves exact argument drafts when toggling modes and resets across task or user changes", async () => {
+  /** Render the keyed StartShSetup used by the task page. */
+  function Keyed({ taskId, userId }: { taskId: string; userId: string }) {
+    const [onKey, setOnKey] = useState<string | null>(null);
+    const key = `${userId}:${taskId}`;
+    return <StartShSetup key={key} taskId={taskId} contributorId={userId} devUserId={userId}
+      on={onKey === key} onToggle={(next) => setOnKey(next ? key : null)} start={start} disabled={false} refusal={null}>
+      {(startSh) => startSh?.form() ?? <p>Ordinary</p>}
+    </StartShSetup>;
+  }
+  const { rerender } = render(<Keyed taskId={TASK} userId="me" />, { wrapper: liveWrapper().Wrapper });
+  await switchOption();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add argument" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Argument 1" }), { target: { value: "keep\nme" } });
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
+  expect(start.mock.lastCall?.[0]).not.toHaveProperty("startArgs");
+
+  await switchOption();
+  await switchOption();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  expect(screen.getByRole("textbox", { name: "Argument 1" })).toHaveValue("keep\nme");
+
+  rerender(<Keyed taskId="238920ac-ccea-4887-b7f7-d8e53cd0d2f3" userId="me" />);
+  await switchOption();
+  expect(screen.getByRole("checkbox", { name: "Pass exact arguments" })).not.toBeChecked();
+  expect(screen.queryByRole("textbox", { name: "Argument 1" })).toBeNull();
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  await userEvent.click(screen.getByRole("button", { name: "Add argument" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Argument 1" }), { target: { value: "user-a" } });
+
+  rerender(<Keyed taskId="238920ac-ccea-4887-b7f7-d8e53cd0d2f3" userId="other" />);
+  await switchOption();
+  expect(screen.getByRole("checkbox", { name: "Pass exact arguments" })).not.toBeChecked();
+  expect(screen.queryByRole("textbox", { name: "Argument 1" })).toBeNull();
 });

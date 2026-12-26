@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -490,4 +490,42 @@ it("names a judge by its provider's own route, never our gateway's", async () =>
   // An ordinary run on the person's own key adds our gateway's prefix here.
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), ROUTER);
   expect((await run()).startEnv).toEqual({ REWARDKIT_JUDGE: { value: "openrouter/m1" }, ...OFFER.judge_logins[1]!.env });
+});
+
+it("preserves credentials, judge and team picks when toggling exact arguments on and off", async () => {
+  await show();
+  await toggle();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "claude-code");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: /^judge model/ }), "m1");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), TOKEN);
+  await edit("worker");
+  await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Credential" }), TOKEN);
+
+  const expectedJudgeEnv = {
+    REWARDKIT_JUDGE: { value: "claude-code" },
+    REWARDKIT_MODEL: { value: "m1" },
+    CLAUDE_CODE_MODEL_EFFORT: { value: "medium" },
+    ...OFFER.judge_logins[0]!.env,
+  };
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  expect(await run()).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: expectedJudgeEnv,
+    startArgs: [], teamSeats: { worker: { credentialId: TOKEN } },
+  });
+
+  await userEvent.click(screen.getByRole("button", { name: "Add argument" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Argument 1" }), { target: { value: "a\nb" } });
+  expect(await run()).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: expectedJudgeEnv,
+    startArgs: ["a\nb"], teamSeats: { worker: { credentialId: TOKEN } },
+  });
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  const backToDefault = await run();
+  expect(backToDefault).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: expectedJudgeEnv,
+    teamSeats: { worker: { credentialId: TOKEN } },
+  });
+  expect(backToDefault).not.toHaveProperty("startArgs");
 });

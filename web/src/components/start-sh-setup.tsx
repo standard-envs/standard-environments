@@ -17,6 +17,10 @@ type Launch = {
 type Pick = { login?: string; value?: string };
 /** The names form while it is edited: what each name holds, the names added by hand, and the one being typed. */
 type Names = { picks: Record<string, Pick>; added: string[]; draft: string };
+/** One exact launcher argument row with a stable key. */
+type ArgRow = { id: number; value: string };
+/** Exact-argument state: off by default, ordered literal tokens, and next row key. */
+type ArgsState = { exact: boolean; items: ArgRow[]; nextId: number };
 /** What a team's own panel fills: the agents changed, the judge's names, the names the form leaves to it, and why it cannot start. */
 type Panel = { seats?: Choices["seats"]; env: StartEnv; names: ReadonlySet<string>; refusal: string | null };
 /** A start.sh run being set up: what it can take, and the form that starts it. */
@@ -40,6 +44,7 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
   useLiveSubjects([own && Boolean(offer.data) && liveSubject.credentials(devUserId)], key);
   // Held here, so switching the option loses nothing picked or typed.
   const [names, setNames] = useState<Names>({ picks: {}, added: [], draft: "" });
+  const [args, setArgs] = useState<ArgsState>({ exact: false, items: [], nextId: 0 });
   const options = on ? offer.data : undefined;
   return <>
     {offer.data ? <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text">
@@ -50,14 +55,15 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
     </p>}
     {children(options ? {
       offer: options,
-      form: (panel) => <StartEnvForm offer={options} names={names} onNames={setNames} panel={panel} {...launch} />,
+      form: (panel) => <StartEnvForm offer={options} names={names} onNames={setNames} args={args} onArgs={setArgs} panel={panel} {...launch} />,
     } : undefined)}
   </>;
 }
 
 /** One row per name of the package's `.env` the panel does not fill; a name left empty is not written. */
-function StartEnvForm({ offer, names, onNames, panel, start, disabled, refusal: blocked }: {
-  offer: StartEnvOptions; names: Names; onNames: (names: Names) => void; panel?: Panel;
+function StartEnvForm({ offer, names, onNames, args, onArgs, panel, start, disabled, refusal: blocked }: {
+  offer: StartEnvOptions; names: Names; onNames: (names: Names) => void;
+  args: ArgsState; onArgs: (args: ArgsState) => void; panel?: Panel;
 } & Launch) {
   const note = useId();
   const { picks, added, draft } = names;
@@ -72,6 +78,21 @@ function StartEnvForm({ offer, names, onNames, panel, start, disabled, refusal: 
   /** Keep what one name holds. */
   function edit(name: string, pick: Pick) {
     onNames({ ...names, picks: { ...picks, [name]: pick } });
+  }
+
+  /** Append one empty literal argument token. */
+  function addArg() {
+    onArgs({ ...args, items: [...args.items, { id: args.nextId, value: "" }], nextId: args.nextId + 1 });
+  }
+
+  /** Replace one argument token verbatim without trimming or splitting. */
+  function editArg(id: number, value: string) {
+    onArgs({ ...args, items: args.items.map((item) => item.id === id ? { id, value } : item) });
+  }
+
+  /** Remove one argument token by its stable row id. */
+  function removeArg(id: number) {
+    onArgs({ ...args, items: args.items.filter((item) => item.id !== id) });
   }
 
   /** Start the run with every name that holds something and the panel's picks, which win. */
@@ -89,7 +110,9 @@ function StartEnvForm({ offer, names, onNames, panel, start, disabled, refusal: 
     Object.assign(startEnv, panel?.env);
     // The API starts a package's own launcher on this lane only.
     void start({
-      selection: "team-harness", sandbox: "gcpbatch", startEnv, ...(panel?.seats && { teamSeats: panel.seats }),
+      selection: "team-harness", sandbox: "gcpbatch", startEnv,
+      ...(args.exact && { startArgs: args.items.map((item) => item.value) }),
+      ...(panel?.seats && { teamSeats: panel.seats }),
     }).catch(() => undefined);
   }
 
@@ -115,7 +138,7 @@ function StartEnvForm({ offer, names, onNames, panel, start, disabled, refusal: 
     <div className="mx-auto grid max-w-[560px] gap-3">
       {/* Review finding (an unasked caveat, UI rule 2) shown invalid: this wording was asked for. */}
       <p id={note} className="text-warn">
-        Saved with the run and visible to anyone who can open it. Pick a saved login for a key.
+        Plain values and arguments are saved with the run and visible to anyone who can open it. Pick a saved login for a key.
       </p>
       {live.map(row)}
       {optional.length > 0 && <details>
@@ -126,6 +149,27 @@ function StartEnvForm({ offer, names, onNames, panel, start, disabled, refusal: 
         <input aria-label="Add a name" placeholder="ANOTHER_NAME" className="input min-w-0 flex-1 font-mono"
           value={draft} onChange={(event) => onNames({ ...names, draft: event.target.value.trim() })} />
         <Button type="button" disabled={!canAdd} onClick={() => onNames({ picks, added: [...added, draft], draft: "" })}>Add</Button>
+      </div>
+      <div className="grid gap-2 border-t border-border pt-3">
+        <label className="flex items-center gap-2 text-xs text-text">
+          <input type="checkbox" checked={args.exact} onChange={(event) => onArgs({ ...args, exact: event.target.checked })} />
+          Pass exact arguments
+        </label>
+        {args.exact && <div className="grid gap-2">
+          <p className="text-muted">
+            {`start.sh receives ${args.items.length} ${args.items.length === 1 ? "argument" : "arguments"}. The platform adds no flags. The script grades the run.`}
+          </p>
+          {args.items.map((item, index) => <div key={item.id} className="flex items-start gap-2">
+            <textarea rows={1} aria-label={`Argument ${index + 1}`} aria-describedby={note} autoComplete="off"
+              className="input min-w-0 flex-1 resize-y font-mono" value={item.value}
+              onChange={(event) => editArg(item.id, event.target.value)} />
+            <Button type="button" size="sm" aria-label={`Remove argument ${index + 1}`}
+              onClick={() => removeArg(item.id)}>Remove</Button>
+          </div>)}
+          <div>
+            <Button type="button" size="sm" onClick={addArg}>Add argument</Button>
+          </div>
+        </div>}
       </div>
       {refusal && <p role="status" className="text-warn">{refusal}</p>}
       <Button type="button" variant="primary" disabled={disabled || Boolean(panel?.refusal)} onClick={run}>▸ Run start.sh</Button>

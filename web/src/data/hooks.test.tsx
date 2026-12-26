@@ -1013,6 +1013,7 @@ describe("usePlatformRun", () => {
       gateway: "litellm",
       compaction: { codex: true },
       startEnv: { JUDGE: { value: "claude-code" } },
+      startArgs: ["--preflight"],
       teamSeats: {},
     };
 

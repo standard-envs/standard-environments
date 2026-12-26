@@ -1,0 +1,33 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent6/sta-1669-task-page-exact-args"
+  at: "2026-12-26T17:18:18.061030Z"
+  kind: reread
+  status: pass
+  method: "Read StartShSetup bullet (lines 97-113) against web/src/components/start-sh-setup.tsx, web/src/data/run-setup.ts, and web/src/data/client.ts; rest of note not re-read."
+  details: "STA-1669: document Pass exact arguments, one-row textarea tokens, zero-arg literal_args:true, warning, and start.sh grading."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/sta-1669-task-page-exact-args"
+  at: "2026-12-26T17:18:19.822668Z"
+  kind: reread
+  status: pass
+  method: "Read Import from GitHub summary (lines 645-670) against services/api/src/ge_api/docs_seed/import-from-github.json changes; rest of note not re-read."
+  details: "STA-1669: note Pass exact arguments in the Import from GitHub guide summary."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/sta-1669-task-page-exact-args"
+  at: "2026-12-26T17:18:22.031633Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh launch subsection (lines 6145-6168) against startShBody in web/src/data/client.ts and STA-1668 literal_start_sh_args; matches existing text, rest of note not re-read."
+  details: "STA-1669: confirmed run-submission already describes literal_args opt-in and in-place grading."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent6/sta-1669-task-page-exact-args"
+  at: "2026-12-26T17:18:24.154244Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for start.sh, start_sh, StartSh, RunLaunchRequest, StartRunInput, literal_args, and startArgs (0 matches); not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "agent6/sta-1669-task-page-exact-args"
+  at: "2026-12-26T17:18:24.154244Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for start.sh, start_sh, StartSh, RunLaunchRequest, StartRunInput, literal_args, and startArgs (0 matches); not re-read otherwise."

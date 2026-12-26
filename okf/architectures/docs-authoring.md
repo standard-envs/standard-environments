@@ -650,7 +650,9 @@ package. It lists the files excluded on push, the local override mapping,
 the scan and trust options and the layout restored by pull. Its section
 "Run a package's own start.sh" (STA-1585) starts with the task page: who gets the
 option, which names the page lists, what a saved login or a plain value fills, what a
-private proxy's key opens, which logins are not listed, where the `.env` goes, the machine the run gets,
+private proxy's key opens, which logins are not listed, `Pass exact arguments` (STA-1669:
+off by default, literal tokens with add/remove controls, zero-argument `literal_args: true`,
+plaintext warning and `start.sh` grading), where the `.env` goes, the machine the run gets,
 who grades the run and when the script does (`start_sh_grading`, STA-1597), what is kept
 and what a regrade does. "Pick its agents and judge" follows: what the team panel's
 picks change in the run's `task.toml`, the `cli` name a script finds there, when an agent needs an effort and Run start.sh

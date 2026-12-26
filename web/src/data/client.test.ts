@@ -2250,6 +2250,54 @@ describe("platform jobs", () => {
     });
   });
 
+  it("omits args and literal_args in default start.sh mode and sends literal_args for zero arguments", async () => {
+    const task_id = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const fetch = vi.fn(async () => Response.json({ task_id }));
+    vi.stubGlobal("fetch", fetch);
+
+    await client.startRun({
+      taskId: task_id, agent: "team-harness", sandbox: "gcpbatch", startEnv: {},
+    }).catch(() => undefined);
+    const defaultBody = JSON.parse((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body as string);
+    expect(defaultBody.start_sh).toEqual({ env: {} });
+    expect("args" in defaultBody.start_sh).toBe(false);
+    expect("literal_args" in defaultBody.start_sh).toBe(false);
+
+    await client.startRun({
+      taskId: task_id, agent: "team-harness", sandbox: "gcpbatch", startEnv: {}, startArgs: [],
+    }).catch(() => undefined);
+    const zeroBody = JSON.parse((fetch.mock.calls[3] as unknown as [string, RequestInit])[1].body as string);
+    expect(zeroBody.start_sh).toEqual({ env: {}, args: [], literal_args: true });
+  });
+
+  it("serializes literal start.sh arguments verbatim with env and team lineup intact", async () => {
+    const task_id = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const tokens = ["", "  two words  ", "line 1\nline 2", "--flag", "--flag", '"quoted"', "café 🚀"];
+    const fetch = vi.fn(async () => Response.json({ task_id }));
+    vi.stubGlobal("fetch", fetch);
+
+    await client.startRun({
+      taskId: task_id, agent: "team-harness", sandbox: "gcpbatch",
+      startEnv: { REWARDKIT_JUDGE: { value: "codex" } },
+      startArgs: tokens,
+      teamSeats: { worker: { credentialId } },
+    }).catch(() => undefined);
+    const withEnvBody = JSON.parse((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body as string);
+    expect(withEnvBody).toEqual({
+      task_id, agents: ["team-harness"], sandbox: { provider: "gcpbatch" },
+      start_sh: { env: { REWARDKIT_JUDGE: { value: "codex" } }, args: tokens },
+      team_lineup: { seats: { worker: { credential_id: credentialId } } },
+    });
+    expect("literal_args" in withEnvBody.start_sh).toBe(false);
+
+    await client.startRun({
+      taskId: task_id, agent: "team-harness", sandbox: "gcpbatch", startArgs: ["--preflight"],
+    }).catch(() => undefined);
+    const argsOnlyBody = JSON.parse((fetch.mock.calls[3] as unknown as [string, RequestInit])[1].body as string);
+    expect(argsOnlyBody.start_sh).toEqual({ args: ["--preflight"] });
+  });
+
   it("sends launch options as agent_options on a single-agent run (layer 3)", async () => {
     const fetch = vi
       .fn()
