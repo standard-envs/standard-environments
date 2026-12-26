@@ -17,7 +17,7 @@ import {
   type SettingSaver,
 } from "@/components/workflow-setting-field";
 import { fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick } from "@/data/refinement-client";
-import type { LinkedRepository, TraceFolderDetail } from "@/data/traces-client";
+import { repositoryForLane, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
 import { onAccountChange } from "@/lib/early-mint";
 import { useIdentity } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
@@ -194,8 +194,8 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   const [interrupted, setInterrupted] = useState<boolean>(
     () => Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
   );
-  // Target uses app-owned repository links only; no lane app repository source exists until STA-1639.
-  const scopeRepository = lane ? null : workflowRepository;
+  // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
+  const scopeRepository = lane ? repositoryForLane(folder.refinement, lane) : workflowRepository;
 
   /** Whether this scope's viewer still matches the active account and non-retired query client. */
   const viewerStillActive = useCallback(() => {
@@ -489,7 +489,9 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       <span className="self-start text-[12px] text-muted">{targetSetting?.label ?? "Target"}</span>
       <div className="min-w-0 space-y-1">
         {!lane ? (
-          <WorkflowRepository workflowId={workflowId} userId={userId} repository={workflowRepository} owned={owned} embedded />
+          <WorkflowRepository key="workflow" workflowId={workflowId} userId={userId} repository={workflowRepository} owned={owned} embedded />
+        ) : scopeRepository ? (
+          <WorkflowRepository key="lane" workflowId={workflowId} userId={userId} repository={scopeRepository} owned={false} embedded />
         ) : (
           <span className="font-mono text-[11px] text-faint">None linked for this lane.</span>
         )}

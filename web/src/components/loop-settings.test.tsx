@@ -3415,3 +3415,52 @@ it("delivers one unified late-batch outcome across ViewerQueryClient replacement
   await act(async () => { await Promise.resolve(); });
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("reads explicit lane_repositories read-only for lane summary and Target row without workflow fallback or picker crossover", async () => {
+  const user = userEvent.setup();
+  const wfRepo = { source_id: "src-wf", full_name: "acme/workflow-repo", folder: "wf", linked_at: "2026-12-26T00:00:00Z" };
+  const laneRepo = { source_id: "src-lane", full_name: "acme/lane-repo", folder: "skills", linked_at: "2026-12-26T00:00:00Z" };
+  const sharedLaneRepo = { source_id: null, full_name: "acme/lane-repo", folder: "", linked_at: "2026-12-26T00:00:00Z" };
+
+  // Owner opens workflow repository picker, then navigates to an explicitly linked lane: picker never crosses scopes.
+  stubService(serviceDoc({ lane: "mac" }));
+  const { Wrapper } = liveWrapper();
+  const linkedFolder = folder({
+    refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) },
+  });
+  const view = render(<LoopSettingsCard folder={linkedFolder} userId={USER} />, { wrapper: Wrapper });
+  const wfTarget = await screen.findByRole("group", { name: "Target" });
+  await user.click(within(wfTarget).getByRole("button", { name: "Change" }));
+  expect(within(wfTarget).getByRole("button", { name: "Cancel" })).toBeVisible();
+
+  view.rerender(<LoopSettingsCard folder={linkedFolder} userId={USER} lane="mac" />);
+  const laneSection = await screen.findByRole("region", { name: "Loop settings for mac" });
+  expect(within(laneSection).getByText(/Target acme\/lane-repo \/ skills/)).toBeVisible();
+  expect(within(laneSection).queryByText(/acme\/workflow-repo/)).toBeNull();
+  const laneTarget = within(laneSection).getByRole("group", { name: "Target" });
+  expect(within(laneTarget).getByText("acme/lane-repo · skills")).toBeVisible();
+  expect(within(laneTarget).queryByRole("button")).toBeNull();
+  view.unmount();
+
+  // Shared viewer with source_id: null sees the lane's explicit whole-repository link read-only.
+  stubService(serviceDoc({ lane: "mac" }), { owner: false });
+  renderCard(
+    { owner_id: "someone-else", refinement: { repository: null, lane_repositories: new Map([["mac", sharedLaneRepo]]) } },
+    "mac",
+    USER,
+  );
+  const sharedSection = await screen.findByRole("region", { name: "Loop settings for mac" });
+  expect(await within(sharedSection).findByText(/Target acme\/lane-repo · stops at/)).toBeVisible();
+  const sharedTarget = within(sharedSection).getByRole("group", { name: "Target" });
+  expect(within(sharedTarget).getByText("acme/lane-repo · whole repository")).toBeVisible();
+  expect(within(sharedTarget).queryByRole("button")).toBeNull();
+  cleanup();
+
+  // Unlinked sibling lane keeps absent wording and never falls back to workflow or another lane.
+  stubService(serviceDoc({ lane: "linux" }));
+  renderCard({ refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) } }, "linux");
+  const unlinkedSection = await screen.findByRole("region", { name: "Loop settings for linux" });
+  expect(within(unlinkedSection).getByText(/No target: runs wait/)).toBeVisible();
+  expect(within(unlinkedSection).getByText("None linked for this lane.")).toBeVisible();
+  expect(within(unlinkedSection).queryByText(/acme\/workflow-repo|acme\/lane-repo/)).toBeNull();
+});

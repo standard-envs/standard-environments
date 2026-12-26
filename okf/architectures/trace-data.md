@@ -938,8 +938,8 @@ summary of Target, Stop at and workflow New lanes with load `<Failure>` + `Retry
 and interruption alerts always visible. Each setting draws from its record's type, label, help,
 placeholder and choices, so a new setting of a known type needs no change here; shared readers
 get no control and make zero writes. Target uses app-owned repository links strictly at the
-requested scope (workflow embeds `WorkflowRepository`; a lane stays unlinked with no workflow
-fallback). `extras` (`folders`, "Skills and plugins to bundle") takes multiline
+requested scope (workflow embeds `WorkflowRepository`; a lane reads `repositoryForLane`
+read-only when linked or stays unlinked with no workflow fallback). `extras` (`folders`, "Skills and plugins to bundle") takes multiline
 repository-root-relative folders independently of Target's link scope with withheld/Replace
 and own-scope reset handling, refusal draft preservation and clear-to-reset. `WorkflowRepository` (`key="target"`)
 and `WorkflowDatabase` (`key="database"`, after `linear` or at the foot) render as direct keyed
