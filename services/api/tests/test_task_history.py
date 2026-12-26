@@ -965,45 +965,35 @@ async def test_a_repeated_import_gains_the_seats_a_first_one_stores(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from ge_api.db.tables import Task
     from ge_api.services import task_history as history
     from ge_core.harbor.team_evidence import PlannedSeatSpec
 
-    storage, entries = _stored({"result.json": _team_result(), **files})
-    attempt = await history.read_attempt(storage, entries, "j", "t", ("t",))
     roster = {
         "orchestrator": PlannedSeatSpec("lead", "claude", "m", "high"),
         "agent1": PlannedSeatSpec(None, "codex", "gpt-6", "max"),
         "idle": PlannedSeatSpec(None, "codex", "gpt-6"),
     }
-    first, trial_id = await _first_import(
-        monkeypatch, attempt, roster if planned else None
-    )
-    session, _, _ = _reimport(None)
-    job = session.get.return_value
-    job.imported_history = dict(
-        fingerprint=attempt.provenance["fingerprint"],
-        version=1 if planned else None,
-        exact=planned,
-    )
-    job.task_id = "ran"
-    version = SimpleNamespace(archive_digest="sha256:ran")
-    session.get.side_effect = lambda model, key: (
-        {"ran": version}[key] if model is Task else job
-    )
+    documents = {"result.json": _team_result(), **files}
+    run = await _stored_run(monkeypatch, documents, roster if planned else None)
+    run.submission.imported_history |= {
+        "version": 1 if planned else None,
+        "exact": planned,
+    }
+    run.submission.task_id = "ran"
+    run.versions["ran"] = SimpleNamespace(archive_digest="sha256:ran")
     read = AsyncMock(side_effect=lambda _, digest: {"sha256:ran": roster}[digest])
     monkeypatch.setattr(history, "stored_roster", read)
-    session.scalars.return_value = []
-    assert await _import_again(session, attempt) == "reused"
-    added = [c.args[0] for c in session.add.call_args_list]
-    columns = [c for c in first.team_members[trial_id][0] if c != "trial_id"]
+    assert await run.push_again() == "reused"
+    added = [c.args[0] for c in run.session.add.call_args_list]
+    stored = run.first.team_members[run.trial.trial_id]
+    columns = [c for c in stored[0] if c != "trial_id"]
     seats = (
         ["agent1", "idle", "orchestrator"] if planned else ["agent1", "orchestrator"]
     )
     assert [s.seat_name for s in added] == seats
     assert added[0].planned_reasoning == ("max" if planned else None)
     assert [{c: getattr(s, c) for c in columns} for s in added] == [
-        {c: row[c] for c in columns} for row in first.team_members[trial_id]
+        {c: row[c] for c in columns} for row in stored
     ]
 
 
@@ -1039,3 +1029,272 @@ async def test_an_imported_team_cost_is_whole_only_when_every_call_is_priced(
     assert row["cost_usd"] == total
     if total is None:
         assert row["harbor_payload"][RETAINED_METRICS_KEY]["known_cost_usd"] == 0.5
+
+
+#: Input, cached and output tokens in each seat's own transcript.
+_OWN = {"orchestrator": (500, 300, 60), "agent1": (200, 100, 20)}
+_ADDED = (700, 400, 80)
+_TOKENS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
+_KNOWN = ("known_prompt_tokens", "known_cached_tokens", "known_completion_tokens")
+
+
+def _counted_files(*, uncounted=(), untraced=(), unpriced=0) -> dict:
+    """A team trial's files. The hub logged more input than each transcript holds, and
+    no tokens of the *uncounted* seats, whose transcripts have none either."""
+    result = _team_result()
+    result["agent_result"] |= dict(zip(_TOKENS, _OWN["orchestrator"], strict=True))
+    documents = {"result.json": result}
+    agents = {}
+    for seat, (given, cached, output) in _OWN.items():
+        tokens = {"input": given - cached + 50, "cache_read": cached, "output": output}
+        trace = _trace(3)
+        if seat in uncounted:
+            tokens = {}
+        else:
+            trace["final_metrics"] |= {
+                "total_prompt_tokens": given,
+                "total_cached_tokens": cached,
+                "total_completion_tokens": output,
+            }
+        agents[seat] = dict(requests=3, usd=0.09, unpriced=unpriced, tokens=tokens)
+        if seat not in untraced:
+            documents[f"agent/{seat}/trajectory.json"] = trace
+    total = dict(requests=6, usd=0.18, unpriced=2 * unpriced, tokens={})
+    documents["agent/hub/usage.json"] = {"total": total, "agents": agents}
+    return documents
+
+
+class _StoredRun:
+    """A team run's rows as its first import leaves them, and its files read again."""
+
+    def __init__(self, attempt, first, trial_id) -> None:
+        """Take the trial and ledger rows which the *first* import's session holds."""
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock
+
+        from ge_api.db.tables import CostAttribution, Job, JobSubmission, Task, Trial
+        from ge_core.ports.runner import RunStatus
+
+        def filled(model, values):
+            """One stored row holding the columns *values* names."""
+            columns = model.__table__.columns
+            return model(**{k: v for k, v in values.items() if k in columns})
+
+        row, ledger = first.trials[trial_id], first.costs.get(trial_id)
+        self.attempt, self.first = attempt, first
+        self.trial = filled(Trial, row)
+        self.job = Job(job_id=row["job_id"], harbor_payload={})
+        self.ledger = filled(CostAttribution, ledger) if ledger else None
+        self.submission = SimpleNamespace(
+            job_id=row["job_id"],
+            submitted_by="one",
+            status=RunStatus.SUCCEEDED,
+            task_id=None,
+            imported_history={
+                "fingerprint": attempt.provenance["fingerprint"],
+                "version": 1,
+                "exact": True,
+            },
+            purged_at=None,
+        )
+        self.session = AsyncMock()
+        self.session.add = Mock(side_effect=self._add)
+        self.session.scalars.return_value = []
+        self.session.scalar.side_effect = self._patch
+        rows = {JobSubmission: "submission", Trial: "trial", Job: "job"}
+        rows[CostAttribution] = "ledger"
+        self.versions = {}
+
+        def stored(model, key):
+            """The row of a table this run has one in, or a task version by its id."""
+            if model is Task:
+                return self.versions.get(key)
+            return getattr(self, rows[model]) if model in rows else None
+
+        self.session.get.side_effect = stored
+        self.session.get_one.side_effect = self.session.get.side_effect
+
+    def _add(self, row) -> None:
+        """Keep a new ledger record; the seats have tests of their own."""
+        from ge_api.db.tables import CostAttribution
+
+        if isinstance(row, CostAttribution):
+            assert self.ledger is None
+            self.ledger = row
+
+    def _patch(self, statement):
+        """Merge the keys of one `patch_payload` UPDATE and return the new payload."""
+        from sqlalchemy.dialects import postgresql
+
+        row = {"trials": self.trial, "jobs": self.job}[statement.table.name]
+        bound = statement.compile(dialect=postgresql.dialect()).params.values()
+        [keys] = [value for value in bound if isinstance(value, dict)]
+        return {**row.harbor_payload, **keys}
+
+    async def settle(self) -> None:
+        """Copy the trial to its run, the last step of a first import."""
+        from ge_api.services.cli_run_import import _set_one_trial_stats
+
+        await _set_one_trial_stats(
+            self.session, self.job.job_id, self.submission.status, self.trial.trial_id
+        )
+        self.session.scalar.reset_mock()
+
+    async def store(self, tokens, known, *, cost=None, known_cost=None) -> None:
+        """Replace the stored figures with those of an older import."""
+        from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+
+        summary = dict(self.trial.retained_metrics or {})
+        summary |= dict(zip(_KNOWN, known, strict=True))
+        summary["known_cost_usd"] = known_cost if cost is None else cost
+        self.trial.harbor_payload = {
+            **self.trial.harbor_payload,
+            RETAINED_METRICS_KEY: summary,
+        }
+        for row in filter(None, (self.trial, self.ledger)):
+            for column, value in zip(_TOKENS, tokens, strict=True):
+                setattr(row, column, value)
+            row.cost_usd = cost
+        await self.settle()
+
+    def rows(self) -> list:
+        """Every column of the trial, the run and the ledger record."""
+        return [
+            {c.key: getattr(row, c.key) for c in row.__table__.columns}
+            for row in filter(None, (self.trial, self.job, self.ledger))
+        ]
+
+    def tokens(self) -> set:
+        """The token totals the three rows hold, one entry when they agree."""
+        return {
+            tuple(getattr(row, column) for column in _TOKENS)
+            for row in filter(None, (self.trial, self.job, self.ledger))
+        }
+
+    async def push_again(self) -> str:
+        """Import the same files once more."""
+        return await _import_again(self.session, self.attempt)
+
+
+async def _stored_run(monkeypatch, documents, roster=None) -> _StoredRun:
+    """Import *documents* as a new run, planned by *roster*."""
+    from ge_api.services.task_history import read_attempt
+
+    storage, entries = _stored(documents)
+    attempt = await read_attempt(storage, entries, "j", "t", ("t",))
+    first = await _first_import(monkeypatch, attempt, roster)
+    run = _StoredRun(attempt, *first)
+    await run.settle()
+    return run
+
+
+@pytest.mark.parametrize(
+    ("files", "cost"),
+    [
+        ({}, {"cost": 0.7}),
+        ({"unpriced": 1}, {"known_cost": 0.7}),
+        ({"untraced": ("agent1",)}, {"cost": 0.7}),
+    ],
+    ids=["whole-cost", "partly-known-cost", "seat-without-a-transcript"],
+)
+async def test_a_repeated_import_corrects_the_runs_token_totals(
+    monkeypatch, files, cost
+):
+    """The trial, run and ledger take the totals a first import stores today, and keep
+    their stored cost, grade, status, submitter and dates."""
+    run = await _stored_run(monkeypatch, _counted_files(**files))
+    [right] = run.tokens()
+    assert right[2] == _ADDED[2]
+    await run.store(right, [run.trial.retained_metrics[k] for k in _KNOWN], **cost)
+    expected = run.rows()
+    await run.store((900, 500, 95), (900, 500, 95), **cost)
+    assert await run.push_again() == "reused"
+    assert run.tokens() == {right}
+    assert run.rows() == expected
+    run.session.execute.assert_not_awaited()
+
+
+async def test_a_repeated_import_keeps_a_known_part_when_a_seat_has_no_counts(
+    monkeypatch,
+):
+    """Some seats' sum is no total, and only a read of all lowers what is known."""
+    run = await _stored_run(monkeypatch, _counted_files(uncounted=("agent1",)))
+    await run.store((900, 500, 95), (900, 200, 95), cost=0.7)
+    assert await run.push_again() == "reused"
+    assert run.tokens() == {(None, None, None)}
+    for row in (run.trial, run.job):
+        summary = row.harbor_payload["_ge_retained_metrics"]
+        assert [summary[key] for key in _KNOWN] == [900, 300, 95]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {},
+        {"unpriced": 1},
+        {"uncounted": ("agent1",)},
+        {"uncounted": ("agent1",), "untraced": ("agent1",), "unpriced": 1},
+    ],
+    ids=["whole", "partly-priced", "partly-counted", "seat-without-a-transcript"],
+)
+async def test_a_repeated_import_of_a_run_stored_right_writes_nothing(
+    monkeypatch, files
+):
+    """It agrees with the first import, and a write would have its trace read again."""
+    run = await _stored_run(monkeypatch, _counted_files(**files))
+    before = run.rows()
+    assert await run.push_again() == "reused"
+    assert run.rows() == before
+    run.session.scalar.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("uncounted", "tokens", "known", "ledger"),
+    [
+        ((), _ADDED, _ADDED, True),
+        (("agent1",), (None, None, None), _OWN["orchestrator"], False),
+    ],
+    ids=["total", "known-part-only"],
+)
+async def test_a_repeated_import_fills_a_run_stored_without_tokens(
+    monkeypatch, uncounted, tokens, known, ledger
+):
+    """As in a first import, only a trial with tokens or a cost has a cost record. The
+    unknown cost stays unknown, though the files hold a part of it."""
+    files = _counted_files(uncounted=uncounted, unpriced=1)
+    run = await _stored_run(monkeypatch, files)
+    run.trial.harbor_payload, run.job.harbor_payload, run.ledger = {}, {}, None
+    for column in _TOKENS:
+        setattr(run.trial, column, None)
+    assert await run.push_again() == "reused"
+    assert run.tokens() == {tokens}
+    assert (run.ledger is not None) is ledger
+    summary = run.job.harbor_payload["_ge_retained_metrics"]
+    assert tuple(summary[key] for key in _KNOWN) == known
+    assert (run.job.cost_usd, summary.get("known_cost_usd")) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("change", "outcome"),
+    [("purged", "reused"), ("regrade", "reused"), ("other-files", "conflicting")],
+)
+async def test_a_repeated_import_leaves_these_totals_alone(
+    monkeypatch, change, outcome
+):
+    """A deleted run, a run whose files give no team usage, and changed files."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import task_history as history
+
+    run = await _stored_run(monkeypatch, _counted_files())
+    await run.store((900, 500, 95), (900, 500, 95), cost=0.7)
+    before = run.rows()
+    if change == "purged":
+        run.submission.purged_at = datetime.now(UTC)
+    elif change == "regrade":
+        run.attempt.evidence = history._TrialEvidence()
+    else:
+        run.submission.imported_history["fingerprint"] = "another"
+    assert await run.push_again() == outcome
+    assert run.rows() == before
+    run.session.scalar.assert_not_awaited()

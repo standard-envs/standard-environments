@@ -27,7 +27,10 @@ from test_team_trial_cost import (
 from ge_api.services import results
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
 from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    summarize_trajectories,
+)
 from ge_core.ports.gateway_route import GatewayUsage
 
 _FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
@@ -401,3 +404,27 @@ async def test_the_cost_backfill_leaves_a_teams_tokens_as_ingested(
     await backfill_cost_metrics(cast(AsyncSession, session), agent_name="team-harness")
     assert trial.cost_usd == pytest.approx(0.3)
     assert [getattr(trial, field) for field in _FIELDS] == [None, None, None]
+
+
+@pytest.mark.parametrize(
+    ("counted", "total"),
+    [(2, (900, None, 95)), (1, (None, None, None))],
+    ids=["every-step", "a-step-without-counts"],
+)
+async def test_the_team_rule_leaves_a_trial_of_several_steps_alone(
+    tmp_path: Path, counted: int, total: tuple[int | None, ...]
+) -> None:
+    """A single agent's trial takes the gateway's counts, and no total from any source
+    while a step's own count is missing."""
+    candidate = _candidate(tmp_path, harbor=None)
+    result = cast(dict[str, Any], candidate.result)
+    result["agent_info"]["name"] = "codex"
+    del result["agent_result"]["metadata"]
+    step = {f"total_{k}": n for k, n in zip(_KINDS, _SEATS["agent8"], strict=True)}
+    summary = summarize_trajectories([{}, {}], [step] * counted + [{}] * (2 - counted))
+    row = await _ingest_row(
+        candidate,
+        evidence=results._TrialEvidence(retained_metrics=summary),
+        gateway=GatewayUsage(5, 900, 95, 0.0),
+    )
+    assert tuple(row[field] for field in _FIELDS) == total

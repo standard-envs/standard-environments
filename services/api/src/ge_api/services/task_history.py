@@ -15,7 +15,14 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, RunListAsk, Task, Trial, TrialTeamMember
+from ge_api.db.tables import (
+    CostAttribution,
+    JobSubmission,
+    RunListAsk,
+    Task,
+    Trial,
+    TrialTeamMember,
+)
 from ge_api.services.bundles import authored_hashes, stored_checksum
 from ge_api.services.cli_run_import import (
     _one_trial_job_payload,
@@ -23,14 +30,17 @@ from ge_api.services.cli_run_import import (
     _status,
     _submission,
 )
+from ge_api.services.cost_metrics_backfill import sync_cost_attribution
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.history_score import history_score
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.results import (
     _is_team_payload,
     _scrub_team_member_rows,
     _TrialCandidate,
     _TrialEvidence,
     ingest_job_result,
+    reread_team_tokens,
     stored_roster,
 )
 from ge_api.services.runs import HARBOR_RUN_KIND
@@ -48,6 +58,7 @@ from ge_core.harbor.team_evidence import (
     parse_team_evidence,
     step_records,
 )
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -407,6 +418,36 @@ async def _fill_team_seats(
                 setattr(seat, column, value)
 
 
+async def _fill_team_totals(
+    session: AsyncSession, job: JobSubmission, trial_id: UUID, attempt: Attempt
+) -> None:
+    """Give a stored team run the token totals a first import of its files stores: its
+    trial, run and cost record. Nothing else of them changes."""
+    usage = attempt.evidence.team_usage
+    if usage is None:
+        return
+    trial = await session.get_one(Trial, trial_id)
+    # Review finding shown invalid (this drops the first import's per-trajectory
+    # entries): `read_attempt` sets no retained metrics, so a first import starts its
+    # summary from `MISSING_INVENTORY` too and stores none to drop.
+    tokens, summary = await reread_team_tokens(session, trial, attempt.payload, usage)
+    stored = (trial.n_input_tokens, trial.n_cache_tokens, trial.n_output_tokens)
+    # Any write of the summary has the trial's transcript and trace metrics read again.
+    if tokens == stored and summary in (None, trial.retained_metrics):
+        return
+    trial.n_input_tokens, trial.n_cache_tokens, trial.n_output_tokens = tokens
+    # Review finding shown invalid (a cost kept in the stored summary is lost): no
+    # repair writes an uploaded team trial's summary, the stored cost goes in as it was,
+    # whole or only known, and the run's partial-cost marker is its own payload key.
+    if summary is not None:
+        await patch_payload(session, trial, {RETAINED_METRICS_KEY: summary})
+    # As in ingest, a trial with neither tokens nor a cost gets no cost record.
+    recorded = await session.get(CostAttribution, trial_id) is not None
+    if recorded or any(value is not None for value in (*tokens, trial.cost_usd)):
+        await sync_cost_attribution(session, trial)
+    await _set_one_trial_stats(session, job.job_id, job.status, trial_id)
+
+
 class _Versions:
     """The stored versions of one owner's task, their files hashed once an import."""
 
@@ -565,7 +606,9 @@ async def _project(
         if revision and not saved.get("revision"):
             old.imported_history = {**saved, "revision": revision}
         # Importing the same files again is how an older import gains its version, the
-        # proof of its files and its seats.
+        # proof of its files, its seats and its token totals.
+        # Review finding shown invalid (guard each fill on its own): the caller's
+        # savepoint undoes them together, so a failed push leaves the run as it was.
         if old.purged_at is None:
             if saved.get("version") is None or "exact" not in saved:
                 version, exact = await versions.executed(attempt, source)
@@ -584,6 +627,7 @@ async def _project(
                 )
             if members:
                 await _fill_team_seats(session, trial_id, members)
+            await _fill_team_totals(session, old, trial_id, attempt)
         return "reused"
     if parent:
         if (

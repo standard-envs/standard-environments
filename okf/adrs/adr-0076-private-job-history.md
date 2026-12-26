@@ -100,8 +100,14 @@ alone names the seats when those files hold no team evidence. Importing the same
 the stored seat rows the same way. It replaces a seat's tokens, cost and number of unpriced calls together
 when the files hold any of them (2026-12-25,
 [STA-1592](https://linear.app/standard-environments/issue/STA-1592)), and empties no other value. It also
-fills in a version the first import could not name, and files the run and its trial under it. It changes
-no total, grade or status. A deleted run is left alone, and a regrade reads none of these seat files.
+fills in a version the first import could not name, and files the run and its trial under it.
+
+It also sets the token totals of the trial, the run and the cost record to what a first import of those
+files stores (`task_history._fill_team_totals`, 2026-12-25, STA-1592). Both use the token rule in
+[run outcome classification](../architectures/run-outcome-classification.md) (`_team_tokens`), which also
+says when there is no total and only a known part. When the totals and the stored usage summary are right
+already, neither is written again. The trial's and the run's cost, grade and status do not change. A
+deleted run is left alone, and a regrade reads none of these seat files.
 
 A record says in `exact` whether the run's files were proven. An older import has a version but no
 `exact`, since a stored digest alone named it. Importing the same files again proves them by the rules

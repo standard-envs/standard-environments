@@ -219,8 +219,9 @@ An original import's seats come from `result.json` and from the trial's
 `agent/hub/{lifecycle,usage,messages}.json` and seat trajectories, read by hosted ingest's parser
 (`task_history._team_evidence`). A file over `MAX_INGEST_JSON_BYTES` is skipped, and `result.json`
 alone names the seats when those files hold no team evidence. Importing the same files again fills
-the stored seat rows without emptying a value (`task_history._fill_team_seats`), unless the run
-was deleted.
+the stored seat rows (`task_history._fill_team_seats`) and sets the token totals of the trial and its run
+(`task_history._fill_team_totals`, STA-1592), unless the run was deleted.
+[ADR-0076](../adrs/adr-0076-private-job-history.md) says which values that replaces.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
