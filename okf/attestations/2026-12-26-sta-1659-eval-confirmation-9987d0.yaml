@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1659-eval-confirmation"
+  at: "2026-12-26T18:04:00.562918Z"
+  kind: reread
+  status: pass
+  method: "Compared the Evals passages and Tasks guide with eval-decision.tsx, refinement-client.ts, safeHttpsUrl, the API decision model, service target and decision records, and the service rollout instructions."
+  details: "STA-1659 covers repository ID confirmation, earlier pull requests and rollout order."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1659-eval-confirmation"
+  at: "2026-12-26T18:04:00.562918Z"
+  kind: reread
+  status: pass
+  method: "Compared the Evals passages and Tasks guide with eval-decision.tsx, refinement-client.ts, safeHttpsUrl, the API decision model, service target and decision records, and the service rollout instructions."
+  details: "STA-1659 covers repository ID confirmation, earlier pull requests and rollout order."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1659-eval-confirmation"
+  at: "2026-12-26T18:04:00.562918Z"
+  kind: reread
+  status: pass
+  method: "Compared the Evals passages and Tasks guide with eval-decision.tsx, refinement-client.ts, safeHttpsUrl, the API decision model, service target and decision records, and the service rollout instructions."
+  details: "STA-1659 covers repository ID confirmation, earlier pull requests and rollout order."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-1659-eval-confirmation"
+  at: "2026-12-26T18:04:00.562918Z"
+  kind: reread
+  status: pass
+  method: "Compared the Evals passages and Tasks guide with eval-decision.tsx, refinement-client.ts, safeHttpsUrl, the API decision model, service target and decision records, and the service rollout instructions."
+  details: "STA-1659 covers repository ID confirmation, earlier pull requests and rollout order."

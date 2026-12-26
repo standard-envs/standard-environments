@@ -781,7 +781,16 @@ one file's text) and `.../target`, the repository a task would go to and whether
 `POST /refinement/evals/{id}/tasks/{task}/decision` accepts, takes or drops
 a task, for a signed-in browser alone, and then queues the person's `refinement_evals` notice.
 Alongside the action, it forwards `repository` and a positive integer `repository_id`
-when supplied. The current browser continues to send the name on Accept and Take.
+when supplied. For Accept and Take (STA-1659), the browser shows the name, visibility
+and GitHub ID returned for the source lane or, for a master, the workflow. It sends
+the displayed name and ID together. Each confirmation needs a fresh read. A later
+success leaves the displayed target in place. A failed read, empty name or missing
+or invalid ID (anything except a positive safe integer) leaves Retry and Back.
+Drop skips the lookup and sends the action alone.
+On the eval page, only a completed Accept (state `made`) can show its direct
+`pull_request` as current. The page labels other links Earlier pull request,
+with distinct `shared` links newest first, then any remaining direct link.
+It accepts HTTPS URLs without embedded credentials through `safeHttpsUrl`.
 `accept` and `take` start a machine, so the app puts no time limit on the service's answer.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,

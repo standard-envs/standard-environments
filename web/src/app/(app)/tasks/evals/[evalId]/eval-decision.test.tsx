@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { refinementKeys } from "@/data/refinement-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { createQueryClient } from "@/lib/query-client";
@@ -16,7 +17,10 @@ const NOTICE = `refinement_evals:${USER}`;
 const BASE = `/refinement/evals/${EVAL}`;
 const TASK_ID = taskRecord().id;
 const FILES = `${BASE}/tasks/${TASK_ID}/files`;
-const SHOWN = { repository: "example-org/notes", visibility: "private" };
+const SHOWN = { repository: "example-org/notes", visibility: "private", repository_id: 101 };
+const TARGET = `${BASE}/target`;
+const DECIDE = `${BASE}/tasks/${TASK_ID}/decision`;
+const TARGET_KEY = refinementKeys.target(USER, EVAL, TASK_ID);
 
 /** The buttons of a task that has a decision to make. */
 const BUTTONS = [["accept", "Accept (PR)"], ["take", "Take (branch)"], ["drop", "Drop"]].map(([id, label]) => (
@@ -43,10 +47,11 @@ function app(read: Record<string, unknown>) {
     const asked = pathname.slice(pathname.indexOf("/refinement/")) + search;
     if (init?.method === "POST") {
       made.sent.push([asked, JSON.parse(String(init.body))]);
-      return new Response(JSON.stringify(made.read[BASE]));
+      const reply = made.read[asked];
+      return reply instanceof Response ? reply.clone() : new Response(JSON.stringify(made.read[BASE]));
     }
     if (!(asked in made.read)) throw new Error(`unexpected fetch ${asked}`);
-    const found = made.read[asked];
+    const found = await made.read[asked];
     return found instanceof Response ? found.clone() : new Response(JSON.stringify(found));
   }));
   return made;
@@ -77,18 +82,110 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("sends the repository the confirm step showed, once, also when it changed since", async () => {
+it.each([
+  ["accept", "Accept (PR)", "Open pull request"],
+  ["take", "Take (branch)", "Push branch"],
+])("sends the confirmed repository and ID once for %s despite a later eval notice", async (action, start, send) => {
   const { made } = await open({ [BASE]: decidable(), [`${BASE}/target`]: SHOWN });
-  await userEvent.click(within(task()).getByRole("button", { name: "Accept (PR)" }));
-  expect(await within(task()).findByText(/Opens a pull request on example-org\/notes \(private\)/)).toBeInTheDocument();
+  await userEvent.click(within(task()).getByRole("button", { name: start }));
+  expect(await within(task()).findByText(/(?:Opens a pull request|Pushes this task to a branch) on example-org\/notes \(private\)/)).toBeInTheDocument();
 
-  made.read[`${BASE}/target`] = { repository: "someone-else/notes", visibility: "public" };
+  made.read[`${BASE}/target`] = { repository: "someone-else/notes", visibility: "public", repository_id: 202 };
   await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
   await act(async () => emitChange([NOTICE]));
   expect(within(task()).queryByText(/someone-else/)).not.toBeInTheDocument();
 
-  await userEvent.dblClick(within(task()).getByRole("button", { name: "Open pull request" }));
-  expect(made.sent).toEqual([[`${BASE}/tasks/${TASK_ID}/decision`, { action: "accept", repository: "example-org/notes" }]]);
+  await userEvent.dblClick(within(task()).getByRole("button", { name: send }));
+  expect(made.sent).toEqual([[DECIDE, { action, repository: "example-org/notes", repository_id: 101 }]]);
+});
+
+it("keeps the displayed target across a same-name replacement and reads anew after Back", async () => {
+  const client = createQueryClient();
+  const { made } = await open({ [BASE]: decidable(), [TARGET]: SHOWN }, client);
+  await userEvent.click(within(task()).getByRole("button", { name: "Accept (PR)" }));
+  await within(task()).findByRole("button", { name: "Open pull request" });
+  expect(task()).toHaveTextContent("Repository ID 101");
+  made.read[TARGET] = { ...SHOWN, repository_id: 202, visibility: "internal" };
+  await act(async () => client.refetchQueries({ queryKey: TARGET_KEY }));
+  expect(client.getQueryData(TARGET_KEY)).toMatchObject({ repository_id: 202 });
+  expect(task()).toHaveTextContent("example-org/notes (private)");
+  expect(task()).toHaveTextContent("Repository ID 101");
+  await userEvent.click(within(task()).getByRole("button", { name: "Open pull request" }));
+  await within(task()).findByRole("button", { name: "Accept (PR)" });
+  expect(made.sent).toEqual([[DECIDE, { action: "accept", repository: "example-org/notes", repository_id: 101 }]]);
+
+  await userEvent.click(within(task()).getByRole("button", { name: "Take (branch)" }));
+  await within(task()).findByRole("button", { name: "Push branch" });
+  expect(task()).toHaveTextContent("example-org/notes (internal)");
+  expect(task()).toHaveTextContent("Repository ID 202");
+  await userEvent.click(within(task()).getByRole("button", { name: "Back" }));
+  made.read[TARGET] = { ...SHOWN, repository: "example-org/renamed", repository_id: 202 };
+  await userEvent.click(within(task()).getByRole("button", { name: "Take (branch)" }));
+  await userEvent.click(await within(task()).findByRole("button", { name: "Push branch" }));
+  expect(made.sent[1]).toEqual([DECIDE, { action: "take", repository: "example-org/renamed", repository_id: 202 }]);
+});
+
+it.each([undefined, null, 0, -1, 1.5, "101", true, 9007199254740992])("offers Retry without publication for ID %s", async (repository_id) => {
+  const { made } = await open({ [BASE]: decidable(), [TARGET]: { ...SHOWN, repository_id } });
+  await userEvent.click(within(task()).getByRole("button", { name: "Take (branch)" }));
+  await waitFor(() => expect(task()).not.toHaveTextContent("Reading the repository"));
+  expect(within(task()).queryByRole("button", { name: "Push branch" })).toBeNull();
+  expect(made.sent).toEqual([]);
+  made.read[TARGET] = SHOWN;
+  await userEvent.click(within(task()).getByRole("button", { name: "Retry" }));
+  await userEvent.click(await within(task()).findByRole("button", { name: "Push branch" }));
+  expect(made.sent).toEqual([[DECIDE, { action: "take", repository: "example-org/notes", repository_id: 101 }]]);
+});
+
+it("never offers a cached target when the new read is pending or refused", async () => {
+  const client = createQueryClient();
+  const fresh = Promise.withResolvers<Response>();
+  const { made } = await open({ [BASE]: decidable(), [TARGET]: fresh.promise }, client);
+  client.setQueryData(TARGET_KEY, SHOWN);
+  await userEvent.click(within(task()).getByRole("button", { name: "Accept (PR)" }));
+  expect(task()).not.toHaveTextContent("example-org/notes");
+  expect(within(task()).queryByRole("button", { name: "Open pull request" })).toBeNull();
+  const why = "The linked repository can't be reached.";
+  fresh.resolve(new Response(JSON.stringify({ detail: why }), { status: 409 }));
+  await within(task()).findByText(why);
+  expect(within(task()).queryByRole("button", { name: "Open pull request" })).toBeNull();
+  expect(made.sent).toEqual([]);
+});
+
+it("withdraws confirmation after a refused refresh and requires a new target on Retry", async () => {
+  const client = createQueryClient();
+  const { made } = await open({ [BASE]: decidable(), [TARGET]: SHOWN }, client);
+  await userEvent.click(within(task()).getByRole("button", { name: "Accept (PR)" }));
+  await within(task()).findByRole("button", { name: "Open pull request" });
+  expect(task()).toHaveTextContent("Repository ID 101");
+  const why = "The linked repository can't be reached.";
+  made.read[TARGET] = new Response(JSON.stringify({ detail: why }), { status: 409 });
+  await act(async () => client.refetchQueries({ queryKey: TARGET_KEY }));
+  await waitFor(() => expect(task()).not.toHaveTextContent("Repository ID 101"));
+  expect(within(task()).queryByRole("button", { name: "Open pull request" })).toBeNull();
+  expect(within(task()).getByRole("alert")).toHaveTextContent(why);
+  made.read[TARGET] = { ...SHOWN, repository_id: 202 };
+  await userEvent.click(within(task()).getByRole("button", { name: "Retry" }));
+  await within(task()).findByRole("button", { name: "Open pull request" });
+  expect(task()).toHaveTextContent("Repository ID 202");
+  expect(made.sent).toEqual([]);
+});
+
+it("discards a late target after switching viewers", async () => {
+  const late = Promise.withResolvers<typeof SHOWN>();
+  const { made } = await open({ [BASE]: decidable(), [TARGET]: late.promise });
+  await userEvent.click(within(task()).getByRole("button", { name: "Accept (PR)" }));
+  await within(task()).findByText("Reading the repository…");
+  act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+  await screen.findByRole("region", { name: TASK });
+  made.read[TARGET] = { ...SHOWN, repository_id: 202 };
+  await userEvent.click(within(task()).getByRole("button", { name: "Take (branch)" }));
+  await within(task()).findByRole("button", { name: "Push branch" });
+  await act(async () => late.resolve(SHOWN));
+  expect(task()).toHaveTextContent("Repository ID 202");
+  expect(task()).not.toHaveTextContent("Repository ID 101");
+  await userEvent.click(within(task()).getByRole("button", { name: "Push branch" }));
+  expect(made.sent).toEqual([[DECIDE, { action: "take", repository: "example-org/notes", repository_id: 202 }]]);
 });
 
 it("asks once for a repository that is refused, on the app's own query client", async () => {
@@ -118,26 +215,71 @@ it("shows why a decision failed beside the pull request it had before", async ()
     }),
   });
   expect(within(task()).getByText(/Your balance is too low to start a machine\./)).toBeInTheDocument();
-  expect(within(task()).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/example-org/notes/pull/7");
+  expect(within(task()).getByRole("link", { name: "Earlier pull request" })).toHaveAttribute("href", "https://github.com/example-org/notes/pull/7");
   expect(within(task()).queryByText("Accepted")).not.toBeInTheDocument();
 });
 
-it("keeps a dropped task's newest pull request, though a branch was pushed since", async () => {
-  /** One push, with the pull request it opened or none. */
-  const pushed = (number: number | null) => ({
-    repository: "example-org/notes", branch: "eval", commit: "0123abc", unconfirmed: false,
-    pull_request: number === null ? null : `https://github.com/example-org/notes/pull/${number}`,
-  });
+const OLD = "https://github.com/example-org/notes/pull/7";
+const NEW = "https://github.com/example-org/notes/pull/8";
+
+/** A publication receipt can outlive the decision that opened its pull request. */
+function pushed(link: string | null) {
+  return { repository: "example-org/notes", branch: "eval", commit: "0123abc", unconfirmed: false, pull_request: link };
+}
+
+it.each([
+  ["accept", "started", null, "Opening the pull request…"],
+  ["accept", "started", OLD, "Opening the pull request…"],
+  ["accept", "unconfirmed", null, "It may not have gone through."],
+  ["take", "made", null, "Branch eval on example-org/notes"],
+  ["take", "made", OLD, "Branch eval on example-org/notes"],
+  ["accept", "made", null, "Accepted"],
+  ["accept", "made", "javascript:alert(1)", "Accepted"],
+])("separates history for %s %s with direct link %s", async (action, state, pull_request, status) => {
   await open({
     [BASE]: decidable({
-      action: "drop", at: AT, state: "made", error: null, pull_request: null, repository: null, branch: null,
-      shared: [pushed(7), pushed(8), pushed(null)],
+      action, at: AT, state, error: null, pull_request, repository: "example-org/notes", branch: "eval",
+      shared: [pushed(OLD), pushed("http://example.com"), pushed("https://name@example.com"), pushed(null)],
     }),
   });
+  expect(task()).toHaveTextContent(status!);
+  expect(within(task()).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]))
+    .toEqual([["Earlier pull request", OLD]]);
+});
+
+it("shows the completed Accept's direct link once, apart from older receipts", async () => {
+  await open({
+    [BASE]: decidable({
+      action: "accept", at: AT, state: "made", error: null, pull_request: NEW, repository: "example-org/notes", branch: "eval",
+      shared: [pushed(OLD), pushed(NEW), pushed(OLD)],
+    }),
+  });
+  expect(within(task()).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", NEW);
+  expect(within(task()).getByRole("link", { name: "Earlier pull request" })).toHaveAttribute("href", OLD);
+});
+
+it("keeps earlier links newest first through Drop and a refused publication", async () => {
+  const why = "The eval's files are no longer kept.";
+  const { made } = await open({
+    [BASE]: decidable({
+      action: "drop", at: AT, state: "made", error: null, pull_request: null, repository: null, branch: null,
+      shared: [pushed(OLD), pushed(NEW), pushed(null)],
+    }),
+    [TARGET]: SHOWN,
+  });
   expect(within(task()).getByText("Dropped")).toBeInTheDocument();
-  expect(within(task()).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/example-org/notes/pull/8");
+  expect(within(task()).getAllByRole("link", { name: "Earlier pull request" }).map((a) => a.getAttribute("href"))).toEqual([NEW, OLD]);
   await userEvent.click(within(task()).getByRole("button", { name: "Drop" }));
   expect(within(task()).getByText(/The pull request stays open\./)).toBeInTheDocument();
+  await userEvent.click(within(task()).getByRole("button", { name: "Drop task" }));
+  await within(task()).findByRole("button", { name: "Accept (PR)" });
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/target"))).toBe(false);
+  expect(made.sent).toEqual([[DECIDE, { action: "drop" }]]);
+  made.read[DECIDE] = new Response(JSON.stringify({ detail: why }), { status: 409 });
+  await userEvent.click(within(task()).getByRole("button", { name: "Accept (PR)" }));
+  await userEvent.click(await within(task()).findByRole("button", { name: "Open pull request" }));
+  expect(await within(task()).findByRole("alert")).toHaveTextContent(why);
+  expect(within(task()).getAllByRole("link", { name: "Earlier pull request" }).map((a) => a.getAttribute("href"))).toEqual([NEW, OLD]);
 });
 
 const HOSTILE = '<img src=x onerror="alert(1)">';
