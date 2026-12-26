@@ -92,8 +92,10 @@ version and shows trial counts, estimated machine capacity and peak concurrency,
 and available per-token rates before anyone allocates a machine. It counts seats
 without an established stored rate as unpriced. The web planner judges a seat's
 harness pick by ordinary Run setup's rules, shows a refusal on the seat's row and
-preview line, and blocks neither preview nor submission. It judges from the roster
-row alone, never from the key's live list, so Run setup, which also reads that list,
+preview line, and blocks neither preview nor submission. For a self-hosted seat with an
+explicit level, the API preview also checks the selected alias and can return a refusal
+for that seat ([ADR-0068](adr-0068-reasoning-effort-on-every-gateway-route.md)).
+The web check reads the roster row, so Run setup, which also reads the key's live list,
 can refuse more: for example when that read fails or the list no longer has the
 model. Where the row cuts a list (an OpenRouter key with more than 200 models), no
 seat on any lane says the key does not offer the model. A team launch still refuses

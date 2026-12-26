@@ -985,13 +985,13 @@ or `context_windows`), be offered by every picked catalog model (a present model
 with no entries offers none). The
 options ride one agent with at most one model, or exactly one exact target
 (an OpenRouter-routed harness such as junie submits that way; PR 388's
-browser walkthrough found the gap). Gateway routes accept only explicit
-`agent_options.reasoning_effort` for OpenRouter models whose fresh catalog offers
-it and harnesses whose declared enum accepts the value (2026-10-12). Other gateway
+browser walkthrough found the gap). Gateway routes accept explicit
+`agent_options.reasoning_effort` under [ADR-0068](../adrs/adr-0068-reasoning-effort-on-every-gateway-route.md).
+For a self-hosted pick, `endpoint_option_kwargs` checks the row for the caller's selected alias. Other gateway
 options and the legacy `model_effort` alias remain refused. A pass-through effort
 (mini-swe-agent, swe-agent, openhands, openhands-sdk, aider and computer-1, 2026-10-28)
 has no list of its own: it is admitted only when every picked catalog model lists the
-tier, and `launch_option_kwargs` refuses it on any lane when no catalog model is in hand. An exact target carries no catalog row into
+tier, and `launch_option_kwargs` refuses it on any lane when no catalog model is in hand. A non-gateway exact target carries no catalog row into
 admission, so a catalog-bound option (codex `reasoning_effort`) is refused
 there rather than admitted against the vocabulary; a Harbor import or
 descriptor failure while admitting options is a 409, never a 500. For the stored
@@ -1129,14 +1129,14 @@ send it only while the lane it was typed for is picked
 
 Layer 3 (web): `LaunchOptionControls` renders one control per roster
 `launch_options` row for a target (`RunTargetSelection.options`): enum and
-bool as a select with the default first (a `required` option, which every
-catalog-bound effort is, shows a disabled `select <name>` prompt instead, over the picked model's `efforts`),
+bool as a select with the default first (a `required` option shows a disabled `select <name>` prompt instead),
 int as a number input, str as text. On a gateway route, only options whose
 `gateway_providers` includes the model's provider are shown, with the intersection
 of the harness's choices and the model's efforts. An unsupported harness displays
-an explanation when the model offers effort. A gateway effort control is `required`
-like a native one: it shows the disabled `select <name>` prompt, and
-`launchOptionRefusal` refuses a launch that leaves it unset; native catalog-bound controls remain
+an explanation when the model offers effort. Self-hosted picks allow “Harness default”.
+If a refresh removes the selected level, the user can clear or replace it.
+`launchOptionRefusal` refuses an unset required effort unless the target keeps the default.
+Native catalog-bound controls remain
 hidden until the picked model lists a vocabulary (a
 live-search pick beyond the embedded page keeps its tiers on the option, so
 the bound control still renders). A rebuilt target carries its options across
@@ -5918,7 +5918,9 @@ pick and set of fields its command takes (`command_inputs`; a seat with no comma
 and reads a key's list once per catalog and release. The planner reads the preview again
 on a `credentials:` or `listings:` live event. The judge key is checked first: when it is missing,
 not the caller's or unusable, no seat is named. A gateway pick without a key names none;
-for a self-hosted model the page shows its server there, from the viewer's vault. Each choice
+for a self-hosted model the page shows its server there, from the viewer's vault.
+For an explicit self-hosted option, the preview reads the caller's alias without a sampling
+hold and reports a missing alias or unsupported level on that seat. Each choice
 runs in a savepoint: an unexpected error in one is logged and leaves out only the seats that share
 it. One outside the choices is logged, rolls the session back and keeps the names already read;
 lineups, trials, compute and rates stay as they were. The launch's checks on the run as a whole,
@@ -6027,7 +6029,8 @@ key's provider and kind, reads that key's own model list, and refuses with 409 a
   `harness_version`. A seat that keeps the task's own command freezes its list's release, or none, as nothing
   here reads the image;
 - the key's list is stale or failed, or does not name the model exactly once;
-- a catalog seat's level is not one the list names for the model. The seat may name no level when its harness can
+- a catalog seat's level is not one the list names for the model. A self-hosted seat can leave the level unset.
+  The seat may name no level when its harness can
   take none of them on that route, as in an ordinary run (`effort_option`). The effort of a seat left on its task's
   default refuses nothing, whatever lane it runs on
   ([ADR-0082](../adrs/adr-0082-team-credentials.md#the-effort-of-a-seat-left-on-its-tasks-default));

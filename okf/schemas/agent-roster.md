@@ -878,9 +878,10 @@ credential, and the `preferred` flag marks the same one inside the choices.
   It is caller-private: another user's roster never lists these aliases.
   Since 2026-09-30 an alias names the build (`…-ud-iq1-m`) and carries a
   digest only on collision; `efforts` are the tiers the server stated (Studio's
-  loaded `/v1/status`), with no default when the server states none. No
-  launcher control binds them: a self-hosted pick is a gateway route, which
-  offers no launch options.
+  loaded `/v1/status`), with no default when the server states none. Each model
+  row names `self_hosted` as its provider. Individual and team pickers offer
+  optional reasoning effort for levels the harness accepts on that alias
+  ([ADR-0068](../adrs/adr-0068-reasoning-effort-on-every-gateway-route.md)).
 - `/judges/models` lists the `self-hosted` source with only certified
   aliases, `credential_required: false`, and `judge_route_prefix: "openai"`.
 

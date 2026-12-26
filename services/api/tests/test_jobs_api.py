@@ -546,6 +546,7 @@ async def test_submit_task_job_team_budget_scales_and_clears_compaction() -> Non
     from uuid import uuid4
 
     from ge_api.schemas import TeamLaunchConfig
+    from ge_api.services.endpoints import SelfHostedAliasFacts
     from ge_api.services.jobs import _platform_gateway_intent, submit_task_job
     from ge_core.adapters.noop_meter import NoopCostMeter
     from ge_core.config import MeterSettings
@@ -581,30 +582,31 @@ async def test_submit_task_job_team_budget_scales_and_clears_compaction() -> Non
         generated_at=now,
     )
     lifecycle = _RecordingGatewayRouteLifecycle()
+    alias = "sh-1234abcd-demo-model"
     intent = _platform_gateway_intent(
         lifecycle,  # type: ignore[arg-type]
         registry=registry,
         targets=(),
         agents=["team-agent"],
-        models=["sh-1234abcd-demo-model"],
+        models=[alias],
         submitted_by="dev-contributor",
         credential_id=None,
         litellm_key=None,
         self_hosted={
-            "sh-1234abcd-demo-model": SimpleNamespace(
-                requires_quantization=False,
-                copied_over_budget=False,
-                has_lanes=True,
-                worker_loadable=True,
-                endpoint_label="gpu-1",
-                quantization="fp16",
-                context_length=131072,
-                load_settings=None,
-                parallel_slots=1,
-                supports_reasoning=False,
-                default_reasoning_effort=None,
+            alias: SelfHostedAliasFacts(
+                alias=alias,
                 model_id="demo/model",
-                sampling=None,
+                endpoint_id=uuid4(),
+                endpoint_label="gpu-1",
+                judge_certified=False,
+                quantization="fp16",
+                requires_quantization=False,
+                parallel_slots=1,
+                loaded=True,
+                lane_bearing=True,
+                worker_loadable=True,
+                supports_reasoning=False,
+                context_length=131072,
             )
         },
         agent_options={"harness": "codex"},

@@ -10,6 +10,7 @@ import type {
 import {
   CATALOG_CONTEXT_WINDOWS,
   EFFORT_OPTION,
+  endpointPick,
   formatContextWindow,
   launchOptionChoices,
   launchOptionDefault,
@@ -129,7 +130,7 @@ function LaunchOptionControl({
   const required = launchOptionRequired(option, model);
   /** A catalog-bound value the refresh removed; kept so it can be seen and cleared. */
   const removed =
-    option.catalogField !== undefined &&
+    (option.catalogField !== undefined || (target.gateway && endpointPick(target))) &&
     value !== undefined &&
     !choices.includes(String(value))
       ? String(value)

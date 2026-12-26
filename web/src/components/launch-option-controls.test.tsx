@@ -65,6 +65,22 @@ const grokAgent: AgentRosterEntry = {
   launchOptions: [contextWindowOption, maxTurnsOption],
 };
 
+it("lets a user clear a self-hosted level after an endpoint stops listing it", () => {
+  const alias = "sh-00000001-local-demo";
+  const target = { harness: "codex", gateway: "litellm" as const, providerModelId: alias };
+  const agent: AgentRosterEntry = { ...grokAgent, name: "codex",
+    launchOptions: [{ name: "reasoning_effort", kind: "enum", source: "cli_flag",
+      catalogField: "efforts", choices: ["high", "low"], gatewayProviders: ["self_hosted"] }] };
+  const onChange = vi.fn();
+  render(<LaunchOptionControls agent={agent} target={{ ...target, options: { reasoning_effort: "high" } }}
+    model={{ ...grokModel, providerModelId: alias, harborModelName: `openai/${alias}`, provider: "self_hosted",
+      efforts: [], defaultEffort: undefined }} onChange={onChange} />);
+  const select = screen.getByLabelText("codex reasoning effort");
+  expect(select).toHaveDisplayValue("high (no longer offered)");
+  fireEvent.change(select, { target: { value: "" } });
+  expect(onChange).toHaveBeenCalledWith(target);
+});
+
 describe("LaunchOptionControls context_window select", () => {
   /** Renders <select> with formatted k labels, catalog contextLength default, and int wire values. */
   it("renders a select with 256k/500k labels, model default from contextLength, and integer wire values", () => {

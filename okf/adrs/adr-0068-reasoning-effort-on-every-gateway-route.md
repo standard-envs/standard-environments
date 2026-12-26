@@ -9,6 +9,8 @@ timestamp: "2026-12-22"
 sources:
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
   - "services/api/src/ge_api/services/jobs.py"
+  - "services/api/src/ge_api/services/endpoints.py"
+  - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/src/ge_api/services/harbor_checks.py"
   - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
   - "services/api/src/ge_api/services/model_catalogs.py"
@@ -29,14 +31,12 @@ own-key route showed "This harness cannot set reasoning effort on the selected r
 ## Decision
 
 1. **Every registry provider may take the level.** `GATEWAY_OPTION_PROVIDERS[reasoning_effort]`
-   is derived from `MODEL_PROVIDERS`: each row's credential provider, the name both the page
-   (`CatalogModel.provider`) and admission (the gateway model's prefix) match. A new provider row
-   needs no code edit.
+   lists the credential providers in `MODEL_PROVIDERS`. The picker matches `CatalogModel.provider`.
+   Admission uses the gateway model's prefix for public and own-key routes and the catalog
+   provider for a self-hosted deployment.
 2. **The model's tiers bound the value.** The page offers, and admission admits, only levels the
-   picked model's fresh catalog row lists that the harness also accepts; a model with no tiers
-   offers no control. OpenRouter, CheaperInference, DeepSeek and Gradiated list tiers. OpenAI,
-   Anthropic and Google key listings carry none, so those routes show no level until a tier
-   source exists. A plugin's CLI pick is the exception since 2026-12-22: the plugin hands the
+   picked model's current catalog row lists that the harness also accepts.
+   A plugin's CLI pick is the exception since 2026-12-22: the plugin hands the
    level to the CLI itself and admission does not read it, so for a model with no tiers the card
    offers the harness's own list, with "Harness default" first. That covers a harness whose list
    is fixed (claude-code, opencode, pi). codex, antigravity-cli, grok-build and muse-code take
@@ -53,8 +53,11 @@ own-key route showed "This harness cannot set reasoning effort on the selected r
 5. **No new refusal.** The tier-without-effort check still reads the public list. A CLI or API
    launch must name a level when that list gives the model tiers (OpenRouter). A provider with no
    public list (DeepSeek, Gradiated) runs at its own default, as before.
-6. **Self-hosted routes are left out.** Admission names them `self-hosted/<model>` and their
-   endpoint catalogs set no provider, so they take no level yet.
+6. **Self-hosted effort is optional** ([STA-1674](https://linear.app/standard-environments/issue/STA-1674)).
+   Individual launches and team seats check an explicit level against the caller's live deployment
+   by alias. Two servers can list different levels for the same model. The catalog provider is
+   `self_hosted` and the routed model stays `self-hosted/<model>`. The server's thinking switch
+   and default effort supply no extra choices.
 
 ## Why
 

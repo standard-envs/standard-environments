@@ -147,7 +147,9 @@ Require one available match by full ID or canonical Harbor name.
 Keep the original request alongside the resolved ID. Reject self-hosted
 aliases even inside provider and judge routes.
 
-For a catalog seat and the judge, a listed set of tiers requires an explicit
+For a self-hosted seat, effort is optional and checked against the chosen deployment
+([ADR-0068](adr-0068-reasoning-effort-on-every-gateway-route.md)).
+For other catalog seats and the judge, a listed set of tiers requires an explicit
 selection, unless the harness can take none of them on that route: Kimi CLI has no
 effort setting, so its seat names no tier. An ordinary run follows the same rule
 (`effort_option`, `takes_a_tier`). On any route the model can end in a listed tier,

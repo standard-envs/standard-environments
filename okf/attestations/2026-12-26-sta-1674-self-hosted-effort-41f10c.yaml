@@ -1,0 +1,86 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:21.541326Z"
+  kind: reread
+  status: pass
+  method: "Read the changed effort and preview passages against the alias lookup in endpoints.py, gateway and seat admission, evaluation_config.py, launch-options.ts and the Run setup guide. Other sections were not reread."
+  details: "A self-hosted agent can use a level its deployment and harness both accept."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:23.290822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for self-hosted models, gateway effort, launch options, seat_keys and team plans after the run-submission edit. Did not reread these notes in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:23.290822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for self-hosted models, gateway effort, launch options, seat_keys and team plans after the run-submission edit. Did not reread these notes in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:23.290822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for self-hosted models, gateway effort, launch options, seat_keys and team plans after the run-submission edit. Did not reread these notes in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:23.290822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for self-hosted models, gateway effort, launch options, seat_keys and team plans after the run-submission edit. Did not reread these notes in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T17:23:23.290822Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for self-hosted models, gateway effort, launch options, seat_keys and team plans after the run-submission edit. Did not reread these notes in full."
