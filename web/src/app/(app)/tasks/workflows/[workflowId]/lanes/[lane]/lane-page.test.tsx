@@ -15,6 +15,13 @@ import { WorkflowLaneView } from "./lane-page";
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 
+/** The plugin cards the reader is shown as the app's live rows hold them. */
+const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginCards: (enabled: boolean) => (enabled ? live.cards : undefined),
+}));
+
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 function workflowRecord(over: Record<string, unknown> = {}) {
@@ -157,6 +164,7 @@ function setup({
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  live.cards = undefined;
 });
 
 afterEach(() => {
@@ -559,8 +567,10 @@ const NO_ANSWER = "No answer came back, so this may already be under way.";
 
 it.each([
   [409, "a round is starting from this run", "A round is starting from this run"],
+  [422, "the newer round is there", "The newer round is there"],
   [503, "Refinement is unavailable. Try again later.", NO_ANSWER],
   [503, "Refinement is unavailable, so nothing was sent. Try again later.", "Refinement is unavailable, so nothing was sent. Try again later."],
+  [502, "API is unavailable", NO_ANSWER],
   [0, "", NO_ANSWER],
   [404, "Run not found", "This run was not found."],
 ])("handles a %s response to a run action on level 3 and re-reads once", async (status, detail, said) => {
@@ -615,4 +625,65 @@ it("gives a shared reader statuses and counts with no run buttons even if plugin
   expect(await within(await screen.findByRole("listitem", { name: "nightly" })).findByText("PR opened")).toBeInTheDocument();
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
   await waitFor(() => expect(switched).toHaveResolved());
+});
+
+it.each([
+  ["Mark as refined", "This run was not found."],
+  ["Retry the build", "This round was not found."],
+])("after a 404 to %s on level 3 says what was not found", async (name, said) => {
+  const made = service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions: buttons() })],
+    rounds: [round("r1", { status: "build_failed", actions: [action("retry_build", "Retry the build")] })],
+  }));
+  made.press = { status: 404, body: { detail: "Workflow not found" } };
+  setup({ setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  await userEvent.click(await within(nightly).findByRole("button", { name }));
+  expect(await within(nightly).findByRole("alert")).toHaveTextContent(said);
+});
+
+it("offers a failed or unstarted build's button only when it can be pressed, with what it does", async () => {
+  const again = "The approved plan is built again from the start.";
+  const retry = action("retry_build", "Retry the build", { note: { code: "builds_again", summary: again } });
+  const made = service(doc({
+    runs: [
+      record("failed", { rounds: ["r1"], round: "r1" }),
+      record("running", { rounds: ["r2"], round: "r2" }),
+      record("unstarted", { rounds: ["r3"], round: "r3" }),
+    ],
+    rounds: [
+      round("r1", { status: "build_failed", actions: [retry] }),
+      round("r2", { status: "building", actions: [action("retry_build", "Retry the build", { enabled: false, why_not: "This plan is still being built" })] }),
+      round("r3", { status: "build_queued", actions: [action("retry_build", "Start the build")] }),
+    ],
+  }));
+  setup({
+    setUp: true,
+    runs: [makeLaneRun("r-1", "failed"), makeLaneRun("r-2", "running"), makeLaneRun("r-3", "unstarted")],
+  });
+  const failed = await screen.findByRole("listitem", { name: "failed" });
+  expect(await within(failed).findByText(again)).toBeInTheDocument();
+  expect(within(screen.getByRole("listitem", { name: "running" })).queryByRole("button")).not.toBeInTheDocument();
+  const unstarted = screen.getByRole("listitem", { name: "unstarted" });
+  expect(within(unstarted).getByRole("button", { name: "Start the build" })).toBeEnabled();
+  expect(within(unstarted).queryByText(again)).not.toBeInTheDocument();
+  await userEvent.click(within(failed).getByRole("button", { name: "Retry the build" }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/build/retry`, undefined]]);
+});
+
+it("draws its owner's buttons once an admin lets them in from another tab", async () => {
+  const options = { plugin: "", version: "", targets: [] };
+  const asked = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ ...options, refusal: "off" });
+  service(doc({ runs: [record("nightly", { actions: buttons() })] }));
+  live.cards = [];
+  const { rendered } = setup({ setUp: true });
+  await screen.findByRole("listitem", { name: "nightly" });
+  await waitFor(() => expect(asked).toHaveResolved());
+  expect(screen.queryByRole("button", { name: "Refine this run" })).toBeNull();
+
+  asked.mockResolvedValue({ ...options, refusal: null });
+  live.cards = [{ plugin: "workflow-refinement", launch: "everyone" }];
+  rendered.rerender(<WorkflowLaneView workflowId={WF} lane="control-plane" />);
+
+  expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
 });
