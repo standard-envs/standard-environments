@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
 import { WorkflowAgentRows } from "@/components/workflow-credential-field";
 import { WorkflowDatabase } from "@/components/workflow-database";
 import { Failure, refusalOf, UNAVAILABLE } from "@/components/workflow-refinement";
@@ -143,7 +144,7 @@ function targetSummary(repository: LinkedRepository | null): string {
   return repository.folder ? `Target ${repository.full_name} / ${repository.folder}` : `Target ${repository.full_name}`;
 }
 
-/** Reusable expanded Loop settings card for a workflow or one of its lanes. */
+/** Reusable collapsible Loop settings card for a workflow or one of its lanes. */
 export function LoopSettingsCard({ folder, userId, lane }: { folder: TraceFolderDetail; userId: string; lane?: string }) {
   // Updated in layout effect (before child passive unmount cleanup) so a viewer switch never flushes
   // the previous viewer's debounced edits under the next viewer's session.
@@ -194,6 +195,8 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   );
   // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
   const scopeRepository = lane ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null);
+  const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(() => !scopeRepository || interrupted);
 
   /** Whether this scope's viewer still matches the active account and non-retired query client. */
   const viewerStillActive = useCallback(() => {
@@ -225,7 +228,10 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
         activeScope.failed[outcome.refusal[0]] = outcome.refusal[1];
         notifyScope(activeScope, false);
       }
-      if (outcome.interrupted) setInterrupted(true);
+      if (outcome.interrupted) {
+        setInterrupted(true);
+        setOpen(true);
+      }
       if (outcome.committed) {
         // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
         void client
@@ -527,31 +533,38 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   return (
     <div className="space-y-2">
       <section aria-label={heading} className="surface-card">
-        <div className="rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
-          <div className="inline-flex flex-col gap-0.5 align-top">
-            <h2 className="min-w-0 break-words font-mono text-[12px] font-medium">{heading}</h2>
-            {summaryParts.length > 0 ? <span className="text-[11px] text-muted">{summaryParts.join(" · ")}</span> : null}
+        <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
+            <h2 aria-label={heading} className="inline-block max-w-[calc(100%-1.5rem)] break-words align-top font-mono text-[12px] font-medium">
+              <span>{heading}</span>
+              <span className="block text-[11px] font-normal text-muted">{summaryParts.join(" · ")}</span>
+            </h2>
+          </summary>
+          <div className="px-4 py-3">
+            <p className="mb-1 text-[11.5px] text-muted">
+              {lane
+                ? `Empty fields use ${folder.name}'s settings, except Target (each lane links its own repository).`
+                : "Every lane uses these unless it sets its own on its page, except Target (each scope links its own repository)."}
+            </p>
+            {!settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
+            <LoopSettingsAlerts.Provider value={open ? null : outlet}>
+              <div className="divide-y divide-border-soft">{flatRows}</div>
+            </LoopSettingsAlerts.Provider>
           </div>
-        </div>
-        <div className="px-4 py-3">
-          <p className="mb-1 text-[11.5px] text-muted">
-            {lane
-              ? `Empty fields use ${folder.name}'s settings, except Target (each lane links its own repository).`
-              : "Every lane uses these unless it sets its own on its page, except Target (each scope links its own repository)."}
-          </p>
+        </details>
+        <div ref={setOutlet} className="space-y-2 px-4 py-2 empty:hidden" />
+        <div className="space-y-2 px-4 py-2 empty:hidden">
           {settings.isError ? <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} /> : null}
-          {!settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
-          <div className="divide-y divide-border-soft">{flatRows}</div>
           {status ? (
             <p
               role={status.startsWith("Not saved:") ? "alert" : "status"}
-              className={`mt-2 text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
+              className={`text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
             >
               {status}
             </p>
           ) : null}
           {interrupted ? (
-            <p role="alert" className="mt-2 text-[11.5px] text-err">
+            <p role="alert" className="text-[11.5px] text-err">
               Not saved: {INTERRUPTED_NOTICE}
             </p>
           ) : null}

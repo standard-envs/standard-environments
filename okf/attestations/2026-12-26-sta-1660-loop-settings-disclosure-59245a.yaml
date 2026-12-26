@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1660-loop-settings-disclosure"
+  at: "2026-12-26T14:13:18.550806Z"
+  kind: reread
+  status: pass
+  method: "Read the Loop settings section and workflow repository paragraph against loop-settings.tsx, loop-settings-alert.tsx and the database, repository and credential fields. Other sections were not reviewed."
+  details: "Documented disclosure defaults, mounted forms, visible read and write failures, and repository Retry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1660-loop-settings-disclosure"
+  at: "2026-12-26T14:13:20.112416Z"
+  kind: reread
+  status: pass
+  method: "Compared the Loop settings subsection summary with tasks.json blocks tasks-agent-traces-loop-settings-list-p and tasks-agent-traces-loop-settings-save-p. Other sections were not reviewed."
+  details: "Recorded keyboard disclosure and read recovery guidance."

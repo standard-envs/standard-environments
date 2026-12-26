@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@
 import { Fragment, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Failure } from "@/components/workflow-refinement";
+import { SettingFailure } from "@/components/loop-settings-alert";
 import type { SettingPlace } from "@/components/workflow-setting-field";
 import type { SavedTailnet } from "@/contracts";
 import { savedTailnets } from "@/data/client";
@@ -54,7 +54,7 @@ export function WorkflowDatabase({ place, embedded = false }: {
   const { data } = databases;
   const content = (
     <div className="space-y-2 text-[12px]">
-      {databases.isError ? <Failure text="Could not load the database." onRetry={() => void databases.refetch()} /> : null}
+      {databases.isError ? <SettingFailure text="Could not load the database." onRetry={() => void databases.refetch()} /> : null}
       {!data && !databases.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading database…</p> : null}
       {data?.connections ? <OwnerDatabase connections={data.connections} place={place} /> : null}
       {data && !data.connections ? (
@@ -160,7 +160,7 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
         </div>
       )}
       {save.isSuccess ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}
-      {remove.isError ? <p role="alert" className="text-[11.5px] text-err">Could not remove the database.</p> : null}
+      {remove.isError ? <SettingFailure text="Could not remove the database." /> : null}
     </>
   );
 }
@@ -187,7 +187,7 @@ function SavedConnection({ connection, userId }: { connection: SavedDatabase; us
           </Fragment>
         ))}
       </dl>
-      {keys.isError ? <Failure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
+      {keys.isError ? <SettingFailure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
     </>
   );
 }
@@ -292,16 +292,14 @@ function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
           </select>
         </Field>
       ) : null}
-      {tailscale && keys.isError ? <Failure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
+      {tailscale && keys.isError ? <SettingFailure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" variant="primary" disabled={save.isPending || noKey}>Save</Button>
         <Button type="button" disabled={save.isPending} onClick={onCancel}>Cancel</Button>
         {save.isPending ? <span role="status" className="text-[11px] text-muted">Saving…</span> : null}
       </div>
       {save.isError ? (
-        <p role="alert" className="text-[11.5px] text-err">
-          {save.error instanceof DatasetRequestError ? save.error.message : "Could not save the database."}
-        </p>
+        <SettingFailure field="Database" text={save.error instanceof DatasetRequestError ? save.error.message : "Could not save the database."} />
       ) : null}
     </form>
   );

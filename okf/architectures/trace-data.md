@@ -934,10 +934,16 @@ trace ingest rule above. The app sends the models in an agent's choices (and the
 `agentSettingOf` adapts either separate `cli`/`model`/`effort` records (preferring
 `model.instead` when present) or legacy combined `type: "agent"` records for the eval form's
 builder default (`eval-form.tsx`).
-The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable expanded
-`LoopSettingsCard` section (`web/src/components/loop-settings.tsx`, STA-1647), showing a header
-summary of Target, Stop at and workflow New lanes with load `<Failure>` + `Retry`, save refusals
-and interruption alerts always visible. Each setting draws from its record's type, label, help,
+The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable
+`LoopSettingsCard` section (`web/src/components/loop-settings.tsx`, STA-1647, STA-1660).
+The native disclosure shows Target and, when present, Stop at and workflow New lanes.
+It starts open without a repository at this scope or after an interrupted agent save.
+A late interruption reopens it. Toggling leaves the fields mounted. The settings read
+error and Retry, save status and interruption notice sit outside the disclosure.
+While closed, the card shows Target, Database and credential failures in its own section
+through `SettingFailure` in `loop-settings-alert.tsx`. They appear inline when open.
+The embedded picker offers Retry for repository list and tree read failures, including
+a failed refresh with a cached list. Each setting draws from its record's type, label, help,
 placeholder and choices, so a new setting of a known type needs no change here; shared readers
 get no control and make zero writes. Target uses app-owned repository links at the requested scope only. Workflows embed
 `WorkflowRepository` for owner edits. Lanes show `repositoryForLane` read-only when linked and stay
