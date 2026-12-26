@@ -1731,7 +1731,10 @@ authorization and durable evidence rules.
   to find publication candidates and retained runs; it has no timer. A publication that
   reaches cleanup starts `DatasetCliRunFollowupWorkflow` as a detached child
   (`dataset_workflow.py`), and that child's `dataset_cli_run_followup` activity runs the
-  same script. A start or a run that fails leaves the completed publication succeeded.
+  same script. The child id is fixed, so a publication that finishes while one is open
+  starts nothing and does not wait. The activity finds the script through the worker's
+  checkout, so it runs only on the dataset host's checkout. A start or a run that fails
+  leaves the completed publication succeeded.
   On the dataset build host, before updating the checkout that held the old timer,
   retire its installed user unit and retain the one-shot service:
 
