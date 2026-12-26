@@ -285,3 +285,10 @@
   status: pass
   method: "read ge-zero-release.sh:360-400 (slot_ready) at the round-8 edits in this command"
   details: "both readiness sentences now say the listening line is followed since the slot started (docker inspect StartedAt), then one more /keepalive read; matches slot_ready"
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T00:57:13.567602Z"
+  kind: reread
+  status: pass
+  method: "Read main-vm.md 563\u2013576, 586\u2013604 and 833\u2013864 against ge-release.sh 122\u2013141, 354\u2013362, 398\u2013415 and 437\u2013449, startup.sh 90\u201398, install_main_vm_runtime.py 74\u201379 and 88\u201395, set-release.sh 12\u201318, 30\u201362 and 77\u2013115 and release_report_wait.py 36\u201350 and 86\u2013109. Other runbook sections were outside this check."
+  details: "Documented the locked removal of the saved generation for manual environment changes and distinguished the installer restart decision from the agent resume decision. Kept the 900 s default and documented the deployer lookup before the write."

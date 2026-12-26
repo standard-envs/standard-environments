@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1266,6 +1267,47 @@ def _new_conf(watcher: Watcher, tmp_path: Path) -> None:
     """release.conf names another plugin-run region."""
     conf = Path(watcher.env["GE_RELEASE_CONF"])
     conf.write_text(conf.read_text().replace("REGION=us-east1", "REGION=us-central1"))
+
+
+@pytest.mark.parametrize("service", ["control-plane", "web"])
+def test_env_rotation_invalidates_the_healthy_generation_under_lock(
+    watcher: Watcher, tmp_path: Path, service: str
+) -> None:
+    """Run the operator's env rotation locally and observe the pass lock at restart."""
+    runbook = SCRIPT.parents[2] / "okf/runbooks/main-vm.md"
+    section = runbook.read_text().split("Rewrite the control-plane env file", 1)[1]
+    ssh = shlex.split(section.split("```", 2)[1])
+    remote = shlex.split(ssh[ssh.index("--command") + 1])
+    assert remote[:3] == ["sudo", "bash", "-c"]
+    block = remote[3].replace("/etc/ge/", "./").replace("/run/", "./")
+    block = block.replace("/opt/ge/", "./opt-ge/").replace("control-plane", service)
+    functions, entry, _ = SCRIPT.read_text().rpartition('\nmain "$@"')
+    assert entry
+    stubs = """
+generation=42
+remember_healthy
+resumed_generation
+gcloud() { echo GE_SETTING=rotated; }
+mv() { lock-probe; command mv "$@"; }
+systemctl() { echo "$* $(lock-probe) $(resumed_generation)"; }
+if ! command -v flock >/dev/null; then
+  flock() { python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' 9<&9; }
+fi
+"""
+    done = subprocess.run(
+        ["bash", "-c", functions + stubs + block],
+        cwd=tmp_path,
+        env=watcher.env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (tmp_path / f"{service}.env").read_text() == "GE_SETTING=rotated\n"
+    assert done.stdout.splitlines() == [
+        "42",
+        "held",
+        "restart --no-block ge-release held 0",
+    ]
 
 
 def _boot(watcher: Watcher, tmp_path: Path) -> None:
