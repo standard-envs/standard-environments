@@ -84,7 +84,13 @@ export function YourModelsRow({
     onSuccess: (_data, variables) => {
       if (!isActive()) return;
       if (!variables.remove && mountedRef.current) {
-        setDraft((now) => (now.cli === variables.cli ? { cli: variables.cli, name: "", checked: EMPTY_EFFORTS } : now));
+        const sentEfforts = variables.efforts ?? [];
+        setDraft((now) => {
+          const sameEfforts =
+            now.checked.size === sentEfforts.length && sentEfforts.every((effort) => now.checked.has(effort));
+          if (now.cli !== variables.cli || now.name !== variables.model || !sameEfforts) return now;
+          return { cli: variables.cli, name: "", checked: EMPTY_EFFORTS };
+        });
       }
       // POST returns workflow settings only; refetch scoped queries rather than replacing lane caches.
       return client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });

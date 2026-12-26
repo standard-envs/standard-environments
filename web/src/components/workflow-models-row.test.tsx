@@ -326,6 +326,47 @@ it("adds models with engine-ordered efforts (or none for agy) and omits lane and
   );
 });
 
+it("preserves a draft edited while an earlier add POST is still pending", async () => {
+  const user = userEvent.setup();
+  let resolveFirst!: (response: Response) => void;
+  let attempt = 0;
+  const calls = stubModels(() => {
+    attempt += 1;
+    if (attempt === 1) {
+      return new Promise<Response>((resolve) => {
+        resolveFirst = resolve;
+      });
+    }
+    return new Response(JSON.stringify(settingsDoc()));
+  });
+  const { client } = renderRow({ efforts: ["low", "high"] });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const input = screen.getByRole("textbox", { name: "Custom model name" });
+
+  await user.type(input, "first-model");
+  await user.click(screen.getByRole("checkbox", { name: "low" }));
+  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+  await waitFor(() => expect(calls).toHaveLength(1));
+
+  await user.clear(input);
+  await user.type(input, "second-model");
+  resolveFirst(new Response(JSON.stringify(settingsDoc())));
+
+  await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.settings(USER, WF) }));
+  expect(input).toHaveValue("second-model");
+  expect(screen.getByRole("checkbox", { name: "low" })).toBeChecked();
+
+  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+  await waitFor(() =>
+    expect(calls).toEqual([
+      { path: MODELS_PATH, method: "POST", body: { cli: "claude", model: "first-model", efforts: ["low"] } },
+      { path: MODELS_PATH, method: "POST", body: { cli: "claude", model: "second-model", efforts: ["low"] } },
+    ]),
+  );
+  await waitFor(() => expect(input).toHaveValue(""));
+  expect(screen.getByRole("checkbox", { name: "low" })).not.toBeChecked();
+});
+
 it("removes an added chip without efforts or lane and invalidates scoped settings without overwriting lane cache", async () => {
   const user = userEvent.setup();
   const wfOnlyReply = settingsDoc({
