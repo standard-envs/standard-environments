@@ -18,10 +18,12 @@ links:
 ## Status
 
 Accepted on 2026-12-25 for [STA-1610](https://linear.app/standard-environments/issue/STA-1610).
-It changes decision 8 of [ADR-0086](adr-0086-refinement-service.md). The read of a workflow's
-lanes is built (STA-1611,
-[trace data](../architectures/trace-data.md#live-workflow-runs-sta-1139)). The pages as
-described here are not.
+It changes decision 8 of [ADR-0086](adr-0086-refinement-service.md). Built so far: the read of
+a workflow's lanes (STA-1611,
+[trace data](../architectures/trace-data.md#live-workflow-runs-sta-1139)), and in decision 7 the
+section's new name and the admins' move to Settings (STA-1615,
+[ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md) decision 4). The rest of the
+pages described here is not built.
 
 ## Context
 
@@ -86,5 +88,3 @@ Workflows and Refinements, match dev one to one in logic and behavior.
     decision 16; the switch of decision 8 here).
   - [ADR-0093](adr-0093-workflow-run-ended-event.md): End run stays a plain end (its
     decision 1; decision 6 here).
-  - [ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md): collecting is switched
-    and read in a section of its own (its decisions 4 and 5; decision 7 here).
