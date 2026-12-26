@@ -55,6 +55,8 @@ import {
   KIND_LABEL,
   expiryNote,
   healthPresentation,
+  isServiceProvider,
+  providerDelivery,
   providerGlyph,
   providerLabel,
   filterProviderOptions,
@@ -278,6 +280,10 @@ export default function CredentialVault({
           {options.some((option) => option.delivery === "compute")
             ? " A compute credential is the exception: it starts a run's machines on your own account, and that provider bills you for them."
             : null}
+          {options.some((option) => providerDelivery(option.provider, options) === "service")
+            || data.credentials.some((credential) => isServiceProvider(credential.provider, options))
+            ? " A service credential authenticates an external service and never runs models or starts machines."
+            : null}
         </p>
       ) : null}
 
@@ -331,6 +337,7 @@ export default function CredentialVault({
           <CredentialRow
             key={credential.id}
             credential={credential}
+            isService={isServiceProvider(credential.provider, options)}
             taskSecretEnv={
               options.find((option) => option.provider === credential.provider)
                 ?.taskSecretEnv ?? []
@@ -479,6 +486,7 @@ function UsageLine({ usage }: { usage: CredentialUsage }) {
 /** One stored sign-in, including its model-list refresh when the layout allows it. */
 function CredentialRow({
   credential,
+  isService,
   taskSecretEnv,
   allowRevoke,
   allowEdit,
@@ -498,6 +506,7 @@ function CredentialRow({
   onUpdate,
 }: {
   credential: Credential;
+  isService: boolean;
   taskSecretEnv: readonly string[];
   allowRevoke: boolean;
   allowEdit: boolean;
@@ -656,7 +665,7 @@ function CredentialRow({
             {refreshingModels ? "Refreshing…" : "Refresh models"}
           </Button>
         ) : null}
-        {credential.usable && !credential.isDefault && !revoked ? (
+        {credential.usable && !credential.isDefault && !revoked && !isService ? (
           <Button size="sm" onClick={onSetDefault}>
             Make default
           </Button>
@@ -1115,10 +1124,14 @@ function credentialHelp(kind: CredentialKind, selected: ProviderOption): string 
     return "The gateway uses your proxy key. Each run gets a separate key scoped to its selected model.";
   }
   const names = (selected.taskSecretEnv ?? []).join(", ");
-  if (selected.delivery === "task") {
+  const delivery = selected.delivery ?? providerDelivery(selected.provider);
+  if (delivery === "service") {
+    return "Stored behind a reference for external service integrations. It never runs models, starts machines, or enters job environments.";
+  }
+  if (delivery === "task") {
     return `Stored behind a reference and given only to a task that declares ${names} in its environment, in that task's own run.`;
   }
-  const usage = selected.delivery === "compute"
+  const usage = delivery === "compute"
     ? "Stored behind a reference and used to start a run's machines on your own account."
     : "Stored behind a reference and injected into runs as environment variables.";
   if (!names) return usage;

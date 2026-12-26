@@ -113,6 +113,7 @@ from ge_core.models.credential import (
     agent_secret,
     provider_display_name,
 )
+from ge_core.models.service_providers import service_credential_kinds
 from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
 from ge_core.plugin_exec import gateway_channel, gateway_env, gateway_file_texts
 from ge_core.ports.gateway_route import (
@@ -622,6 +623,12 @@ def _check_route(
 ) -> None:
     """Refuse a CLI with no run instructions, or a credential it cannot run with: a
     sign-in of its own provider, or an API key the gateway can call."""
+    if credential is not None and service_credential_kinds(credential.provider):
+        raise PluginRunRefused(
+            f"{provider_display_name(credential.provider)} is a service credential "
+            "and cannot run plugins",
+            code="route_not_offered",
+        )
     if agent is None:
         return
     allowed = plugin_clis(
@@ -665,7 +672,11 @@ def check_pick_credential(agent: str, credential: UserCredential | None) -> None
 def picks_through_gateway(agent: str | None, credential: UserCredential | None) -> bool:
     """Whether the picker offers this pick as a gateway route: an API key that is not
     the harness's own provider's (`agents` lists the native one as a plain route)."""
-    if credential is None or credential.kind is not CredentialKind.API_KEY:
+    if (
+        credential is None
+        or credential.kind is not CredentialKind.API_KEY
+        or service_credential_kinds(credential.provider)
+    ):
         return False
     provider = provider_for_harness(agent) if agent else None
     return provider is None or credential.provider != provider.credential_provider

@@ -6,21 +6,22 @@ import { useMemo, useState } from "react";
 import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
-import type { Credential, ModelEndpoint } from "@/contracts";
+import type { Credential, CredentialOption, ModelEndpoint } from "@/contracts";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { usePickerRoster } from "@/data/hooks";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import type { Seat, SeatPick } from "@/data/team-plans-client";
-import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
+import { isModelSeatCredential, KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { selectorVerdictsWithCatalog } from "@/lib/harness-routing";
 import { cardRowKey } from "@/lib/harness-versions";
 import { loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
 /** Offer one ordinary harness card or a credential for the authored command. */
-export function TeamSeatPicker({ user, credentials: saved, endpoints, vaultError, pick, change, startSh }: {
+export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change, startSh }: {
   /** A start.sh run: this agent as its package starts it, and the agents each login can go to. */
   startSh?: { seat: Seat; logins: StartEnvOptions["agent_logins"] };
-  credentials?: readonly Credential[]; endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
+  credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[];
+  endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
 }) {
   const [keepingTask, setKeepingTask] = useState(false);
@@ -31,7 +32,7 @@ export function TeamSeatPicker({ user, credentials: saved, endpoints, vaultError
   const options = selectorVerdictsWithCatalog(agents, catalog.data?.items);
   const credentials = startSh
     ? saved?.filter(({ id }) => loginGoesTo(startSh.logins, id, authored ? startSh.seat.cli : targets[0]?.harness))
-    : saved;
+    : saved?.filter((credential) => isModelSeatCredential(credential, credentialOptions));
   const strips = Boolean(startSh);
   const seat = startSh?.seat;
   const rows = useMemo(() => seat ? new Map([...agents.rows].map(([key, row]) => {

@@ -1149,6 +1149,27 @@ def test_guides_describe_muse_code_s_stored_model_list():
     assert "a file without one still saves but lists no models" in credentials
 
 
+def test_credentials_guide_describes_linear_service_credentials():
+    """The Credentials guide documents Linear's read-only check and non-model limits."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")
+    assert "okf/adrs/adr-0102-service-credentials-in-vault.md" in guide["source_refs"]
+    table = _block(
+        "settings-credentials", "settings-credentials-add-a-credential-table"
+    )
+    assert "Linear API key" in json.dumps(table)
+    body = _inline(
+        _block("settings-credentials", "settings-credentials-add-a-credential-p-2")[
+            "content"
+        ]
+    )
+    assert "Linear personal API keys work as a service credential" in body
+    assert "read-only viewer check without following redirects" in body
+    assert (
+        "cannot run models, start machines, be made a default, or enter a job "
+        "environment" in body
+    )
+
+
 def test_run_setup_explains_comparisons_without_live_releases():
     """Run setup explains comparing recorded releases with no live suggestions."""
     text = _inline(_block("run-setup", "run-setup-agent-harness-version")["content"])

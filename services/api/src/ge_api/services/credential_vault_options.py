@@ -29,6 +29,7 @@ from ge_core.models.credential import (
     subscription_max_concurrency_default,
 )
 from ge_core.models.saved_key_routes import saved_key_route
+from ge_core.models.service_providers import SERVICE_DELIVERY, SERVICE_PROVIDERS
 from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 
 SE_KEY_PLACEHOLDER = "<your SE key>"
@@ -83,6 +84,13 @@ def build_credential_options(
             label=provider_display_name(compute.credential_provider),
             kinds=list(compute.credential_kinds),
             delivery=COMPUTE_DELIVERY,
+        )
+    for service in SERVICE_PROVIDERS.values():
+        by_provider[service.credential_provider.value] = CredentialOptionRead(
+            provider=service.credential_provider,
+            label=provider_display_name(service.credential_provider),
+            kinds=list(service.credential_kinds),
+            delivery=SERVICE_DELIVERY,
         )
     for row in TASK_SECRETS.values():
         current = by_provider.get(row.credential_provider.value)

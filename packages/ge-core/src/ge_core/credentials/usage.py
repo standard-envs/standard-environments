@@ -164,6 +164,9 @@ UNSUPPORTED_USAGE: Mapping[tuple[CredentialProvider, CredentialKind], str] = (
             (CredentialProvider.HUGGINGFACE, CredentialKind.API_KEY): (
                 "This key proves the Hugging Face account. It does not report credits."
             ),
+            (CredentialProvider.LINEAR, CredentialKind.API_KEY): (
+                "This key proves the Linear account. It does not report usage."
+            ),
             (CredentialProvider.GOOGLE, CredentialKind.API_KEY): (
                 "A Gemini API key has no remaining-credit read."
             ),

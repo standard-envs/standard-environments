@@ -18,10 +18,12 @@ from ge_cli_core.models.model_providers import (
 )
 from ge_core.models.compute_providers import COMPUTE_PROVIDERS, ComputeProvider
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.service_providers import SERVICE_PROVIDERS, ServiceProvider
 
 ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
+LINEAR_VIEWER_QUERY = "query ViewerIdentity { viewer { id } }"
 PROBE_TIMEOUT_SECONDS = 10.0
 
 
@@ -131,10 +133,74 @@ def _compute_identity_probes(
     }
 
 
+def _graphql_viewer_verdict(response: httpx.Response) -> ProbeResult:
+    """Evaluate a GraphQL viewer response: 401/403 rejects, errors are unavailable."""
+    if response.status_code in (401, 403):
+        return ProbeResult(
+            ProbeVerdict.REJECTED, f"provider answered {response.status_code}"
+        )
+    if not (200 <= response.status_code < 300):
+        return ProbeResult(
+            ProbeVerdict.UNAVAILABLE, f"provider answered {response.status_code}"
+        )
+    try:
+        payload = response.json()
+    except ValueError:
+        return ProbeResult(ProbeVerdict.UNAVAILABLE, "provider returned invalid json")
+    if not isinstance(payload, dict):
+        return ProbeResult(
+            ProbeVerdict.UNAVAILABLE, "provider returned non-object json"
+        )
+    errors = payload.get("errors")
+    if errors is not None and errors != []:
+        return ProbeResult(ProbeVerdict.UNAVAILABLE, "provider returned graphql errors")
+    data = payload.get("data")
+    viewer = data.get("viewer") if isinstance(data, dict) else None
+    viewer_id = viewer.get("id") if isinstance(viewer, dict) else None
+    if isinstance(viewer_id, str) and viewer_id.strip():
+        return ProbeResult(
+            ProbeVerdict.ACCEPTED, f"provider answered {response.status_code}"
+        )
+    return ProbeResult(ProbeVerdict.UNAVAILABLE, "provider returned missing viewer id")
+
+
+def _graphql_viewer_probe(url: str) -> Probe:
+    """A GraphQL service probe using raw Authorization header and no redirects."""
+
+    async def probe(secret: str, http: httpx.AsyncClient) -> ProbeResult:
+        """Send a minimal read-only viewer query to *url*."""
+        try:
+            response = await http.post(
+                url,
+                headers={"Authorization": secret, "Content-Type": "application/json"},
+                json={"query": LINEAR_VIEWER_QUERY},
+                timeout=PROBE_TIMEOUT_SECONDS,
+                follow_redirects=False,
+            )
+        except httpx.HTTPError as exc:
+            return ProbeResult(ProbeVerdict.UNAVAILABLE, type(exc).__name__)
+        return _graphql_viewer_verdict(response)
+
+    return probe
+
+
+def _service_identity_probes(
+    providers: Iterable[ServiceProvider] | None = None,
+) -> dict[tuple[CredentialProvider, CredentialKind], Probe]:
+    """One read-only identity probe per service provider kind."""
+    rows = providers if providers is not None else SERVICE_PROVIDERS.values()
+    return {
+        (row.credential_provider, kind): _graphql_viewer_probe(row.identity_url)
+        for row in rows
+        for kind in row.credential_kinds
+    }
+
+
 #: The registry: add a row here, never a branch at the call site.
 LIVE_PROBES: dict[tuple[CredentialProvider, CredentialKind], Probe] = {
     **_byok_catalog_probes(),
     **_compute_identity_probes(),
+    **_service_identity_probes(),
     (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY): probe_anthropic_api_key,
     (
         CredentialProvider.ANTHROPIC,

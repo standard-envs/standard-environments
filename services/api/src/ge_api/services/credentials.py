@@ -155,6 +155,7 @@ from ge_core.models.credential import (
     sign_in_is_file,
 )
 from ge_core.models.saved_key_routes import saved_key_name
+from ge_core.models.service_providers import service_credential_kinds
 from ge_core.models.start_env import LoginPart, SavedLogin, StartEnv, login_texts
 from ge_core.models.task_secrets import TaskSecretProvider, provider_for_env
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -235,15 +236,15 @@ async def lock_credential_admission_scope(
     )
 
 
-async def _validate_compute_credential(
+async def _validate_identity_credential(
     provider: CredentialProvider,
     kind: CredentialKind,
     secret: str,
     *,
+    rejected_noun: str,
     http: httpx.AsyncClient | None,
 ) -> None:
-    """Ask the compute provider whether this credential signs in: a rejection
-    is unusable, and anything short of an accepted answer is unavailable."""
+    """Probe *provider*'s identity endpoint; 401/403 is unusable, else unavailable."""
     async with contextlib.AsyncExitStack() as stack:
         client = (
             http
@@ -255,9 +256,35 @@ async def _validate_compute_credential(
         return
     name = provider_display_name(provider)
     if result is not None and result.verdict is ProbeVerdict.REJECTED:
-        raise CredentialUnusable(f"{name} rejected this token")
+        raise CredentialUnusable(f"{name} rejected this {rejected_noun}")
     raise CredentialValidationUnavailable(
         f"{name} validation is temporarily unavailable"
+    )
+
+
+async def _validate_compute_credential(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    secret: str,
+    *,
+    http: httpx.AsyncClient | None,
+) -> None:
+    """Ask the compute provider whether this credential signs in."""
+    await _validate_identity_credential(
+        provider, kind, secret, rejected_noun="token", http=http
+    )
+
+
+async def _validate_service_credential(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    secret: str,
+    *,
+    http: httpx.AsyncClient | None,
+) -> None:
+    """Ask the service provider whether this API key signs in."""
+    await _validate_identity_credential(
+        provider, kind, secret, rejected_noun="API key", http=http
     )
 
 
@@ -280,6 +307,12 @@ async def validate_credential_material(
         # A kind outside the row is left to registration's own shape refusal.
         if kind in compute_kinds:
             await _validate_compute_credential(provider, kind, secret, http=http)
+        return None
+    service_kinds = service_credential_kinds(provider)
+    if service_kinds:
+        # A kind outside the row is left to registration's own shape refusal.
+        if kind in service_kinds:
+            await _validate_service_credential(provider, kind, secret, http=http)
         return None
     row = (
         litellm_byok_provider(provider)
@@ -562,6 +595,16 @@ def _starts_machines(credential: UserCredential) -> bool:
     return bool(compute_credential_kinds(credential.provider))
 
 
+def _is_service_credential(credential: UserCredential) -> bool:
+    """Whether this row is a service credential, never used for models or defaults."""
+    return bool(service_credential_kinds(credential.provider))
+
+
+def _is_non_model_credential(credential: UserCredential) -> bool:
+    """Whether this row is a compute or service credential, never a model login."""
+    return _starts_machines(credential) or _is_service_credential(credential)
+
+
 async def _assert_live(
     session: AsyncSession, *, credential_id: UUID, user_id: str
 ) -> UserCredential:
@@ -593,6 +636,11 @@ async def assert_usable_for_run(
         raise CredentialUnusable(
             f"credential {credential.label!r} is a compute credential: it starts "
             "a run's machines and cannot run an agent or judge"
+        )
+    if _is_service_credential(credential):
+        raise CredentialUnusable(
+            f"credential {credential.label!r} is a service credential: it "
+            "authenticates an external service and cannot run an agent or judge"
         )
     if role is CredentialRole.JUDGE and not serves_judge(
         credential.provider, credential.kind, task_default=task_default_judge
@@ -1480,7 +1528,7 @@ async def rerun_credential(
         credential
         for credential in await list_credentials(session, user_id=user_id)
         if credential_health(credential) in RUNNABLE_HEALTH
-        and not _starts_machines(credential)
+        and not _is_non_model_credential(credential)
     ]
     # The run's judge key is never an agent candidate, as in auto-selection.
     usable = [c for c in runnable if c.credential_id != judge_id]
@@ -1624,7 +1672,7 @@ async def select_credentials_for_job(
         credential
         for credential in await list_credentials(session, user_id=user_id)
         if credential_health(credential) in RUNNABLE_HEALTH
-        and not _starts_machines(credential)
+        and not _is_non_model_credential(credential)
     ]
     if not live:
         return selected
@@ -1701,7 +1749,7 @@ async def candidate_credentials_for_agent(
         stored = await list_credentials(
             session, user_id=user_id, include_revoked=include_revoked
         )
-        return None, [c for c in stored if not _starts_machines(c)]
+        return None, [c for c in stored if not _is_non_model_credential(c)]
     requirement = credential_requirements_for_agents([agent])[0]
     if requirement is None:
         return None, []
@@ -2279,6 +2327,11 @@ async def set_default_credential(
     credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
+    if _is_service_credential(credential):
+        raise CredentialUnusable(
+            f"credential {credential.label!r} is a service credential and cannot "
+            "be set as a default"
+        )
     provider_rows = list(
         await session.scalars(
             sa.select(UserCredential)
@@ -2963,11 +3016,13 @@ async def resolve_task_secrets(
 
 def login_parts(credential: UserCredential) -> tuple[LoginPart, ...]:
     """What a saved login can put on one `.env` line: a proxy's address and key, another
-    login's key, and nothing for an admin key or a sign-in kept as a file."""
+    login's key, and nothing for an admin key, sign-in file or service credential."""
     if credential.kind is CredentialKind.API_PROXY:
         return ("address", "key")
-    if credential.kind is CredentialKind.ADMIN_KEY or sign_in_is_file(
-        credential.provider, credential.kind
+    if (
+        credential.kind is CredentialKind.ADMIN_KEY
+        or sign_in_is_file(credential.provider, credential.kind)
+        or _is_service_credential(credential)
     ):
         return ()
     return ("key",)
@@ -2993,6 +3048,11 @@ async def resolve_start_env(
             credential, secret, moment = await _runnable_secret(
                 session, store, credential_id=entry.credential, user_id=user_id
             )
+            if _is_service_credential(credential):
+                raise CredentialUnusable(
+                    f"credential {credential.label!r} is a service credential and "
+                    "cannot be passed into a job environment"
+                )
             parts = login_parts(credential)
             if entry.part not in parts:
                 # Review finding (an admin key is called a sign-in file) shown invalid:

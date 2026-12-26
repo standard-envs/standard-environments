@@ -156,6 +156,17 @@ describe("descriptors", () => {
     expect(Object.keys(PROVIDER_DESCRIPTORS.meta.secrets)).toEqual(["oauth_subscription", "api_key"]);
   });
 
+  it("names Linear as a service API key without guessing a token prefix", () => {
+    expect(providerLabel("linear")).toBe("Linear");
+    expect(providerGlyph("linear")).toBe("LI");
+    expect(PROVIDER_DESCRIPTORS.linear.delivery).toBe("service");
+    expect(secretDescriptor("linear", "api_key")).toEqual({
+      entry: "paste",
+      hint: "Linear personal API key",
+    });
+    expect(Object.keys(PROVIDER_DESCRIPTORS.linear.secrets)).toEqual(["api_key"]);
+  });
+
   it("names both kinds", () => {
     expect(KIND_LABEL.oauth_subscription).toBe("OAuth subscription");
     expect(KIND_LABEL.api_key).toBe("API key");
