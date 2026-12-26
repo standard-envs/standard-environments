@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se depends on ge-cli-core without Harbor or GCP. The two distributions build together and publish to TestPyPI and then to PyPI through Trusted Publishing on a CLI release tag."
+description: "se depends on ge-cli-core without Harbor or GCP. The two distributions build together and publish to TestPyPI and then to PyPI through Trusted Publishing when main declares a new version or a CLI release tag is pushed."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -71,6 +71,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-790"
   - "https://linear.app/standard-environments/issue/STA-854"
   - "https://linear.app/standard-environments/issue/STA-855"
+  - "https://linear.app/standard-environments/issue/STA-1488"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -304,19 +305,32 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   package versions. The workflow uses `uv build --no-sources` to build both
   packages once with a fresh uv cache. Both builds require hashes for Hatchling
   and its build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
-  GitHub serializes runs by event and ref, so manual builds queue separately
-  from tag pushes. TestPyPI receives the artifact first.
+  GitHub serializes runs by event, so manual builds queue separately
+  from tag and `main` pushes. TestPyPI receives the artifact first.
   The original workflow used a single `pypi` approval. Since 2026-12-15,
   `pypi` publishes `standardenvs-core` and `pypi-cli` publishes `standardenvs`.
   Core publishes first, then the CLI once its dependency is available.
   Manual dispatch builds only.
   Since 2026-12-24 neither production environment has a required reviewer, so
   releases no longer wait for a person: a `cli-v*` tag publishes all the way to PyPI.
-  The live check moved before the tag and runs on a manual dispatch's wheels,
+  The live check moved before the release and runs on a manual dispatch's wheels,
   because PyPI never lets a published version be replaced. A bad release that gets
   past it needs a new version. Repository admins alone can create the tags. The
   [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
   registration and the check.
+- **A version bump on `main` publishes itself
+  ([STA-1488](https://linear.app/standard-environments/issue/STA-1488), agreed 2026-12-25).**
+  A push to `main` that edits either manifest starts the same run as a tag. The run
+  publishes a version that both packages declare and that is newer than all of PyPI's, so a
+  re-run or an older version uploads nothing. On `main` it leaves a version that already has a
+  tag to that tag's run. An index that cannot be read fails the run.
+  The four environments allow `main` beside `cli-v*`, so whoever may merge a bump to `main`
+  can publish. Two other designs were left out:
+  - *The merge makes the tag, and the tag publishes.* A tag pushed with the workflow's own
+    token starts no run, and only repository admins may create `cli-v*` tags. The tag stays
+    the way to publish by hand.
+  - *Compare with the commit before the push.* It never asks PyPI, so a re-run would upload
+    the same version again.
 
 ## Step projectors, STA-1137
 
@@ -330,8 +344,8 @@ these modules with a new `standardenvs-core` version, pinned in `cli/pyproject.t
 ## Release setup
 
 The 2026-12-15 update to D6 requires registering `standardenvs-core` and
-`standardenvs` on both indexes. Confirm the tag rules on all four environments
-before tagging.
+`standardenvs` on both indexes. Confirm the branch and tag rules on all four
+environments before a release.
 See the [publisher table](../runbooks/cli-pypi-release.md#one-time-setup).
 
 ## Alternatives considered
