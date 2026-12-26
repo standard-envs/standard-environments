@@ -1509,7 +1509,15 @@ while ignoring unknown extra fields (STA-1617). `recordsOf` maps an omitted `ove
 list (workflow index or older detail) to `null` and preserves a supplied list (including
 `[]`, explicit `0`, and withheld `null` values) in service order without remapping, and
 `withoutStarts`, `switchLane`, and workflow re-reads after lane setting saves keep it as
-supplied. The list is read once for
+supplied. For a run's Refine action, `refineActionOf` keeps `label`, `note`, `enabled`,
+`whyNot` and `choices` and sets `acceptsAgent` when an input entry has `name === "agent"`,
+`type === "agent"` and `required === false` (STA-1692). Shared `actionSchema` accepts
+optional unknown `name`, `type` and `required` metadata so legacy records and other
+actions decode unchanged without granting `acceptsAgent`, and `withoutStarts` or empty
+`actions` leave `refine` null. `refineRun` accepts an optional `AgentPick` separately from
+`PressedRun`, omits the `agent` property when it is `undefined` or `null`, and sends
+`{lane, run, seen}` (plus `agent: {cli, model, effort}` when supplied) while leaving
+`seen` and `markRun` unchanged. The list is read once for
 the page; each row then re-reads its own workflow on its `refinement:<id>` subject. Only
 the owner gets controls. "Hide the lanes that are off" keeps a lane with a run still
 going, a round still working or a plan waiting for review, and hides nothing before the

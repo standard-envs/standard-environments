@@ -10,13 +10,19 @@ import { DatasetRequestError, datasetJson } from "./dataset-client";
 // it does; version 1 has required them from the start, so a document missing one is broken and reads as unavailable.
 
 const noteSchema = z.object({ summary: z.string(), code: z.string().optional() }).nullable();
+const actionInputSchema = z.object({
+  name: z.unknown().optional(),
+  type: z.unknown().optional(),
+  choices: z.array(z.string()).nullable(),
+  required: z.unknown().optional(),
+});
 const actionSchema = z.object({
   id: z.string(),
   label: z.string(),
   note: noteSchema.optional(),
   enabled: z.boolean(),
   why_not: z.string().nullable(),
-  input: z.array(z.object({ choices: z.array(z.string()).nullable() })),
+  input: z.array(actionInputSchema),
 });
 /** One lane of a group, with the round whose plan it has or waits for. */
 const memberSchema = z.object({ lane: z.string(), round: z.string() });
@@ -510,6 +516,11 @@ export interface RefinementAction {
   readonly choices: readonly string[];
 }
 
+/** A run's Refine button, noting when the service accepts an optional one-run agent pick. */
+export interface RefineAction extends RefinementAction {
+  readonly acceptsAgent: boolean;
+}
+
 export interface RefinementWorkflow {
   readonly status: string;
   readonly problem: string | null;
@@ -586,7 +597,7 @@ export interface RefinementRun {
   readonly finished: boolean;
   readonly refined: boolean;
   /** Null where the service offers none. */
-  readonly refine: RefinementAction | null;
+  readonly refine: RefineAction | null;
   readonly mark: RefinementAction | null;
   readonly refinedBy: string | null;
   readonly refinedAt: string | null;
@@ -722,16 +733,33 @@ export function isWorking(status: string): boolean {
   return LIVE_ROUNDS.has(status);
 }
 
-/** The action of *record* named *id*; every other action is left out of the page. */
-function actionOf(actions: z.infer<typeof actionSchema>[], id: string): RefinementAction | null {
-  const found = actions.find((action) => action.id === id);
-  if (!found) return null;
+/** Project one decoded action record into the page's action contract. */
+function toAction(found: z.infer<typeof actionSchema>): RefinementAction {
   return {
     label: found.label,
     note: found.note?.summary ?? null,
     enabled: found.enabled,
     whyNot: found.why_not,
     choices: found.input[0]?.choices ?? [],
+  };
+}
+
+/** The action of *record* named *id*; every other action is left out of the page. */
+function actionOf(actions: z.infer<typeof actionSchema>[], id: string): RefinementAction | null {
+  const found = actions.find((action) => action.id === id);
+  return found ? toAction(found) : null;
+}
+
+/** A run's Refine action, noting when the service offers an optional `agent` input. */
+// Review note: STA-1692 exposes only the client contract; STA-1693 wires acceptsAgent into workflow-run-actions.tsx.
+function refineActionOf(actions: z.infer<typeof actionSchema>[]): RefineAction | null {
+  const found = actions.find((action) => action.id === "refine");
+  if (!found) return null;
+  return {
+    ...toAction(found),
+    acceptsAgent: found.input.some(
+      (entry) => entry.name === "agent" && entry.type === "agent" && entry.required === false,
+    ),
   };
 }
 
@@ -768,7 +796,7 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
         rounds: run.rounds,
         finished: run.finished,
         refined: run.refined,
-        refine: actionOf(run.actions, "refine"),
+        refine: refineActionOf(run.actions),
         mark: actionOf(run.actions, "mark_refined"),
         refinedBy: run.refined_by,
         refinedAt: run.refined_at,
@@ -1100,11 +1128,19 @@ export interface PressedRun {
 }
 
 // Review note: these three paths sit where each is used once, as for every call in this file.
-/** Start a round from a run; *seen* is the newest round the page shows for it. */
-export async function refineRun(workflowId: string, run: PressedRun, seen: string | null): Promise<void> {
+/** Start a round from a run; *seen* is the newest round the page shows for it, with optional *agent*. */
+export async function refineRun(
+  workflowId: string,
+  run: PressedRun,
+  seen: string | null,
+  agent?: AgentPick | null,
+): Promise<void> {
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/refine`;
+  const body = agent === undefined || agent === null
+    ? { lane: run.lane, run: run.run, seen }
+    : { lane: run.lane, run: run.run, seen, agent: { cli: agent.cli, model: agent.model, effort: agent.effort } };
   // What the press changed is read afterwards, so its answer is not kept; the same for the two below.
-  await datasetJson(path, undefined, false, "POST", { ...run, seen });
+  await datasetJson(path, undefined, false, "POST", body);
 }
 
 /** Take a run out of line, or put it back. */

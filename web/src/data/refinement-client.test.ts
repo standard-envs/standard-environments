@@ -5,12 +5,16 @@ import {
   fetchRefinementList,
   fetchRoundPlan,
   fetchWorkflowRefinement,
+  markRun,
   recordsOf,
+  refineRun,
   resolvedTrackerOf,
   savePlanComment,
   saveRefinementSetting,
   switchLane,
   withoutStarts,
+  type AgentPick,
+  type PressedRun,
   type WorkflowRecords,
 } from "./refinement-client";
 
@@ -664,4 +668,236 @@ it("ignores future fields on lane overrides and rejects malformed override paylo
     });
     await expect(fetchWorkflowRefinement(WF)).rejects.toThrow();
   }
+});
+
+/** Build a Refine action record with explicit input metadata. */
+function refineAction(input: unknown[], over: Record<string, unknown> = {}) {
+  return { id: "refine", label: "Refine this run", enabled: true, why_not: null, input, ...over };
+}
+
+/** Stub global fetch to capture each request URL, method, and raw body string. */
+function captureFetch(status = 200, body: unknown = { format: 1, workflows: [], lanes: [], runs: [], rounds: [] }) {
+  const calls: { url: string; method: string; rawBody: string | null }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        rawBody: typeof init?.body === "string" ? init.body : null,
+      });
+      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    }),
+  );
+  return calls;
+}
+
+it("projects acceptsAgent on Refine only from an optional agent input and keeps disabled and legacy actions intact", async () => {
+  const optionalAgent = { name: "agent", type: "agent", choices: null, required: false };
+  const why = "This run's round is still being planned";
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [
+      lane("web", {
+        actions: [
+          {
+            id: "group",
+            label: "Grouping",
+            enabled: true,
+            why_not: null,
+            input: [{ name: null, type: 123, choices: ["on", "review", "off"], required: "no" }],
+          },
+        ],
+      }),
+    ],
+    runs: [
+      run("enabled-current", { actions: [refineAction([optionalAgent])] }),
+      run("disabled-current", {
+        actions: [
+          refineAction([optionalAgent], {
+            label: "Refine again",
+            enabled: false,
+            why_not: why,
+            note: { summary: "Uses the saved run." },
+          }),
+        ],
+      }),
+      run("mixed-inputs", {
+        actions: [
+          refineAction([
+            { name: "mode", type: "choice", choices: ["fast", "deep"], required: true },
+            optionalAgent,
+          ]),
+        ],
+      }),
+      run("legacy-empty", { actions: [refineAction([])] }),
+      run("legacy-null", { actions: [refineAction([{ choices: null }])] }),
+      run("legacy-choices", { actions: [refineAction([{ choices: ["a", "b"] }])] }),
+      run("missing-required", { actions: [refineAction([{ name: "agent", type: "agent", choices: null }])] }),
+      run("required-agent", { actions: [refineAction([{ name: "agent", type: "agent", choices: null, required: true }])] }),
+      run("wrong-name", { actions: [refineAction([{ name: "other", type: "agent", choices: null, required: false }])] }),
+      run("wrong-type", { actions: [refineAction([{ name: "agent", type: "choice", choices: ["claude"], required: false }])] }),
+      run("nonstandard-meta", {
+        actions: [refineAction([{ name: null, type: 123, choices: ["x"], required: "no" }])],
+      }),
+    ],
+    rounds: [],
+  });
+
+  const records = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  const byFolder = new Map(records.runs?.map((each) => [each.folder, each.refine]));
+
+  expect(records.lanes[0]?.groupAction?.choices).toEqual(["on", "review", "off"]);
+  expect(byFolder.get("enabled-current")).toEqual({
+    label: "Refine this run",
+    note: null,
+    enabled: true,
+    whyNot: null,
+    choices: [],
+    acceptsAgent: true,
+  });
+  expect(byFolder.get("disabled-current")).toEqual({
+    label: "Refine again",
+    note: "Uses the saved run.",
+    enabled: false,
+    whyNot: why,
+    choices: [],
+    acceptsAgent: true,
+  });
+  expect(byFolder.get("mixed-inputs")).toEqual({
+    label: "Refine this run",
+    note: null,
+    enabled: true,
+    whyNot: null,
+    choices: ["fast", "deep"],
+    acceptsAgent: true,
+  });
+  expect(byFolder.get("legacy-empty")?.acceptsAgent).toBe(false);
+  expect(byFolder.get("legacy-null")?.acceptsAgent).toBe(false);
+  expect(byFolder.get("legacy-choices")).toMatchObject({ choices: ["a", "b"], acceptsAgent: false });
+  expect(byFolder.get("missing-required")?.acceptsAgent).toBe(false);
+  expect(byFolder.get("required-agent")?.acceptsAgent).toBe(false);
+  expect(byFolder.get("wrong-name")?.acceptsAgent).toBe(false);
+  expect(byFolder.get("wrong-type")).toMatchObject({ choices: ["claude"], acceptsAgent: false });
+  expect(byFolder.get("nonstandard-meta")).toMatchObject({ choices: ["x"], acceptsAgent: false });
+});
+
+it("never grants acceptsAgent on other actions and honors withoutStarts and absent actions", async () => {
+  const optionalAgent = { name: "agent", type: "agent", choices: null, required: false };
+  mockFetch(200, {
+    format: 1,
+    workflows: [
+      workflow({
+        actions: [
+          { ...action("master_now", "Plan the master now"), input: [optionalAgent] },
+          { ...action("replan", "Plan the master again"), input: [optionalAgent] },
+        ],
+      }),
+    ],
+    lanes: [
+      lane("web", {
+        actions: [
+          { ...action("switch", "On"), input: [optionalAgent] },
+          { ...action("group", "Grouping"), input: [optionalAgent] },
+        ],
+      }),
+    ],
+    runs: [
+      run("monday", {
+        actions: [
+          refineAction([optionalAgent]),
+          { ...action("mark_refined", "Refined"), input: [optionalAgent] },
+        ],
+      }),
+      run("shared", { actions: [] }),
+    ],
+    rounds: [
+      round("r1", {
+        actions: [
+          { ...action("retry_build", "Retry build"), input: [optionalAgent] },
+          { ...action("retry_pull_request", "Retry PR"), input: [optionalAgent] },
+        ],
+      }),
+    ],
+  });
+
+  const owner = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  const monday = owner.runs?.find((each) => each.folder === "monday");
+  const shared = owner.runs?.find((each) => each.folder === "shared");
+
+  expect(monday?.refine?.acceptsAgent).toBe(true);
+  expect(monday?.mark).not.toBeNull();
+  for (const other of [
+    monday?.mark,
+    owner.workflow?.masterNow,
+    owner.workflow?.replan,
+    owner.lanes[0]?.switchAction,
+    owner.lanes[0]?.groupAction,
+    owner.rounds?.[0]?.retryBuild,
+    owner.rounds?.[0]?.retryPullRequest,
+  ]) {
+    expect(other).not.toBeNull();
+    expect("acceptsAgent" in (other as object)).toBe(false);
+  }
+  expect(shared?.refine).toBeNull();
+  expect(shared?.mark).toBeNull();
+  expect(owner.runs?.find((each) => each.folder === "unknown-folder")).toBeUndefined();
+
+  const stripped = withoutStarts(owner);
+  expect(stripped.runs?.find((each) => each.folder === "monday")?.refine).toBeNull();
+  const strippedMark = stripped.runs?.find((each) => each.folder === "monday")?.mark;
+  expect(strippedMark).not.toBeNull();
+  expect("acceptsAgent" in (strippedMark as object)).toBe(false);
+});
+
+it("sends optional AgentPick on refineRun only, omits agent when absent, and leaves seen and markRun unchanged", async () => {
+  const calls = captureFetch();
+  const pressed: PressedRun = { lane: "web", run: "monday" };
+
+  await refineRun(WF, pressed, "run-8");
+  await refineRun(WF, pressed, null, undefined);
+  await refineRun(WF, pressed, "run-8", null);
+  await refineRun(WF, pressed, "run-8", { cli: "agy", model: "gemini-4-neon", effort: "high" });
+  await refineRun(WF, pressed, null, { cli: "claude", model: "", effort: "" });
+  const widerRun = { lane: "web", run: "monday", extra: "drop-me" } as PressedRun;
+  const widerAgent = { cli: "codex", model: "gpt-6.2-sol", effort: "", extra: "drop-me" } as AgentPick;
+  await refineRun(WF, widerRun, "run-9", widerAgent);
+  await markRun(WF, pressed, true);
+
+  expect(calls).toHaveLength(7);
+  for (const call of calls.slice(0, 6)) {
+    expect(call.method).toBe("POST");
+    expect(call.url).toContain(`/refinement/workflows/${WF}/refine`);
+  }
+  expect(calls[6]?.method).toBe("POST");
+  expect(calls[6]?.url).toContain(`/refinement/workflows/${WF}/mark`);
+
+  const bodies = calls.map((call) => JSON.parse(call.rawBody ?? "null") as Record<string, unknown>);
+  expect(bodies[0]).toEqual({ lane: "web", run: "monday", seen: "run-8" });
+  expect("agent" in bodies[0]).toBe(false);
+  expect(bodies[1]).toEqual({ lane: "web", run: "monday", seen: null });
+  expect("agent" in bodies[1]).toBe(false);
+  expect(bodies[2]).toEqual({ lane: "web", run: "monday", seen: "run-8" });
+  expect("agent" in bodies[2]).toBe(false);
+  expect(bodies[3]).toEqual({
+    lane: "web",
+    run: "monday",
+    seen: "run-8",
+    agent: { cli: "agy", model: "gemini-4-neon", effort: "high" },
+  });
+  expect(bodies[4]).toEqual({
+    lane: "web",
+    run: "monday",
+    seen: null,
+    agent: { cli: "claude", model: "", effort: "" },
+  });
+  expect(bodies[5]).toEqual({
+    lane: "web",
+    run: "monday",
+    seen: "run-9",
+    agent: { cli: "codex", model: "gpt-6.2-sol", effort: "" },
+  });
+  expect(bodies[6]).toEqual({ lane: "web", run: "monday", refined: true });
+  expect("agent" in bodies[6]).toBe(false);
 });
