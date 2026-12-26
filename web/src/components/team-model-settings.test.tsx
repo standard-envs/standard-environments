@@ -13,6 +13,8 @@ const TASK_1 = "11111111-1111-4111-8111-111111111111";
 const TASK_2 = "22222222-2222-4222-8222-222222222222";
 const GROUP_1 = "33333333-3333-4333-8333-333333333333";
 const GROUP_2 = "44444444-4444-4444-8444-444444444444";
+const JOB_1 = "66666666-6666-4666-8666-666666666666";
+const JOB_2 = "77777777-7777-4777-8777-777777777777";
 const CRED_LOGIN = "c44d6bba-372d-4645-be3d-1867299e9067";
 const EP_1 = "1a2b3c4d-0000-4000-8000-000000000001";
 const EP_2 = "2b3c4d5e-0000-4000-8000-000000000002";
@@ -330,7 +332,7 @@ function makeAgentsPayload(endpoints: readonly WireEndpoint[]) {
 }
 
 /** Build one `POST /run-groups` wire response matching `groupWireSchema`. */
-function makeGroupResponse(groupId: string, taskId: string) {
+function makeGroupResponse(groupId: string, taskId: string, jobId: string) {
   return {
     group_id: groupId,
     dataset_id: null,
@@ -349,11 +351,18 @@ function makeGroupResponse(groupId: string, taskId: string) {
     root_error: null,
     targets: [],
     children: [],
-    progress: { pending: 1, running: 0, complete: 0, failed: 0, cancelled: 0, total: 1 },
+    progress: {
+      queued_count: 1,
+      running_count: 0,
+      terminal_count: 0,
+      succeeded_count: 0,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
     attempts: { complete_count: 0, scored_count: 0, void_count: 0, unscored_count: 0, total_count: 1 },
     elapsed_seconds: null,
     cost_usd: null,
-    harbor_aggregates: [{ task_id: taskId, job_id: GROUP_1, eval_name: "team", metrics: [], pass_at_k: {} }],
+    harbor_aggregates: [{ task_id: taskId, job_id: jobId, eval_name: "team", metrics: [], pass_at_k: {} }],
   };
 }
 
@@ -546,8 +555,15 @@ function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: b
     }
     if (method === "POST" && path === "/run-groups") {
       groupSeq += 1;
-      const taskId = (body as { selection: { taskIds: string[] } }).selection.taskIds[0] ?? TASK_1;
-      return Response.json(makeGroupResponse(groupSeq === 1 ? GROUP_1 : GROUP_2, taskId));
+      const [taskId] = (body as { selection: { task_ids: string[] } }).selection.task_ids;
+      if (!taskId) throw new Error("Missing selection.task_ids[0]");
+      return Response.json(
+        makeGroupResponse(
+          groupSeq === 1 ? GROUP_1 : GROUP_2,
+          taskId,
+          groupSeq === 1 ? JOB_1 : JOB_2,
+        ),
+      );
     }
     if (method === "GET" && path.endsWith("/start-env")) {
       return Response.json({
@@ -592,6 +608,20 @@ async function pickSeatModel(seat: string, routeLabel: string, modelAlias: strin
   fireEvent.change(route, { target: { value: (option as HTMLOptionElement).value } });
   const modelSelect = await screen.findByRole("combobox", { name: "grok-build model" });
   fireEvent.change(modelSelect, { target: { value: modelAlias } });
+}
+
+/** Verify `POST /run-groups` parsed cleanly, rendered each group link, and unlocked `TeamLaunch`. */
+async function expectSubmittedGroups(expected: readonly { title: string; groupId: string }[]) {
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Submitting…" })).toBeNull());
+  expect(screen.queryByRole("alert")).toBeNull();
+  for (const { title, groupId } of expected) {
+    const link = await screen.findByRole("link", { name: groupId });
+    expect(link).toHaveAttribute("href", `/benchmarks/custom/55555555-5555-4555-8555-555555555555?view=runs&group=${groupId}`);
+    expect(link.closest("p")).toHaveTextContent(`${title}: ${groupId}`);
+  }
+  expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Edit setup" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Execution lane" })).toBeEnabled();
 }
 
 beforeEach(() => {
@@ -695,10 +725,15 @@ it("keeps shared saved settings open when resetting one seat and submits only th
   await screen.findByRole("region", { name: "Trial preview" });
   fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
   await waitFor(() => expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(true));
-  const submit = server.calls.find((c) => c.method === "POST" && c.path === "/run-groups")!.body as { run: { team_lineup: { seats: Record<string, unknown> } } };
+  const submit = server.calls.find((c) => c.method === "POST" && c.path === "/run-groups")!.body as {
+    selection: { task_ids: string[] };
+    run: { team_lineup: { seats: Record<string, unknown> } };
+  };
+  expect(submit.selection.task_ids).toEqual([TASK_1]);
   expect(submit.run.team_lineup.seats).toEqual({
     worker: { harness: "grok-build", provider_model_id: ALIAS_1, gateway: "litellm" },
   });
+  await expectSubmittedGroups([{ title: "Team One", groupId: GROUP_1 }]);
   const samplingPuts = server.calls.filter((c) => c.method === "PUT" && c.path.endsWith("/sampling"));
   expect(samplingPuts.length).toBeGreaterThanOrEqual(1);
   for (const put of samplingPuts) {
@@ -755,12 +790,17 @@ it("keeps two endpoints sharing one raw model and an untouched login seat comple
   await screen.findByRole("region", { name: "Trial preview" });
   fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
   await waitFor(() => expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(true));
-  const submit = server.calls.find((c) => c.method === "POST" && c.path === "/run-groups")!.body as { run: { team_lineup: { seats: Record<string, unknown> } } };
+  const submit = server.calls.find((c) => c.method === "POST" && c.path === "/run-groups")!.body as {
+    selection: { task_ids: string[] };
+    run: { team_lineup: { seats: Record<string, unknown> } };
+  };
+  expect(submit.selection.task_ids).toEqual([TASK_1]);
   expect(submit.run.team_lineup.seats).toEqual({
     lead: { harness: "grok-build", provider_model_id: ALIAS_1, gateway: "litellm" },
     worker: { harness: "grok-build", provider_model_id: ALIAS_2, gateway: "litellm" },
   });
   expect(submit.run.team_lineup.seats).not.toHaveProperty("worker-2");
+  await expectSubmittedGroups([{ title: "Team One", groupId: GROUP_1 }]);
 });
 
 it("preserves unsaved edits across seat switches and joins an in-flight save on submit", async () => {
@@ -799,6 +839,11 @@ it("preserves unsaved edits across seat switches and joins an in-flight save on 
   await waitFor(() => expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(true));
   expect(server.calls.filter((c) => c.method === "POST" && c.path.endsWith("/load"))).toHaveLength(0);
   expect(server.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+  const submit = server.calls.find((c) => c.method === "POST" && c.path === "/run-groups")!.body as {
+    selection: { task_ids: string[] };
+  };
+  expect(submit.selection.task_ids).toEqual([TASK_1]);
+  await expectSubmittedGroups([{ title: "Team One", groupId: GROUP_1 }]);
 });
 
 it("refuses competing Studio models on one endpoint within one task, but allows them across separate tasks", async () => {
@@ -836,6 +881,12 @@ it("refuses competing Studio models on one endpoint within one task, but allows 
   fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
 
   await waitFor(() => expect(server.calls.filter((c) => c.method === "POST" && c.path === "/run-groups")).toHaveLength(2));
+  const submits = server.calls.filter((c) => c.method === "POST" && c.path === "/run-groups");
+  expect(submits.map((c) => (c.body as { selection: { task_ids: string[] } }).selection.task_ids)).toEqual([[TASK_1], [TASK_2]]);
+  await expectSubmittedGroups([
+    { title: "Task One", groupId: GROUP_1 },
+    { title: "Task Two", groupId: GROUP_2 },
+  ]);
 });
 
 it("keeps edits and blocks submission on sampling 500, 409 hold, load 500, and failed load state", async () => {
