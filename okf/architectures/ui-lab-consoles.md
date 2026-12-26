@@ -269,8 +269,12 @@ streaming `/download` route, so every view shows it uncut. A retained task
 output keeps its 4 MiB head as a preview. The terminal stream event carries the whole
 trajectory. Before parsing,
 retained combination caps containers and member separators at 100,000 across
-all sources and nesting at 64 levels. Two process-local admission slots bound
-concurrent retained parsing and combination. Encoded observations consume the
+all sources and nesting at 64 levels. Retained trajectory metrics
+(`trace_metrics.extract_async`), prepared playback (`trial_display.save_trial_display`),
+raw `agent/trajectory.json` previews and downloads (`routers/trials.py`), final stream
+reads (`trial_stream.relay_final_trajectory`) and trial-analysis source reads
+(`trial_analysis.prepare_trial_analysis`) share `PROJECTION_SLOTS` (two per process) and
+wait for a slot instead of returning unavailable when busy (`STA-1583`). Encoded observations consume the
 same structural budget before nested parsing. A direct download ends mid-stream
 when its JSON is malformed or has data after the document, when it nests deeper
 than 9,000 levels (`MAX_JSON_DEPTH`, under the about 10,000 `json.loads` read before

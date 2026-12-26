@@ -1,0 +1,35 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1583-trajectory-read-slots"
+  at: "2026-12-26T06:20:05.174297Z"
+  kind: reread
+  status: pass
+  method: "Read ui-lab-consoles.md lines 250-280 against trial_artifacts.py, routers/trials.py, trial_stream.py, trial_analysis.py, trace_metrics.py, and trial_display.py at this head; rest of note not re-read."
+  details: "STA-1583: updated retained trajectory admission sentence to name PROJECTION_SLOTS and all six queued readers instead of non-blocking _TRAJECTORY_READ_SLOTS."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "antigravity/sta-1583-trajectory-read-slots"
+  at: "2026-12-26T06:20:06.520686Z"
+  kind: reread
+  status: pass
+  method: "Read dataset-loading-pipeline.md lines 675-735 and 1060-1155 against trial_artifacts.py (open_job_trial, _locate_job_trial), trial_stream.py, and transcript_projection.py at this head; rest of note not re-read."
+  details: "STA-1583: updated shared-CAS snapshot outage sentence to document LaneOutputUnavailable (503) in open_job_trial, CorruptObject/LayerManifestError returning None, and retained CLI original fallback."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1583-trajectory-read-slots"
+  at: "2026-12-26T06:20:07.834078Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched run-outcome-classification.md for slot, PROJECTION_SLOTS, trial_analysis, prepare_trial_analysis, open_job_trial, and LaneOutputUnavailable and read lines 1340-1375; no passage changed. Rest of note not re-read."
+  details: "STA-1583: prepare_trial_analysis now runs read_sources through run_in_projection_slot; no outcome or analysis contract changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "antigravity/sta-1583-trajectory-read-slots"
+  at: "2026-12-26T06:20:09.147092Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched temporal-orchestration.md body (past frontmatter) for PROJECTION_SLOTS, _TRAJECTORY_READ_SLOTS, open_job_trial, LaneOutputUnavailable, trial_artifacts, trial_analysis, shared-CAS, and CLI-imported: zero matches. Body not otherwise re-read."
+  details: "STA-1583: dependency-only check for dataset-loading-pipeline.md edit."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "antigravity/sta-1583-trajectory-read-slots"
+  at: "2026-12-26T06:44:39.298739Z"
+  kind: reread
+  status: pass
+  method: "Read dataset-loading-pipeline.md lines 720-740 against trial_artifacts.py (open_job_trial, _locate_job_trial) at this head; rest of note not re-read."
+  details: "STA-1583 review fix: updated shared-CAS snapshot sentence to include TooLarge alongside CorruptObject and LayerManifestError returning None."

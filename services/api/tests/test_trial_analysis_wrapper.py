@@ -365,3 +365,41 @@ async def test_a_cancelled_remote_launch_keeps_its_scratch_tree_until_the_build_
 
     assert built.finished.is_set()
     assert not list(bundles.glob("analysis-*"))
+
+
+async def test_prepare_trial_analysis_queues_source_reads_on_projection_slots(
+    monkeypatch, tmp_path
+) -> None:
+    """STA-1583: `prepare_trial_analysis` waits on PROJECTION_SLOTS before reading."""
+    from ge_api.services import transcript_projection
+
+    slots = asyncio.Semaphore(0)
+    monkeypatch.setattr(transcript_projection, "PROJECTION_SLOTS", slots)
+    bundles = tmp_path / "bundles"
+    _assembly(monkeypatch, tmp_path)
+    rows = _first_launch(monkeypatch)
+    _resolving(monkeypatch, _resolved(stored=False))
+    read_called = False
+    real_read = trial_analysis.read_artifact
+
+    def tracking_read(tree, name):
+        """Record when `read_artifact` runs and return the stub artifact."""
+        nonlocal read_called
+        read_called = True
+        return real_read(tree, name)
+
+    monkeypatch.setattr(trial_analysis, "read_artifact", tracking_read)
+    release_db = AsyncMock()
+    task = asyncio.create_task(
+        _prepare(rows, bundle_root=bundles, before_recovery=release_db)
+    )
+    await asyncio.sleep(0.02)
+    assert not task.done()
+    assert not read_called
+    release_db.assert_awaited_once()
+
+    slots.release()
+    wrapper = await task
+    assert read_called
+    assert wrapper == bundles / f"analysis-{rows.job.job_id}"
+    assert rows.analysis.wrapper_digest == WRAPPER_DIGEST

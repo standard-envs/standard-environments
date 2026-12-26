@@ -19,6 +19,7 @@ import os
 import re
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -1889,7 +1890,12 @@ async def download_trial_artifact(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
     transfer = await _trial_download_transfer(session, principal, trial_id, resolved)
-    download = await _open_resolved_download(resolved, open_artifact_download, name)
+    download = await _open_resolved_download(
+        resolved,
+        open_artifact_download,
+        name,
+        slotted=name == "agent/trajectory.json",
+    )
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1947,7 +1953,16 @@ async def get_trial_artifact(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    artifact = await _read_resolved_artifact(resolved, read_artifact, name)
+    slotted = name == "agent/trajectory.json"
+    if slotted:
+        try:
+            await session.close()
+        except BaseException:
+            await resolved.aclose()
+            raise
+    artifact = await _read_resolved_artifact(
+        resolved, read_artifact, name, slotted=slotted
+    )
     if artifact is None:
         from ge_api.services.trial_display import valid_artifact_path
 
@@ -2297,22 +2312,36 @@ async def _run_reader(resolved: ResolvedTrialArtifacts, reader: Any, *args: Any)
 
 
 async def _read_resolved_artifact(
-    resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
+    resolved: ResolvedTrialArtifacts,
+    reader: Any,
+    *args: Any,
+    slotted: bool = False,
 ) -> Any:
     """One bounded read of the trial; its bucket client is released after."""
     try:
+        if slotted:
+            return await transcript_projection.run_in_projection_slot(
+                partial(reader, resolved, *args)
+            )
         return await _run_reader(resolved, reader, *args)
     finally:
         await resolved.aclose()
 
 
 async def _open_resolved_download(
-    resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
+    resolved: ResolvedTrialArtifacts,
+    reader: Any,
+    *args: Any,
+    slotted: bool = False,
 ) -> ArtifactDownload | None:
-    """A download whose chunks still read the trial: the response releases the
-    bucket client after the response, and a refusal releases it now."""
+    """Open a streaming download; release the bucket client now on refusal."""
     try:
-        download = await _run_reader(resolved, reader, *args)
+        if slotted:
+            download = await transcript_projection.run_in_projection_slot(
+                partial(reader, resolved, *args)
+            )
+        else:
+            download = await _run_reader(resolved, reader, *args)
     except BaseException:
         await resolved.aclose()
         raise

@@ -728,8 +728,10 @@ requested digest raises `ValueError` from `read_layer_manifest`'s own check, bec
 bounded prefix read cannot verify itself. A file over its read cap is still a
 refusal, not an outage. The artifact routes (`resolve_trial_artifacts`) apply the
 same rule as the transcript and stream paths, so a failing bucket is never a 200
-with an empty listing. CLI-imported snapshots keep their older rule that an
-unavailable store leaves the unavailable path. The job read is the one
+with an empty listing. On shared-CAS snapshots (`located.owned=False`), a store read
+fault also raises `LaneOutputUnavailable` (503) in `open_job_trial`, while `CorruptObject`,
+`LayerManifestError` and `TooLarge` return `None` and a retained CLI original's outage falls
+back to its projection (`_locate_job_trial`, `STA-1583`). The job read is the one
 deliberate exception: `live_trial_refs` logs a listing failure and lists no live
 trials for that read, since the page re-reads it on each change to the job. The docker lane reads
 the worker's files while this host holds the folder. For an ended job of a local
