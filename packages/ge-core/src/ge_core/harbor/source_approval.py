@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -83,6 +84,15 @@ def normalized_image(reference: str) -> str:
     return result if tag else result + ":latest"
 
 
+def approval_difference(
+    declared: Collection[str], sources: ImageSources
+) -> tuple[list[str], list[str]]:
+    """The images a task needs approved and does not name, then the ones it names and
+    does not use."""
+    required = {*sources.base_images, *sources.external_images}
+    return sorted(required - set(declared)), sorted(set(declared) - required)
+
+
 def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, str]:
     """The approved base image for each source recipe, refusing unapproved ones."""
     policy = read_build_network_policy(root)
@@ -112,10 +122,8 @@ def approved_source_images(root: TaskPath, sources: ImageSources) -> dict[str, s
     declared = raw["metadata"]["ge"].get("source_images")
     if not isinstance(declared, dict):
         raise ImageSourceError("missing metadata.ge.source_images approval table")
-    required = set(sources.base_images) | set(sources.external_images)
-    if set(declared) != required:
-        missing = sorted(required - set(declared))
-        foreign = sorted(set(declared) - required)
+    missing, foreign = approval_difference(declared, sources)
+    if missing or foreign:
         raise ImageSourceError(
             "source image approvals do not match task dependencies: "
             f"missing={missing}, foreign={foreign}"

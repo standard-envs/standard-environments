@@ -90,7 +90,8 @@ inspect and review their chosen base. Keys must exactly match the selected
 recipe closures (`FROM`, `COPY/ADD --from`, `RUN --mount=from`) and external
 image-only services. Task-local recipe aliases do not belong in this table.
 Scratch-only tasks declare an empty table. Missing, additional, mutable, and
-invalid references are refused. Explicit shared bases are approved separately
+invalid references are refused; `source_approval.approval_difference` names the
+missing and the additional ones. Explicit shared bases are approved separately
 in every consuming task version; matching alias strings do not confer trust.
 
 Use a fully qualified registry/repository and an OCI digest. A tag beside the digest

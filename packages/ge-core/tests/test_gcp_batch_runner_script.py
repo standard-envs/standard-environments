@@ -9,6 +9,7 @@ import sys
 import textwrap
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -1353,6 +1354,76 @@ async def test_a_graders_lowered_limits_reach_harbor_and_its_usage(
     )
     assert (usage.limit_cpus, usage.limit_memory_mib) == (2, 6144)
     assert usage.verifier_timeouts == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "resolved"),
+    [
+        ("${A:-x}|${A-x}|${A:+x}|${A+x}|${A:?x}|${A?x}|${A}|$A", "x|x||||||"),
+        ("${E:-x}|${E-x}|${E:+x}|${E+x}|${E:?x}|${E?x}|${E}|$E", "x|||x||||"),
+        ("${S:-x}|${S-x}|${S:+x}|${S+x}|${S:?x}|${S?x}|${S}|$S", "s|s|x|x|s|s|s|s"),
+        ("${A:-${E:-${S}}}/${S:+${A:-y}}", "s/y"),
+        ("a ${A:-b ${S} c", "a ${A:-b s c"),
+        ("${A${S}} ${1:-x} ${} $1 $", "${A${S}} ${1:-x} ${} $1 $"),
+        ("$$S $${S} $$$S ${A:-$$S}} }", "$S ${S} $s $S} }"),
+        ("${A:-${RAW}} $RAW", "${S} ${S}"),
+        ("${A\n}", ""),
+    ],
+)
+def test_compose_interpolation_forms(text: str, resolved: str) -> None:
+    """Each operator on an unset, an empty and a set name, nesting, and text that is
+    no variable, which stays as written."""
+    from ge_core.gcp_batch.runner import _resolve_compose_image_interpolation
+
+    env = {"E": "", "S": "s", "RAW": "${S}"}
+    assert _resolve_compose_image_interpolation(text, env) == resolved
+
+
+def test_a_caller_hears_each_name_compose_would_look_up() -> None:
+    """A word that is used is read too; one that is not, `$$` and other text are not."""
+    from ge_core.gcp_batch.runner import _resolve_compose_image_interpolation
+
+    heard: list[tuple[str, str | None]] = []
+    text = "$A ${B} ${C:-${D?say}} ${S:-${NO}} ${E+${NO}} ${S+$F} $${NO} ${1}"
+
+    _resolve_compose_image_interpolation(
+        text, {"S": "s"}, lambda name, op: heard.append((name, op))
+    )
+
+    assert heard == [
+        ("A", None),
+        ("B", None),
+        ("C", ":-"),
+        ("D", "?"),
+        ("S", ":-"),
+        ("E", "+"),
+        ("S", "+"),
+        ("F", None),
+    ]
+
+
+def test_unclosed_braces_resolve_in_one_pass() -> None:
+    """An uploaded Compose file sets this text's length, so reads grow with it only."""
+    from ge_core.gcp_batch.runner import _resolve_compose_image_interpolation
+
+    class Counted(str):
+        """Text that counts how often one of its characters is read."""
+
+        reads = 0
+
+        def __getitem__(self, key: Any) -> str:
+            """Count the read."""
+            Counted.reads += 1
+            return super().__getitem__(key)
+
+        def replace(self, *args: Any) -> Counted:
+            """Stay counted through the walk's own `$$` step."""
+            return Counted(super().replace(*args))
+
+    text = Counted("${A-" * 500)
+
+    assert _resolve_compose_image_interpolation(text, {}) == text
+    assert Counted.reads < 10 * len(text)
 
 
 def test_task_direct_ar_targets_interpolation_roles_and_policies(

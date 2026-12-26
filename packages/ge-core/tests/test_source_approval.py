@@ -42,6 +42,18 @@ def test_missing_foreign_or_mutable_approval_is_refused(tmp_path, images):
         approved_source_images(root, inspect_image_sources(root))
 
 
+def test_a_refused_approval_names_the_missing_and_the_unused_rows(tmp_path):
+    """Both lists, each sorted, in the sentence a refused launch shows."""
+    root = source_task(tmp_path, approved=False)
+    approve(root, {"foreign:2": BASE, "foreign:1": BASE})
+    with pytest.raises(ImageSourceError) as refused:
+        approved_source_images(root, inspect_image_sources(root))
+    assert str(refused.value) == (
+        "source image approvals do not match task dependencies: "
+        "missing=['alpine:3.22'], foreign=['foreign:1', 'foreign:2']"
+    )
+
+
 def test_a_tagged_digest_approval_pins_and_builds_by_its_digest(tmp_path):
     """A tag beside the digest pins as firmly as the digest alone, and every build
     path gets the tagless form BuildKit's source policy allows (an import FROM too)."""

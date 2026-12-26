@@ -242,6 +242,7 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    size `main` alone: `_derived_shape` reads `environment/docker-compose.yaml`, the one file Harbor passes
    to `docker compose`, beside `task.toml`, and `shape.with_compose` adds every service's `cpus`, `mem_limit` or
    `deploy.resources.limits` (times `scale` or `replicas`) through `task_resources.compose_demand`,
+   which reads each service's limits with `task_resources.service_limits`,
    with `main` at the larger of its Compose limit and task.toml's. That sum is at
    least every service's `cpus`, which Docker refuses above the VM's vCPUs (a 2-CPU `main` earned an
    n2-standard-2 for tau-indian-banking's 8-CPU `docker` sidecar, 2026-11-11); a graded-in-place VM counts it
@@ -375,7 +376,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    via `_active_direct_ar_roles` because graded-in-place `AGENT` jobs execute verifiers;
    skipping sibling `.yml` files, profiled services, building services, and `pull_policy`
    `never`/`build`, and restricting to `type: image` volumes when `volumes_only=True`).
-   It resolves `${...}`/`$VAR` in a single pass via `local_runner.compose_interpolation_layers`
+   It resolves `${...}`/`$VAR` in a single pass, braces included, so the time grows with the
+   text's length, via `local_runner.compose_interpolation_layers`
    (explicit `(child_env, service_env)` mappings: Docker client names, safe selectors,
    limits, and masked service-channel presence flags with no ambient host env or agent
    credentials, applying `[environment.env]` to `child_env` before overlaying `service_env`

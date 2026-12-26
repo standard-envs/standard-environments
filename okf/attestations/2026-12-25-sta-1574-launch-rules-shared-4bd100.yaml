@@ -1,0 +1,48 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:34:05.589045Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the local runner's process environment against LocalHarborRunner._child_env and task_env.environment_fills. The rest of the note was not re-read."
+  details: "The list of what Harbor's process gets now names the saved task secrets, which it already received."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:34:07.090907Z"
+  kind: reread
+  status: pass
+  method: "Read the approval table passage (lines 78 to 155) against source_approval.approved_source_images and approval_difference. The mirror, builder and frontend sentences were read but not checked against code; the rest was not re-read."
+  details: "Names approval_difference; the refusal is unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:34:08.660503Z"
+  kind: reread
+  status: pass
+  method: "Read the Compose sizing passage against task_resources.service_limits, compose_demand and shape.with_compose, and the interpolation sentence against runner._resolve_compose_image_interpolation. sandbox.py's change only moves a message into local_only_image_reason. The rest was not re-read."
+  details: "Names service_limits and says braces are matched in one pass."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:34:10.184460Z"
+  kind: reread
+  status: pass
+  method: "Read the resolve_task_secrets paragraph's first sentence against task_secret_choice and resolve_task_secrets. The rest was not re-read."
+  details: "Names task_secret_choice; which token is picked is unchanged."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:34:13.265122Z"
+  kind: reread
+  status: pass
+  method: "Read the withdrawn terminal section's sentence that an unknown field is refused by name against team_submission._read_lineups and unusable_team_fields. The rest was not re-read."
+  details: "No text change: the refusal's text is the same."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:34:14.846953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test_team_plans.py gained one test, of the refusal that names unusable team fields. Read the body from its title to its end for a claim about that refusal and found none; the body was not checked against code."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1574-launch-rules-shared"
+  at: "2026-12-25T22:37:46.954702Z"
+  kind: reread
+  status: pass
+  method: "Read the bullets on the bundle constants and the first ge-cli-core slice against task_layout.py, which gains feeds_verifier, moved from ge_cli._profile, and still imports only the standard library. The rest was not re-read."
+  details: "No text change."

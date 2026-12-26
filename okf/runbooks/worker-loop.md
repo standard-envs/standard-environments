@@ -220,7 +220,8 @@ retries retain the original physical execution and link its replacement.
 The local runner persists job configuration, a durable handle, and Harbor output
 so status and collection survive a worker restart. Harbor's process environment is
 an allowlist (`LocalHarborRunner._child_env`: the frozen PATH, Docker client
-settings, the reviewed selectors, and on a Batch grader VM smaller than its task's
+settings, the reviewed selectors, the saved task secrets a no-default
+`[environment.env]` entry names (`task_env.environment_fills`), and on a Batch grader VM smaller than its task's
 declaration the two container limits, `GE_BATCH_CONTAINER_CPUS` and
 `GE_BATCH_CONTAINER_MEMORY_MB`, since 2026-11-01) and no `HOME`, so Harbor resolves `~` through the uid's passwd entry:
 `/home/ge` in the hosted control-plane image (uid 65532), the user's own home on a

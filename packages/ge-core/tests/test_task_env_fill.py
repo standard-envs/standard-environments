@@ -16,7 +16,10 @@ from uuid import uuid4
 import pytest
 
 from ge_cli_core.harbor.supervisor import _inject_channels
-from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_runner import (
+    LocalHarborRunner,
+    compose_interpolation_layers,
+)
 from ge_core.harbor.task_env import (
     JUDGE_FILL_NAMES,
     required_host_vars,
@@ -248,6 +251,20 @@ def test_a_task_secret_declared_in_the_environment_reaches_harbors_host_env(
 
     assert _runner(tmp_path)._child_env(spec)["HF_TOKEN"] == _HF_TOKEN
     assert _HF_TOKEN not in _channels(tmp_path, spec)[1].env.values()
+
+
+def test_compose_sees_a_declared_task_secret_masked(tmp_path: Path) -> None:
+    """Compose's image lookup learns that the secret is set or empty, never its value,
+    and nothing of one that only the verifier declares."""
+    for toml, secret, expected in (
+        (HF_ENVIRONMENT, _HF_TOKEN, "1"),
+        (HF_ENVIRONMENT, "", ""),
+        (HF_VERIFIER, _HF_TOKEN, None),
+    ):
+        spec = _spec(tmp_path, toml, task_secrets={"HF_TOKEN": secret})
+        child, service = compose_interpolation_layers(spec, base_env={})
+        assert child.get("HF_TOKEN") == expected
+        assert "HF_TOKEN" not in service
 
 
 def test_a_secret_no_task_declares_stays_out_of_every_channel(tmp_path: Path) -> None:

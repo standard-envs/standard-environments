@@ -296,9 +296,7 @@ def stage_images(
         logger.info("staged image %s <- %s", local, remote)
 
 
-_COMPOSE_BRACE_OP_RE = re.compile(
-    r"^([A-Za-z_][A-Za-z0-9_]*)(:-|:\+|:\?|-|\+|\?)(.*)$", re.S
-)
+_COMPOSE_BRACE_OP_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(:-|:\+|:\?|-|\+|\?)")
 _COMPOSE_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -361,80 +359,97 @@ def _active_direct_ar_roles(
 
 
 def _resolve_compose_image_interpolation(
-    value: str, env: Mapping[str, str] | None = None
+    value: str,
+    env: Mapping[str, str] | None = None,
+    report: Callable[[str, str | None], None] | None = None,
 ) -> str:
-    """Resolve Docker Compose `${VAR:-default}` and `$VAR` in a single pass
-    without re-interpolating substituted environment values."""
+    """Resolve Docker Compose `${VAR:-default}` and `$VAR` in a single pass without
+    re-interpolating values; *report* hears each name looked up and its operator."""
     if "$" not in value:
         return value
     lookup = env or {}
     sentinel = "\x00DOLLAR\x00"
     while sentinel in value:
         sentinel += "\x00"
+    text = value.replace("$$", sentinel)
+    ends = _compose_brace_ends(text)
     out: list[str] = []
-    stack: list[tuple[str, int]] = [(value.replace("$$", sentinel), 0)]
+    stack = [(0, len(text))]
     while stack:
-        raw, i = stack.pop()
-        n = len(raw)
+        i, n = stack.pop()
         while i < n:
-            if raw[i] == "$" and i + 1 < n:
-                if raw[i + 1] == "{":
-                    depth = 1
-                    j = i + 2
-                    while j < n and depth > 0:
-                        if raw[j] == "$" and j + 1 < n and raw[j + 1] == "{":
-                            depth += 1
-                            j += 2
-                            continue
-                        if raw[j] == "}":
-                            depth -= 1
-                            if depth == 0:
+            if text[i] == "$" and i + 1 < n:
+                if text[i + 1] == "{":
+                    if (close := ends.get(i)) is not None:
+                        operation = _COMPOSE_BRACE_OP_RE.match(text, i + 2, close)
+                        if operation is None:
+                            result = _plain_compose_brace(
+                                text[i + 2 : close], lookup, report
+                            )
+                        else:
+                            name, op = operation.groups()
+                            if report is not None:
+                                report(name, op)
+                            resolved = _eval_compose_operator(op, lookup.get(name))
+                            if resolved is None:
+                                stack.append((close + 1, n))
+                                stack.append((operation.end(), close))
                                 break
-                        j += 1
-                    if depth == 0:
-                        result, should_expand = _eval_compose_brace(
-                            raw[i + 2 : j], lookup
-                        )
-                        if should_expand:
-                            if j + 1 < n:
-                                stack.append((raw, j + 1))
-                            stack.append((result, 0))
-                            break
+                            result = resolved
                         out.append(result)
-                        i = j + 1
+                        i = close + 1
                         continue
-                elif raw[i + 1].isalpha() or raw[i + 1] == "_":
+                elif text[i + 1].isalpha() or text[i + 1] == "_":
                     j = i + 2
-                    while j < n and (raw[j].isalnum() or raw[j] == "_"):
+                    while j < n and (text[j].isalnum() or text[j] == "_"):
                         j += 1
-                    out.append(lookup.get(raw[i + 1 : j], ""))
+                    name = text[i + 1 : j]
+                    if report is not None:
+                        report(name, None)
+                    out.append(lookup.get(name, ""))
                     i = j
                     continue
-            out.append(raw[i])
+            out.append(text[i])
             i += 1
     return "".join(out).replace(sentinel, "$")
 
 
-def _eval_compose_brace(expr: str, env: Mapping[str, str]) -> tuple[str, bool]:
-    """Evaluate one `${...}` expression; default/alternate words expand further,
-    while substituted env values and literals never re-interpolate."""
-    if match := _COMPOSE_BRACE_OP_RE.match(expr):
-        name, op, word = match.group(1), match.group(2), match.group(3)
-        val = env.get(name)
-        if op == ":-":
-            return (val, False) if val else (word, True)
-        if op == "-":
-            return (val, False) if val is not None else (word, True)
-        if op == ":+":
-            return (word, True) if val else ("", False)
-        if op == "+":
-            return (word, True) if val is not None else ("", False)
-        if op == ":?":
-            return (val, False) if val else ("", False)
-        return (val, False) if val is not None else ("", False)
-    if _COMPOSE_VAR_NAME_RE.match(expr):
-        return env.get(expr, ""), False
-    return "${" + expr + "}", False
+def _compose_brace_ends(text: str) -> dict[int, int]:
+    """Where each closed `${` of *text* ends, by where it starts."""
+    ends: dict[int, int] = {}
+    opened: list[int] = []
+    for mark in re.finditer(r"\$\{|\}", text):
+        if mark.group() != "}":
+            opened.append(mark.start())
+        elif opened:
+            ends[opened.pop()] = mark.start()
+    return ends
+
+
+def _plain_compose_brace(
+    expr: str,
+    env: Mapping[str, str],
+    report: Callable[[str, str | None], None] | None,
+) -> str:
+    """The value of `${NAME}`; anything else in braces stays as written."""
+    if not _COMPOSE_VAR_NAME_RE.match(expr):
+        return "${" + expr + "}"
+    if report is not None:
+        report(expr, None)
+    return env.get(expr, "")
+
+
+def _eval_compose_operator(op: str, value: str | None) -> str | None:
+    """What a `${NAME<op>word}` gives for the name's *value*, or None for its word."""
+    if op == ":-":
+        return value or None
+    if op == "-":
+        return value
+    if op == ":+":
+        return None if value else ""
+    if op == "+":
+        return None if value is not None else ""
+    return value or ""
 
 
 def _canonical_platform(value: object) -> str | None:

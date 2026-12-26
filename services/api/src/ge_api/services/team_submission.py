@@ -299,6 +299,12 @@ def plan_lineups(
     return tuple(targets), teams
 
 
+def unusable_team_fields(exc: ValidationError) -> str:
+    """Name the team fields a hosted team cannot use, by location only."""
+    fields = {".".join(map(str, error["loc"])) for error in exc.errors()}
+    return f"a hosted team cannot use {', '.join(sorted(fields))}"
+
+
 async def _read_lineups(
     storage: ObjectStorage,
     name: str,
@@ -321,10 +327,7 @@ async def _read_lineups(
         raise RunGroupRefused(f"task {name} has no readable task.toml") from exc
     except ValidationError as exc:
         # Locations only: a member's prompt and command are private to the task.
-        fields = {".".join(map(str, error["loc"])) for error in exc.errors()}
-        raise RunGroupRefused(
-            f"task {name}: a hosted team cannot use {', '.join(sorted(fields))}"
-        ) from exc
+        raise RunGroupRefused(f"task {name}: {unusable_team_fields(exc)}") from exc
     except ValueError as exc:
         raise RunGroupRefused(f"task {name}: {exc}") from exc
 

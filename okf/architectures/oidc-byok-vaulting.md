@@ -390,8 +390,8 @@ compute row names still gets a Settings option, with `delivery` `task`; the vaul
 add form then says the token goes only to a task that declares the variable.
 
 `resolve_task_secrets` reads the submitter's live, runnable rows of the registry's
-kinds and picks the default or the only one; none, or several with no default, raises
-`TaskSecretMissing` naming Settings. It also returns the credential ids it picked,
+kinds and picks the default or the only one (`task_secret_choice`, which reads no
+secret); none, or several with no default, raises `TaskSecretMissing` naming Settings. It also returns the credential ids it picked,
 and the worker adds them to the locked pre-submit revocation fence
 (`_capture_log_redaction_context`), so a token revoked after it was resolved is
 refused before `submit` like an agent or judge key. `GET /settings/credential-options` lists
