@@ -2401,9 +2401,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 async def _repair_stored(sessions: async_sessionmaker[AsyncSession]) -> None:
     """Store or mark once what older code left out of boards, counts and totals; the
     queue's drain corrects what these read of a family still waiting in it."""
-    # The stored inputs outcomes projected before them lack come from the stored rows,
-    # a few hundred at a time, without a re-projection. First: a rebuild a later step
-    # or the queue asks for reads them.
+    # Fill missing inputs from stored outcomes before a repair or queued score
+    # requests a rebuild that reads them.
     with startup_pass(_drain_line, "backfill_stored_inputs"):
         await backfill_stored_inputs(sessions)
     # Every dataset with tasks is marked once for the round registry: a change an older
