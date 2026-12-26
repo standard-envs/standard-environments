@@ -6106,7 +6106,9 @@ ordinary launch would (STA-1597): when that is admitted it freezes the same imag
 grader, and when it is refused, or Harbor cannot regrade the task, it marks the job
 `graded_in_place`. `start_sh_grading` marks it too, and drops the images, when the request
 has `args` or when `start_sh.env` holds a judge selector, a `JUDGE_ENV_*` name or a name
-`[verifier.env]` reads that `env` and `judge_credential_id` do not give our grader. It
+`[verifier.env]` reads that `env` and `judge_credential_id` do not give our grader. So does a
+name `[verifier.env]` requires that is not in `env`, not a judge name the runner leaves empty
+(`JUDGE_FILL_NAMES`) and not a saved task secret: `REWARDKIT_JUDGE` when no judge is picked. It
 writes the judge's names into `start_sh.env`, and its login's names only for a launcher
 that grades. The task page sends the judge in `start_sh.env`, so its launches that name one
 are graded in place. `resolve_sandbox` also stores `STANDARD` when the request names no

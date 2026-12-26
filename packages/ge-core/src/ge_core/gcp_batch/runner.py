@@ -249,6 +249,8 @@ def _build_spec(
         # The regrade runs no agent: only the judge's credential may enter, and
         # an agent channel against an agent-less config is refused at launch.
         # A launcher's logins share the secret, and none of them is the grader's either.
+        # Review finding (a login picked for HF_TOKEN stays) shown invalid: the worker
+        # resolves that name once, from the pick, and the task's environment needs it.
         payload = payload.model_copy(
             update={
                 "credential": None,

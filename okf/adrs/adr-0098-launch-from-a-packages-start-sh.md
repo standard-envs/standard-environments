@@ -77,7 +77,10 @@ grade without something the script was given:
 - the request has `args`, since those go to the script word for word;
 - `start_sh.env` holds a judge name, a `JUDGE_ENV_*` name or a name `[verifier.env]`
   reads. A name the request's own `env` and `judge_credential_id` give our grader does
-  not count.
+  not count;
+- `[verifier.env]` requires a name that an ordinary run of this request would leave
+  unfilled, such as `REWARDKIT_JUDGE` when no judge is picked. Our grader would stop on
+  it after the agents were paid for, and the script may have a value of its own.
 
 None of these refuses the launch. The judge comes in the request's ordinary `env` and
 `judge_credential_id`. The script gets its names in `.env` either way, and its login only

@@ -61,3 +61,17 @@
   status: pass
   method: "Read the whole ADR; checked Who grades and the changed Consequences against start_env.start_sh_grading, sandbox._resolve_sandbox, runner._build_spec and GcpBatchRunner._grader_config."
   details: "Adds the decision that our grader grades a start.sh run when it can."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T02:32:22.508722Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on what keeps a launch graded in its script against start_env.start_sh_grading and task_env.JUDGE_FILL_NAMES. The rest of each note was not re-read this time."
+  details: "Adds the required name nobody gave, such as the judge's."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T02:32:22.508722Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on what keeps a launch graded in its script against start_env.start_sh_grading and task_env.JUDGE_FILL_NAMES. The rest of each note was not re-read this time."
+  details: "Adds the required name nobody gave, such as the judge's."

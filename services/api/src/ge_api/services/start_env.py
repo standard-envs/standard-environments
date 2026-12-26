@@ -53,7 +53,11 @@ from ge_core.harbor.provider_support import (
     provider_address,
     team_cli_route,
 )
-from ge_core.harbor.task_env import verifier_vars
+from ge_core.harbor.task_env import (
+    JUDGE_FILL_NAMES,
+    required_host_vars,
+    verifier_vars,
+)
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -67,6 +71,7 @@ from ge_core.models.start_env import (
     JUDGE_ENV_PREFIX,
     declared_names,
 )
+from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
@@ -174,20 +179,24 @@ async def start_sh_grading(
         if judge_credential_id is not None
         else None
     ) or {}
+    told = with_default_judge_effort(judge) or {}
     in_place = bool(sandbox.get(GRADED_IN_PLACE) or start_sh["args"])
     if not in_place:
         # What the ordinary fields give our grader, so a name for it is no loss.
-        given = {*login, *(name.removeprefix(JUDGE_ENV_PREFIX) for name in login)}
-        if "REWARDKIT_JUDGE" in judge:
-            given |= JOB_ENV_SELECTOR_NAMES
-        read = verifier_vars(await stored_task_toml(task, storage=storage) or "")
-        in_place = any(
+        given = {name.removeprefix(JUDGE_ENV_PREFIX) for name in login}
+        given |= login.keys() | told.keys()
+        toml = await stored_task_toml(task, storage=storage) or ""
+        read = verifier_vars(toml)
+        # A required name an ordinary run leaves unfilled stops our grader; only the
+        # script can have a value of its own for it.
+        needs = {v.var for v in required_host_vars(toml) if v.section == "verifier"}
+        filled = given | JUDGE_FILL_NAMES | TASK_SECRET_ENV_NAMES
+        in_place = bool(needs - filled) or any(
             name in read
             or name in JOB_ENV_SELECTOR_NAMES
             or name.startswith(JUDGE_ENV_PREFIX)
             for name in env.keys() - given
         )
-    told = with_default_judge_effort(judge) or {}
     env = env | {name: {"value": value} for name, value in told.items()}
     if in_place:
         env |= login

@@ -2899,6 +2899,8 @@ async def retry_grading_job(
     }
     # A start.sh launch that graded in place froze no image for our grader. Its regrades
     # drop the key, so the run that made the output says it, not the last grading.
+    # Review finding (an added judge passes no admission) shown invalid: it grades run
+    # group slots, and only `POST /jobs` takes `start_sh`, which joins no group.
     admits = (
         task.task_id != trial.task_id
         or switched

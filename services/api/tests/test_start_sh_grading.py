@@ -20,6 +20,7 @@ FILE_LOGIN = stored_key(
 )
 KEY = {"credential": str(LOGIN.credential_id), "part": "key"}
 JUDGE = {"REWARDKIT_JUDGE": "claude-code", "REWARDKIT_MODEL": "claude-opus-5-5"}
+MODEL = {"REWARDKIT_MODEL": {"value": "claude-opus-5-6"}}
 #: The judge's names as a launcher reads them; `medium` is the default effort.
 TOLD = {
     name: {"value": value}
@@ -36,11 +37,12 @@ async def _launch(
     login: Any = None,
     args: list[str] | None = None,
     sandbox: dict[str, Any] | None = None,
+    reads: str = READS,
 ) -> tuple[dict[str, Any], bool, bool]:
     """The `.env` picks a launch stores, whether its launcher grades, and whether our
     grader's images stay."""
     monkeypatch.setattr(start_env, "read_credential", AsyncMock(return_value=login))
-    monkeypatch.setattr(start_env, "stored_task_toml", AsyncMock(return_value=READS))
+    monkeypatch.setattr(start_env, "stored_task_toml", AsyncMock(return_value=reads))
     start_sh, kwargs = await start_env.start_sh_grading(
         AsyncMock(),
         AsyncMock(),
@@ -106,6 +108,9 @@ async def test_a_login_that_is_a_file_is_never_written_as_a_name(
         ({"JUDGE_ENV_ANTHROPIC_API_KEY": KEY}, JUDGE, None, True),
         ({"JUDGE_ENV_ANTHROPIC_API_KEY": KEY}, JUDGE, LOGIN, False),
         ({"JUDGE_ENV_OPENAI_API_KEY": KEY}, JUDGE, LOGIN, True),
+        # A judge picked with no model, and one whose own model our grader gets.
+        (MODEL, {"REWARDKIT_JUDGE": "claude-code"}, LOGIN, True),
+        (MODEL, JUDGE, LOGIN, False),
         # Names `[verifier.env]` reads, one with a default; the login fills the second.
         ({"GRADER_FLAG": {"value": "x"}}, JUDGE, LOGIN, True),
         ({"ANTHROPIC_API_KEY": KEY}, JUDGE, LOGIN, False),
@@ -120,6 +125,27 @@ async def test_a_value_only_the_script_was_given_keeps_the_grading_there(
 ) -> None:
     """Our grader never sees the launcher's `.env`, so it would grade without it."""
     _, stays, _ = await _launch(monkeypatch, env, judge=judge, login=login)
+    assert stays is in_place
+
+
+@pytest.mark.parametrize(
+    ("name", "judge", "in_place"),
+    [
+        # Nobody named a judge or a value, so only the script can have one of its own.
+        ("REWARDKIT_JUDGE", None, True),
+        ("GRADER_FLAG", JUDGE, True),
+        # The picked judge, a judge's name left empty, and the owner's saved token.
+        ("REWARDKIT_JUDGE", JUDGE, False),
+        ("OPENAI_API_KEY", None, False),
+        ("HF_TOKEN", None, False),
+    ],
+)
+async def test_a_name_the_verifier_requires_and_nobody_gave_keeps_the_grading_there(
+    monkeypatch: pytest.MonkeyPatch, name: str, judge, in_place: bool
+) -> None:
+    """Our grader would stop on it, after the agents were paid for."""
+    reads = f'[verifier.env]\nA = "${{{name}}}"\n'
+    _, stays, _ = await _launch(monkeypatch, {}, judge=judge, reads=reads)
     assert stays is in_place
 
 
