@@ -1449,3 +1449,53 @@ describe("required credential choice launch (Devin, PR 379 r7)", () => {
     );
   });
 });
+
+describe("the run setup's boot disk", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes to the API with the lane it was typed for, and with no other lane", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const sandboxes: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith(`/tasks/${taskId}`)) return Response.json({ task_id: taskId });
+      if (!url.endsWith("/jobs")) return Response.json({}, { status: 404 });
+      sandboxes.push(JSON.parse(String(init?.body)).sandbox);
+      return Response.json({
+        job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb", submitted_at: "2026-09-15T00:00:00Z",
+        kind: "harbor_run", status: "pending", estimated_usd: 1, trial_ids: [],
+      });
+    }));
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([runCredential()]);
+    stubAgentRoster({ items: [liveAgent("aider")], total: 1, limit: 100, offset: 0 });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(() => useRunSetupController(taskId, "dev-contributor"), { wrapper });
+    await waitFor(() => expect(result.current.picker.agents).toHaveLength(1));
+    act(() => result.current.setTarget(target));
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    await waitFor(() => expect(result.current.targetRefusal).toBeNull());
+    /** Press start and wait for the request the API got. */
+    const press = async (sent: number) => {
+      act(() => result.current.start());
+      await waitFor(() => expect(sandboxes).toHaveLength(sent));
+    };
+
+    act(() => result.current.setSandboxProvider("gcpbatch"));
+    act(() => result.current.setSandboxDiskGb(80));
+    await press(1);
+    // The API refuses a disk on a lane that sizes none, and that lane shows no field to clear it.
+    act(() => result.current.setSandboxProvider("docker"));
+    await press(2);
+    act(() => result.current.setSandboxProvider("gcpbatch"));
+    await press(3);
+
+    expect(sandboxes).toEqual([
+      { provider: "gcpbatch", disk_gb: 80 },
+      { provider: "docker" },
+      { provider: "gcpbatch", disk_gb: 80 },
+    ]);
+  });
+});

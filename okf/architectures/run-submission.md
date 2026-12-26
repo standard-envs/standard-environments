@@ -1123,7 +1123,9 @@ needing more raises it, since 2026-11-14; see two-vm-gcp-batch.md); the lane
 registry row (`sizes_boot_disk`) says which lanes accept it, the value is
 stored as `sandbox_disk_gib`, retries and regrades copy it, the comparison
 fingerprint names it only when set, and a null is dropped from the request
-digest, so historical groups and replays are unchanged.
+digest, so historical groups and replays are unchanged. The task and draft pages
+send it only while the lane it was typed for is picked
+(`useRunSetupController`, `web/src/components/run-setup.tsx`).
 
 Layer 3 (web): `LaunchOptionControls` renders one control per roster
 `launch_options` row for a target (`RunTargetSelection.options`): enum and
