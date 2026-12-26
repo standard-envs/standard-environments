@@ -45,8 +45,8 @@ function LoopSettings({ folder, userId, lane, failed }: {
     queryKey: [...key, lane ?? ""],
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane, signal),
   });
-  useLiveSubjects([liveSubject.refinement(workflowId)], key);
   const place: SettingPlace = { workflowId, userId, workflowName: folder.name, lane, owned: folder.owner_id === userId };
+  useLiveSubjects([liveSubject.refinement(workflowId), place.owned && liveSubject.refinementModels(userId)], key);
   const rows = (lane ? settings.data?.lane : settings.data?.workflow) ?? [];
   const heading = lane ? `Loop settings · ${lane}` : "Loop settings";
   return (

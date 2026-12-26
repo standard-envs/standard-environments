@@ -13,6 +13,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1356"
   - "https://linear.app/standard-environments/issue/STA-1241"
+  - "https://linear.app/standard-environments/issue/STA-1631"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -59,6 +60,10 @@ STA-1442 adds the owner's read of the map an eval made of its workflow, which th
 map-only eval that has ended draws. The app keeps no copy of the record format's definition
 as a file (decision 5); the pages' schemas in `web/src/data/refinement-client.ts` are what it
 keeps of it.
+
+[STA-1631](https://linear.app/standard-environments/issue/STA-1631) adds model-list
+writes to the signed workflow owner path. The refinement service stores one list per
+owner and supplies its validation and settings records (decisions 1–3).
 
 ## Context
 

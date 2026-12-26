@@ -650,6 +650,7 @@ writes send neither subject.
 | `trace_run` | live workflow run id | the REST read from `REST_READS` (2026-12-22, STA-1139): `readable_trace_runs`, the `trace_folder` rule applied to the run's workflow. Sent by `notify_trace_run` when a run or one of its sessions starts, ends or reopens and on each stored batch. See `trace-data.md` |
 | `refinement` | workflow id, optionally followed by a round id | whoever may read the workflow, by `readable_trace_folders` (`guarded` kind; `PARTED` in `live_changes.py` reads the workflow out of a round's key). The first form changes with anything in the workflow's refinement, the second with that round. Sent by `notify_refinement` when the refinement service or one of its jobs says so through `/internal/refinement` (2026-12-22, STA-1390, [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)), by the control worker for each answer to a [run-ended event](trace-data.md#the-run-ended-event-sta-1364), and by the app for an owner's press, a logged event call, and a saved or cleared sign-in or key choice (STA-1441); the workflow list, its runs and its settings page re-read on it |
 | `refinement_evals` | user id | that user (`self` kind): one of their evals changed, without saying which; sent like `refinement`, and by the app's own cancel route for the person who pressed it. The list of evals and one eval's page read again on it (STA-1394) |
+| `refinement_models` | user id | that user (`self` kind): their model catalog changed or a model change may have been saved. The owner's workflow and lane settings and the settings read on the eval form re-read on it (STA-1631) |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `gateway_call_deletion` | user id | that user: changes to their call-record deletion status, including completion or requeue, when the Settings page falls back from Zero, and immediate cutoff wakes for open Settings > API keys run-calls panels (STA-510) |
@@ -977,7 +978,11 @@ headers before ready and each changed batch or resync. The same call checks a
 `benchmark_groups` or `refinement` subject (`guarded_subjects`) in a changed batch only, since the
 subscribe just checked it. The viewer's own notice for the same benchmark waits with it
 (`held_with_guarded`), so an owner sent both notices of one save re-reads once, and the
-batch's other public subjects go out at once. One credential check runs at a time;
+batch's other public subjects go out at once. A model-list write packs the workflow
+and owner subjects into one committed PostgreSQL notification. The listener releases the
+subjects together, and `held_with_guarded` holds the admitted owner subject with
+`refinement` when both are present, so one settings query re-reads once. An owner
+watching another workflow only receives the catalog subject. One credential check runs at a time;
 additional private wakes coalesce and are checked again before delivery.
 The returned account must match the original viewer, and subjects can only be removed from
 the initially admitted set. Revoked or expired credentials silently lose all subscriptions;

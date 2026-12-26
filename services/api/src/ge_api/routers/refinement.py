@@ -340,6 +340,17 @@ class RunPressed(BaseModel):
 Typed = Annotated[str, Field(pattern=r"^[^\x00]*$")]
 
 
+class ModelChange(BaseModel):
+    """A CLI model and its efforts to add to or remove from the owner's list."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    cli: Typed
+    model: Typed
+    efforts: list[Typed] = []
+    remove: bool = False
+
+
 class RefineAgent(BaseModel):
     """CLI, model and effort for one round; the service validates and owns defaults."""
 
@@ -414,11 +425,6 @@ async def _owner_press(
     """The one way to press a button. It takes a signed-in browser, so every API key is
     refused, a workflow's own included, and it takes the workflow's owner."""
 
-    async def tell(rounds: list[str]) -> None:
-        """Commit the notice, which is when it goes out."""
-        await notify_refinement(session, workflow_id, rounds=rounds)
-        await session.commit()
-
     async def press(
         action: str,
         body: dict[str, Any] | None = None,
@@ -436,6 +442,17 @@ async def _owner_press(
             ) from None
         if read is not None:
             body = {**(body or {}), **await read()}
+
+        async def tell(rounds: list[str]) -> None:
+            """Commit the workflow and, for model edits, its owner's catalog notice."""
+            await notify_refinement(
+                session,
+                workflow_id,
+                rounds=rounds,
+                models_of=principal.user_id if action == "models" else None,
+            )
+            await session.commit()
+
         # No lock is held over the call: a switch, setting or mark sets one value, and
         # the service's reservation keeps Refine and Retry to one job.
         await session.commit()
@@ -493,6 +510,19 @@ async def save_refinement_setting(
 ) -> dict[str, Any]:
     """The workflow's settings once saved."""
     return await press(f"settings/{name}", sent.model_dump(exclude_unset=True))
+
+
+@router.post(
+    "/workflows/{workflow_id}/models",
+    response_model=dict[str, Any],
+    summary="Add or remove a model in the workflow owner's list",
+    responses=_REFUSED,
+)
+async def change_refinement_models(
+    sent: ModelChange, press: OwnerPress
+) -> dict[str, Any]:
+    """The workflow's settings after the owner changes their model list."""
+    return await press("models", sent.model_dump())
 
 
 async def _run_facts(

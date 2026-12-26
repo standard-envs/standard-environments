@@ -764,6 +764,17 @@ was sent. After the call the app tells the open pages: `refinement:<id>` and one
 subject for each round the service's `X-Refinement-Changed` names, or the workflow's alone
 when no answer came.
 
+Under the same owner and service rules, `POST /refinement/workflows/{id}/models`
+(STA-1631) adds to or removes from the owner's model list across their workflows.
+The body takes `cli` and `model` as strict NUL-free text, `efforts` as a list of
+that text (default `[]`), and `remove` as a boolean (default `false`). It rejects
+extra fields. The service validates the values, stores the catalog and returns the
+requested workflow's settings. The app sends its `refinement:<id>` notice with
+the owner-only `refinement_models:<user>` on success or when the write may have
+been saved. The owner's settings queries across their workflows and on eval forms
+re-read on the catalog notice. A shared settings reader receives no model catalog
+in the choices.
+
 Three more press from a workflow's page (STA-1440), under the same rule of who may:
 `POST /refinement/workflows/{id}/refine` with a run's lane, folder, `seen` (the newest
 round the page showed for it or null), and optional `agent` (`{cli, model, effort}` or null,

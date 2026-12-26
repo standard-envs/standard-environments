@@ -156,6 +156,9 @@ and marks it `read` in `web/scripts/rest-inventory.marks.json` (matching
 the body. Like `evidence-groups`, the inventory classifies it as `page-read`
 attributed to `web/src/data/task-qa-client.ts` via `qaRequest`'s glued literal.
 
+STA-1631 adds `POST /refinement/workflows/{workflow_id}/models`. The inventory
+classifies it as a `write`.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

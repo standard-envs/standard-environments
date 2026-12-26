@@ -5,7 +5,7 @@ description: "One subject per custom benchmark names a group or member change. T
 resource: "services/api/src/ge_api/services/live_changes.py"
 tags: [adr, live-events, leaderboard, analyze, authorization]
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-26"
 sources:
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
@@ -38,8 +38,9 @@ read the benchmark, the rule the group list's own route applies.
 
 Whether a private benchmark changed is itself private. The stream asks the rule again
 before it delivers this subject, on the path that rechecks operator and owner subjects.
-Until the rule answers, the notice waits together with the viewer's own notice for the
-same benchmark, so one save is one re-read. The tab's other changes do not wait.
+Until the rule answers, `held_with_guarded` holds the group notice and the viewer's
+own notice for the same benchmark id in one frame. One save re-reads the group list
+once. Other public notices can go out during that check.
 A withdrawn share, an unpublish, a lost organization or operator role and a closed
 account each end delivery, and no writer has to announce them. A refused subject
 leaves the stream silently. An account that gets access back hears the subject from

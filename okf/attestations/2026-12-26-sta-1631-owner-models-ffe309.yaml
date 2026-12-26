@@ -1,0 +1,49 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T07:48:22.296945Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:767\u2013776 and ADR-0086:64\u201366 against refinement.py:194\u2013213,339\u2013351,419\u2013469,515\u2013525 and refinement_service.py:127\u2013160. Compared the upstream request and response contract locally. Other passages were not re-read for this stamp."
+  details: "The owner model-list route forwards requests and publishes the workflow and owner model notices. The service handles model decisions and storage."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T07:48:22.296945Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:767\u2013776 and ADR-0086:64\u201366 against refinement.py:194\u2013213,339\u2013351,419\u2013469,515\u2013525 and refinement_service.py:127\u2013160. Compared the upstream request and response contract locally. Other passages were not re-read for this stamp."
+  details: "The owner model-list route forwards requests and publishes the workflow and owner model notices. The service handles model decisions and storage."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T07:48:26.344302Z"
+  kind: reread
+  status: pass
+  method: "Read the new subject row and delivery paragraph in live-events.md:653,981\u2013985 against live_changes.py:96\u201397,384\u2013404,520\u2013561,590\u2013603,730\u2013755 and routers/live.py:174\u2013181,197\u2013219,286\u2013304. Checked both settings subscriptions in workflow-settings.tsx:49 and eval-form.tsx:142 and query deduplication in live-events.tsx:496\u2013505. Other passages were not re-read."
+  details: "Model writes emit an owner-only subject together with the workflow subject. The stream releases the two admitted subjects together for one settings query refresh."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T07:48:29.045487Z"
+  kind: reread
+  status: pass
+  method: "Read rest-inventory.md:159\u2013160 against web/scripts/rest-inventory.mjs:42\u201355, web/rest-inventory.json:263 and services/api/openapi.json:55696. Other passages were not re-read."
+  details: "The new workflow model operation is classified as a write."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T07:48:32.053899Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:327\u2013329 against the Tasks guide block at docs_seed/tasks.json:134 and refinement.py:194\u2013213,339\u2013351,419\u2013469,515\u2013525. Read deps.py:340\u2013352,426\u2013429 for the browser-session and service checks. Other passages were not re-read."
+  details: "The Loop settings guide describes the owner model-list request, defaults and shared-reader boundary."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T07:55:58.685401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: OKF impact names in-app-docs.md through sources entry line 9 for live-events.md. Searched for refinement and model subjects and read the docs and docs_drafts section at lines 68\u201379. The remainder of the note was not reread."
+  details: "The new refinement model subject and its delivery do not change documentation subjects."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "codex/sta-1631-owner-models"
+  at: "2026-12-26T08:01:59.098803Z"
+  kind: reread
+  status: pass
+  method: "OKF freshness names live_changes.py as the source. Read the revised batching passage in ADR-0081 against live_changes.py:183\u2013223,531\u2013563,590\u2013623 and routers/live.py:174\u2013181,197\u2013219,286\u2013304. Benchmark notice tests ran on 7c7d190 in the 316-test affected selection. The historical measurements were not rerun."
+  details: "Record the benchmark companion-notice grouping that the shared live stream continues to use."

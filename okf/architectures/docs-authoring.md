@@ -325,6 +325,9 @@ a removed, expired or unusable one stops, and what a public CLI proxy sends to t
 machine and a private one does not. Since STA-1431
 it also covers the database of a workflow or a lane: saving, changing and removing it, what
 others see, a login that can only read it, and both ways to reach the server.
+The model list paragraph (`tasks-agent-traces-loop-settings-model-api-p`, STA-1631)
+describes the owner's API request to add or remove a model, the request defaults and
+the shared reader's view of the settings.
 Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
 where the refinement service is turned on. It covers the Runs and Event log views, which calls
 write an event and which do not, each line a row can show, the search by run, outcome and days,

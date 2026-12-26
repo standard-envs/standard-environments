@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -180,11 +181,16 @@ async def test_a_workflows_readers_hear_it_and_its_rounds(store, viewer, role, r
             f"refinement:{ONE}:{WORKFLOW}",
             "refinement",
             "refinement_evals",
+            f"refinement_models:{OWNER}",
         ],
     )
     wanted = {ABOUT, f"{ABOUT}:{ONE}", f"{ABOUT}:{TWO}"} if reads else set()
     if viewer == OWNER:
-        wanted |= {f"refinement:{SECOND_WORKFLOW}:{ONE}", f"refinement_evals:{OWNER}"}
+        wanted |= {
+            f"refinement:{SECOND_WORKFLOW}:{ONE}",
+            f"refinement_evals:{OWNER}",
+            f"refinement_models:{OWNER}",
+        }
     assert heard == wanted
 
 
@@ -219,3 +225,32 @@ async def test_two_rounds_of_one_workflow_are_told_apart(store):
     _shared_with_reader(store)
     heard = await readable_subjects(store, READER, [f"{ABOUT}:{ONE}"])
     assert heard == {f"{ABOUT}:{ONE}"}
+
+
+@pytest.mark.parametrize("is_owner", [True, False], ids=["owner", "shared reader"])
+async def test_model_save_delivers_only_admitted_subjects_in_one_frame(
+    monkeypatch: pytest.MonkeyPatch, store: Store, is_owner: bool
+) -> None:
+    """Break: a catalog notice reaches a sharee or makes the owner read twice."""
+    _shared_with_reader(store)
+    stream = Stream(monkeypatch)
+    if is_owner:
+        stream.account = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+
+    @asynccontextmanager
+    async def stored() -> AsyncIterator[Store]:
+        """Supply the workflow's real access rows to both admission and delivery."""
+        yield store
+
+    stream.request.app.state.sessionmaker = stored
+    models = f"refinement_models:{OWNER}"
+    subjects = [ABOUT, models]
+    frames = await stream.open(*subjects)
+    try:
+        expected = json.dumps(subjects if is_owner else [ABOUT])
+        assert await frame(frames) == f"event: ready\ndata: {expected}\n\n"
+        payload = f"__live_refinement_models__:{json.dumps(subjects)}"
+        stream.wakes.receive(None, 0, "ge_live_changes", payload)
+        assert await frame(frames) == f"data: {expected}\n\n"
+    finally:
+        await frames.aclose()
