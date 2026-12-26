@@ -48,6 +48,7 @@ from ge_api.services.refinement_jobs import (
 )
 from ge_api.services.refinement_pull_request import PullState, pull_request_state
 from ge_api.services.refinement_roles import RefinementRefused, RoleName, Text
+from ge_api.services.trace_ingest import Lane as TraceLane
 from ge_api.services.traces import (
     TraceNotFound,
     readable_workflow_owners,
@@ -312,7 +313,7 @@ class LaneSwitch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    lane: str
+    lane: TraceLane
     on: bool
 
 
@@ -324,7 +325,7 @@ class SettingValue(BaseModel):
     # Review (PR 4506, bound these values) does not hold: no size limit without a
     # measured incident and its date; the bridge's body cap is every signed-in route's.
     value: StrictInt | StrictStr | dict[str, str] | None
-    lane: str | None = None
+    lane: TraceLane | None = None
 
 
 class RunPressed(BaseModel):
@@ -502,9 +503,8 @@ async def switch_refinement_lane(sent: LaneSwitch, press: OwnerPress) -> dict[st
     responses=_REFUSED,
 )
 async def save_refinement_setting(
-    # A name the app need not know, and nothing that could name another address.
-    # No setting of the service has a digit in its name, so the pattern turns none away.
-    name: Annotated[str, Path(pattern=r"^[a-z_]+$")],
+    # The service's records-v1 code pattern. Its registry decides which settings exist.
+    name: Annotated[str, Path(pattern=r"^[a-z0-9_]+$")],
     sent: SettingValue,
     press: OwnerPress,
 ) -> dict[str, Any]:

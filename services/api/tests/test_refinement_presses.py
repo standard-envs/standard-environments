@@ -200,7 +200,7 @@ async def test_the_owners_press_reaches_the_service_and_tells_the_open_pages(
 ) -> None:
     """Break: a claim that may not act, a lane sent other than written, the service's
     answer dropped, or a page left showing what the press changed."""
-    lane = "mac & linux/é"
+    lane = "mac & linux é"
     answer = await world.press(OWNER, f"{ONE}/switch", {"lane": lane, "on": False})
 
     (call,) = world.calls
@@ -227,12 +227,63 @@ async def test_the_owners_press_reaches_the_service_and_tells_the_open_pages(
     ]
 
 
-async def test_a_setting_goes_to_its_own_address_as_sent(world: Presses) -> None:
-    """Break: a setting sent to another name, or a lane added to the workflow's own."""
-    await world.press(OWNER, f"{ONE}/settings/hide_off", {"value": "on"})
+@pytest.mark.parametrize("scope", [{}, {"lane": None}], ids=["omitted", "null"])
+async def test_a_setting_goes_to_its_own_address_as_sent(
+    world: Presses, scope: dict[str, None]
+) -> None:
+    """Break: a setting sent to another name or the workflow scope rewritten."""
+    body = {"value": "on", **scope}
+    answer = await world.press(OWNER, f"{ONE}/settings/hide_off", body)
+    assert answer.status_code == 200
     (call,) = world.calls
     assert str(call.url) == f"{SERVICE_URL}/v1/workflows/{WORKFLOW}/settings/hide_off"
-    assert json.loads(call.content) == {"value": "on"}
+    assert json.loads(call.content) == body
+
+
+@pytest.mark.parametrize("press", [SWITCH, GROUP], ids=["switch", "save"])
+@pytest.mark.parametrize("lane", ["control plane", "control%20plane"])
+async def test_lane_writes_trim_padding(
+    world: Presses, press: tuple[str, dict[str, Any]], lane: str
+) -> None:
+    """Write to the lane that ingest stored, preserving internal spaces and percent."""
+    path, body = press
+    answer = await world.press(OWNER, path, {**body, "lane": f"  {lane}  "})
+    assert answer.status_code == 200
+    (call,) = world.calls
+    assert json.loads(call.content) == {**body, "lane": lane}
+
+
+@pytest.mark.parametrize("press", [SWITCH, GROUP], ids=["switch", "save"])
+@pytest.mark.parametrize(
+    "lane",
+    ["", " \t ", ".", "..", "a/b", r"a\b", "a\nb", "é" * 128],
+    ids=[
+        "empty",
+        "whitespace",
+        "dot",
+        "dot-dot",
+        "slash",
+        "backslash",
+        "control",
+        "bytes",
+    ],
+)
+async def test_invalid_lane_writes_are_not_forwarded(
+    world: Presses, press: tuple[str, dict[str, Any]], lane: str
+) -> None:
+    """Reject invalid lane names before an owner's press can reach the service."""
+    path, body = press
+    answer = await world.press(OWNER, path, {**body, "lane": lane})
+    assert (answer.status_code, world.calls, world.store.log) == (422, [], [])
+
+
+@pytest.mark.parametrize("scope", [{}, {"lane": None}], ids=["omitted", "null"])
+async def test_a_switch_requires_a_named_lane(
+    world: Presses, scope: dict[str, None]
+) -> None:
+    """A switch needs an explicit lane even though saves can use workflow scope."""
+    answer = await world.press(OWNER, f"{ONE}/switch", {"on": False, **scope})
+    assert (answer.status_code, world.calls, world.store.log) == (422, [], [])
 
 
 async def test_owner_adds_a_model_with_service_defaults(world: Presses) -> None:
@@ -356,10 +407,12 @@ async def test_a_value_of_another_kind_is_not_sent_on_as_a_number(
 
 
 async def test_a_whole_number_is_sent_as_one(world: Presses) -> None:
-    """Break: the narrowed value refusing a number, or sending it as text."""
-    await world.press(OWNER, f"{ONE}/settings/a_number", {"value": 3})
+    """Forward a numeric value under a setting name that contains a digit."""
+    answer = await world.press(OWNER, f"{ONE}/settings/a_number2", {"value": 3})
+    assert answer.status_code == 200
 
     (call,) = world.calls
+    assert call.url.path == f"/v1/workflows/{WORKFLOW}/settings/a_number2"
     assert json.loads(call.content) == {"value": 3}
 
 

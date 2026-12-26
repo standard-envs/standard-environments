@@ -764,6 +764,13 @@ was sent. After the call the app tells the open pages: `refinement:<id>` and one
 subject for each round the service's `X-Refinement-Changed` names, or the workflow's alone
 when no answer came.
 
+STA-1634 uses the trace ingest lane rule for both writes. It trims outer whitespace and
+requires a printable, nonempty lane of at most 255 UTF-8 bytes after trimming. A lane
+cannot be `.` or `..` or contain `/` or `\`. Internal spaces and literal percent sequences
+stay as sent. Omit `lane` or send JSON `null` to save at workflow scope. The switch requires
+a named lane. The settings path takes one segment of lowercase ASCII letters, digits or
+underscores, and the service decides whether the setting exists.
+
 Under the same owner and service rules, `POST /refinement/workflows/{id}/models`
 (STA-1631) adds to or removes from the owner's model list across their workflows.
 The body takes `cli` and `model` as strict NUL-free text, `efforts` as a list of
@@ -833,8 +840,9 @@ with the answer's `next`. It says an event's result is unknown only where `resul
 runs list's are not.
 
 A fourth read, `GET /refinement/workflows/{id}/settings` with an optional `lane` (STA-1396),
-passes on the service's settings records under the same rules as the other three. Only the
-owner is sent the models in an agent's choices: the app drops them from anyone else's answer.
+passes on the service's settings records under the same rules as the other three. An omitted
+or empty query lane reads the workflow's settings. A supplied nonempty lane follows the
+trace ingest rule above. The app sends the models in an agent's choices to the owner alone.
 The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, draws each setting from its
 record's type, label, help and choices, so a new one of a known type needs no change here, and
 saves one at a time through the settings route above; someone who may only read gets no

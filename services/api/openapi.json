@@ -56808,7 +56808,7 @@
             "name": "name",
             "required": true,
             "schema": {
-              "pattern": "^[a-z_]+$",
+              "pattern": "^[a-z0-9_]+$",
               "title": "Name",
               "type": "string"
             }
