@@ -598,7 +598,7 @@ export async function fetchDatasets(
     }
   }
 
-  if (datasetFilterParams(filters).size) {
+  if (datasetFilterParams(filters).toString()) {
     throw new DatasetRequestError("Benchmark filtering is unavailable on this server", 503);
   }
   const corpus = await fetchCorpusTaskPage({ limit: 1 }, signal);
@@ -711,7 +711,7 @@ async function collectDatasetPages(
 
 function parseDatasetPage(payload: unknown, filters: DatasetFilters) {
   const page = datasetPageWireSchema.parse(payload);
-  if (datasetFilterParams(filters).size && page.filtering_supported !== true) {
+  if (datasetFilterParams(filters).toString() && page.filtering_supported !== true) {
     throw new DatasetRequestError("Benchmark filtering is unavailable on this server", 503);
   }
   return page;

@@ -165,6 +165,19 @@ function serve(body: unknown) {
   return fetchMock;
 }
 
+// Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
+it.each([true, false])("keeps a dataset's audience on its settings read (URLSearchParams.size: %s)", /** Keeps a dataset's audience on the settings read whether or not URLSearchParams.size exists. */ async (sized) => {
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+  if (!sized) Reflect.deleteProperty(URLSearchParams.prototype, "size");
+  try {
+    const fetchMock = serve(settingsCases[0].response);
+    await fetchModelGroupSettings("dataset", "empty", "public");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(apiUrl("/datasets/empty/leaderboard/model-groups/settings?kind=public"));
+  } finally {
+    Object.defineProperty(URLSearchParams.prototype, "size", size);
+  }
+});
+
 it.each(owners.flatMap(/** Exercise both production transports for each audience. */ (owner) => ["page", "preview"].map(/** Name the transport under test. */ (operation) => ({ ...owner, operation }))))("reads the zero-evidence $owner/$audience model group through $operation", /** Preserve an unranked future model without inventing a judge. */ async ({ owner, audience, path, operation }) => {
   const fetchMock = serve(emptyPage());
   const result = operation === "page"

@@ -199,7 +199,7 @@ export async function fetchWorkflowRuns(
 ): Promise<WorkflowRun[]> {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
-  const query = params.size > 0 ? `?${params.toString()}` : "";
+  const query = params.toString() !== "" ? `?${params.toString()}` : "";
   const response = await fetch(
     `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/runs${query}`,
     { method: "GET", signal },

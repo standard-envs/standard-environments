@@ -2132,7 +2132,10 @@ history while Standard and community score rows keep their required-judge valida
 `GET /custom-benchmarks/{id}/leaderboard/model-groups` returns the groups in one globally
 ranked and sorted page. The Leaderboard tab asks for 50 groups at a time. Analyze, and Task
 QA when it finishes a hand-over, read every group: they ask for 500, the API's largest page,
-and follow `total` through the later pages (2026-12-23, STA-1034).
+and follow `total` through the later pages (2026-12-23, STA-1034). Before STA-1605 (2026-12-25),
+browsers without `URLSearchParams.size` (Safari 16.4, Chrome 111) sent none of these `limit`,
+`offset` or `kind` parameters: `route()` in `web/src/data/leaderboard-model-groups.ts` tested
+`.size` and dropped the whole query. It tests the built string now.
 `GET` and `PUT` below `/settings` read and replace their shared
 setup with an optimistic save token; `POST /preview` scores an unsaved setup. The separate
 `leaderboard_model_settings` and `leaderboard_model_groups` tables keep these writes out

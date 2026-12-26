@@ -2195,6 +2195,33 @@ it.each([{ q: "health" }, { domain: "Finance" }, { category: "Research" }, { sea
   },
 );
 
+// Next supports Safari 16.4 and Chrome 111, which have no URLSearchParams.size.
+it("refuses a filter on the corpus fallback without URLSearchParams.size", /** Refuses a filter on the corpus fallback when URLSearchParams.size is missing. */ async () => {
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+  Reflect.deleteProperty(URLSearchParams.prototype, "size");
+  try {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ detail: "Not Found" }, 404)));
+    await expect(fetchDatasets(undefined, { domain: "Finance" })).rejects.toMatchObject({ status: 503 });
+  } finally {
+    Object.defineProperty(URLSearchParams.prototype, "size", size);
+  }
+});
+
+it.each([{ q: "health" }, { domain: "Finance" }, { category: "Research" }, { searchTasks: true }])(
+  "rejects an older API that silently ignores %j without URLSearchParams.size",
+  /** Refuses each filter an older API ignores when URLSearchParams.size is missing. */ async (filters) => {
+    const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size")!;
+    Reflect.deleteProperty(URLSearchParams.prototype, "size");
+    try {
+      const page = { ...datasetPage([datasetWire(1)], 1, 500, 0), filtering_supported: undefined };
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(page)));
+      await expect(fetchDatasets(undefined, filters)).rejects.toMatchObject({ status: 503 });
+    } finally {
+      Object.defineProperty(URLSearchParams.prototype, "size", size);
+    }
+  },
+);
+
 it("rejects an older server on a later page during a rolling deployment", async () => {
   vi.stubGlobal("fetch", vi.fn()
     .mockResolvedValueOnce(json(datasetPage([datasetWire(1)], 2, 1, 0)))
