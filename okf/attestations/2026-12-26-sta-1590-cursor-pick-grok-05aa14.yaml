@@ -1,0 +1,88 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:35.357741Z"
+  kind: reread
+  status: pass
+  method: "Read 'A launch from the package's own start.sh' (the start_sh_picks paragraphs) against _keeps_cli, _launcher_member, _login_binding and start_sh_picks in team_submission.py, seat_harnesses in provider_support.py and TeamSeat.from_member in team_plans.py. The rest of the note was not re-read."
+  details: "Says which harness is an agent's own, and that a harness sharing its program's name is written by its own name."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:39.072170Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-130 (untouched seats, seat_harnesses order, routes, shared programs) against seat_harnesses and team_cli_route in provider_support.py and _own_key, _listed_key and _keeps_cli in team_submission.py. The rest was not re-read."
+  details: "Says that a start.sh pick uses the same order."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:42.639044Z"
+  kind: reread
+  status: pass
+  method: "Read lines 70-100 (what a pick becomes, who may launch) against start_sh_picks and _launcher_member in team_submission.py. The rest was not re-read."
+  details: "Says when an agent keeps its command and when its cli is a harness name."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:48.317622Z"
+  kind: reread
+  status: pass
+  method: "Read the Import from GitHub paragraphs (lines 611-630) against the guide's 'Pick its agents and judge' blocks. The rest was not re-read."
+  details: "Names the cli sentence the guide now has."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "claude/sta-1590-cursor-pick-grok"
+  at: "2026-12-26T05:20:52.447612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md, team_submission.py, team_plans.py or team-plans-client.ts changed. Searched for seat_harnesses, _keeps_cli, _launcher_member, start_sh_picks, cursor-agent, 'another CLI' and 'own CLI': only ADR-0095 names cursor-agent, for an ordinary team run, which this does not change. The notes were not re-read."

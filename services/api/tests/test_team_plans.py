@@ -163,6 +163,9 @@ async def test_preview_lists_every_agent_of_a_team_of_any_size(
         ({"cli": "claude", "command": "claude {model}"}, ["claude-code"], True),
         ({"cli": "codex"}, ["codex"], False),
         ({"cli": "script", "command": "private"}, [], True),
+        ({"cli": "cursor-agent", "model": "grok-4.7-high"}, ["grok-build"], False),
+        ({"cli": "cursor-agent", "model": "composer-2"}, ["cursor-cli"], False),
+        ({"cli": "kimi"}, ["kimi-code"], False),
     ],
 )
 def test_a_member_says_which_harness_picks_keep_its_command(

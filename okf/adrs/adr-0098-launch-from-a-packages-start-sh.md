@@ -106,7 +106,10 @@ says what the platform checks on each call.
 The person picks this run's agents and judge in the task page's team panel, as for any
 team run. Submit takes `team_lineup` beside `start_sh` and turns each agent's pick into
 what a launcher already reads. A harness, model or effort becomes that agent's changed
-fields in the job config's `start_sh.members`. A login becomes entries of `start_sh.env`,
+fields in the job config's `start_sh.members`. An agent keeps the package's command only when
+the pick is the harness that its CLI and model mean, and a harness that shares its program's
+name with another is written by its own name. So Cursor picked for a Grok agent that the
+package calls `cursor-agent` arrives as `cursor-cli`, with no command. A login becomes entries of `start_sh.env`,
 so it travels as every other login there does. The machine sets the fields in the run's
 own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
 that file, and the stored version never changes. The page writes the judge to

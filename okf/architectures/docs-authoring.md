@@ -617,7 +617,7 @@ option, which names the page lists, what a saved login or a plain value fills, w
 private proxy's key opens, which logins are not listed, where the `.env` goes, the machine the run gets,
 who grades the run and when the script does (`start_sh_grading`, STA-1597), what is kept
 and what a regrade does. "Pick its agents and judge" follows: what the team panel's
-picks change in the run's `task.toml`, when an agent needs an effort and Run start.sh
+picks change in the run's `task.toml`, the `cli` name a script finds there, when an agent needs an effort and Run start.sh
 waits for it, the names a picked login and judge are written
 under, which this guide alone lists, what the trial page shows of the judge and what Retry
 grading takes from it, and what is not offered. The `start_sh` request of
