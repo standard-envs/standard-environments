@@ -1,27 +1,27 @@
 - note: "okf/architectures/repo-sources.md"
   by: "antigravity/sb-sched-cli"
-  at: "2026-12-26T02:18:23.253293Z"
+  at: "2026-12-26T02:32:31.532295Z"
   kind: reread
   status: pass
-  method: "Read okf/architectures/repo-sources.md lines 35-48 (covers) and line 232 (schedule paragraph) after the edit against cli/src/ge_cli/_sandbox_schedule.py lines 225-335 and 645-735 (lines 1-224 and 336-644 unchanged since cee03f3d8), cli/src/ge_cli/main.py lines 26-30 and 85-89, and cli/tests/test_sandbox_schedule.py; the rest of the note was not re-read."
-  details: "Added se sandbox schedule create, ls, inspect, update, rm and run with personal_secrets confirmation on create/update, personal MCP connection confirmation and --static-mcp on run, order-insensitive setup list matching on update, and verbatim 409 detail on run."
+  method: "Read okf/architectures/repo-sources.md line 232 after the edit against cli/src/ge_cli/_sandbox_schedule.py lines 95-125 and 640-680 (other sections unchanged since c79a6b4ad where lines 225-335 and 645-735 and covers lines 35-48 were read), cli/src/ge_cli/main.py lines 26-30 and 85-89, and cli/tests/test_sandbox_schedule.py; the rest of the note was not re-read."
+  details: "Added se sandbox schedule create, ls, inspect, update, rm and run with personal_secrets confirmation on create/update, personal MCP connection confirmation and --static-mcp on run, order-insensitive setup list matching on update, verbatim 409 detail on run, and unrouted 404 translation on /sandbox-schedules/{id}."
 - note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
   by: "antigravity/sb-sched-cli"
-  at: "2026-12-26T02:18:26.864548Z"
+  at: "2026-12-26T02:32:35.340782Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by ge-okf impact because cli/src/ge_cli/main.py mounted _sandbox_schedule.app; searched all three ADRs for sandbox_app, schedule and _sandbox_schedule with no matches. Not re-read."
   details: "No packaging, task-fork or benchmark-destination behavior changed."
 - note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
   by: "antigravity/sb-sched-cli"
-  at: "2026-12-26T02:18:26.864548Z"
+  at: "2026-12-26T02:32:35.340782Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by ge-okf impact because cli/src/ge_cli/main.py mounted _sandbox_schedule.app; searched all three ADRs for sandbox_app, schedule and _sandbox_schedule with no matches. Not re-read."
   details: "No packaging, task-fork or benchmark-destination behavior changed."
 - note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
   by: "antigravity/sb-sched-cli"
-  at: "2026-12-26T02:18:26.864548Z"
+  at: "2026-12-26T02:32:35.340782Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by ge-okf impact because cli/src/ge_cli/main.py mounted _sandbox_schedule.app; searched all three ADRs for sandbox_app, schedule and _sandbox_schedule with no matches. Not re-read."

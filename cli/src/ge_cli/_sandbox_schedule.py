@@ -15,6 +15,7 @@ app = typer.Typer(help="Manage sandbox schedules.", no_args_is_help=True)
 
 _NETWORKS = ("open", "list", "off")
 _ON_TIMEOUT = ("stop", "delete")
+_NO_SANDBOXES = "This server does not run sandboxes."
 
 _SetupArg = Annotated[str, typer.Argument(metavar="SETUP", help="Setup name or id.")]
 _OptSetupArg = Annotated[
@@ -106,12 +107,15 @@ def _request(
     try:
         return _sandbox.request(method, path, login=login, client=client, **kwargs)
     except _sandbox.Refused as exc:
+        is_schedule_path = path == "/sandbox-schedules" or path.startswith(
+            "/sandbox-schedules/"
+        )
         if (
             exc.status == 404
-            and path == "/sandbox-schedules"
+            and is_schedule_path
             and str(exc) in ("Not Found", "HTTP 404")
         ):
-            raise _sandbox.Refused("This server does not run sandboxes.", 404) from None
+            raise _sandbox.Refused(_NO_SANDBOXES, 404) from None
         raise
 
 
@@ -644,14 +648,21 @@ def schedule_rm(
             raise typer.Exit(1)
         login = _push.load_login()
         listing = f"{COMMAND} sandbox schedule ls"
+        name = f"schedule {_sandbox._cell(wanted)}"
+        check = f"{name} may be deleted, check `{listing}`"
         with _push.client() as http:
-            _sandbox._delete(
-                f"/sandbox-schedules/{wanted}",
-                f"schedule {_sandbox._cell(wanted)}",
-                listing,
-                login=login,
-                client=http,
-            )
+            try:
+                with _sandbox._unsure(check):
+                    _request(
+                        "DELETE",
+                        f"/sandbox-schedules/{wanted}",
+                        login=login,
+                        client=http,
+                    )
+            except _sandbox.Refused as exc:
+                if exc.status == 404 and str(exc) != _NO_SANDBOXES:
+                    raise _push.PushRefused(f"{name} was already gone") from None
+                raise
     if as_json:
         typer.echo(json.dumps({"schedule_id": wanted, "action": "deleted"}))
     else:

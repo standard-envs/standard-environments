@@ -1249,3 +1249,22 @@ def test_schedule_404_reports_no_sandboxes(monkeypatch: pytest.MonkeyPatch) -> N
     result = CliRunner().invoke(app, ["sandbox", "schedule", "ls"])
     assert result.exit_code == 2
     assert "This server does not run sandboxes." in result.output
+
+    update = CliRunner().invoke(
+        app, ["sandbox", "schedule", "update", SCHED_ID, "--no-enabled"]
+    )
+    assert update.exit_code == 2
+    assert "This server does not run sandboxes." in update.output
+
+    rm = CliRunner().invoke(app, ["sandbox", "schedule", "rm", SCHED_ID, "-f"])
+    assert rm.exit_code == 2
+    assert "This server does not run sandboxes." in rm.output
+
+    # A real server returning `"no such schedule"` keeps the missing-schedule message.
+    _mock_http(
+        monkeypatch,
+        lambda _: httpx.Response(404, json={"detail": "no such schedule"}),
+    )
+    gone = CliRunner().invoke(app, ["sandbox", "schedule", "rm", SCHED_ID, "-f"])
+    assert gone.exit_code == 2
+    assert f"schedule {SCHED_ID} was already gone" in gone.output
