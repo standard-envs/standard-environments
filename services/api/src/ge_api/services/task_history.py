@@ -427,6 +427,9 @@ async def _fill_team_totals(
     if usage is None:
         return
     trial = await session.get_one(Trial, trial_id)
+    # Review finding shown invalid (this drops the first import's per-trajectory
+    # entries): `read_attempt` sets no retained metrics, so a first import starts its
+    # summary from `MISSING_INVENTORY` too and stores none to drop.
     tokens, summary = await reread_team_tokens(session, trial, attempt.payload, usage)
     stored = (trial.n_input_tokens, trial.n_cache_tokens, trial.n_output_tokens)
     # Any write of the summary has the trial's transcript and trace metrics read again.
