@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import type { Transcript } from "@/contracts";
 import { Chip } from "@/components/ui/chip";
@@ -226,12 +226,16 @@ function WorkflowRunBody({
   );
 
   const missing = runMissing || stream.notFound;
+  const [transcriptDrawn, setTranscriptDrawn] = useState(false);
+  /** Note the transcript module has drawn so the page marks content only after its code paints. */
+  const noteTranscriptDrawn = useCallback(() => setTranscriptDrawn(true), []);
+  const hasSteps = stream.stepCount > 0 && stream.transcript !== undefined;
   // The lane's content is its first steps, drawn under a stream error too; a state frame alone is not them.
   // Review finding (a zero-count lane marks before its stream) shown invalid: it draws "No steps yet.", not a wait,
   // and a step landing later is a live update.
   useMarkContent(
     !missing && run.data !== undefined &&
-    (stream.stepCount > 0 || (!stream.error && !selectedSession?.step_count)),
+    (hasSteps ? transcriptDrawn : (stream.stepCount === 0 && !stream.error && !selectedSession?.step_count)),
   );
   if (missing || (run.isError && !run.data)) {
     return <RunFailure missing={missing} onRetry={() => void run.refetch()} className="p-6" />;
@@ -355,6 +359,7 @@ function WorkflowRunBody({
             runHasGatewayCost={formatWorkflowGatewayCost(run.data.gateway_cost) !== null}
             stream={stream}
             capabilities={capabilities}
+            onTranscriptDrawn={noteTranscriptDrawn}
           />
         </div>
       )}
@@ -417,11 +422,13 @@ function SessionPane({
   runHasGatewayCost,
   stream,
   capabilities,
+  onTranscriptDrawn,
 }: {
   session: WorkflowSession | undefined;
   runHasGatewayCost: boolean;
   stream: WorkflowSessionStreamResult;
   capabilities: ModuleHostProps["capabilities"];
+  onTranscriptDrawn: () => void;
 }) {
   if (!session) return null;
   const hasSteps = stream.stepCount > 0 && stream.transcript !== undefined;
@@ -436,6 +443,7 @@ function SessionPane({
         actions={{}}
         capabilities={capabilities}
         className="h-full"
+        onModuleDrawn={onTranscriptDrawn}
       />
     );
   } else if (stream.isPending && session.step_count > 0) {

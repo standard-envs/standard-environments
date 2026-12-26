@@ -20,7 +20,7 @@
  * empty state that someone "fixes" with an import.
  */
 
-import { Component, Suspense, useMemo, useState, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -59,7 +59,7 @@ function ModuleSkeleton() {
 }
 
 class ModuleBoundary extends Component<
-  { moduleId: string; children: ReactNode },
+  { moduleId: string; onModuleDrawn?: () => void; children: ReactNode },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null };
@@ -71,14 +71,23 @@ class ModuleBoundary extends Component<
   render() {
     if (this.state.error) {
       return (
-        <ModuleError
-          title={`Module "${this.props.moduleId}" crashed`}
-          detail={this.state.error.message}
-        />
+        <>
+          <ModuleError
+            title={`Module "${this.props.moduleId}" crashed`}
+            detail={this.state.error.message}
+          />
+          <Drawn onDrawn={this.props.onModuleDrawn} />
+        </>
       );
     }
     return this.props.children;
   }
+}
+
+/** Notify the page after a resolved module commits; Suspense holds this until the code draws. */
+function Drawn({ onDrawn }: { onDrawn?: () => void }) {
+  useEffect(() => { onDrawn?.(); }, [onDrawn]);
+  return null;
 }
 
 /* ── projection ───────────────────────────────────────────────────────── */
@@ -138,6 +147,7 @@ interface InstanceProps {
   actions: ActionEnvelope;
   capabilities: ModuleCapabilities;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
+  onModuleDrawn?: () => void;
 }
 
 export function ModuleInstance({
@@ -146,6 +156,7 @@ export function ModuleInstance({
   actions,
   capabilities,
   missingResourceFallback,
+  onModuleDrawn,
 }: InstanceProps) {
   const manifest = MODULE_REGISTRY[instance.moduleId];
 
@@ -202,7 +213,7 @@ export function ModuleInstance({
   }
 
   return (
-    <ModuleBoundary moduleId={manifest.id}>
+    <ModuleBoundary moduleId={manifest.id} onModuleDrawn={onModuleDrawn}>
       <Suspense fallback={<ModuleSkeleton />}>
         <LazyModule
           instanceId={instance.instanceId}
@@ -211,6 +222,7 @@ export function ModuleInstance({
           actions={projectedActions}
           capabilities={capabilities}
         />
+        <Drawn onDrawn={onModuleDrawn} />
       </Suspense>
     </ModuleBoundary>
   );
@@ -235,6 +247,8 @@ export interface ModuleHostProps {
   /** Content the host puts under a module in its own tab, by instance id. */
   below?: Readonly<Record<string, ReactNode>>;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
+  /** Called after each mounted module instance has drawn its lazy code. */
+  onModuleDrawn?: () => void;
 }
 
 export function ModuleHost({
@@ -250,6 +264,7 @@ export function ModuleHost({
   reopenKey,
   additionalTabs = [],
   below,
+  onModuleDrawn,
 }: ModuleHostProps) {
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
@@ -322,6 +337,7 @@ export function ModuleHost({
             actions={actions}
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
+            onModuleDrawn={onModuleDrawn}
           /> : extra?.content}
           {below?.[active.id]}
         </div>
@@ -347,6 +363,7 @@ export function ModuleHost({
             actions={actions}
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
+            onModuleDrawn={onModuleDrawn}
           />
         ))}
       </div>

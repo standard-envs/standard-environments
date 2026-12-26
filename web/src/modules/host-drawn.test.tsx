@@ -1,0 +1,77 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+import { ModuleHost } from "./host";
+import type { LayoutConfig, ModuleCapabilities } from "./types";
+
+const gates = vi.hoisted(() => ({
+  ok: Promise.withResolvers<{ default: () => ReactNode }>(),
+  fail: Promise.withResolvers<{ default: () => ReactNode }>(),
+}));
+
+vi.mock("./registry", async () => {
+  const { lazy } = await import("react");
+  const { z } = await import("zod");
+
+  /** Build a manifest for one test module. */
+  const manifest = (id: string, load: () => Promise<{ default: () => ReactNode }>) => ({
+    id,
+    name: id,
+    description: "test module",
+    version: "1.0.0",
+    configSchema: z.object({}),
+    requires: [],
+    writes: [],
+    load,
+  });
+
+  return {
+    MODULE_REGISTRY: {
+      "pending-ok": manifest("pending-ok", () => gates.ok.promise),
+      "pending-fail": manifest("pending-fail", () => gates.fail.promise),
+    },
+    MODULE_COMPONENTS: {
+      "pending-ok": lazy(() => gates.ok.promise),
+      "pending-fail": lazy(() => gates.fail.promise),
+    },
+  };
+});
+
+const CAPS: ModuleCapabilities = { canWrite: false, canReview: false, isAdmin: false, isOwner: false };
+
+/** A stack layout showing one test module instance. */
+function layout(moduleId: string): LayoutConfig {
+  return { id: "test", name: "Test", slots: { main: { presentation: "stack", instances: [{ instanceId: "one", moduleId, config: {} }] } } };
+}
+
+describe("ModuleHost module drawn signal", () => {
+  it("calls onModuleDrawn only after the lazy module has rendered", async () => {
+    const onDrawn = vi.fn();
+    render(
+      <ModuleHost layout={layout("pending-ok")} slot="main" resources={{}} actions={{}} capabilities={CAPS} onModuleDrawn={onDrawn} />,
+    );
+    expect(screen.getByText("loading module…")).toBeInTheDocument();
+    expect(onDrawn).not.toHaveBeenCalled();
+
+    await act(async () => {
+      gates.ok.resolve({ default: () => createElement("p", null, "drawn module") });
+    });
+    expect(await screen.findByText("drawn module")).toBeInTheDocument();
+    expect(onDrawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onModuleDrawn when a failed module chunk draws its error card", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onDrawn = vi.fn();
+    render(
+      <ModuleHost layout={layout("pending-fail")} slot="main" resources={{}} actions={{}} capabilities={CAPS} onModuleDrawn={onDrawn} />,
+    );
+    await act(async () => {
+      gates.fail.reject(new Error("chunk failed"));
+    });
+    expect(await screen.findByText('Module "pending-fail" crashed')).toBeInTheDocument();
+    await waitFor(() => expect(onDrawn).toHaveBeenCalledTimes(1));
+    errorSpy.mockRestore();
+  });
+});
