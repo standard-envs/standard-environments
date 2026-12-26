@@ -351,6 +351,10 @@ run "what_must_outlive_the_sandbox_project_is_in_the_apps" {
 run "each_project_has_the_services_its_own_resources_need" {
   command = plan
 
+  variables {
+    gateway_enabled = false
+  }
+
   assert {
     condition = toset([for api in google_project_service.apis : "${api.project} ${api.service}"]) == toset([
       "app-test artifactregistry.googleapis.com",
@@ -374,6 +378,7 @@ run "one_project_for_both_plans_each_service_once" {
 
   variables {
     sandbox_project_id = "app-test"
+    gateway_enabled    = false
   }
 
   assert {
@@ -395,6 +400,10 @@ run "one_project_for_both_plans_each_service_once" {
 
 run "gateway_off_creates_no_gateway_machine_resource_or_deployer_grant" {
   command = plan
+
+  variables {
+    gateway_enabled = false
+  }
 
   assert {
     condition = (
@@ -521,6 +530,7 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
       && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "SERVICE_RESULT")
       && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "systemctl --no-block poweroff")
       && startswith(google_compute_instance_template.gateway["enabled"].name_prefix, "se-gateway-")
+      && google_compute_instance_template.gateway["enabled"].machine_type == "e2-small"
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-audience"] == "https://app.example.com"
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-port"] == "8444"
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-ca-secret"] == "projects/app-test/secrets/ge-sandbox-proxy-ca"

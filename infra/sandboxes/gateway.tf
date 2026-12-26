@@ -10,7 +10,7 @@ locals {
 resource "google_compute_instance_template" "gateway" {
   for_each     = local.gateway_toggle
   name_prefix  = "se-gateway-"
-  machine_type = "e2-standard-2"
+  machine_type = "e2-small"
   tags         = ["sandbox-gateway"]
   labels       = local.labels
 
