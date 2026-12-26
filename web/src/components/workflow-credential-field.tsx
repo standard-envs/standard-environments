@@ -1,10 +1,12 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import Link from "next/link";
 import { useId } from "react";
 
+import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { refusalOf } from "@/components/workflow-refinement";
-import { SettingRow, type SettingPlace } from "@/components/workflow-setting-field";
+import { SettingRow, type SettingPlace, type SettingSaver } from "@/components/workflow-setting-field";
 import { FieldHelp } from "@/components/ui/field-help";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
@@ -81,11 +83,12 @@ export function useRefinementCredentials(userId: string, workflowId: string, lan
   return read;
 }
 
-/** The agent a workflow or lane runs on, with what its owner's planner and builder sign in with under it. */
-export function WorkflowAgentRows({ setting, inherited, place }: {
+/** Legacy combined `type: "agent"` setting with its owner's planner and builder credentials under it. */
+export function WorkflowAgentRows({ setting, inherited, place, saver }: {
   setting: RefinementSetting;
   inherited?: RefinementSetting;
   place: SettingPlace;
+  saver: SettingSaver;
 }) {
   const { workflowId, userId, lane, owned } = place;
   const unsaved = setting.inheritedFrom === "default";
@@ -96,30 +99,40 @@ export function WorkflowAgentRows({ setting, inherited, place }: {
     return <p role="status" className="py-2.5 font-mono text-[11px] text-faint">Loading agent…</p>;
   }
   const agent = pickedAgent(setting, credentials.data);
+  const serviceCli = (agent.value as AgentPick).cli;
+  const cliName = agent.choices.find((choice) => choice.value === serviceCli)?.label ?? serviceCli;
   return (
     <>
-      <SettingRow setting={agent} inherited={inherited} place={place} />
-      {asked ? <WorkflowCredentialField agent={agent} credentials={credentials} place={place} /> : null}
+      <SettingRow setting={agent} inherited={inherited} place={place} saver={saver} />
+      {asked ? (
+        <WorkflowCredentialField
+          serviceCli={serviceCli}
+          cliName={cliName}
+          credentials={credentials}
+          place={place}
+          usingPluginsAgent={agent.inheritedFrom === "plugins"}
+        />
+      ) : null}
     </>
   );
 }
 
 /** Which of the owner's sign-ins, keys and CLI API proxies the planner and the builder run on, under the agent they run. */
-function WorkflowCredentialField({ agent, credentials, place }: {
-  agent: RefinementSetting;
+export function WorkflowCredentialField({ serviceCli, cliName, credentials, place, usingPluginsAgent = false }: {
+  serviceCli: string;
+  cliName: string;
   credentials: UseQueryResult<RefinementCredentials>;
   place: SettingPlace;
+  /** Whether Settings, Plugins supplied the default agent for this level. */
+  usingPluginsAgent?: boolean;
 }) {
-  // The service's format makes an agent's value an object, never null.
-  const service = (agent.value as AgentPick).cli;
-  const cli = appCli(service);
+  const cli = appCli(serviceCli);
   // Where refinement is not set up the route is not there, and there is nothing to say.
   const absent = credentials.error instanceof DatasetRequestError && credentials.error.status === 404;
   if (cli === undefined || absent) return null;
   const offered = credentials.data?.clis.find((each) => each.cli === cli);
   if (!offered && !credentials.isError) return null;
   const choices = credentials.data?.choices.filter((choice) => choice.cli === cli) ?? [];
-  const cliName = agent.choices.find((choice) => choice.value === service)?.label ?? service;
   /** What Settings, Plugins picked for *role* on this CLI. */
   const pickOf = (role: string) => picksFor(credentials.data, "workflow-refinement", role).find((pick) => pick.agent.cli === cli);
   // With nothing listed, saved or picked there is no select to draw.
@@ -156,6 +169,13 @@ function WorkflowCredentialField({ agent, credentials, place }: {
               />
             ))
           : null}
+        <p className="text-[11px] text-muted">
+          {usingPluginsAgent ? "Agent picked in " : "Keys, sign-ins and proxies are picked in "}
+          <Link href={pluginSettingsHref("workflow-refinement")} className="underline">
+            Settings, Plugins, Workflow refinement
+          </Link>
+          .
+        </p>
       </div>
     </div>
   );

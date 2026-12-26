@@ -332,15 +332,20 @@ where the refinement service is turned on. It covers Group, Group after review a
 Separate, the card's lists of the gathering group, the owner's two buttons and the pick
 list, what each charges for, what a failed master says, and how a master's plan page and a
 grouped lane's link to each other.
-Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396) covers opening a
-workflow's or a lane's settings, who sees controls, the Harness box before an agent's model,
-how each kind of value saves and is refused, and what a lane or workflow shows for a value it
-has not saved itself. Since STA-1441 it also covers the owner's Sign-in or key under the agent,
-for the planner and the builder: a lane's own pick, what the first entry falls back to, what
-a removed, expired or unusable one stops, and what a public CLI proxy sends to the refinement's
-machine and a private one does not. Since STA-1431
-it also covers the database of a workflow or a lane: saving, changing and removing it, what
-others see, a login that can only read it, and both ways to reach the server.
+Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in
+STA-1647) covers opening a workflow's or a lane's expanded Loop settings card on the
+standalone settings route, who sees controls, scope-only app-linked Target with no workflow
+fallback on a lane, `Skills and plugins to bundle` (`extras` repository-root-relative folders,
+independent of Target's link scope), how setting lists, repository/legacy pickers and typed boxes
+save and report refusal sentences on the bottom status line, linked `Agent CLI`/`Model`/`Effort`
+ordering and refusal handling (with legacy combined agent reset support), and placeholder or
+clearing inheritance. Since STA-1441 it also covers the owner's Sign-in or key under the agent
+(with a link to Settings, Plugins, Workflow refinement), for the planner and the builder: a lane's
+own pick, clearing stale choices, what the first entry falls back to, what a removed, expired or
+unusable one stops, and what a public CLI proxy sends to the refinement's machine and a private
+one does not. Since STA-1431 it also covers the database embedded right after Linear: saving,
+changing and removing it, what others see, a login that can only read it, and both ways to reach
+the server.
 The model list paragraph (`tasks-agent-traces-loop-settings-model-api-p`, STA-1631)
 describes the owner's API request to add or remove a model, the request defaults and
 the shared reader's view of the settings.

@@ -1,0 +1,3466 @@
+import { QueryClient } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { agentSettingOf, parseRefinementSettings } from "@/data/refinement-client";
+import * as repoSourcesApi from "@/data/repo-sources-client";
+import type { TraceFolderDetail } from "@/data/traces-client";
+import { IdentityProvider } from "@/lib/identity";
+import * as identityStore from "@/lib/identity-store";
+import { LiveEventsProvider } from "@/lib/live-events";
+import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { ViewerQueryClient } from "@/lib/viewer-cache";
+
+import { LoopSettingsCard } from "./loop-settings";
+
+const USER = identityStore.PRESETS.contributor.userId;
+const WF = "f0000000-0000-4000-8000-000000000001";
+const SAVE = `/refinement/workflows/${WF}/settings`;
+const DEFAULT_BRIEF = "Synthetic default brief for unit tests.";
+
+interface RawSetting {
+  workflow: string;
+  lane: string | null;
+  name: string;
+  type: string;
+  label: string;
+  help: string;
+  placeholder: string | null;
+  choices: { value: string; label: string; models?: { value: string; efforts: string[]; added?: boolean }[] }[] | null;
+  value: unknown;
+  instead?: string | null;
+  set: boolean;
+  inherited_from: string;
+  withheld: { code?: string; summary: string } | null;
+}
+
+interface RawSettingsDoc {
+  format: number;
+  settings: RawSetting[];
+  setting_texts: { workflow: string; lane: string | null; field: string; value: string }[];
+  setting_defaults?: { field: string; value: string }[];
+}
+
+/** One workflow folder with refinement enabled. */
+function folder(over: Partial<TraceFolderDetail> = {}): TraceFolderDetail {
+  return {
+    folder_id: WF,
+    owner_id: USER,
+    name: "Rex lanes",
+    created_at: "2026-12-25T10:00:00Z",
+    groups: [],
+    refinement: { repository: null },
+    ...over,
+  };
+}
+
+/** One setting record in current service records-v1 shape. */
+function rec(name: string, type: string, over: Partial<RawSetting> = {}): RawSetting {
+  return {
+    workflow: WF,
+    lane: null,
+    name,
+    type,
+    label: name,
+    help: `Help for ${name}.`,
+    placeholder: null,
+    choices: null,
+    value: null,
+    set: false,
+    inherited_from: "default",
+    withheld: null,
+    ...over,
+  };
+}
+
+const CLI_CHOICES = [
+  {
+    value: "claude",
+    label: "Claude Code",
+    models: [
+      { value: "claude-opus-5-5", efforts: ["low", "medium", "high", "max"] },
+      { value: "claude-sonnet-5-5", efforts: ["low", "high"], added: true },
+    ],
+  },
+  {
+    value: "codex",
+    label: "Codex",
+    models: [
+      { value: "gpt-6.2-sol", efforts: ["medium", "high", "xhigh"] },
+      { value: "gpt-6.2-mini", efforts: ["low", "medium"] },
+    ],
+  },
+  {
+    value: "agy",
+    label: "Antigravity (agy)",
+    models: [{ value: "gemini-4-neon", efforts: [] }],
+  },
+];
+
+const STOPS = [
+  { value: "plan", label: "The plan, for you to review" },
+  { value: "pr", label: "A pull request, built and opened (never merged)" },
+];
+
+const GROUPS = [
+  { value: "on", label: "Group" },
+  { value: "review", label: "Group after review" },
+  { value: "off", label: "Separate" },
+];
+
+/** Build a current records-v1 settings document in the refinement service's setting order. */
+function serviceDoc(opts: {
+  lane?: string;
+  owner?: boolean;
+  extraWorkflow?: RawSetting[];
+  extraLane?: RawSetting[];
+  extraStops?: { value: string; label: string }[];
+  wfOverrides?: Partial<Record<string, Partial<RawSetting>>>;
+  laneOverrides?: Partial<Record<string, Partial<RawSetting>>>;
+  texts?: { lane: string | null; field: string; value: string }[];
+} = {}): RawSettingsDoc {
+  const { lane, owner = true, extraWorkflow = [], extraLane = [], extraStops = [], wfOverrides = {}, laneOverrides = {}, texts = [] } = opts;
+  const cliChoices = owner ? CLI_CHOICES : CLI_CHOICES.map(({ value, label }) => ({ value, label }));
+  const stops = [...STOPS, ...extraStops];
+  const wfBase: RawSetting[] = [
+    rec("target", "label", { label: "Target", value: "not set" }),
+    rec("linear", "text", { label: "Linear", placeholder: "STA-123, or a project or issue link" }),
+    rec("stop_at", "choice", { label: "Stop at", choices: stops, value: "plan", set: true }),
+    rec("group", "choice", { label: "New lanes", choices: GROUPS, value: "off", set: true }),
+    rec("master_start", "choice", {
+      label: "Master starts",
+      choices: [
+        { value: "auto", label: "On its own, once every lane in the group is in" },
+        { value: "button", label: "When you press Plan the master now" },
+      ],
+      value: "auto",
+      set: true,
+    }),
+    rec("master_stop_at", "choice", { label: "Master stops at", choices: STOPS, value: "plan", set: true }),
+    rec("master_planners", "number", { label: "Master planner helpers", placeholder: "0", value: 0, set: true }),
+    rec("master_builders", "number", { label: "Master helper builders", placeholder: "0", value: 0, set: true }),
+    rec("cli", "choice", { label: "Agent CLI", choices: cliChoices, value: "claude", set: true }),
+    rec("model", "model", { label: "Model", value: "claude-opus-5-5", set: true }),
+    rec("effort", "effort", { label: "Effort", value: "", set: false }),
+    rec("compact_at", "number", { label: "Compact at", placeholder: "80", value: 80, set: true }),
+    rec("planners", "number", { label: "Planner helpers", placeholder: "1", value: 1, set: true }),
+    rec("builders", "number", { label: "Helper builders", placeholder: "0", value: 0, set: true }),
+    rec("brief", "long_text", { label: "Brief", placeholder: "Cleared, the brief goes back to the default.", set: true }),
+    rec("wrong", "long_text", { label: "What went wrong", placeholder: "Optional: points to fix every round" }),
+    rec("notes", "long_text", { label: "Notes", placeholder: "Optional" }),
+    rec("rules", "long_text", { label: "Rules for this repo", placeholder: "Optional: rules only this target has" }),
+    rec("extras", "folders", { label: "Skills and plugins to bundle", placeholder: "Optional: one folder a line" }),
+    rec("hide_off", "choice", { label: "Hide the lanes that are off", choices: [{ value: "on", label: "Hidden" }, { value: "off", label: "Shown" }], value: "off", set: true }),
+    ...extraWorkflow,
+  ].map((item) => ({ ...item, ...(wfOverrides[item.name] ?? {}) }));
+
+  const wfOnly = new Set(["master_start", "master_stop_at", "master_planners", "master_builders", "hide_off"]);
+  const laneBase: RawSetting[] = lane
+    ? [
+        ...wfBase
+          .filter((item) => !wfOnly.has(item.name))
+          .map((item) => ({
+            ...item,
+            lane,
+            label: item.name === "group" ? "Grouping" : item.label,
+            placeholder: null,
+            ...(laneOverrides[item.name] ?? {}),
+          })),
+        ...extraLane.map((item) => ({ ...item, lane })),
+      ]
+    : [];
+
+  return {
+    format: 1,
+    settings: [...wfBase, ...laneBase],
+    setting_texts: texts.map((t) => ({ workflow: WF, ...t })),
+    ...(owner ? { setting_defaults: [{ field: "brief", value: DEFAULT_BRIEF }] } : {}),
+  };
+}
+
+/** Stub fetch for settings, credentials and database calls. */
+function stubService(doc: RawSettingsDoc, opts: { owner?: boolean; credentials?: object } = {}) {
+  const { owner = true, credentials = { clis: [], choices: [], picks: [] } } = opts;
+  const made = {
+    doc,
+    saves: [] as { path: string; body: unknown }[],
+    credSaves: [] as { path: string; body: unknown }[],
+    credReads: 0,
+    refusals: {} as Record<string, { status: number; detail: string }>,
+    down: false,
+    held: null as Promise<void> | null,
+    credentials,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: owner ? [] : null }));
+      }
+      if (path.includes("/credentials")) {
+        if (init?.method === "PUT") {
+          made.credSaves.push({ path, body: JSON.parse(String(init.body)) });
+          return new Response(JSON.stringify({ ok: true }));
+        }
+        made.credReads += 1;
+        return new Response(JSON.stringify(made.credentials));
+      }
+      if (path.startsWith(`${SAVE}/`) && init?.method === "POST") {
+        const field = path.slice(`${SAVE}/`.length);
+        const body = JSON.parse(String(init.body)) as { value: unknown; lane?: string };
+        made.saves.push({ path, body });
+        await made.held;
+        if (made.refusals[field]) {
+          return new Response(JSON.stringify({ detail: made.refusals[field].detail }), { status: made.refusals[field].status });
+        }
+        const targetLane = body.lane ?? null;
+        const item = made.doc.settings.find((each) => each.name === field && each.lane === targetLane);
+        if (item && typeof body.value === "string") {
+          if (body.value === "") {
+            item.value = "";
+            item.inherited_from = targetLane ? "workflow" : "default";
+          } else {
+            item.value = item.type === "number" ? Number(body.value) : body.value;
+            item.inherited_from = targetLane ? "lane" : "workflow";
+          }
+        }
+        return new Response(JSON.stringify(made.doc));
+      }
+      if (path.startsWith(SAVE)) {
+        if (made.down) return new Response("{}", { status: 503 });
+        return new Response(JSON.stringify(made.doc));
+      }
+      throw new Error(`unexpected fetch ${String(input)}`);
+    }),
+  );
+  return made;
+}
+
+/** Render LoopSettingsCard inside the tab's live stream wrapper. */
+function renderCard(over: Partial<TraceFolderDetail> = {}, lane?: string, userId = USER) {
+  const { Wrapper, client } = liveWrapper();
+  return { ...render(<LoopSettingsCard folder={folder(over)} userId={userId} lane={lane} />, { wrapper: Wrapper }), client };
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("parses placeholder, setting_defaults, models[].added, and adapts separate cli/model/effort for eval-form", () => {
+  const parsed = parseRefinementSettings(serviceDoc({ lane: "control-plane" }), "control-plane");
+  const cli = parsed.workflow.find((s) => s.name === "cli")!;
+  const brief = parsed.workflow.find((s) => s.name === "brief")!;
+  const linear = parsed.workflow.find((s) => s.name === "linear")!;
+
+  expect(linear.placeholder).toBe("STA-123, or a project or issue link");
+  expect(brief.defaultText).toBe(DEFAULT_BRIEF);
+  expect(cli.choices[0].models?.[1]).toEqual({ value: "claude-sonnet-5-5", efforts: ["low", "high"], added: true });
+
+  const adapted = agentSettingOf(parsed.workflow);
+  expect(adapted).toMatchObject({
+    name: "agent",
+    type: "agent",
+    value: { cli: "claude", model: "claude-opus-5-5", effort: "" },
+    inheritedFrom: "default",
+  });
+  expect(adapted?.choices[0].models).toHaveLength(2);
+});
+
+it("renders new settings and new choices from service records in service order, and degrades unknown types safely", async () => {
+  const user = userEvent.setup();
+  const doc = serviceDoc({
+    extraWorkflow: [
+      rec("max_rounds", "number", { label: "Max rounds", placeholder: "5", value: 5, set: true }),
+      rec("cadence", "schedule", { label: "Cadence", value: "nightly", set: true }),
+    ],
+    extraStops: [{ value: "branch", label: "A branch only, no pull request" }],
+  });
+  const made = stubService(doc);
+  renderCard();
+
+  const stopAt = await screen.findByRole("combobox", { name: "Stop at" });
+  expect(within(stopAt).getByRole("option", { name: "A branch only, no pull request" })).toBeInTheDocument();
+  await user.selectOptions(stopAt, "branch");
+  await waitFor(() => expect(made.saves).toContainEqual({ path: `${SAVE}/stop_at`, body: { value: "branch" } }));
+
+  const maxRounds = screen.getByRole("textbox", { name: "Max rounds" });
+  expect(maxRounds).toHaveValue("5");
+  const cadence = screen.getByRole("group", { name: "Cadence" });
+  expect(within(cadence).getByText("nightly")).toBeInTheDocument();
+  expect(within(cadence).queryByRole("textbox")).toBeNull();
+
+  vi.useFakeTimers();
+  fireEvent.change(maxRounds, { target: { value: "9" } });
+  expect(made.saves.filter((s) => s.path.endsWith("/max_rounds"))).toEqual([]);
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(made.saves).toContainEqual({ path: `${SAVE}/max_rounds`, body: { value: "9" } }));
+});
+
+it("cascades CLI -> Model -> Effort in order, clears incompatible effort, and clears lane overrides cleanly", async () => {
+  const user = userEvent.setup();
+  const made = stubService(serviceDoc({ lane: "control-plane" }));
+  renderCard({}, "control-plane");
+
+  const cli = await screen.findByRole("combobox", { name: "Agent CLI" });
+  await user.selectOptions(cli, "codex");
+
+  await waitFor(() =>
+    expect(made.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex", lane: "control-plane" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol", lane: "control-plane" } },
+      { path: `${SAVE}/effort`, body: { value: "", lane: "control-plane" } },
+    ]),
+  );
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "xhigh");
+  await waitFor(() =>
+    expect(made.saves.at(-1)).toEqual({ path: `${SAVE}/effort`, body: { value: "xhigh", lane: "control-plane" } }),
+  );
+
+  // Switching to a model that does not take xhigh clears effort in order.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() =>
+    expect(made.saves.slice(-2)).toEqual([
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-mini", lane: "control-plane" } },
+      { path: `${SAVE}/effort`, body: { value: "", lane: "control-plane" } },
+    ]),
+  );
+
+  // Clearing lane CLI back to "Same as Rex lanes" clears cli, model and effort.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "");
+  await waitFor(() =>
+    expect(made.saves.slice(-3)).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "", lane: "control-plane" } },
+      { path: `${SAVE}/model`, body: { value: "", lane: "control-plane" } },
+      { path: `${SAVE}/effort`, body: { value: "", lane: "control-plane" } },
+    ]),
+  );
+});
+
+it("shows true effective number default on Codex lanes instead of stale workflow value", async () => {
+  stubService(
+    serviceDoc({
+      lane: "control-plane",
+      wfOverrides: {
+        cli: { value: "codex", inherited_from: "workflow" },
+        planners: { value: 0, placeholder: "1", inherited_from: "default" },
+      },
+      laneOverrides: {
+        cli: { value: "claude", inherited_from: "lane" },
+        planners: { value: 1, placeholder: null, inherited_from: "default" },
+      },
+    }),
+  );
+  renderCard({}, "control-plane");
+
+  const planners = await screen.findByRole("textbox", { name: "Planner helpers" });
+  expect(planners).toHaveValue("");
+  expect(planners).toHaveAttribute("placeholder", "1 (default)");
+});
+
+it("debounces text saves, enforces FIFO ordering per field, and keeps refused fields on the status line until fixed", async () => {
+  const made = stubService(serviceDoc());
+  let releaseFirst = () => {};
+  made.held = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  renderCard();
+
+  const compact = await screen.findByRole("textbox", { name: "Compact at" });
+  const linear = screen.getByRole("textbox", { name: "Linear" });
+
+  vi.useFakeTimers();
+  fireEvent.change(compact, { target: { value: "70" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  expect(made.saves).toEqual([{ path: `${SAVE}/compact_at`, body: { value: "70" } }]);
+  expect(screen.getByRole("status")).toHaveTextContent("Saving…");
+
+  // Second edit while first is still in flight queues behind it.
+  fireEvent.change(compact, { target: { value: "999" } });
+  made.refusals.compact_at = { status: 422, detail: "Compact at is a percent of the context window, 1 to 100." };
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  expect(made.saves).toHaveLength(1);
+
+  made.held = null;
+  await act(async () => {
+    releaseFirst();
+  });
+  vi.useRealTimers();
+
+  await waitFor(() =>
+    expect(made.saves).toEqual([
+      { path: `${SAVE}/compact_at`, body: { value: "70" } },
+      { path: `${SAVE}/compact_at`, body: { value: "999" } },
+    ]),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Not saved: Compact at is a percent of the context window, 1 to 100.",
+  );
+  expect(compact).toHaveValue("999");
+
+  // Saving another field cleanly keeps the refused field reported.
+  vi.useFakeTimers();
+  fireEvent.change(linear, { target: { value: "STA-1610" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(made.saves.at(-1)).toEqual({ path: `${SAVE}/linear`, body: { value: "STA-1610" } }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Compact at is a percent of the context window, 1 to 100.");
+
+  // Fixing compact_at clears the alert and reports Saved.
+  delete made.refusals.compact_at;
+  vi.useFakeTimers();
+  fireEvent.change(compact, { target: { value: "80" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("enforces owner vs shared-reader boundaries and keeps Target + Retry usable when service returns 503", async () => {
+  const user = userEvent.setup();
+  const shared = stubService(serviceDoc({ owner: false }), { owner: false });
+  const view = renderCard({ owner_id: "someone-else" });
+
+  expect(await screen.findByText("Claude Code")).toBeInTheDocument();
+  expect(screen.queryAllByRole("textbox")).toEqual([]);
+  expect(screen.queryAllByRole("combobox")).toEqual([]);
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toBeNull();
+  expect(shared.credReads).toBe(0);
+  expect(shared.saves).toEqual([]);
+  view.unmount();
+
+  const owner = stubService(serviceDoc());
+  owner.down = true;
+  renderCard();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refinement is unavailable. Try again later.");
+  expect(screen.getByRole("group", { name: "Target" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Link a repository" })).toBeInTheDocument();
+
+  owner.down = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("combobox", { name: "Stop at" })).toHaveValue("plan");
+});
+
+it("updates from live refinement notices without clobbering active typing", async () => {
+  const made = stubService(serviceDoc());
+  renderCard();
+
+  const linear = await screen.findByRole("textbox", { name: "Linear" });
+  fireEvent.change(linear, { target: { value: "STA-999" } });
+
+  made.doc = serviceDoc({ wfOverrides: { stop_at: { value: "pr", inherited_from: "workflow" } } });
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Stop at" })).toHaveValue("pr"));
+  expect(linear).toHaveValue("STA-999");
+});
+
+it("auto-repairs a saved model that belongs to another CLI on mount", async () => {
+  const made = stubService(
+    serviceDoc({
+      wfOverrides: {
+        cli: { value: "codex", inherited_from: "workflow" },
+        model: { value: "claude-opus-5-5", inherited_from: "workflow" },
+        effort: { value: "max", inherited_from: "workflow" },
+      },
+    }),
+  );
+  renderCard();
+
+  await waitFor(() =>
+    expect(made.saves).toEqual([
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+      { path: `${SAVE}/effort`, body: { value: "" } },
+    ]),
+  );
+});
+
+it("uses the service's effective default placeholder on Codex workflow planners instead of stale placeholder", async () => {
+  stubService(
+    serviceDoc({
+      wfOverrides: {
+        cli: { value: "codex", inherited_from: "workflow" },
+        planners: { value: 0, placeholder: "1", inherited_from: "default" },
+      },
+    }),
+  );
+  renderCard();
+
+  const planners = await screen.findByRole("textbox", { name: "Planner helpers" });
+  expect(planners).toHaveValue("0");
+  expect(planners).toHaveAttribute("placeholder", "0");
+});
+
+it("does not fall back to the workflow's repository on an unlinked lane or let a lane edit the workflow link", async () => {
+  stubService(
+    serviceDoc({
+      lane: "control-plane",
+      wfOverrides: { target: { value: "acme/toolkit", set: true, inherited_from: "workflow" } },
+      laneOverrides: { target: { value: "acme/toolkit", set: true, inherited_from: "workflow" } },
+    }),
+  );
+  renderCard(
+    {
+      refinement: {
+        repository: { source_id: "src-1", full_name: "acme/toolkit", folder: "skills", linked_at: "2026-12-25T10:00:00Z" },
+      },
+    },
+    "control-plane",
+  );
+
+  const target = await screen.findByRole("group", { name: "Target" });
+  expect(within(target).getByText("None linked for this lane.")).toBeInTheDocument();
+  expect(within(target).queryByText(/acme\/toolkit/)).toBeNull();
+  expect(within(target).queryByText("Workflow's")).toBeNull();
+  expect(within(target).queryByRole("button", { name: /Link|Change|Unlink/ })).toBeNull();
+  expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
+});
+
+it("keeps the expanded workflow card and header summary updated when a repository is linked mid-edit", async () => {
+  stubService(serviceDoc());
+  const { Wrapper } = liveWrapper();
+  const { rerender } = render(
+    <LoopSettingsCard folder={folder({ refinement: { repository: null } })} userId={USER} />,
+    { wrapper: Wrapper },
+  );
+  await screen.findByRole("combobox", { name: "Stop at" });
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
+
+  rerender(
+    <LoopSettingsCard
+      folder={folder({
+        refinement: {
+          repository: { source_id: "src-1", full_name: "acme/toolkit", folder: "skills", linked_at: "2026-12-25T10:00:00Z" },
+        },
+      })}
+      userId={USER}
+    />,
+  );
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByText(/Target acme\/toolkit \/ skills/)).toBeInTheDocument();
+});
+
+it("flushes a pending debounced edit when unmounting within 600 ms", async () => {
+  const made = stubService(serviceDoc());
+  const view = renderCard();
+  const linear = await screen.findByRole("textbox", { name: "Linear" });
+
+  vi.useFakeTimers();
+  fireEvent.change(linear, { target: { value: "STA-888" } });
+  expect(made.saves).toEqual([]);
+  view.unmount();
+  vi.useRealTimers();
+
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/linear`, body: { value: "STA-888" } }]));
+});
+
+it("stops a sequential CLI save at the first refused step instead of posting mismatched model/effort", async () => {
+  const user = userEvent.setup();
+  const made = stubService(serviceDoc());
+  made.refusals.cli = { status: 422, detail: "CLI change refused." };
+  renderCard();
+
+  const cli = await screen.findByRole("combobox", { name: "Agent CLI" });
+  await user.selectOptions(cli, "codex");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: CLI change refused.");
+  expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+});
+
+it("serializes related CLI, Model and Effort saves as whole user changes so later picks win after a held CLI write", async () => {
+  const user = userEvent.setup();
+  const made = stubService(serviceDoc());
+  let releaseCli = () => {};
+  let heldOnce = false;
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST" && !heldOnce) {
+        heldOnce = true;
+        made.held = new Promise<void>((resolve) => {
+          releaseCli = resolve;
+        });
+      } else {
+        made.held = null;
+      }
+      return origFetch(input, init);
+    }),
+  );
+  renderCard();
+
+  const cli = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model = screen.getByRole("combobox", { name: "Model" });
+  const effort = screen.getByRole("combobox", { name: "Effort" });
+
+  await user.selectOptions(cli, "codex");
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+
+  // Pick a different model and effort while the CLI request is still held.
+  await user.selectOptions(model, "gpt-6.2-mini");
+  await user.selectOptions(effort, "low");
+  expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+
+  act(() => releaseCli());
+
+  await waitFor(() => expect(made.saves).toHaveLength(5));
+  expect(made.saves).toEqual([
+    { path: `${SAVE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+    { path: `${SAVE}/effort`, body: { value: "" } },
+    { path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } },
+    { path: `${SAVE}/effort`, body: { value: "low" } },
+  ]);
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(cli).toHaveValue("codex");
+  expect(model).toHaveValue("gpt-6.2-mini");
+  expect(effort).toHaveValue("low");
+});
+
+it("ignores stale historical service target records when no app repository is linked at workflow or lane scope", async () => {
+  stubService(
+    serviceDoc({
+      lane: "control-plane",
+      wfOverrides: { target: { value: "stale/wf-local-repo", set: true, inherited_from: "workflow" } },
+      laneOverrides: { target: { value: "stale/lane-local-repo", set: true, inherited_from: "lane" } },
+    }),
+  );
+  const wfView = renderCard({ refinement: { repository: null } });
+  await screen.findByRole("combobox", { name: "Stop at" });
+  const wfTarget = screen.getByRole("group", { name: "Target" });
+  expect(within(wfTarget).getByText("None linked.")).toBeInTheDocument();
+  expect(within(wfTarget).queryByText(/stale\/wf-local-repo/)).toBeNull();
+  expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByText(/except Target/)).toBeInTheDocument();
+  wfView.unmount();
+
+  renderCard(
+    {
+      refinement: {
+        repository: { source_id: "src-1", full_name: "acme/toolkit", folder: "skills", linked_at: "2026-12-25T10:00:00Z" },
+      },
+    },
+    "control-plane",
+  );
+  await screen.findByRole("combobox", { name: "Stop at" });
+  const laneTarget = screen.getByRole("group", { name: "Target" });
+  expect(within(laneTarget).getByText("None linked for this lane.")).toBeInTheDocument();
+  expect(within(laneTarget).queryByText(/stale\/lane-local-repo/)).toBeNull();
+  expect(within(laneTarget).queryByText(/acme\/toolkit/)).toBeNull();
+  expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
+  expect(screen.getByText(/except Target/)).toBeInTheDocument();
+});
+
+it("keeps a later effort refusal visible without stranding local picks after earlier serialized agent saves succeed", async () => {
+  const user = userEvent.setup();
+  const made = stubService(serviceDoc());
+  let releaseCli = () => {};
+  let heldOnce = false;
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST" && !heldOnce) {
+        heldOnce = true;
+        made.held = new Promise<void>((resolve) => {
+          releaseCli = resolve;
+        });
+      } else {
+        made.held = null;
+      }
+      return origFetch(input, init);
+    }),
+  );
+  renderCard();
+
+  const cli = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model = screen.getByRole("combobox", { name: "Model" });
+  const effort = screen.getByRole("combobox", { name: "Effort" });
+
+  await user.selectOptions(cli, "codex");
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+  await user.selectOptions(model, "gpt-6.2-mini");
+  made.refusals.effort = { status: 422, detail: "Effort refused." };
+  await user.selectOptions(effort, "low");
+
+  act(() => releaseCli());
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: Effort refused.");
+  await waitFor(() => expect(model).toHaveValue("gpt-6.2-mini"));
+  expect(cli).toHaveValue("codex");
+  expect(effort).toHaveValue("");
+});
+
+it("drops queued dependent model/effort writes when a held CLI save is refused, keeps independent fields working, and allows fresh recovery", async () => {
+  const user = userEvent.setup();
+  const made = stubService(serviceDoc());
+  let releaseCli = () => {};
+  let heldOnce = false;
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST" && !heldOnce) {
+        heldOnce = true;
+        made.held = new Promise<void>((resolve) => {
+          releaseCli = resolve;
+        });
+      } else {
+        made.held = null;
+      }
+      return origFetch(input, init);
+    }),
+  );
+  renderCard();
+
+  const cli = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model = screen.getByRole("combobox", { name: "Model" });
+  const effort = screen.getByRole("combobox", { name: "Effort" });
+  const stopAt = screen.getByRole("combobox", { name: "Stop at" });
+
+  await user.selectOptions(cli, "codex");
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+
+  await user.selectOptions(model, "gpt-6.2-mini");
+  await user.selectOptions(effort, "low");
+  expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+
+  made.refusals.cli = { status: 422, detail: "CLI change refused." };
+  act(() => releaseCli());
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: CLI change refused.");
+  expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+  expect(cli).toHaveValue("claude");
+  expect(model).toHaveValue("claude-opus-5-5");
+  expect(effort).toHaveValue("");
+
+  // Independent field still saves while refusal stays visible.
+  await user.selectOptions(stopAt, "pr");
+  await waitFor(() => expect(made.saves).toContainEqual({ path: `${SAVE}/stop_at`, body: { value: "pr" } }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI change refused.");
+
+  // Fresh selection after refusal recovers cleanly.
+  delete made.refusals.cli;
+  await user.selectOptions(cli, "codex");
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(cli).toHaveValue("codex");
+  expect(model).toHaveValue("gpt-6.2-sol");
+  expect(effort).toHaveValue("");
+});
+
+it("drops a queued dependent effort write when a held model save is refused, then allows fresh model recovery", async () => {
+  const user = userEvent.setup();
+  const made = stubService(
+    serviceDoc({
+      wfOverrides: {
+        cli: { value: "codex", inherited_from: "workflow" },
+        model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
+        effort: { value: "high", inherited_from: "workflow" },
+      },
+    }),
+  );
+  let releaseModel = () => {};
+  let heldOnce = false;
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/model` && init?.method === "POST" && !heldOnce) {
+        heldOnce = true;
+        made.held = new Promise<void>((resolve) => {
+          releaseModel = resolve;
+        });
+      } else {
+        made.held = null;
+      }
+      return origFetch(input, init);
+    }),
+  );
+  renderCard();
+
+  const model = await screen.findByRole("combobox", { name: "Model" });
+  const effort = screen.getByRole("combobox", { name: "Effort" });
+
+  await user.selectOptions(model, "gpt-6.2-mini");
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } }]));
+
+  await user.selectOptions(effort, "low");
+  expect(made.saves).toEqual([{ path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } }]);
+
+  made.refusals.model = { status: 422, detail: "Model change refused." };
+  act(() => releaseModel());
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: Model change refused.");
+  expect(made.saves).toEqual([{ path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } }]);
+  expect(model).toHaveValue("gpt-6.2-sol");
+  expect(effort).toHaveValue("high");
+
+  // Fresh selection after refusal recovers cleanly.
+  delete made.refusals.model;
+  await user.selectOptions(model, "gpt-6.2-mini");
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(model).toHaveValue("gpt-6.2-mini");
+  expect(effort).toHaveValue("");
+});
+
+it("preserves agent save order across card remounts and recovers after a rejected unmounted batch", async () => {
+  const user = userEvent.setup();
+  const made = stubService(serviceDoc());
+  let releaseFirst = () => {};
+  let holdNextCli = true;
+  let refuseValue: string | null = null;
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        if (holdNextCli) {
+          holdNextCli = false;
+          made.held = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        } else {
+          made.held = null;
+        }
+        if (refuseValue && body.value === refuseValue) {
+          made.refusals.cli = { status: 422, detail: "Stale refusal." };
+        } else {
+          delete made.refusals.cli;
+        }
+        return origFetch(input, init);
+      }
+      made.held = null;
+      return origFetch(input, init);
+    }),
+  );
+  const { Wrapper } = liveWrapper();
+  const view = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: Wrapper });
+
+  const cli1 = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model1 = screen.getByRole("combobox", { name: "Model" });
+  await user.selectOptions(cli1, "codex");
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+  await user.selectOptions(model1, "gpt-6.2-mini");
+
+  // Unmount and remount the same scope while the first batch is still in flight.
+  view.unmount();
+  const view2 = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: Wrapper });
+  const cli2 = await screen.findByRole("combobox", { name: "Agent CLI" });
+  await user.selectOptions(cli2, "agy");
+  expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+
+  act(() => releaseFirst());
+  await waitFor(() =>
+    expect(made.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+      { path: `${SAVE}/effort`, body: { value: "" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } },
+      { path: `${SAVE}/cli`, body: { value: "agy" } },
+      { path: `${SAVE}/model`, body: { value: "gemini-4-neon" } },
+      { path: `${SAVE}/effort`, body: { value: "" } },
+    ]),
+  );
+
+  // Now fail the unmounted first batch and verify the remounted card's fresh batch still runs afterwards.
+  made.saves.length = 0;
+  holdNextCli = true;
+  refuseValue = "codex";
+  await user.selectOptions(cli2, "codex");
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+
+  view2.unmount();
+  render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: Wrapper });
+  const cli3 = await screen.findByRole("combobox", { name: "Agent CLI" });
+  await user.selectOptions(cli3, "agy");
+  expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+
+  act(() => releaseFirst());
+  await waitFor(() =>
+    expect(made.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex" } },
+      { path: `${SAVE}/cli`, body: { value: "agy" } },
+      { path: `${SAVE}/model`, body: { value: "gemini-4-neon" } },
+      { path: `${SAVE}/effort`, body: { value: "" } },
+    ]),
+  );
+});
+
+it("isolates shared save queues across viewers, workflows, lanes, and field groups", async () => {
+  const user = userEvent.setup();
+  const WF2 = "f0000000-0000-4000-8000-000000000002";
+  const OTHER_USER = "other-owner";
+  const made = stubService(serviceDoc({ lane: "lane-a" }));
+  let releaseLaneA = () => {};
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/settings?lane=lane-b")) {
+        return new Response(JSON.stringify(serviceDoc({ lane: "lane-b" })));
+      }
+      if (path === `/refinement/workflows/${WF2}/settings?lane=lane-a` && (init?.method ?? "GET") === "GET") {
+        return new Response(JSON.stringify(serviceDoc({ lane: "lane-a" })));
+      }
+      if (path.startsWith(`/refinement/workflows/${WF2}/settings/`) && init?.method === "POST") {
+        made.saves.push({ path, body: JSON.parse(String(init.body)) });
+        return new Response(JSON.stringify(serviceDoc({ lane: "lane-a" })));
+      }
+      if (path === `${SAVE}/cli` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { lane?: string };
+        if (body.lane === "lane-a" && made.saves.length === 0) {
+          made.held = new Promise<void>((resolve) => {
+            releaseLaneA = resolve;
+          });
+          return origFetch(input, init);
+        }
+      }
+      made.held = null;
+      return origFetch(input, init);
+    }),
+  );
+  const { Wrapper } = liveWrapper();
+  render(
+    <>
+      <LoopSettingsCard folder={folder()} userId={USER} lane="lane-a" />
+      <LoopSettingsCard folder={folder()} userId={USER} lane="lane-b" />
+      <LoopSettingsCard folder={folder({ folder_id: WF2, name: "Other wf" })} userId={USER} lane="lane-a" />
+      <LoopSettingsCard folder={folder({ owner_id: OTHER_USER, name: "Other viewer" })} userId={OTHER_USER} lane="lane-a" />
+    </>,
+    { wrapper: Wrapper },
+  );
+
+  const cards = await screen.findAllByRole("region", { name: /^Loop settings for / });
+  const [cardA, cardB, cardWf2, cardViewer2] = cards;
+  for (const card of cards) await within(card).findByRole("combobox", { name: "Agent CLI" });
+
+  await user.selectOptions(within(cardA).getByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() =>
+    expect(made.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex", lane: "lane-a" } }]),
+  );
+
+  // While lane-a's agent queue is held, another lane, workflow, viewer, and field group proceed immediately.
+  await user.selectOptions(within(cardB).getByRole("combobox", { name: "Agent CLI" }), "agy");
+  await user.selectOptions(within(cardWf2).getByRole("combobox", { name: "Agent CLI" }), "agy");
+  await user.selectOptions(within(cardViewer2).getByRole("combobox", { name: "Agent CLI" }), "agy");
+  await user.selectOptions(within(cardA).getByRole("combobox", { name: "Stop at" }), "pr");
+  await waitFor(() => {
+    expect(made.saves).toContainEqual({ path: `${SAVE}/cli`, body: { value: "agy", lane: "lane-b" } });
+    expect(made.saves).toContainEqual({ path: `/refinement/workflows/${WF2}/settings/cli`, body: { value: "agy", lane: "lane-a" } });
+    expect(made.saves).toContainEqual({ path: `${SAVE}/cli`, body: { value: "agy", lane: "lane-a" } });
+    expect(made.saves).toContainEqual({ path: `${SAVE}/stop_at`, body: { value: "pr", lane: "lane-a" } });
+  });
+  expect(made.saves).not.toContainEqual({ path: `${SAVE}/model`, body: { value: "gpt-6.2-sol", lane: "lane-a" } });
+
+  act(() => releaseLaneA());
+  await waitFor(() =>
+    expect(made.saves).toContainEqual({ path: `${SAVE}/model`, body: { value: "gpt-6.2-sol", lane: "lane-a" } }),
+  );
+});
+
+it("keeps a reset button for legacy combined type=agent overrides at workflow and lane scopes", async () => {
+  const user = userEvent.setup();
+  const wfAgent = rec("agent", "agent", {
+    label: "Agent",
+    value: { cli: "claude", model: "claude-opus-5-5", effort: "high" },
+    set: true,
+    inherited_from: "workflow",
+    choices: CLI_CHOICES,
+  });
+  const laneAgent = rec("agent", "agent", {
+    lane: "mac",
+    label: "Agent",
+    value: { cli: "codex", model: "gpt-6.2-sol", effort: "high" },
+    set: true,
+    inherited_from: "lane",
+    choices: CLI_CHOICES,
+  });
+  const made = stubService({ format: 1, settings: [wfAgent, laneAgent], setting_texts: [] });
+
+  const view = renderCard();
+  const wfReset = await screen.findByRole("button", { name: "Use the default" });
+  await user.click(wfReset);
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/agent`, body: { value: "" } }]));
+  view.unmount();
+
+  made.saves.length = 0;
+  renderCard({}, "mac");
+  const laneReset = await screen.findByRole("button", { name: "Use the workflow's" });
+  await user.click(laneReset);
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/agent`, body: { value: "", lane: "mac" } }]));
+});
+
+it("materializes the Settings, Plugins agent on first Effort-only or Model-only edit", async () => {
+  const user = userEvent.setup();
+  const pluginsCreds = {
+    clis: [],
+    choices: [],
+    picks: [
+      {
+        plugin: "workflow-refinement",
+        role: "builder",
+        agent: { cli: "codex", model: "gpt-6.2-sol", effort: "xhigh" },
+        credential: null,
+        problem: null,
+      },
+    ],
+  };
+
+  // Case 1: Effort-only edit materializes cli, model, and effort together so readback stays on Codex.
+  const doc1 = serviceDoc();
+  const made1 = stubService(doc1, { credentials: pluginsCreds });
+  const origFetch1 = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await origFetch1(input, init);
+      if (init?.method === "POST") {
+        const field = String(input).split("/").at(-1);
+        const { value } = JSON.parse(String(init.body)) as { value: string };
+        const row = made1.doc.settings.find((each) => each.lane === null && each.name === field);
+        if (row) {
+          row.value = value;
+          row.inherited_from = "workflow";
+        }
+      }
+      return res;
+    }),
+  );
+  const view1 = renderCard();
+  const cli1 = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model1 = screen.getByRole("combobox", { name: "Model" });
+  const effort1 = screen.getByRole("combobox", { name: "Effort" });
+  expect(cli1).toHaveValue("codex");
+  expect(model1).toHaveValue("gpt-6.2-sol");
+  expect(effort1).toHaveValue("xhigh");
+
+  await user.selectOptions(effort1, "high");
+  await waitFor(() =>
+    expect(made1.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+      { path: `${SAVE}/effort`, body: { value: "high" } },
+    ]),
+  );
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(cli1).toHaveValue("codex");
+  expect(model1).toHaveValue("gpt-6.2-sol");
+  expect(effort1).toHaveValue("high");
+  view1.unmount();
+
+  // Case 2: Model-only edit materializes cli, model, and cleared incompatible effort with no Claude snapback.
+  const doc2 = serviceDoc();
+  const made2 = stubService(doc2, { credentials: pluginsCreds });
+  const origFetch2 = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await origFetch2(input, init);
+      if (init?.method === "POST") {
+        const field = String(input).split("/").at(-1);
+        const { value } = JSON.parse(String(init.body)) as { value: string };
+        const row = made2.doc.settings.find((each) => each.lane === null && each.name === field);
+        if (row) {
+          row.value = value;
+          row.inherited_from = value ? "workflow" : "default";
+        }
+      }
+      return res;
+    }),
+  );
+  renderCard();
+  const cli2 = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model2 = screen.getByRole("combobox", { name: "Model" });
+  const effort2 = screen.getByRole("combobox", { name: "Effort" });
+  await user.selectOptions(model2, "gpt-6.2-mini");
+  await waitFor(() =>
+    expect(made2.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } },
+      { path: `${SAVE}/effort`, body: { value: "" } },
+    ]),
+  );
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(cli2).toHaveValue("codex");
+  expect(model2).toHaveValue("gpt-6.2-mini");
+  expect(effort2).toHaveValue("");
+
+  // Case 3: Lane scope with Plugins defaults materializes cli, model, and effort at lane scope.
+  cleanup();
+  const doc3 = serviceDoc({ lane: "mac" });
+  const made3 = stubService(doc3, { credentials: pluginsCreds });
+  const origFetch3 = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await origFetch3(input, init);
+      if (init?.method === "POST") {
+        const field = String(input).split("/").at(-1);
+        const { value, lane } = JSON.parse(String(init.body)) as { value: string; lane?: string };
+        const row = made3.doc.settings.find((each) => each.lane === (lane ?? null) && each.name === field);
+        if (row) {
+          row.value = value;
+          row.inherited_from = lane ? "lane" : "workflow";
+        }
+      }
+      return res;
+    }),
+  );
+  renderCard({}, "mac");
+  const cli3 = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model3 = screen.getByRole("combobox", { name: "Model" });
+  const effort3 = screen.getByRole("combobox", { name: "Effort" });
+  await user.selectOptions(effort3, "high");
+  await waitFor(() =>
+    expect(made3.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex", lane: "mac" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol", lane: "mac" } },
+      { path: `${SAVE}/effort`, body: { value: "high", lane: "mac" } },
+    ]),
+  );
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(cli3).toHaveValue("codex");
+  expect(model3).toHaveValue("gpt-6.2-sol");
+  expect(effort3).toHaveValue("high");
+});
+
+it("skips follow-up effort and suppresses auto-repair across live refetch, stale inCurrent refresh, unrelated save, and manual retry", async () => {
+  const user = userEvent.setup();
+  const pluginsCreds = {
+    clis: [],
+    choices: [],
+    picks: [
+      {
+        plugin: "workflow-refinement",
+        role: "builder",
+        agent: { cli: "codex", model: "gpt-6.2-sol", effort: "xhigh" },
+        credential: null,
+        problem: null,
+      },
+    ],
+  };
+
+  let releaseModel!: () => void;
+  let modelRefuse = true;
+  let settingsReads = 0;
+  const doc = serviceDoc();
+  const made = stubService(doc, { credentials: pluginsCreds });
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === SAVE && (!init?.method || init.method === "GET")) {
+        settingsReads += 1;
+      }
+      if (path === `${SAVE}/model` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        made.saves.push({ path, body });
+        if (modelRefuse) {
+          await new Promise<void>((resolve) => {
+            releaseModel = resolve;
+          });
+          return new Response(JSON.stringify({ detail: "Model refused." }), { status: 422 });
+        }
+        const row = made.doc.settings.find((each) => each.lane === null && each.name === "model");
+        if (row) {
+          row.value = body.value;
+          row.inherited_from = "workflow";
+        }
+        return new Response(JSON.stringify(made.doc));
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  renderCard();
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  const modelSelect = screen.getByRole("combobox", { name: "Model" });
+  const effortSelect = screen.getByRole("combobox", { name: "Effort" });
+  expect(effortSelect).toHaveValue("xhigh");
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+
+  // 1. First effort edit from Plugins materializes cli (accepted) then model (held).
+  await user.selectOptions(effortSelect, "high");
+  await waitFor(() =>
+    expect(made.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+    ]),
+  );
+
+  // 2. Live settings notice arrives while model is held, flipping allDefault=false (cli=codex, model still claude-opus-5-5).
+  const readsBeforeNotice = settingsReads;
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(settingsReads).toBeGreaterThan(readsBeforeNotice));
+
+  // 3. User edits Effort again while model is held; then held model is refused 422.
+  await user.selectOptions(effortSelect, "medium");
+  act(() => releaseModel());
+
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Model refused."));
+  // Neither follow-up effort=medium nor an auto-repair retry of model may be posted.
+  expect(made.saves).toEqual([
+    { path: `${SAVE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+  ]);
+
+  // 4. Stale inCurrent refresh (claude/claude-opus-5-5) followed by mismatched refresh (codex/claude-opus-5-5)
+  // must neither clear the refusal nor trigger repeat auto-repair writes.
+  const cliRow = made.doc.settings.find((s) => s.lane === null && s.name === "cli")!;
+  cliRow.value = "claude";
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("claude"));
+  cliRow.value = "codex";
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Model refused.");
+  expect(made.saves).toHaveLength(2);
+
+  // 5. Unrelated control (Stop at) saves independently without erasing refusal or retrying model.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Stop at" }), "pr");
+  await waitFor(() => expect(made.saves).toContainEqual({ path: `${SAVE}/stop_at`, body: { value: "pr" } }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Model refused.");
+  expect(made.saves.filter((s) => s.path === `${SAVE}/model`)).toHaveLength(1);
+
+  // 6. Owner explicitly retries the exact refused model (now accepted) and recovers cleanly.
+  modelRefuse = false;
+  await user.selectOptions(modelSelect, "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(made.saves.filter((s) => s.path === `${SAVE}/model`)).toHaveLength(2);
+  expect(modelSelect).toHaveValue("gpt-6.2-sol");
+});
+
+it("lets a fresh CLI supersede an older pending model parent so a later effort saves under the new CLI", async () => {
+  const user = userEvent.setup();
+  let releaseOldModel!: () => void;
+  const doc = serviceDoc({
+    wfOverrides: {
+      cli: { value: "codex", inherited_from: "workflow" },
+      model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
+      effort: { value: "high", inherited_from: "workflow" },
+    },
+  });
+  const made = stubService(doc);
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/model` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        if (body.value === "gpt-6.2-mini") {
+          made.saves.push({ path, body });
+          await new Promise<void>((resolve) => {
+            releaseOldModel = resolve;
+          });
+          return new Response(JSON.stringify({ detail: "Old model refused." }), { status: 422 });
+        }
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  renderCard();
+  const cli = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const model = screen.getByRole("combobox", { name: "Model" });
+  const effort = screen.getByRole("combobox", { name: "Effort" });
+
+  // Start a held model save that will fail, then switch CLI and pick an effort on the fresh CLI.
+  await user.selectOptions(model, "gpt-6.2-mini");
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } }]));
+  await user.selectOptions(cli, "claude");
+  await user.selectOptions(effort, "max");
+
+  act(() => releaseOldModel());
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(made.saves).toEqual([
+    { path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } },
+    { path: `${SAVE}/cli`, body: { value: "claude" } },
+    { path: `${SAVE}/model`, body: { value: "claude-opus-5-5" } },
+    { path: `${SAVE}/effort`, body: { value: "" } },
+    { path: `${SAVE}/effort`, body: { value: "max" } },
+  ]);
+});
+
+it("preserves parent model dependency, refusal visibility, and explicit retry across card remounts", async () => {
+  const user = userEvent.setup();
+  let releaseModel!: () => void;
+  let refuseFirstModel = true;
+  const doc = serviceDoc();
+  const made = stubService(doc);
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST") {
+        const res = await baseFetch(input, init);
+        const modelRow = made.doc.settings.find((each) => each.lane === null && each.name === "model");
+        if (modelRow) modelRow.instead = "gpt-6.2-sol";
+        return res;
+      }
+      if (path === `${SAVE}/model` && init?.method === "POST" && refuseFirstModel) {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        made.saves.push({ path, body });
+        await new Promise<void>((resolve) => {
+          releaseModel = resolve;
+        });
+        refuseFirstModel = false;
+        return new Response(JSON.stringify({ detail: "Model refused across remount." }), { status: 422 });
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  const { Wrapper } = liveWrapper();
+  const first = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: Wrapper });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() =>
+    expect(made.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+    ]),
+  );
+
+  // Remount while Card A's model save is still held; Card B picks Effort.
+  first.unmount();
+  render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: Wrapper });
+  const remountedEffort = await screen.findByRole("combobox", { name: "Effort" });
+  const remountedModel = screen.getByRole("combobox", { name: "Model" });
+  await user.selectOptions(remountedEffort, "medium");
+
+  act(() => releaseModel());
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Model refused across remount."));
+  expect(made.saves).toEqual([
+    { path: `${SAVE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+  ]);
+
+  // Explicit retry on the remounted card succeeds cleanly.
+  await user.selectOptions(remountedModel, "gpt-6.2-mini");
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(made.saves).toContainEqual({ path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } });
+});
+
+it("preserves raw alias model with service instead without auto-repair, and uses instead for listed cross-CLI repair and shared display", async () => {
+  // Case 1: Alias (not listed under any CLI) with service instead -> owner keeps raw value, no write, efforts follow instead.
+  const aliasDoc = serviceDoc({
+    wfOverrides: {
+      cli: { value: "codex", inherited_from: "workflow" },
+      model: { value: "opus", instead: "gpt-6.2-mini", inherited_from: "workflow" },
+      effort: { value: "", inherited_from: "default" },
+    },
+  });
+  const aliasMade = stubService(aliasDoc);
+  const v1 = renderCard();
+  const aliasModel = await screen.findByRole("combobox", { name: "Model" });
+  const aliasEffort = screen.getByRole("combobox", { name: "Effort" });
+  expect(aliasModel).toHaveValue("opus");
+  expect([...aliasEffort.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual(["", "low", "medium"]);
+  expect(aliasMade.saves).toEqual([]);
+  v1.unmount();
+
+  // Shared reader sees effective model (instead) and makes zero writes.
+  const sharedAliasDoc = serviceDoc({
+    owner: false,
+    wfOverrides: {
+      cli: { value: "codex", inherited_from: "workflow" },
+      model: { value: "opus", instead: "gpt-6.2-mini", inherited_from: "workflow" },
+      effort: { value: "", inherited_from: "default" },
+    },
+  });
+  const sharedAliasMade = stubService(sharedAliasDoc, { owner: false });
+  const v2 = renderCard({ owner_id: "other-owner" });
+  const modelGroup = await screen.findByRole("group", { name: "Model" });
+  expect(within(modelGroup).getByText("gpt-6.2-mini")).toBeInTheDocument();
+  expect(sharedAliasMade.saves).toEqual([]);
+  v2.unmount();
+
+  // Case 2: Listed cross-CLI model (claude-opus-5-5 under codex) with service instead (gpt-6.2-mini != first gpt-6.2-sol)
+  // -> owner auto-repair prefers service instead; shared reader shows instead with zero writes.
+  const listedDoc = serviceDoc({
+    wfOverrides: {
+      cli: { value: "codex", inherited_from: "workflow" },
+      model: { value: "claude-opus-5-5", instead: "gpt-6.2-mini", inherited_from: "workflow" },
+      effort: { value: "xhigh", inherited_from: "workflow" },
+    },
+  });
+  const listedMade = stubService(listedDoc);
+  const v3 = renderCard();
+  await waitFor(() =>
+    expect(listedMade.saves).toEqual([
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } },
+      { path: `${SAVE}/effort`, body: { value: "" } },
+    ]),
+  );
+  v3.unmount();
+
+  const sharedListedDoc = serviceDoc({
+    owner: false,
+    wfOverrides: {
+      cli: { value: "codex", inherited_from: "workflow" },
+      model: { value: "claude-opus-5-5", instead: "gpt-6.2-mini", inherited_from: "workflow" },
+      effort: { value: "", inherited_from: "default" },
+    },
+  });
+  const sharedListedMade = stubService(sharedListedDoc, { owner: false });
+  renderCard({ owner_id: "other-owner" });
+  const sharedListedModel = await screen.findByRole("group", { name: "Model" });
+  expect(within(sharedListedModel).getByText("gpt-6.2-mini")).toBeInTheDocument();
+  expect(sharedListedMade.saves).toEqual([]);
+});
+
+it("handles Skills and plugins to bundle (extras folders) across workflow, lane, withheld, refusal, reset and independent target", async () => {
+  // Workflow scope: multiline save, 422 refusal preserving draft, reset to empty, Target unlinked and independent.
+  const wfDoc = serviceDoc({
+    wfOverrides: { extras: { set: true, inherited_from: "workflow" } },
+    texts: [{ lane: null, field: "extras", value: "skills/core\nplugins/review" }],
+  });
+  const wfMade = stubService(wfDoc);
+  const v1 = renderCard({ refinement: { repository: null } });
+  const wfExtras = (await screen.findByRole("textbox", { name: "Skills and plugins to bundle" })) as HTMLTextAreaElement;
+  expect(wfExtras.value).toBe("skills/core\nplugins/review");
+  expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
+
+  wfMade.refusals.extras = { status: 422, detail: "give a folder inside the linked repository" };
+  vi.useFakeTimers();
+  fireEvent.change(wfExtras, { target: { value: "../outside\nskills/core" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: give a folder inside the linked repository"));
+  expect(wfExtras.value).toBe("../outside\nskills/core");
+
+  delete wfMade.refusals.extras;
+  vi.useFakeTimers();
+  fireEvent.change(wfExtras, { target: { value: "" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(wfMade.saves).toContainEqual({ path: `${SAVE}/extras`, body: { value: "" } }));
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  v1.unmount();
+
+  // Lane scope: inherits workflow multiline placeholder, saves lane multiline override, and handles withheld outside path.
+  const laneDoc = serviceDoc({
+    lane: "mac",
+    wfOverrides: { extras: { set: true, inherited_from: "workflow" } },
+    laneOverrides: {
+      extras: {
+        set: true,
+        inherited_from: "lane",
+        withheld: { code: "outside_folder", summary: "Folder points outside the repository." },
+      },
+    },
+    texts: [{ lane: null, field: "extras", value: "skills/core\nplugins/review" }],
+  });
+  const laneMade = stubService(laneDoc);
+  const user = userEvent.setup();
+  renderCard(
+    { refinement: { repository: { source_id: "s1", full_name: "org/repo", folder: "sub", linked_at: "2026-12-26T00:00:00Z" } } },
+    "mac",
+  );
+  const group = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
+  expect(within(group).getByText("Set")).toBeInTheDocument();
+  expect(within(group).getByText("Folder points outside the repository.")).toBeInTheDocument();
+  await user.click(within(group).getByRole("button", { name: "Replace" }));
+
+  const laneExtras = within(group).getByRole("textbox", { name: "Skills and plugins to bundle" }) as HTMLTextAreaElement;
+  expect(laneExtras.placeholder).toContain("Same as Rex lanes: skills/core");
+  vi.useFakeTimers();
+  fireEvent.change(laneExtras, { target: { value: "plugins/mac\nskills/lane" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() =>
+    expect(laneMade.saves).toContainEqual({ path: `${SAVE}/extras`, body: { value: "plugins/mac\nskills/lane", lane: "mac" } }),
+  );
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+});
+
+it("lets an owner re-select and retry a refused legacy combined type=agent pick", async () => {
+  const user = userEvent.setup();
+  const wfAgent = rec("agent", "agent", {
+    label: "Agent",
+    value: { cli: "claude", model: "claude-opus-5-5", effort: "high" },
+    set: true,
+    inherited_from: "workflow",
+    choices: CLI_CHOICES,
+  });
+  const made = stubService({ format: 1, settings: [wfAgent], setting_texts: [] });
+  made.refusals.agent = { status: 422, detail: "Agent pick refused." };
+
+  renderCard();
+  await screen.findByRole("button", { name: /claude-opus-5-5/i });
+  await user.click(screen.getByRole("button", { name: /claude-opus-5-5/i }));
+  await user.click(screen.getByRole("option", { name: "claude-sonnet-5-5" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Agent pick refused."));
+  expect(screen.getByRole("button", { name: /claude-opus-5-5/i })).toBeInTheDocument();
+
+  // Because local draft cleared on refusal, picking the exact same model again fires onPick and saves.
+  delete made.refusals.agent;
+  await user.click(screen.getByRole("option", { name: "claude-sonnet-5-5" }));
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(made.saves).toEqual([
+    { path: `${SAVE}/agent`, body: { value: { cli: "claude", model: "claude-sonnet-5-5", effort: "high" } } },
+    { path: `${SAVE}/agent`, body: { value: { cli: "claude", model: "claude-sonnet-5-5", effort: "high" } } },
+  ]);
+});
+
+it("keeps open Target picker and typed Database form intact across 503 retry and delayed GET without duplicate reads", async () => {
+  const user = userEvent.setup();
+  const repoSource = {
+    source_id: "src-1",
+    installation_id: 1,
+    github_repo_id: 101,
+    full_name: "acme/toolkit",
+    default_branch: "main",
+    manifest_path: "se.toml",
+    created_at: "2026-12-25T10:00:00Z",
+    snapshot: null,
+    snapshot_stale_at: null,
+    benchmarks: [],
+  };
+  const fetchSourcesSpy = vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([repoSource]);
+  const fetchTreeSpy = vi.spyOn(repoSourcesApi, "fetchRepoTree").mockResolvedValue({
+    commit: "abc123",
+    truncated: false,
+    paths: ["skills/a.md"],
+    sizes: { "skills/a.md": 12 },
+  });
+
+  // Case A: 503 -> Retry -> loaded with target and linear.
+  let dbReads = 0;
+  const made = stubService(serviceDoc());
+  made.down = true;
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/settings/tailnets")) return new Response(JSON.stringify([]));
+      if (url.includes("/database") && (!init?.method || init.method === "GET")) dbReads += 1;
+      return baseFetch(input, init);
+    }),
+  );
+
+  const viewA = renderCard();
+  expect(await screen.findByText(/Refinement is unavailable/)).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Link a repository" }));
+  const repoSelect = await screen.findByLabelText("Connected repository");
+  await user.selectOptions(repoSelect, "src-1");
+  expect(repoSelect).toHaveValue("src-1");
+
+  await user.click(await screen.findByRole("button", { name: "Connect a database" }));
+  fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "db.example.com" } });
+  fireEvent.change(screen.getByLabelText("Database name"), { target: { value: "boards" } });
+  fireEvent.change(screen.getByLabelText("Login"), { target: { value: "board_reader" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "synthetic-pass" } });
+
+  made.down = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+
+  expect(screen.getByLabelText("Connected repository")).toHaveValue("src-1");
+  expect(screen.getByLabelText("Server name")).toHaveValue("db.example.com");
+  expect(screen.getByLabelText("Database name")).toHaveValue("boards");
+  expect(screen.getByLabelText("Login")).toHaveValue("board_reader");
+  expect(screen.getByLabelText("Password")).toHaveValue("synthetic-pass");
+  expect(dbReads).toBe(1);
+  expect(fetchSourcesSpy).toHaveBeenCalledTimes(1);
+  expect(fetchTreeSpy).toHaveBeenCalledTimes(1);
+  viewA.unmount();
+
+  // Case B: Delayed initial settings GET resolves after opening picker and typing into Database form.
+  let releaseGet!: () => void;
+  const delayedDoc = serviceDoc();
+  const delayedMade = stubService(delayedDoc);
+  const delayedBaseFetch = globalThis.fetch;
+  let firstGetHeld = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/settings/tailnets")) return new Response(JSON.stringify([]));
+      if (url.includes(SAVE) && (!init?.method || init.method === "GET") && firstGetHeld) {
+        firstGetHeld = false;
+        await new Promise<void>((resolve) => {
+          releaseGet = resolve;
+        });
+      }
+      return delayedBaseFetch(input, init);
+    }),
+  );
+
+  renderCard();
+  expect(await screen.findByText("Loading settings…")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Link a repository" }));
+  await screen.findByLabelText("Connected repository");
+  await user.click(await screen.findByRole("button", { name: "Connect a database" }));
+  fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "delayed.example.com" } });
+
+  act(() => releaseGet());
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  expect(screen.getByLabelText("Connected repository")).toBeInTheDocument();
+  expect(screen.getByLabelText("Server name")).toHaveValue("delayed.example.com");
+  expect(delayedMade.saves).toEqual([]);
+});
+
+it("resets local drafts, status and pending timers on viewer switch without replaying edits as the next viewer", async () => {
+  const user = userEvent.setup();
+  const OTHER_USER = "user-next-viewer";
+  const made = stubService(serviceDoc());
+  made.refusals.stop_at = { status: 422, detail: "Stop refused." };
+
+  const { Wrapper } = liveWrapper();
+  const view = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: Wrapper });
+  const stopAt = await screen.findByRole("combobox", { name: "Stop at" });
+  const linear = screen.getByRole("textbox", { name: "Linear" });
+
+  await user.selectOptions(stopAt, "pr");
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Stop refused."));
+
+  vi.useFakeTimers();
+  fireEvent.change(linear, { target: { value: "owner-secret-draft" } });
+  expect(linear).toHaveValue("owner-secret-draft");
+
+  // Switch viewer inside the same wrapper before the 600 ms debounce fires.
+  view.rerender(<LoopSettingsCard folder={folder({ owner_id: OTHER_USER })} userId={OTHER_USER} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+
+  const nextLinear = await screen.findByRole("textbox", { name: "Linear" });
+  expect(nextLinear).toHaveValue("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made.saves.filter((s) => s.path === `${SAVE}/linear`)).toEqual([]);
+});
+
+it("aborts unsent model/effort continuations on viewer switch while keeping same-viewer lane-switch continuations intact", async () => {
+  const user = userEvent.setup();
+  const OTHER_USER = "user-next-viewer";
+
+  // Case A: Viewer switches in the same wrapper while CLI write is held -> model/effort continuations must not fire.
+  let releaseCli!: () => void;
+  const docA = serviceDoc();
+  const madeA = stubService(docA);
+  const baseFetchA = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        madeA.saves.push({ path, body });
+        await new Promise<void>((resolve) => {
+          releaseCli = resolve;
+        });
+        return new Response(JSON.stringify(madeA.doc));
+      }
+      return baseFetchA(input, init);
+    }),
+  );
+
+  const { Wrapper: WrapperA } = liveWrapper();
+  const viewA = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: WrapperA });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(madeA.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+
+  viewA.rerender(<LoopSettingsCard folder={folder({ owner_id: OTHER_USER })} userId={OTHER_USER} />);
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(madeA.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]);
+  viewA.unmount();
+
+  // Case B: Same viewer switches from lane-a to lane-b while lane-a's CLI write is held -> continuations still finish.
+  let releaseLaneCli!: () => void;
+  const docB = serviceDoc({ lane: "lane-a" });
+  const madeB = stubService(docB);
+  const baseFetchB = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string; lane?: string };
+        madeB.saves.push({ path, body });
+        await new Promise<void>((resolve) => {
+          releaseLaneCli = resolve;
+        });
+        return new Response(JSON.stringify(madeB.doc));
+      }
+      return baseFetchB(input, init);
+    }),
+  );
+
+  const { Wrapper: WrapperB } = liveWrapper();
+  const viewB = render(<LoopSettingsCard folder={folder()} userId={USER} lane="lane-a" />, { wrapper: WrapperB });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() =>
+    expect(madeB.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex", lane: "lane-a" } }]),
+  );
+
+  viewB.rerender(<LoopSettingsCard folder={folder()} userId={USER} lane="lane-b" />);
+  act(() => releaseLaneCli());
+  await waitFor(() =>
+    expect(madeB.saves).toEqual([
+      { path: `${SAVE}/cli`, body: { value: "codex", lane: "lane-a" } },
+      { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol", lane: "lane-a" } },
+      { path: `${SAVE}/effort`, body: { value: "", lane: "lane-a" } },
+    ]),
+  );
+});
+
+it("stops writes on real ViewerQueryClient account transition and rereads + surfaces partial batch on owner return", async () => {
+  const user = userEvent.setup();
+  const WF_REAL = "f0000000-0000-4000-8000-000000000091";
+  const SAVE_REAL = `/refinement/workflows/${WF_REAL}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-account", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseCli!: () => void;
+  let activeAccount = USER;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const reads: { account: string; path: string }[] = [];
+  const saves: { account: string; path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      }
+      if (path.includes("/credentials")) {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ account: activeAccount, path, body });
+        if (path === `${SAVE_REAL}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_REAL}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      reads.push({ account: activeAccount, path });
+      const doc = serviceDoc({
+        wfOverrides: {
+          cli: { workflow: WF_REAL, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+          model: { workflow: WF_REAL, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+        },
+      });
+      return new Response(JSON.stringify(doc));
+    }),
+  );
+
+  const wfFolder = (owner: string) => folder({ folder_id: WF_REAL, owner_id: owner });
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={wfFolder(identity.userId)} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+
+  // Pending debounced draft + in-flight CLI batch when switching to another account via ViewerQueryClient.
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByRole("textbox", { name: "Linear" }), { target: { value: "STA-secret" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Agent CLI" }), { target: { value: "codex" } });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } }]);
+
+  activeAccount = otherId.userId;
+  view.rerender(tree(otherId));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+
+  // Other account sees clean state, no alert, and owner's debounced Linear draft was never sent.
+  expect(await screen.findByRole("textbox", { name: "Linear" })).toHaveValue("");
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // In-flight CLI write now commits on server; dependent model/effort writes must NOT fire under other account.
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Owner returns under ViewerQueryClient -> fresh GET rereads partial server state and surfaces interruption.
+  activeAccount = ownerId.userId;
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+  // Auto-repair stayed suppressed so the owner sees and explicitly recovers the partial configuration.
+  expect(saves).toEqual([{ account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } }]);
+  expect(reads.filter((r) => r.account === USER && r.path === SAVE_REAL)).toHaveLength(2);
+
+  // Owner recovers by selecting a compatible model -> notice clears and Saved shows.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(saves).toEqual([
+    { account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } },
+    { account: USER, path: `${SAVE_REAL}/model`, body: { value: "gpt-6.2-sol" } },
+  ]);
+});
+
+it("marks shared-client settings stale without fetching under the new viewer and rereads partial save on owner return", async () => {
+  const user = userEvent.setup();
+  const WF_SHARED = "f0000000-0000-4000-8000-000000000092";
+  const SAVE_SHARED = `/refinement/workflows/${WF_SHARED}/settings`;
+  const OTHER_USER = "user-shared-client-other";
+
+  let releaseCli!: () => void;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const reads: string[] = [];
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      }
+      if (path.includes("/credentials")) {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_SHARED}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_SHARED}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      reads.push(path);
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_SHARED, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_SHARED, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const sharedClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  const { Wrapper } = liveWrapper(sharedClient);
+  const view = render(<LoopSettingsCard folder={folder({ folder_id: WF_SHARED })} userId={USER} />, { wrapper: Wrapper });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_SHARED}/cli`, body: { value: "codex" } }]));
+
+  view.rerender(<LoopSettingsCard folder={folder({ folder_id: WF_SHARED, owner_id: OTHER_USER })} userId={OTHER_USER} />);
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  const readsWhileOther = reads.length;
+
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  // No write and no background reread while the other viewer is active.
+  expect(saves).toEqual([{ path: `${SAVE_SHARED}/cli`, body: { value: "codex" } }]);
+  expect(reads.length).toBe(readsWhileOther);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Owner returns on the same QueryClient -> stale invalidation triggers fresh GET of partial state + alert.
+  view.rerender(<LoopSettingsCard folder={folder({ folder_id: WF_SHARED })} userId={USER} />);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("rereads and surfaces a late partial CLI commit when A returns under keyed ViewerQueryClient before the original POST resolves", async () => {
+  const user = userEvent.setup();
+  const WF_LATE = "f0000000-0000-4000-8000-000000000093";
+  const SAVE_LATE = `/refinement/workflows/${WF_LATE}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-late", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseCli!: () => void;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      }
+      if (path.includes("/credentials")) {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_LATE}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_LATE}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_LATE, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_LATE, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const wfFolder = (owner: string) => folder({ folder_id: WF_LATE, owner_id: owner });
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={wfFolder(identity.userId)} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LATE}/cli`, body: { value: "codex" } }]));
+
+  // Switch A -> B -> A while the original CLI POST is STILL held in flight.
+  view.rerender(tree(otherId));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("claude"));
+
+  // Now the original CLI POST commits on the server -> fresh A mount must reread partial state and show alert,
+  // with zero model/effort continuation and zero automatic repair.
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+  expect(saves).toEqual([{ path: `${SAVE_LATE}/cli`, body: { value: "codex" } }]);
+
+  // Owner explicitly recovers -> alert clears and Saved appears.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(saves).toEqual([
+    { path: `${SAVE_LATE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE_LATE}/model`, body: { value: "gpt-6.2-sol" } },
+  ]);
+});
+
+it("keeps linked-workflow interruption alert visible on return and prevents auto-repair when server commits before POST response", async () => {
+  const user = userEvent.setup();
+  const WF_LINKED = "f0000000-0000-4000-8000-000000000094";
+  const SAVE_LINKED = `/refinement/workflows/${WF_LINKED}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-linked", displayName: "Other", role: "contributor" as const, canReview: false };
+  const linkedRepo = { source_id: "s1", full_name: "org/repo", folder: "", linked_at: "2026-12-25T10:00:00Z" };
+
+  let releaseCli!: () => void;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_LINKED}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_LINKED}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_LINKED, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_LINKED, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const wfFolder = (owner: string) => folder({ folder_id: WF_LINKED, owner_id: owner, refinement: { repository: linkedRepo } });
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={wfFolder(identity.userId)} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  // Case 1: Linked workflow -> owner starts CLI save, switches A -> B -> CLI commits -> returns to A.
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
+
+  view.rerender(tree(otherId));
+  await screen.findByText("Loop settings");
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Owner returns to linked workflow -> expanded section and interruption alert are visible immediately.
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.unmount();
+
+  // Case 2: Server commits CLI before POST response arrives, while A returns under keyed ViewerQueryClient -> no rogue auto-repair.
+  serverCli = "claude";
+  serverModel = "claude-opus-5-5";
+  saves.length = 0;
+  const view2 = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
+
+  view2.rerender(tree(otherId));
+  await screen.findByText("Loop settings");
+  serverCli = "codex";
+  view2.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(saves.map((s) => s.path)).toEqual([`${SAVE_LINKED}/cli`]);
+
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(saves.map((s) => s.path)).toEqual([`${SAVE_LINKED}/cli`]);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("cancels an in-flight pre-commit GET when a late interrupted CLI save settles after A returns", async () => {
+  const user = userEvent.setup();
+  const WF_GET = "f0000000-0000-4000-8000-000000000095";
+  const SAVE_GET = `/refinement/workflows/${WF_GET}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-get", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseCli!: () => void;
+  let releaseStaleGet!: () => void;
+  let holdNextOwnerGet = false;
+  let serverCli = "claude";
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_GET}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      if (holdNextOwnerGet) {
+        holdNextOwnerGet = false;
+        const snapshotCli = serverCli;
+        await new Promise<void>((resolve) => {
+          releaseStaleGet = resolve;
+        });
+        return new Response(
+          JSON.stringify(
+            serviceDoc({
+              wfOverrides: {
+                cli: { workflow: WF_GET, value: snapshotCli, set: snapshotCli !== "claude", inherited_from: snapshotCli === "claude" ? "default" : "workflow" },
+              },
+            }),
+          ),
+        );
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_GET, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_GET, owner_id: identity.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_GET}/cli`, body: { value: "codex" } }]));
+
+  // Switch A -> B -> A while CLI POST is still held; hold A's pre-commit GET too.
+  view.rerender(tree(otherId));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  holdNextOwnerGet = true;
+  view.rerender(tree(ownerId));
+  await screen.findByText("Loading settings…");
+
+  // CLI commits and triggers cancelRefetch=true fresh GET; then the older pre-commit GET resolves late with "claude".
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  act(() => releaseStaleGet());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Stale pre-commit GET must NOT overwrite committed "codex", and interruption alert stays visible.
+  expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex");
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(saves).toEqual([{ path: `${SAVE_GET}/cli`, body: { value: "codex" } }]);
+});
+
+it("pre-fills owner workflow defaults for number and Brief while keeping inherited lane defaults in placeholders", async () => {
+  stubService(serviceDoc());
+  const wfView = renderCard();
+
+  const wfBrief = await screen.findByRole("textbox", { name: "Brief" });
+  expect(wfBrief).toHaveValue(DEFAULT_BRIEF);
+  expect(wfBrief).toHaveAttribute("placeholder", "Cleared, the brief goes back to the default.");
+  expect(screen.getByRole("textbox", { name: "Compact at" })).toHaveValue("80");
+  expect(screen.getByRole("textbox", { name: "Linear" })).toHaveValue("");
+  wfView.unmount();
+
+  stubService(serviceDoc({ lane: "mac" }));
+  renderCard({}, "mac");
+
+  const laneBrief = await screen.findByRole("textbox", { name: "Brief" });
+  expect(laneBrief).toHaveValue("");
+  expect(laneBrief).toHaveAttribute("placeholder", DEFAULT_BRIEF);
+  const laneCompact = screen.getByRole("textbox", { name: "Compact at" });
+  expect(laneCompact).toHaveValue("");
+  expect(laneCompact).toHaveAttribute("placeholder", "Same as Rex lanes: 80");
+});
+
+it("keeps same-owner debounced Compact at and in-flight CLI refusals visible in the expanded section and supports explicit retry", async () => {
+  const user = userEvent.setup();
+  const OWNER_EXPANDED = "user-expanded-owner";
+
+  // Case 1: Same owner types an invalid debounced Compact at edit -> refusal stays visible with rejected draft preserved -> explicit retry clears it.
+  const made1 = stubService(serviceDoc());
+  made1.refusals["compact_at"] = { status: 422, detail: "Compact at is a percent of the context window, 1 to 100." };
+  const view1 = renderCard({ owner_id: OWNER_EXPANDED }, undefined, OWNER_EXPANDED);
+  const compact = await screen.findByRole("textbox", { name: "Compact at" });
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+
+  vi.useFakeTimers();
+  fireEvent.change(compact, { target: { value: "999" } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(700);
+  });
+  vi.useRealTimers();
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Not saved: Compact at is a percent of the context window, 1 to 100.",
+    ),
+  );
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Compact at" })).toHaveValue("999");
+
+  delete made1.refusals["compact_at"];
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByRole("textbox", { name: "Compact at" }), { target: { value: "75" } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(700);
+  });
+  vi.useRealTimers();
+
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made1.saves).toEqual([
+    { path: `${SAVE}/compact_at`, body: { value: "999" } },
+    { path: `${SAVE}/compact_at`, body: { value: "75" } },
+  ]);
+  view1.unmount();
+
+  // Case 2: Same owner triggers an in-flight CLI save -> 422 refusal stays visible -> explicit retry recovers.
+  let releaseCli!: () => void;
+  let refuseFirstCli = true;
+  const made2 = stubService(serviceDoc());
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === `${SAVE}/cli` && init?.method === "POST" && refuseFirstCli) {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        made2.saves.push({ path, body });
+        await new Promise<void>((resolve) => {
+          releaseCli = resolve;
+        });
+        refuseFirstCli = false;
+        return new Response(JSON.stringify({ detail: "CLI change refused." }), { status: 422 });
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  renderCard({ owner_id: OWNER_EXPANDED }, undefined, OWNER_EXPANDED);
+  const cliSelect = await screen.findByRole("combobox", { name: "Agent CLI" });
+  await user.selectOptions(cliSelect, "codex");
+  await waitFor(() => expect(made2.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
+
+  act(() => releaseCli());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI change refused."),
+  );
+  expect(screen.getByRole("alert")).toBeVisible();
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made2.saves).toEqual([
+    { path: `${SAVE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
+    { path: `${SAVE}/effort`, body: { value: "" } },
+  ]);
+});
+
+it("keeps load failure and Retry visible and operable for a workflow with a linked repository", async () => {
+  const user = userEvent.setup();
+  const linkedRepo = { source_id: "src-linked", full_name: "acme/toolkit", folder: "pkg", linked_at: "2026-12-25T10:00:00Z" };
+  const made = stubService(serviceDoc());
+  made.down = true;
+  renderCard({ owner_id: "user-linked-503", refinement: { repository: linkedRepo } }, undefined, "user-linked-503");
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Refinement is unavailable. Try again later.");
+  expect(alert).toBeVisible();
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(retry).toBeVisible();
+
+  made.down = false;
+  await user.click(retry);
+  expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("serializes same-owner saves across ViewerQueryClient A->B->A replacement without cross-account writes", async () => {
+  const user = userEvent.setup();
+  const WF_CHAIN = "f0000000-0000-4000-8000-000000000097";
+  const SAVE_CHAIN = `/refinement/workflows/${WF_CHAIN}/settings`;
+  const ownerId = { userId: "user-chain-owner", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-chain-other", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let activeAccount = ownerId.userId;
+  let releaseFirst!: () => void;
+  let firstHeld = true;
+  let serverStopAt = "plan";
+  const saves: { account: string; path: string; body: { value: string } }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ account: activeAccount, path, body });
+        if (path === `${SAVE_CHAIN}/stop_at` && firstHeld) {
+          firstHeld = false;
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        serverStopAt = body.value;
+        return new Response(JSON.stringify(serviceDoc({ wfOverrides: { stop_at: { workflow: WF_CHAIN, value: serverStopAt, set: true, inherited_from: "workflow" } } })));
+      }
+      return new Response(JSON.stringify(serviceDoc({ wfOverrides: { stop_at: { workflow: WF_CHAIN, value: serverStopAt, set: true, inherited_from: "workflow" } } })));
+    }),
+  );
+
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_CHAIN, owner_id: identity.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Stop at" }), "pr");
+  await waitFor(() => expect(saves).toEqual([{ account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "pr" } }]));
+
+  // Switch A -> B -> A under ViewerQueryClient while first POST is still in flight; B makes zero writes.
+  activeAccount = otherId.userId;
+  view.rerender(tree(otherId));
+  await screen.findByRole("combobox", { name: "Stop at" });
+  expect(saves).toHaveLength(1);
+
+  activeAccount = ownerId.userId;
+  view.rerender(tree(ownerId));
+  const returnedStopAt = await screen.findByRole("combobox", { name: "Stop at" });
+
+  // Returning owner picks a newer choice before the retired client's POST settles; it must wait in chain.
+  await user.selectOptions(returnedStopAt, "plan");
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "pr" } }]);
+
+  // Once the older POST settles, the newer choice dispatches strictly after it and wins on the server.
+  act(() => releaseFirst());
+  await waitFor(() =>
+    expect(saves).toEqual([
+      { account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "pr" } },
+      { account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "plan" } },
+    ]),
+  );
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(serverStopAt).toBe("plan");
+});
+
+it("clears legacy agent dirty marker on card unmount and field unmount alone without disturbing other mounted drafts or timers", async () => {
+  const user = userEvent.setup();
+  const LEGACY_USER = "user-legacy-dirty";
+  const legacyDoc = () =>
+    serviceDoc({
+      extraWorkflow: [
+        rec("legacy_agent", "agent", {
+          label: "Legacy agent",
+          choices: CLI_CHOICES,
+          value: { cli: "claude", model: "claude-opus-5-5", effort: "" },
+          set: true,
+          inherited_from: "workflow",
+        }),
+      ],
+    });
+
+  // Case A: Abandon legacy Harness draft (no model picked) -> unmount card -> remount on same QueryClient -> later save shows Saved.
+  stubService(legacyDoc());
+  const { Wrapper, client } = liveWrapper();
+  const view1 = render(<LoopSettingsCard folder={folder({ owner_id: LEGACY_USER })} userId={LEGACY_USER} />, { wrapper: Wrapper });
+  const harness1 = await screen.findByLabelText("Harness");
+  await user.selectOptions(harness1, "codex");
+  view1.unmount();
+
+  render(<LoopSettingsCard folder={folder({ owner_id: LEGACY_USER })} userId={LEGACY_USER} />, { wrapper: Wrapper });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Stop at" }), "pr");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  cleanup();
+
+  // Case B: Field unmount alone (legacy row removed on live refetch while card stays mounted + another field has active debounce timer).
+  const docB = legacyDoc();
+  const madeB = stubService(docB);
+  const { Wrapper: WrapperB } = liveWrapper(client);
+  render(<LoopSettingsCard folder={folder({ owner_id: LEGACY_USER })} userId={LEGACY_USER} />, { wrapper: WrapperB });
+  const harnessB = await screen.findByLabelText("Harness");
+  const linearB = screen.getByRole("textbox", { name: "Linear" });
+
+  vi.useFakeTimers();
+  fireEvent.change(harnessB, { target: { value: "codex" } });
+  fireEvent.change(linearB, { target: { value: "STA-keep-timer" } });
+
+  // Remove ONLY legacy_agent from the server doc and trigger a live refresh so only that SettingRow unmounts.
+  madeB.doc = serviceDoc();
+  act(() => {
+    emitChange([`refinement:${WF}`]);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(700);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(screen.queryByLabelText("Harness")).toBeNull());
+
+  // Linear's pending debounced save must still fire and finish with Saved. (legacy_agent dirty marker cleared without touching Linear).
+  await waitFor(() =>
+    expect(madeB.saves).toContainEqual({ path: `${SAVE}/linear`, body: { value: "STA-keep-timer" } }),
+  );
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+});
+
+it("surfaces interruption notice when an in-flight model POST fails after account switch following an accepted CLI step", async () => {
+  const user = userEvent.setup();
+  const WF_FAIL_SWITCH = "f0000000-0000-4000-8000-000000000098";
+  const SAVE_FS = `/refinement/workflows/${WF_FAIL_SWITCH}/settings`;
+  const ownerId = { userId: "user-fs-owner", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-fs-other", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseModel!: () => void;
+  let failModelOnce = true;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const saves: { path: string; body: { value: string } }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_FS}/cli`) {
+          serverCli = body.value;
+          return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+        }
+        if (path === `${SAVE_FS}/model` && failModelOnce) {
+          failModelOnce = false;
+          await new Promise<void>((resolve) => {
+            releaseModel = resolve;
+          });
+          return new Response(JSON.stringify({ detail: "Model refused during switch." }), { status: 422 });
+        }
+        if (path === `${SAVE_FS}/model`) serverModel = body.value;
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_FAIL_SWITCH, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_FAIL_SWITCH, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_FAIL_SWITCH, owner_id: ownerId.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() =>
+    expect(saves).toEqual([
+      { path: `${SAVE_FS}/cli`, body: { value: "codex" } },
+      { path: `${SAVE_FS}/model`, body: { value: "gpt-6.2-sol" } },
+    ]),
+  );
+
+  // Account switches while model POST is in flight; model POST then fails with 422.
+  view.rerender(tree(otherId));
+  await screen.findByText("Loop settings");
+  act(() => releaseModel());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Returning owner must see interruption alert and zero rogue auto-repair, then recover cleanly.
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+  expect(saves).toHaveLength(2);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("carries pending CLI refusal, retirement before first POST, partial retirement, chained model/effort and recovery across ViewerQueryClient replacements", async () => {
+  const user = userEvent.setup();
+  const WF_X = "f0000000-0000-4000-8000-000000000099";
+  const SAVE_X = `/refinement/workflows/${WF_X}/settings`;
+  const ownerBase = { userId: "user-xclient-dep", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const ownerPromoted = { userId: "user-xclient-dep", displayName: "Owner", role: "admin" as const, canReview: true };
+  const ownerAgain = { userId: "user-xclient-dep", displayName: "Owner", role: "contributor" as const, canReview: false };
+
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  let serverEffort = "";
+  let releaseCli!: () => void;
+  let cliMode: "refuse" | "succeed" = "refuse";
+  let holdCli = true;
+  let releaseModel!: () => void;
+  let holdModel = false;
+  const saves: { path: string; body: { value: string } }[] = [];
+
+  const currentDoc = () =>
+    serviceDoc({
+      wfOverrides: {
+        cli: { workflow: WF_X, value: serverCli, set: true, inherited_from: "workflow" },
+        model: { workflow: WF_X, value: serverModel, set: true, inherited_from: "workflow" },
+        effort: { workflow: WF_X, value: serverEffort, set: Boolean(serverEffort), inherited_from: serverEffort ? "workflow" : "default" },
+      },
+    });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_X}/cli`) {
+          if (holdCli) {
+            holdCli = false;
+            await new Promise<void>((resolve) => {
+              releaseCli = resolve;
+            });
+          }
+          if (cliMode === "refuse") {
+            return new Response(JSON.stringify({ detail: "CLI refused on old client." }), { status: 422 });
+          }
+          serverCli = body.value;
+          return new Response(JSON.stringify(currentDoc()));
+        }
+        if (path === `${SAVE_X}/model`) {
+          if (holdModel) {
+            holdModel = false;
+            await new Promise<void>((resolve) => {
+              releaseModel = resolve;
+            });
+          }
+          serverModel = body.value;
+          return new Response(JSON.stringify(currentDoc()));
+        }
+        if (path === `${SAVE_X}/effort`) {
+          serverEffort = body.value;
+          return new Response(JSON.stringify(currentDoc()));
+        }
+      }
+      return new Response(JSON.stringify(currentDoc()));
+    }),
+  );
+
+  const tree = (identity: typeof ownerBase | typeof ownerPromoted) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_X, owner_id: ownerBase.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  // Case 1: Old client CLI batch refuses after ViewerQueryClient role/canReview replacement;
+  // chained model -> effort queued on the replacement client both skip with a non-sensitive notice (never Saving/Saved).
+  const view = render(tree(ownerBase));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "codex" } }]));
+
+  view.rerender(tree(ownerPromoted));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "claude-sonnet-5-5");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "high");
+
+  act(() => releaseCli());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI refused on old client."),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "codex" } }]);
+
+  // Independent recovery on the replacement client succeeds and clears the dependency notice.
+  cliMode = "succeed";
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(serverCli).toBe("codex");
+  expect(serverModel).toBe("gpt-6.2-sol");
+
+  // Case 2: Old client CLI batch retires before its first POST (queued behind a held model POST);
+  // a dependent effort queued on the next client skips with the notice rather than running against stale state.
+  saves.length = 0;
+  holdModel = true;
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "gpt-6.2-mini" } }]));
+  // Queue a CLI batch behind the held model POST; it has not made its first POST when client retires.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "claude");
+
+  view.rerender(tree(ownerAgain));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Effort" }), "medium");
+
+  act(() => releaseModel());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Earlier agent change did not save; choose again."),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  // Neither the retired CLI batch nor the dependent effort batch posted.
+  expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "gpt-6.2-mini" } }]);
+
+  // Case 3: Partial CLI retirement (CLI POST succeeds before model/effort run); chained model -> effort on the
+  // replacement client both skip with interruption banner, zero stale POSTs/repair, and independent recovery works.
+  saves.length = 0;
+  holdCli = true;
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "claude");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "claude" } }]));
+
+  view.rerender(tree(ownerPromoted));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "high");
+
+  act(() => releaseCli());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Not saved: Account changed during a save; review the current settings and choose again.",
+    ),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "claude" } }]);
+
+  // Independent model recovery clears the interruption notice cleanly (and enables subsequent same-client edits).
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "claude-opus-5-5");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(serverCli).toBe("claude");
+  expect(serverModel).toBe("claude-opus-5-5");
+
+  // Case 4: Partial model+effort retirement (model POST succeeds on retiring client before incompatible-effort clear runs);
+  // dependent effort queued on the replacement client skips, interruption banner surfaces, and independent recovery succeeds.
+  saves.length = 0;
+  // First set an effort ("max") that claude-sonnet-5-5 does not support (only ["low", "high"]), so switching to
+  // claude-sonnet-5-5 queues a 2-step batch [["model", "claude-sonnet-5-5"], ["effort", ""]].
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "max");
+  await waitFor(() => expect(serverEffort).toBe("max"));
+  saves.length = 0;
+  holdModel = true;
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "claude-sonnet-5-5");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "claude-sonnet-5-5" } }]));
+
+  view.rerender(tree(ownerAgain));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Effort" }), "low");
+
+  act(() => releaseModel());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Not saved: Account changed during a save; review the current settings and choose again.",
+    ),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "claude-sonnet-5-5" } }]);
+
+  // Independent effort recovery clears the interruption notice cleanly.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "high");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(serverEffort).toBe("high");
+});
+
+it("keeps Sign-in or key credentials enabled for resolved lane CLI during pending clear, all-default Plugins, and disables for shared readers and unknown lane CLIs", async () => {
+  const user = userEvent.setup();
+  let releaseCli!: () => void;
+  let holdCli = true;
+  const creds = {
+    clis: [
+      { cli: "codex", credentials: [{ credential_id: "c1", label: "Codex key", kind: "api_key" }], default_id: "c1", default_problem: null },
+      { cli: "antigravity-cli", credentials: [{ credential_id: "c2", label: "Agy login", kind: "sign_in" }], default_id: "c2", default_problem: null },
+    ],
+    choices: [],
+    picks: [],
+  };
+
+  // Case A: Owner on a lane overriding CLI clears back to workflow ("") -> local.cli === "" while POST is in flight;
+  // Sign-in or key stays visible and switches to the workflow's resolved CLI ("codex").
+  const laneDoc = serviceDoc({
+    lane: "mac",
+    wfOverrides: {
+      cli: { value: "codex", set: true, inherited_from: "workflow" },
+      model: { value: "gpt-6.2-sol", set: true, inherited_from: "workflow" },
+    },
+    laneOverrides: {
+      cli: { value: "agy", set: true, inherited_from: "lane" },
+      model: { value: "gemini-4-neon", set: true, inherited_from: "lane" },
+    },
+  });
+  let credReads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) {
+        credReads += 1;
+        return new Response(JSON.stringify(creds));
+      }
+      if (init?.method === "POST") {
+        if (path.endsWith("/settings/cli") && holdCli) {
+          holdCli = false;
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+        }
+        return new Response(JSON.stringify(laneDoc));
+      }
+      return new Response(JSON.stringify(laneDoc));
+    }),
+  );
+
+  const { Wrapper } = liveWrapper();
+  render(<LoopSettingsCard folder={folder()} userId={USER} lane="mac" />, { wrapper: Wrapper });
+  expect(await screen.findByRole("group", { name: "Sign-in or key" })).toBeVisible();
+  expect(credReads).toBeGreaterThan(0);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "");
+  const credGroup = screen.getByRole("group", { name: "Sign-in or key" });
+  expect(credGroup).toBeVisible();
+  expect(within(credGroup).getAllByRole("option", { name: /Codex key/ })).toHaveLength(4);
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  cleanup();
+
+  // Case B: Shared viewer never queries credentials or renders Sign-in or key.
+  const sharedMade = stubService(laneDoc, { owner: false, credentials: creds });
+  renderCard({ owner_id: "someone-else" }, "mac", USER);
+  expect(await screen.findByText("Antigravity (agy)")).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(sharedMade.credReads).toBe(0);
+  cleanup();
+
+  // Case C: Lane overriding with an unsupported/unknown CLI disables credentials even when workflow CLI is supported.
+  const unknownLaneDoc = serviceDoc({
+    lane: "mac",
+    wfOverrides: { cli: { value: "codex", set: true, inherited_from: "workflow" } },
+    laneOverrides: { cli: { value: "custom-cli", set: true, inherited_from: "lane" } },
+  });
+  const unknownMade = stubService(unknownLaneDoc, { credentials: creds });
+  renderCard({}, "mac", USER);
+  expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toHaveValue("custom-cli");
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(unknownMade.credReads).toBe(0);
+  cleanup();
+
+  // Case D: All-default lane keeps credentials enabled so the Plugins pick loads.
+  const defaultDoc = serviceDoc({ lane: "mac" });
+  const defaultMade = stubService(defaultDoc, {
+    credentials: {
+      ...creds,
+      picks: [{ plugin: "workflow-refinement", role: "builder", agent: { cli: "codex", model: "gpt-6.2-sol", effort: "high" }, credential: { credential_id: "c1", label: "Codex key", kind: "api_key" }, problem: null }],
+    },
+  });
+  renderCard({}, "mac", USER);
+  expect(await screen.findByRole("group", { name: "Sign-in or key" })).toBeVisible();
+  expect(defaultMade.credReads).toBeGreaterThan(0);
+});
+
+it("resets own withheld typed settings, cancels pending typed saves, surfaces refusal, and hides reset on inherited or shared views", async () => {
+  const OWNER_W = "owner-withheld";
+  const withheld = { code: "outside_folder", summary: "It holds a line that does not read as a folder inside the repository." };
+
+  // Workflow own withheld extras: refusal surfaces alert, retry clears via Use the default.
+  const wfDoc = serviceDoc({ wfOverrides: { extras: { set: true, inherited_from: "workflow", withheld } } });
+  const wfMade = stubService(wfDoc);
+  wfMade.refusals.extras = { status: 422, detail: "Refinement service refused clear." };
+  const user = userEvent.setup();
+  renderCard({ owner_id: OWNER_W }, undefined, OWNER_W);
+  const wfGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
+  expect(within(wfGroup).getByRole("button", { name: "Replace" })).toBeVisible();
+  const wfReset = within(wfGroup).getByRole("button", { name: "Use the default" });
+  await user.click(wfReset);
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Refinement service refused clear."));
+  expect(wfMade.saves).toEqual([{ path: `${SAVE}/extras`, body: { value: "" } }]);
+
+  delete wfMade.refusals.extras;
+  await user.click(within(wfGroup).getByRole("button", { name: "Use the default" }));
+  await waitFor(() => expect(wfMade.saves).toHaveLength(2));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  cleanup();
+
+  // Lane own withheld extras: Replace -> type pending draft -> Use the workflow's cancels pending timer and posts "".
+  const laneDoc = serviceDoc({
+    lane: "mac",
+    wfOverrides: { extras: { set: true, inherited_from: "workflow" } },
+    laneOverrides: { extras: { set: true, inherited_from: "lane", withheld } },
+    texts: [{ lane: null, field: "extras", value: "skills/core" }],
+  });
+  const laneMade = stubService(laneDoc);
+  laneMade.refusals.extras = { status: 422, detail: "Could not clear lane override." };
+  renderCard({ owner_id: OWNER_W }, "mac", OWNER_W);
+  const laneGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
+  await user.click(within(laneGroup).getByRole("button", { name: "Replace" }));
+  const box = within(laneGroup).getByRole("textbox", { name: "Skills and plugins to bundle" });
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "skills/pending" } });
+  fireEvent.click(within(laneGroup).getByRole("button", { name: "Use the workflow's" }));
+  await act(async () => {
+    vi.advanceTimersByTime(700);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Could not clear lane override."));
+  expect(laneMade.saves).toEqual([{ path: `${SAVE}/extras`, body: { value: "", lane: "mac" } }]);
+
+  delete laneMade.refusals.extras;
+  await user.click(within(laneGroup).getByRole("button", { name: "Use the workflow's" }));
+  await waitFor(() => expect(laneMade.saves).toHaveLength(2));
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  cleanup();
+
+  // Lane inheriting workflow's withheld extras: Replace stays, Use the workflow's is absent.
+  const inheritedDoc = serviceDoc({
+    lane: "mac",
+    wfOverrides: { extras: { set: true, inherited_from: "workflow", withheld } },
+    laneOverrides: { extras: { set: true, inherited_from: "workflow", withheld } },
+  });
+  stubService(inheritedDoc);
+  renderCard({ owner_id: OWNER_W }, "mac", OWNER_W);
+  const inheritedGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
+  expect(within(inheritedGroup).getByRole("button", { name: "Replace" })).toBeVisible();
+  expect(within(inheritedGroup).queryByRole("button", { name: "Use the workflow's" })).toBeNull();
+  cleanup();
+
+  // Shared viewer sees Set with no Replace or reset controls.
+  stubService(wfDoc, { owner: false });
+  renderCard({ owner_id: "someone-else" }, undefined, OWNER_W);
+  const sharedGroup = await screen.findByRole("group", { name: "Skills and plugins to bundle" });
+  expect(within(sharedGroup).getByText("Set")).toBeVisible();
+  expect(within(sharedGroup).queryByRole("button")).toBeNull();
+});
+
+it("keeps refused automatic repair suppressed across ViewerQueryClient replacement and role change during refusal until explicit correction", async () => {
+  const user = userEvent.setup();
+  const WF_R = "f0000000-0000-4000-8000-000000000095";
+  const SAVE_R = `/refinement/workflows/${WF_R}/settings`;
+  const ownerBase = { userId: "user-repair-xclient", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const ownerPromoted = { userId: "user-repair-xclient", displayName: "Owner", role: "admin" as const, canReview: true };
+  const ownerAgain = { userId: "user-repair-xclient", displayName: "Owner", role: "contributor" as const, canReview: false };
+
+  let serverCli = "codex";
+  let serverModel = "claude-opus-5-5";
+  let refuseModel = true;
+  let holdModel = false;
+  let releaseModel!: () => void;
+  const posts: { path: string; body: { value: string } }[] = [];
+  const docNow = () =>
+    serviceDoc({
+      wfOverrides: {
+        cli: { workflow: WF_R, value: serverCli, set: true, inherited_from: "workflow" },
+        model: { workflow: WF_R, value: serverModel, set: true, inherited_from: "workflow" },
+      },
+    });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        posts.push({ path, body });
+        if (path === `${SAVE_R}/model`) {
+          if (holdModel) {
+            holdModel = false;
+            await new Promise<void>((r) => { releaseModel = r; });
+          }
+          if (refuseModel) return new Response(JSON.stringify({ detail: "Model refused." }), { status: 422 });
+          serverModel = body.value;
+        }
+        if (path === `${SAVE_R}/cli`) serverCli = body.value;
+        return new Response(JSON.stringify(docNow()));
+      }
+      return new Response(JSON.stringify(docNow()));
+    }),
+  );
+
+  const tree = (identity: typeof ownerBase | typeof ownerPromoted) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_R, owner_id: ownerBase.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  // Case A: Refused auto-repair stays suppressed after ViewerQueryClient role replacement.
+  const view = render(tree(ownerBase));
+  await waitFor(() => expect(posts).toEqual([{ path: `${SAVE_R}/model`, body: { value: "gpt-6.2-sol" } }]));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Model refused."));
+  view.rerender(tree(ownerPromoted));
+  await screen.findByRole("combobox", { name: "Model" });
+  await act(async () => { await Promise.resolve(); });
+  expect(posts).toHaveLength(1);
+
+  // Explicit owner model save succeeds and clears suppression cleanly.
+  refuseModel = false;
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(serverModel).toBe("gpt-6.2-mini");
+  view.unmount();
+
+  // Case B: Role change occurs while auto-repair POST is in flight, then the POST refuses after retirement.
+  const WF_R2 = "f0000000-0000-4000-8000-000000000094";
+  const SAVE_R2 = `/refinement/workflows/${WF_R2}/settings`;
+  posts.length = 0;
+  serverModel = "claude-opus-5-5";
+  refuseModel = true;
+  holdModel = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        posts.push({ path, body });
+        if (path === `${SAVE_R2}/model`) {
+          if (holdModel) {
+            holdModel = false;
+            await new Promise<void>((r) => { releaseModel = r; });
+          }
+          if (refuseModel) return new Response(JSON.stringify({ detail: "Retired repair refused." }), { status: 422 });
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify(serviceDoc({ wfOverrides: { cli: { workflow: WF_R2, value: "codex", set: true, inherited_from: "workflow" }, model: { workflow: WF_R2, value: serverModel, set: true, inherited_from: "workflow" } } })));
+      }
+      return new Response(JSON.stringify(serviceDoc({ wfOverrides: { cli: { workflow: WF_R2, value: "codex", set: true, inherited_from: "workflow" }, model: { workflow: WF_R2, value: serverModel, set: true, inherited_from: "workflow" } } })));
+    }),
+  );
+
+  const tree2 = (identity: { userId: string; displayName: string; role: "contributor" | "admin"; canReview: boolean }, withLane = false) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_R2, owner_id: ownerBase.userId })} userId={identity.userId} />
+          {withLane ? <LoopSettingsCard folder={folder({ folder_id: WF_R2, owner_id: ownerBase.userId })} userId={identity.userId} lane="mac" /> : null}
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view2 = render(tree2(ownerBase));
+  await waitFor(() => expect(posts).toEqual([{ path: `${SAVE_R2}/model`, body: { value: "gpt-6.2-sol" } }]));
+  view2.rerender(tree2(ownerPromoted, true));
+  const wfSection2 = await screen.findByRole("region", { name: "Loop settings" });
+  const laneSection2 = await screen.findByRole("region", { name: "Loop settings for mac" });
+  await within(wfSection2).findByRole("combobox", { name: "Model" });
+  act(() => releaseModel());
+  // Active replacement workflow scope surfaces the refusal; sibling lane scope stays isolated.
+  await waitFor(() => expect(within(wfSection2).getByRole("alert")).toHaveTextContent("Not saved: Retired repair refused."));
+  expect(within(laneSection2).queryByRole("alert")).toBeNull();
+  // A subsequent successful explicit selection on the replacement view clears the carried refusal.
+  refuseModel = false;
+  await user.selectOptions(within(wfSection2).getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(within(wfSection2).getByRole("status")).toHaveTextContent("Saved."));
+  expect(within(wfSection2).queryByRole("alert")).toBeNull();
+  expect(serverModel).toBe("gpt-6.2-mini");
+  // A subsequent client replacement must not re-fire auto-repair.
+  view2.rerender(tree2(ownerAgain));
+  await screen.findByRole("combobox", { name: "Model" });
+  await act(async () => { await Promise.resolve(); });
+  expect(posts).toHaveLength(2);
+  view2.unmount();
+
+  // Case C: Account switch to a different viewer during a refused save never delivers the refusal across accounts.
+  const otherUser = { userId: "user-other-acct", displayName: "Other", role: "contributor" as const, canReview: false };
+  posts.length = 0;
+  serverModel = "claude-opus-5-5";
+  refuseModel = true;
+  holdModel = true;
+  const view3 = render(tree2(ownerBase));
+  await waitFor(() => expect(posts).toEqual([{ path: `${SAVE_R2}/model`, body: { value: "gpt-6.2-sol" } }]));
+  view3.rerender(tree2(otherUser));
+  await screen.findByRole("region", { name: "Loop settings" });
+  act(() => releaseModel());
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("preserves scoped pending agent across remounts and repeated edits without extra credential reads, isolates scopes, and skips stale effort on same-CLI model change", async () => {
+  const user = userEvent.setup();
+  const WF_P = "f0000000-0000-4000-8000-000000000093";
+  const ownerBase = { userId: "user-pending-scope", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const ownerPromoted = { userId: "user-pending-scope", displayName: "Owner", role: "admin" as const, canReview: true };
+
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  let serverEffort = "";
+  let holdCli = true;
+  let releaseCli!: () => void;
+  let holdModel = false;
+  let releaseModel!: () => void;
+  let credReads = 0;
+  const posts: { field: string; value: string; lane?: string }[] = [];
+
+  const docNow = (lane?: string) =>
+    serviceDoc({
+      lane,
+      wfOverrides: {
+        cli: { workflow: WF_P, value: serverCli, set: true, inherited_from: "workflow" },
+        model: { workflow: WF_P, value: serverModel, set: true, inherited_from: "workflow" },
+        effort: { workflow: WF_P, value: serverEffort, set: Boolean(serverEffort), inherited_from: serverEffort ? "workflow" : "default" },
+      },
+      ...(lane
+        ? {
+            laneOverrides: {
+              cli: { workflow: WF_P, lane, value: serverCli, set: true, inherited_from: "workflow" },
+              model: { workflow: WF_P, lane, value: serverModel, set: true, inherited_from: "workflow" },
+              effort: { workflow: WF_P, lane, value: serverEffort, set: Boolean(serverEffort), inherited_from: serverEffort ? "workflow" : "default" },
+            },
+          }
+        : {}),
+    });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) {
+        credReads += 1;
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+      if (init?.method === "POST") {
+        const field = path.split("/").at(-1)!;
+        const body = JSON.parse(String(init.body)) as { value: string; lane?: string };
+        posts.push({ field, value: body.value, ...(body.lane ? { lane: body.lane } : {}) });
+        if (field === "cli" && holdCli) {
+          holdCli = false;
+          await new Promise<void>((r) => { releaseCli = r; });
+        }
+        if (field === "model" && holdModel) {
+          holdModel = false;
+          await new Promise<void>((r) => { releaseModel = r; });
+        }
+        if (field === "cli") serverCli = body.value;
+        if (field === "model") serverModel = body.value;
+        if (field === "effort") serverEffort = body.value;
+        return new Response(JSON.stringify(docNow(body.lane)));
+      }
+      const lane = new URL(`http://x${path}`).searchParams.get("lane") ?? undefined;
+      return new Response(JSON.stringify(docNow(lane)));
+    }),
+  );
+
+  // Case A: Repeated changes while Saving update immediately, remount preserves pending Codex models with 0 new cred reads, and lane scope stays isolated.
+  const { Wrapper } = liveWrapper();
+  const view = render(
+    <>
+      <LoopSettingsCard folder={folder({ folder_id: WF_P, owner_id: ownerBase.userId })} userId={ownerBase.userId} />
+      <LoopSettingsCard folder={folder({ folder_id: WF_P, owner_id: ownerBase.userId })} userId={ownerBase.userId} lane="mac" />
+    </>,
+    { wrapper: Wrapper },
+  );
+  const wfSection = await screen.findByRole("region", { name: "Loop settings" });
+  const laneSection = await screen.findByRole("region", { name: "Loop settings for mac" });
+  const wfCli = await within(wfSection).findByRole("combobox", { name: "Agent CLI" });
+  await within(laneSection).findByRole("combobox", { name: "Agent CLI" });
+  const initialCredReads = credReads;
+
+  await user.selectOptions(wfCli, "codex");
+  await waitFor(() => expect(posts).toEqual([{ field: "cli", value: "codex" }]));
+  expect(within(wfSection).getByRole("status")).toHaveTextContent("Saving…");
+  // Sibling lane scope remains isolated while workflow CLI is pending.
+  expect(within(laneSection).getByRole("combobox", { name: "Agent CLI" })).toHaveValue("");
+  expect(within(laneSection).queryByRole("status")).toBeNull();
+
+  // Repeated changes while status remains "Saving…" update optimistic selects immediately with zero new credential reads.
+  await user.selectOptions(within(wfSection).getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  expect(within(wfSection).getByRole("combobox", { name: "Model" })).toHaveValue("gpt-6.2-mini");
+  await user.selectOptions(within(wfSection).getByRole("combobox", { name: "Effort" }), "medium");
+  expect(within(wfSection).getByRole("combobox", { name: "Effort" })).toHaveValue("medium");
+  expect(credReads).toBe(initialCredReads);
+
+  // Remount workflow card while CLI is still held: shows Codex + gpt-6.2-mini + medium.
+  view.unmount();
+  render(<LoopSettingsCard folder={folder({ folder_id: WF_P, owner_id: ownerBase.userId })} userId={ownerBase.userId} />, { wrapper: Wrapper });
+  expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex");
+  const remountedModel = screen.getByRole("combobox", { name: "Model" });
+  expect(remountedModel).toHaveValue("gpt-6.2-mini");
+  expect(within(remountedModel).queryByRole("option", { name: "claude-sonnet-5-5" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Effort" })).toHaveValue("medium");
+
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(posts).toEqual([
+    { field: "cli", value: "codex" },
+    { field: "model", value: "gpt-6.2-sol" },
+    { field: "effort", value: "" },
+    { field: "model", value: "gpt-6.2-mini" },
+    { field: "effort", value: "medium" },
+  ]);
+  cleanup();
+
+  // Case B: Same-CLI 1-step model change across ViewerQueryClient replacement skips stale effort made for the old model.
+  posts.length = 0;
+  serverCli = "codex";
+  serverModel = "gpt-6.2-sol";
+  serverEffort = "";
+  holdModel = true;
+
+  const tree = (identity: typeof ownerBase | typeof ownerPromoted) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_P, owner_id: ownerBase.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const viewB = render(tree(ownerBase));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(posts).toEqual([{ field: "model", value: "gpt-6.2-mini" }]));
+
+  viewB.rerender(tree(ownerPromoted));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Effort" }), "high");
+
+  act(() => releaseModel());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Earlier agent change did not save; choose again."),
+  );
+  // Only the model POST ran; the stale effort picked against cached gpt-6.2-sol was skipped.
+  expect(posts).toEqual([{ field: "model", value: "gpt-6.2-mini" }]);
+  expect(serverEffort).toBe("");
+
+  // Fresh effort selection after settings reread succeeds and clears the dependency alert.
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("gpt-6.2-mini"));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "low");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(serverEffort).toBe("low");
+});
+
+it("delivers one unified late-batch outcome across ViewerQueryClient replacement for ordinary 422 and mixed CLI 200 + model 422", async () => {
+  const user = userEvent.setup();
+  const WF_L = "f0000000-0000-4000-8000-000000000092";
+  const SAVE_L = `/refinement/workflows/${WF_L}/settings`;
+  const ownerBase = { userId: "user-late-outcome", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const ownerPromoted = { userId: "user-late-outcome", displayName: "Owner", role: "admin" as const, canReview: true };
+  const otherUser = { userId: "user-late-other", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  let serverCompact = 80;
+  let holdCompact = true;
+  let releaseCompact!: () => void;
+  let refuseCompact = true;
+  let holdModel = false;
+  let releaseModel!: () => void;
+  let refuseModel = false;
+  let wfSettingsGets = 0;
+
+  const docNow = (lane?: string) =>
+    serviceDoc({
+      lane,
+      wfOverrides: {
+        cli: { workflow: WF_L, value: serverCli, set: true, inherited_from: "workflow" },
+        model: { workflow: WF_L, value: serverModel, set: true, inherited_from: "workflow" },
+        compact_at: { workflow: WF_L, value: serverCompact, set: serverCompact !== 80, inherited_from: serverCompact !== 80 ? "workflow" : "default" },
+      },
+      ...(lane
+        ? {
+            laneOverrides: {
+              cli: { workflow: WF_L, lane, value: "claude", set: true, inherited_from: "lane" },
+              model: { workflow: WF_L, lane, value: "claude-opus-5-5", set: true, inherited_from: "lane" },
+            },
+          }
+        : {}),
+    });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        if (path === `${SAVE_L}/compact_at`) {
+          if (holdCompact) {
+            holdCompact = false;
+            await new Promise<void>((r) => { releaseCompact = r; });
+          }
+          if (refuseCompact) return new Response(JSON.stringify({ detail: "Compact at must be 1 to 100." }), { status: 422 });
+          serverCompact = Number(body.value);
+          return new Response(JSON.stringify(docNow()));
+        }
+        if (path === `${SAVE_L}/cli`) {
+          serverCli = body.value;
+          return new Response(JSON.stringify(docNow()));
+        }
+        if (path === `${SAVE_L}/model`) {
+          if (holdModel) {
+            holdModel = false;
+            await new Promise<void>((r) => { releaseModel = r; });
+          }
+          if (refuseModel) return new Response(JSON.stringify({ detail: "Model refused after switch." }), { status: 422 });
+          serverModel = body.value;
+          return new Response(JSON.stringify(docNow()));
+        }
+        return new Response(JSON.stringify(docNow()));
+      }
+      const lane = new URL(`http://x${path}`).searchParams.get("lane") ?? undefined;
+      if (!lane) wfSettingsGets += 1;
+      return new Response(JSON.stringify(docNow(lane)));
+    }),
+  );
+
+  const tree = (identity: { userId: string; displayName: string; role: "contributor" | "admin"; canReview: boolean }, withLane = false) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_L, owner_id: ownerBase.userId })} userId={identity.userId} />
+          {withLane ? <LoopSettingsCard folder={folder({ folder_id: WF_L, owner_id: ownerBase.userId })} userId={identity.userId} lane="mac" /> : null}
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  // Case 1: Ordinary field late 422 on 1st step after client replacement surfaces refusal with 0 extra rereads and clears on valid save.
+  const view = render(tree(ownerBase));
+  const compact1 = await screen.findByRole("textbox", { name: "Compact at" });
+  vi.useFakeTimers();
+  fireEvent.change(compact1, { target: { value: "999" } });
+  await act(async () => { vi.advanceTimersByTime(600); });
+  vi.useRealTimers();
+
+  view.rerender(tree(ownerPromoted, true));
+  const wf1 = await screen.findByRole("region", { name: "Loop settings" });
+  const lane1 = await screen.findByRole("region", { name: "Loop settings for mac" });
+  await within(wf1).findByRole("textbox", { name: "Compact at" });
+  const getsBeforeCompactRefusal = wfSettingsGets;
+  act(() => releaseCompact());
+  await waitFor(() => expect(within(wf1).getByRole("alert")).toHaveTextContent("Not saved: Compact at must be 1 to 100."));
+  expect(within(lane1).queryByRole("alert")).toBeNull();
+  expect(wfSettingsGets).toBe(getsBeforeCompactRefusal);
+
+  refuseCompact = false;
+  vi.useFakeTimers();
+  fireEvent.change(within(wf1).getByRole("textbox", { name: "Compact at" }), { target: { value: "70" } });
+  await act(async () => { vi.advanceTimersByTime(600); });
+  vi.useRealTimers();
+  await waitFor(() => expect(within(wf1).getByRole("status")).toHaveTextContent("Saved."));
+  expect(within(wf1).queryByRole("alert")).toBeNull();
+  view.unmount();
+
+  // Case 2: Mixed CLI 200 + model 422 after client replacement triggers ONE reread, preserves committed CLI, surfaces both alerts, and recovers cleanly.
+  holdModel = true;
+  refuseModel = true;
+  const view2 = render(tree(ownerBase));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(serverCli).toBe("codex"));
+
+  view2.rerender(tree(ownerPromoted, true));
+  const wf2 = await screen.findByRole("region", { name: "Loop settings" });
+  const lane2 = await screen.findByRole("region", { name: "Loop settings for mac" });
+  await within(wf2).findByRole("combobox", { name: "Agent CLI" });
+  const getsBeforeMixed = wfSettingsGets;
+
+  act(() => releaseModel());
+  await waitFor(() => expect(within(wf2).getAllByRole("alert")).toHaveLength(2));
+  const alerts = within(wf2).getAllByRole("alert").map((el) => el.textContent);
+  expect(alerts).toContain("Not saved: Model refused after switch.");
+  expect(alerts).toContain("Not saved: Account changed during a save; review the current settings and choose again.");
+  expect(within(lane2).queryByRole("alert")).toBeNull();
+  // Exactly one reread on the active workflow scope (committed CLI=codex preserved).
+  await waitFor(() => expect(within(wf2).getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(wfSettingsGets).toBe(getsBeforeMixed + 1);
+
+  refuseModel = false;
+  await user.selectOptions(within(wf2).getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(within(wf2).getByRole("status")).toHaveTextContent("Saved."));
+  expect(within(wf2).queryByRole("alert")).toBeNull();
+  expect(serverModel).toBe("gpt-6.2-mini");
+  view2.unmount();
+
+  // Case 3: Different account never receives mixed outcome alerts.
+  serverCli = "claude";
+  serverModel = "claude-opus-5-5";
+  holdModel = true;
+  refuseModel = true;
+  const view3 = render(tree(ownerBase));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(serverCli).toBe("codex"));
+  view3.rerender(tree(otherUser));
+  await screen.findByRole("region", { name: "Loop settings" });
+  act(() => releaseModel());
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("reads explicit lane_repositories read-only for lane summary and Target row without workflow fallback or picker crossover", async () => {
+  const user = userEvent.setup();
+  const wfRepo = { source_id: "src-wf", full_name: "acme/workflow-repo", folder: "wf", linked_at: "2026-12-26T00:00:00Z" };
+  const laneRepo = { source_id: "src-lane", full_name: "acme/lane-repo", folder: "skills", linked_at: "2026-12-26T00:00:00Z" };
+  const sharedLaneRepo = { source_id: null, full_name: "acme/lane-repo", folder: "", linked_at: "2026-12-26T00:00:00Z" };
+
+  // Owner opens workflow repository picker, then navigates to an explicitly linked lane: picker never crosses scopes.
+  stubService(serviceDoc({ lane: "mac" }));
+  const { Wrapper } = liveWrapper();
+  const linkedFolder = folder({
+    refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) },
+  });
+  const view = render(<LoopSettingsCard folder={linkedFolder} userId={USER} />, { wrapper: Wrapper });
+  const wfTarget = await screen.findByRole("group", { name: "Target" });
+  await user.click(within(wfTarget).getByRole("button", { name: "Change" }));
+  expect(within(wfTarget).getByRole("button", { name: "Cancel" })).toBeVisible();
+
+  view.rerender(<LoopSettingsCard folder={linkedFolder} userId={USER} lane="mac" />);
+  const laneSection = await screen.findByRole("region", { name: "Loop settings for mac" });
+  expect(within(laneSection).getByText(/Target acme\/lane-repo \/ skills/)).toBeVisible();
+  expect(within(laneSection).queryByText(/acme\/workflow-repo/)).toBeNull();
+  const laneTarget = within(laneSection).getByRole("group", { name: "Target" });
+  expect(within(laneTarget).getByText("acme/lane-repo · skills")).toBeVisible();
+  expect(within(laneTarget).queryByRole("button")).toBeNull();
+  view.unmount();
+
+  // Shared viewer with source_id: null sees the lane's explicit whole-repository link read-only.
+  stubService(serviceDoc({ lane: "mac" }), { owner: false });
+  renderCard(
+    { owner_id: "someone-else", refinement: { repository: null, lane_repositories: new Map([["mac", sharedLaneRepo]]) } },
+    "mac",
+    USER,
+  );
+  const sharedSection = await screen.findByRole("region", { name: "Loop settings for mac" });
+  expect(await within(sharedSection).findByText(/Target acme\/lane-repo · stops at/)).toBeVisible();
+  const sharedTarget = within(sharedSection).getByRole("group", { name: "Target" });
+  expect(within(sharedTarget).getByText("acme/lane-repo · whole repository")).toBeVisible();
+  expect(within(sharedTarget).queryByRole("button")).toBeNull();
+  cleanup();
+
+  // Unlinked sibling lane keeps absent wording and never falls back to workflow or another lane.
+  stubService(serviceDoc({ lane: "linux" }));
+  renderCard({ refinement: { repository: wfRepo, lane_repositories: new Map([["mac", laneRepo]]) } }, "linux");
+  const unlinkedSection = await screen.findByRole("region", { name: "Loop settings for linux" });
+  expect(within(unlinkedSection).getByText(/No target: runs wait/)).toBeVisible();
+  expect(within(unlinkedSection).getByText("None linked for this lane.")).toBeVisible();
+  expect(within(unlinkedSection).queryByText(/acme\/workflow-repo|acme\/lane-repo/)).toBeNull();
+});

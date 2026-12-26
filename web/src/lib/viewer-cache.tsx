@@ -1,15 +1,29 @@
 "use client";
 
-import { QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { viewerScope } from "./early-mint";
 import { useIdentity } from "./identity";
 import { createQueryClient } from "./query-client";
 
+/** Viewer-scoped query clients retired when `ViewerQueryClient` replaced the signed-in scope. */
+const RETIRED_VIEWER_CLIENTS = new WeakSet<QueryClient>();
+
+/** Whether *client* belonged to a retired viewer scope that has since switched or unmounted. */
+export function isViewerClientRetired(client: QueryClient): boolean {
+  return RETIRED_VIEWER_CLIENTS.has(client);
+}
+
 /** One identity's cache; the key on this component replaces it when the scope changes. */
 function ScopedQueryClient({ children }: { children: ReactNode }) {
   const [client] = useState(createQueryClient);
+  useLayoutEffect(() => {
+    RETIRED_VIEWER_CLIENTS.delete(client);
+    return () => {
+      RETIRED_VIEWER_CLIENTS.add(client);
+    };
+  }, [client]);
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
 

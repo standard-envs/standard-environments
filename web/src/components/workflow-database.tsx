@@ -40,7 +40,11 @@ function useTailnetKeys(userId: string, wanted: boolean) {
 }
 
 /** The team database of a workflow, or with a lane that lane's. */
-export function WorkflowDatabase({ place }: { place: SettingPlace }) {
+export function WorkflowDatabase({ place, embedded = false }: {
+  place: SettingPlace;
+  /** When true, renders as a field row inside the Loop settings card instead of a standalone section. */
+  embedded?: boolean;
+}) {
   const { workflowId, userId, lane } = place;
   const key = refinementKeys.database(userId, workflowId);
   const databases = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchWorkflowDatabases(workflowId, signal) });
@@ -48,19 +52,35 @@ export function WorkflowDatabase({ place }: { place: SettingPlace }) {
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   const heading = lane ? `Database · ${lane}` : "Database";
   const { data } = databases;
+  const content = (
+    <div className="space-y-2 text-[12px]">
+      {databases.isError ? <Failure text="Could not load the database." onRetry={() => void databases.refetch()} /> : null}
+      {!data && !databases.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading database…</p> : null}
+      {data?.connections ? <OwnerDatabase connections={data.connections} place={place} /> : null}
+      {data && !data.connections ? (
+        <p>{data.is_set ? "This workflow has a database connection." : "This workflow has no database connection."}</p>
+      ) : null}
+    </div>
+  );
+  if (embedded) {
+    return (
+      <div role="group" aria-label="Database" className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+        <span className="self-start text-[12px] text-muted">Database</span>
+        <div className="min-w-0 space-y-1">
+          {content}
+          <p className="text-[11px] text-muted">
+            Postgres database holding the run&apos;s board (tickets, messages, grades) that refinement jobs read.
+          </p>
+        </div>
+      </div>
+    );
+  }
   return (
     <section aria-label={heading} className="surface-card">
       <h2 className="min-w-0 break-words rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5 font-mono text-[11.5px] font-medium">
         {heading}
       </h2>
-      <div className="space-y-2 px-4 py-3 text-[12px]">
-        {databases.isError ? <Failure text="Could not load the database." onRetry={() => void databases.refetch()} /> : null}
-        {!data && !databases.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading database…</p> : null}
-        {data?.connections ? <OwnerDatabase connections={data.connections} place={place} /> : null}
-        {data && !data.connections ? (
-          <p>{data.is_set ? "This workflow has a database connection." : "This workflow has no database connection."}</p>
-        ) : null}
-      </div>
+      <div className="px-4 py-3">{content}</div>
     </section>
   );
 }

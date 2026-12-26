@@ -56,7 +56,7 @@ function choice(lane: string, role: string, credential: Saved | null, problem: s
 /** Stand in for the app: the service's settings records and the app's own two credential routes. */
 function app({
   owner = USER,
-  settings = [agent("claude")],
+  settings = [agent("claude")] as object[],
   clis = [canRun("claude-code", [WORK, TEAM])],
   choices = [] as ReturnType<typeof choice>[],
   picks = [] as object[],
@@ -381,4 +381,45 @@ it("reads again when another tab saves a pick under Settings, Plugins", async ()
   view.rerender(<WorkflowSettingsView workflowId={WF} lane={undefined} />);
 
   await waitFor(async () => expect((await select("Planner")).shows).toBe("From Settings, Plugins: work_account"));
+});
+
+it("keeps RoleSelect clearing and the Settings, Plugins link for separate cli/model/effort records", async () => {
+  const user = userEvent.setup();
+  const separate = [
+    {
+      workflow: WF, lane: null, name: "cli", type: "choice", label: "Agent CLI", help: "CLI help.",
+      choices: [
+        { value: "claude", label: "Claude Code", models: [{ value: "claude-opus-5-5", efforts: ["high"] }] },
+        { value: "codex", label: "Codex", models: [{ value: "gpt-6.2-sol", efforts: ["high"] }] },
+      ],
+      value: "claude", set: true, inherited_from: "workflow", withheld: null,
+    },
+    {
+      workflow: WF, lane: null, name: "model", type: "model", label: "Model", help: "Model help.",
+      choices: null, value: "claude-opus-5-5", set: true, inherited_from: "workflow", withheld: null,
+    },
+    {
+      workflow: WF, lane: null, name: "effort", type: "effort", label: "Effort", help: "Effort help.",
+      choices: null, value: "", set: false, inherited_from: "default", withheld: null,
+    },
+  ];
+  const made = app({
+    settings: separate,
+    clis: [canRun("claude-code", [WORK]), canRun("codex", [CODEX])],
+    choices: [choice("", "planner", TEAM, "choice_removed")],
+  });
+  renderPage();
+
+  const row = await signIns();
+  expect(row.getByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toHaveAttribute(
+    "href",
+    "/settings?section=plugins&plugin=workflow-refinement",
+  );
+  const planner = await select("Planner");
+  expect(planner.shows).toBe("team_key (removed)");
+
+  await user.selectOptions(planner.box, "");
+  await waitFor(() => expect(made.saves).toEqual([
+    { path: `${CREDENTIALS}/planner`, body: { lane: "", cli: "claude-code", credential_id: null } },
+  ]));
 });
