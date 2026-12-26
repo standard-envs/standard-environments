@@ -106,12 +106,19 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   (STA-1669) is off by default, omitting `args` and `literal_args`; turning it on sends one literal one-row textarea per
   token with no trimming or splitting (including embedded LF), sends `args: []` with `literal_args: true` for zero
   arguments, keeps drafts across toggles within one `user:task` mount, includes arguments in the plaintext visibility
-  warning, and notes that `start.sh` grades the run. Where the site grades (`siteCanGrade`: a separate verifier and no
-  `[[steps]]`; STA-1597, 2026-12-25) and Pass exact arguments is off, the judge picker is the ordinary one: none in place
-  of Task default, the default login filled in, a sign-in that is a file offered, and Run held while a picked judge has
-  no login. The judge then goes in the request's `env` and `judge_credential_id`. Where the script grades, the picker
-  keeps to what the script can take. Either way the judge picker fills its own names (`judgeNames`), so the form does not
-  ask for them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled
+  warning, and notes that `start.sh` grades the run. Where the site grades (`startShSiteGrades`:
+  `GET /tasks/{id}/start-env` returns `site_grades: true`, `siteCanGrade` sees a separate
+  verifier and no `[[steps]]`, Pass exact arguments is off, no filled `.env` name outside the
+  picked judge matches `verifier_in_place_names` or `judge_env_prefix`, and any picked judge
+  satisfies `verifier_required_names`; STA-1597, 2026-12-25), the judge picker is the ordinary
+  one: none in place of Task default, the default login filled in, a sign-in that is a file
+  offered, and Run held while a picked judge has no login. The judge then goes in the request's
+  `env` and `judge_credential_id`. Where the script grades (including exact arguments, a
+  verifier `.env` input, or a server-reported in-place fallback), the picker keeps to what the
+  script can take and hides the standalone judge picker when there is no team or an unreadable
+  team; clearing exact arguments or the verifier `.env` input restores ordinary mode without
+  sending hidden judge names. Either way the judge picker fills its own names (`judgeNames`),
+  so the form does not ask for them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled
   in. Switching the option loses nothing picked or typed. An edit made in the panel while it is on changes that agent
   alone (`editedChoices`), so another agent keeps a pick start.sh cannot take for an ordinary run. When the team cannot
   be read, the form stays under Retry team setup, without the panel's agents, and with the judge picker when the site

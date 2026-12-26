@@ -47,9 +47,27 @@ export function TeamSetup({ tasks, devUserId, children, source, onLaunchingChang
 }
 
 type Judge = ReturnType<typeof useJudgeSetup>;
+type StartShMode = { offer: StartSh["offer"]; siteGrades: boolean };
+
+/** Whether the site grades *startSh* given the raw judge selection's supplied names. */
+function resolvedSiteGrades(startSh: StartSh, judge: Judge): boolean {
+  const hidden = judgeNames(judge.judgeSources, startSh.offer);
+  const env = judge.judgeBackend
+    ? judgeSelectionEnvironment(judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort, "")
+    : undefined;
+  const login = (startSh.offer.judge_logins ?? []).find((item) => item.credential_id === judge.judgeCredentialId);
+  const prefix = startSh.offer.judge_env_prefix ?? "";
+  const loginNames = Object.keys(login?.env ?? {});
+  const supplied = new Set([
+    ...Object.keys(env ?? {}),
+    ...loginNames,
+    ...(prefix ? loginNames.map((name) => name.startsWith(prefix) ? name.slice(prefix.length) : name) : []),
+  ]);
+  return startSh.siteGradesFor(hidden, supplied.size ? supplied : undefined);
+}
 
 /** The names a judge picker sends, and why its pick holds Start. */
-function judgeRequest(judge: Judge, startSh?: StartSh) {
+function judgeRequest(judge: Judge, startSh?: StartShMode) {
   const { judgeCredentialId } = judge;
   const args = [judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort] as const;
   // A judge the script grades with runs on the package's own login when none is picked, so none is asked for.
@@ -63,7 +81,7 @@ function judgeRequest(judge: Judge, startSh?: StartSh) {
 }
 
 /** What the judge picker fills of a start.sh run: the ordinary fields where the site grades, else the script's names. */
-function judgePanel(judge: Judge, startSh: StartSh): Panel {
+function judgePanel(judge: Judge, startSh: StartShMode): Panel {
   const { env, refusal } = judgeRequest(judge, startSh);
   const names = judgeNames(judge.judgeSources, startSh.offer);
   const { judgeCredentialId } = judge;
@@ -96,9 +114,11 @@ function Grading({ judge, refusal, taskDefault }: { judge: Judge; refusal: strin
 
 /** A start.sh run with no team panel: its names, under the judge picker where the site grades. */
 function StartShAlone({ user, startSh }: { user: string; startSh: StartSh }) {
-  const judge = startShJudge(useJudgeSetup(user), startSh);
-  if (!startSh.siteGrades) return startSh.form();
-  const panel = judgePanel(judge, startSh);
+  const rawJudge = useJudgeSetup(user);
+  const mode: StartShMode = { offer: startSh.offer, siteGrades: resolvedSiteGrades(startSh, rawJudge) };
+  const judge = startShJudge(rawJudge, mode);
+  if (!mode.siteGrades) return startSh.form();
+  const panel = judgePanel(judge, mode);
   return <div className="@container min-h-0 min-w-0 flex-1 overflow-auto p-4 text-xs">
     <Grading judge={judge} refusal={panel.refusal} taskDefault={false} />
     {startSh.form(panel)}
@@ -126,7 +146,9 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   onLaunchingChange?: (launching: boolean) => void; startSh?: StartSh;
 }) {
   const offer = startSh?.offer;
-  const judge = startShJudge(useJudgeSetup(user), startSh);
+  const rawJudge = useJudgeSetup(user);
+  const startShMode = startSh ? { offer: startSh.offer, siteGrades: resolvedSiteGrades(startSh, rawJudge) } : undefined;
+  const judge = startShJudge(rawJudge, startShMode);
   const { credentials, endpoints } = useVault(user).resources;
   const [review, setReview] = useState(0);
   const [original] = useState<TeamRequest>(() => ({
@@ -175,7 +197,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const members = plans[id]!.members;
   const choices = shown.tasks[id];
   const compatible = teams.filter((task) => JSON.stringify(plans[task.id]?.members) === JSON.stringify(members));
-  const { env, refusal } = judgeRequest(judge, startSh);
+  const { env, refusal } = judgeRequest(judge, startShMode);
   const valid = [rounds, parallel].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
   const body: TeamRequest = {
     ...draft, rounds: Number(rounds), concurrency: Number(parallel),
@@ -229,14 +251,14 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
           );
         })}
       </div>
-      <Grading judge={judge} refusal={refusal} taskDefault={Boolean(startSh && !startSh.siteGrades)} />
+      <Grading judge={judge} refusal={refusal} taskDefault={Boolean(startShMode && !startShMode.siteGrades)} />
       {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} startSh={offer && { choices, members }} onRead={setRefusals} />}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
         keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins} />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
-      {startSh ? <div className="mt-3 border-t border-border">{startSh.form({
-        ...judgePanel(judge, startSh), seats: choices.seats, refusal: refusal ?? waits ?? null,
+      {startSh && startShMode ? <div className="mt-3 border-t border-border">{startSh.form({
+        ...judgePanel(judge, startShMode), seats: choices.seats, refusal: refusal ?? waits ?? null,
       })}</div> : <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
         <label className="grid gap-1">Rounds<input className={input + " w-24"} type="number" min={1} value={rounds} onChange={(event) => setRounds(event.target.value)} /></label>
         <label className="grid gap-1">Max concurrent trials<input className={input + " w-32"} type="number" min={1} value={parallel} onChange={(event) => setParallel(event.target.value)} /></label>
