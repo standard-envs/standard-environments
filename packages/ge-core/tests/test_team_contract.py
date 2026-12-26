@@ -212,7 +212,7 @@ def test_a_terminal_for_the_agents_is_refused_by_name() -> None:
         for field in ("host_hooks", "launcher", "import_path", "mounts")
         for member in (True, False)
     ]
-    # A member may still name its own container (ADR-0095); the team never could.
+    # A member may name its own container (ADR-0095); `[metadata.team]` may not.
     + [("image", False), ("dockerfile", False)],
 )
 def test_reject_host_or_container_overrides(field: str, member: bool) -> None:

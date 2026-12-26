@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1567-preview-launch-one-check"
+  at: "2026-12-26T07:43:31.539528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1567: named because run-submission.md changed (its team workflow preview paragraph: the launch's field check, the 409 and its words, a member's image or dockerfile). Searched the four bodies for team workflow preview, team-plans, team preview, hosted team and team lineup: hits only in task-qa (comparisons offer preview and download) and worker-loop (a link to team sizing), and no hit says what the preview refuses. campaigns, human-review-artifacts, task-qa, temporal-orchestration and worker-loop were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1567-preview-launch-one-check"
+  at: "2026-12-26T07:43:31.539528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1567: named because run-submission.md changed (its team workflow preview paragraph: the launch's field check, the 409 and its words, a member's image or dockerfile). Searched the four bodies for team workflow preview, team-plans, team preview, hosted team and team lineup: hits only in task-qa (comparisons offer preview and download) and worker-loop (a link to team sizing), and no hit says what the preview refuses. campaigns, human-review-artifacts, task-qa, temporal-orchestration and worker-loop were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1567-preview-launch-one-check"
+  at: "2026-12-26T07:43:31.539528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1567: named because run-submission.md changed (its team workflow preview paragraph: the launch's field check, the 409 and its words, a member's image or dockerfile). Searched the four bodies for team workflow preview, team-plans, team preview, hosted team and team lineup: hits only in task-qa (comparisons offer preview and download) and worker-loop (a link to team sizing), and no hit says what the preview refuses. campaigns, human-review-artifacts, task-qa, temporal-orchestration and worker-loop were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1567-preview-launch-one-check"
+  at: "2026-12-26T07:43:31.539528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1567: named because run-submission.md changed (its team workflow preview paragraph: the launch's field check, the 409 and its words, a member's image or dockerfile). Searched the four bodies for team workflow preview, team-plans, team preview, hosted team and team lineup: hits only in task-qa (comparisons offer preview and download) and worker-loop (a link to team sizing), and no hit says what the preview refuses. campaigns, human-review-artifacts, task-qa, temporal-orchestration and worker-loop were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1567-preview-launch-one-check"
+  at: "2026-12-26T07:43:31.539528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1567: named because run-submission.md changed (its team workflow preview paragraph: the launch's field check, the 409 and its words, a member's image or dockerfile). Searched the four bodies for team workflow preview, team-plans, team preview, hosted team and team lineup: hits only in task-qa (comparisons offer preview and download) and worker-loop (a link to team sizing), and no hit says what the preview refuses. campaigns, human-review-artifacts, task-qa, temporal-orchestration and worker-loop were not re-read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1567-preview-launch-one-check"
+  at: "2026-12-26T07:43:36.795337Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1567: named because team_plans.py, team-planner.tsx and team-plans-client.ts changed (the preview runs the launch's field check and shows a 409's reason). Searched the body for preview and read its planner and hosted preview passages (roughly 'The web planner judges a seat' to the CLI preview); none says what the preview refuses or how its errors show. The rest of the note was not re-read."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1567-preview-launch-one-check"
+  at: "2026-12-26T07:43:40.790122Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1567: named because team_plans.py and two team test files changed. Read the passage on the effort of a seat left on its task's command and the 'Team preview uses stored prices' paragraph: the seat keys and efforts the preview names are untouched by this diff. The rest of the note was not re-read."

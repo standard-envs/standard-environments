@@ -119,6 +119,8 @@ Evaluations locates the tag list under Task metadata. Custom benchmarks covers
 seat defaults, catalog overrides, the shared judge and the trial preview.
 Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat takes, and which effort a
 seat on its task default runs with. Its `custom-benchmarks-team-selection` paragraph says how large a team can be.
+Its `custom-benchmarks-team-fields` paragraph says which team fields stop the preview, and that a member's
+`image` or `dockerfile` is accepted and unused (STA-1567).
 Its `custom-benchmarks-team-launch` paragraph says how to give a seat a self-hosted model, when the launch is refused, how many lanes the team takes and when it waits (STA-1072). `custom-benchmarks-team-modes` says what such a seat shows.
 The CLI guide describes the judge fields in each downloaded experiment.
 It shows where to select a credential, how to identify it on a closed row

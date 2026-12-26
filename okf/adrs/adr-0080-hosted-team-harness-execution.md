@@ -60,8 +60,10 @@ code. A seat command is data for its sandbox.
 
 `team_execution_contracts` checks the authored workflow before applying
 selections. It accepts the workflow metadata, plugins, members, contact
-rules and stop conditions defined in `team_contract.py`. Extra fields,
-including host hooks, image overrides and mounts, are rejected. The CLI
+rules and stop conditions defined in `team_contract.py`. A member's own `image` or
+`dockerfile` passes that check, and no seat of the contract takes it
+([ADR-0095](adr-0095-a-hosted-team-runs-as-one-ordinary-task.md), STA-1567). Other extra fields,
+including host hooks, a team-wide image and mounts, are rejected. The CLI
 planner resolves the runtime for each unique member name. A credential
 choice alone preserves the command. A catalog replacement drops the old
 command. Scripted seats remain in the roster.

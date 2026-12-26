@@ -5845,7 +5845,11 @@ database connection before reading their manifests, task.toml and Compose files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
 lineups and trials. Ordinary versions return null and add no trials.
-A worker thread parses one lineup per version. The preview shows the agents' machine
+A worker thread parses one lineup per version. It first runs the team through
+`authored_workflow`, the check a launch runs. A team that fails it makes the route answer 409 with
+the launch's words, `task <org>/<name>: a hosted team cannot use <places>`, and the panel shows them.
+A member's `image` and `dockerfile` pass that check and stay in the stored roster, and
+`_plain_team` leaves them out of what the runner gets. The preview shows the agents' machine
 that an ordinary launch of the task takes when it names none: `shape.agent_phase_need`
 with the task's Compose services counted, or the first GPU shape for a GPU task
 ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md)). A separate

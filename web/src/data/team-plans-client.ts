@@ -58,7 +58,7 @@ async function previewPage(body: TeamRequest, signal: AbortSignal): Promise<(Pre
   });
   if (response.status === 413) return null;
   if (!response.ok) {
-    // A 409 says why, in the words the launch would use.
+    // A 409 gives its reason; for a refused team that is the launch's message.
     const why = response.status === 409 ? detailMessage(await response.json().catch(() => null)) : undefined;
     throw new Error(why ?? (response.status === 422 ? "Check the selected seats and judge." : "Could not read the selected task versions."));
   }

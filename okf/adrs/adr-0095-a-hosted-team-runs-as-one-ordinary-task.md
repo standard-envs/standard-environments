@@ -120,7 +120,7 @@ contract does not know. A retry copies the stored roster of its run without that
 
 ## One container for the whole team
 
-The hub and every agent run in the task's own `main` container, which Harbor starts as for any other task. Sidecars, network rules, the workdir and the grader are therefore those of an ordinary run, and we keep no launcher, image or container layout of our own. Each agent has its own home, temp folder and log folder, so two agents on the same CLI, or on two versions of it, do not mix. The rest is shared: the workdir, the ports, and `/tmp` in the agents' own shells. A member's own container image from the older team form has no effect.
+The hub and every agent run in the task's own `main` container, which Harbor starts as for any other task. Sidecars, network rules, the workdir and the grader are therefore those of an ordinary run, and we keep no launcher, image or container layout of our own. Each agent has its own home, temp folder and log folder, so two agents on the same CLI, or on two versions of it, do not mix. The rest is shared: the workdir, the ports, and `/tmp` in the agents' own shells. A member's own `image` or `dockerfile` from the older team form has no effect. A launch and its preview accept it, and the runner does not get it. The preview runs the launch's check of the team's fields, so a field the launch refuses is refused by the preview in the same words ([STA-1567](https://linear.app/standard-environments/issue/STA-1567)).
 
 When a task is graded in the agents' own container, Harbor saves what changed there with the trial, for a later regrade. The homes, sign-ins, CLIs, the hub program and its secrets are left out; the message board is saved.
 
