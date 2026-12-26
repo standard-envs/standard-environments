@@ -1,15 +1,20 @@
-"""Resolve named launcher fields in a verified package archive."""
+"""Resolve named launcher fields and prepare a private package copy."""
 
 from __future__ import annotations
 
 import json
+import shutil
+import stat
 import tomllib
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Self, cast
 from uuid import UUID
 
+import tomlkit
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -166,6 +171,14 @@ class MemberPick:
     """The fields to resolve for a named member and its selected registry harness."""
 
     fields: frozenset[str]
+    harness: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MemberValues:
+    """One named member's admitted values and its selected registry harness."""
+
+    values: Mapping[str, Scalar]
     harness: str | None = None
 
 
@@ -366,3 +379,129 @@ def resolve_launcher_inputs(
                 f"member {name!r}: undeclared fields {', '.join(sorted(missing))}"
             )
     return resolved
+
+
+class _JSONToken(str):
+    """A JSON number or delimiter that can be emitted verbatim."""
+
+
+def _render_json(value: object) -> str:
+    """Encode JSON while preserving the original number tokens."""
+    pending = [value]
+    rendered: list[str] = []
+    while pending:
+        item = pending.pop()
+        if isinstance(item, _JSONToken):
+            rendered.append(item)
+        elif isinstance(item, dict):
+            rendered.append("{")
+            pending.append(_JSONToken("}"))
+            for index, (key, child) in enumerate(reversed(item.items())):
+                if index:
+                    pending.append(_JSONToken(", "))
+                pending.extend((child, _JSONToken(": "), key))
+        elif isinstance(item, list):
+            rendered.append("[")
+            pending.append(_JSONToken("]"))
+            for index, child in enumerate(reversed(item)):
+                if index:
+                    pending.append(_JSONToken(", "))
+                pending.append(child)
+        else:
+            rendered.append(json.dumps(item))
+    return "".join(rendered)
+
+
+def _updated_input(
+    root: Path, relative: str, changes: list[tuple[ResolvedField, Scalar]]
+) -> bytes:
+    """Render selected fields at their resolved locations in one source."""
+    raw = _read(root, relative)
+    is_json = relative.endswith(".json")
+    document: Any
+    if is_json:
+        document = json.loads(
+            raw,
+            object_pairs_hook=_unique_json_object,
+            parse_float=_JSONToken,
+            parse_int=_JSONToken,
+            parse_constant=_JSONToken,
+        )
+    else:
+        document = tomlkit.parse(raw.decode("utf-8"))
+    for field, value in changes:
+        row: Any = document
+        for key in field.location[:-1]:
+            row = row[key]
+        row[field.field] = value
+    text = _render_json(document) + "\n" if is_json else tomlkit.dumps(document)
+    return text.encode("utf-8")
+
+
+def prepare_launcher_inputs(
+    bundle: Path,
+    private: Path,
+    declaration: LauncherInputDeclaration,
+    *,
+    task_id: UUID,
+    archive_digest: str,
+    members: Mapping[str, MemberValues],
+    registry_options: Mapping[str, tuple[LaunchOption, ...]] | None = None,
+) -> Path:
+    """Prepare private/content from the verified bundle for later restoration.
+    The caller owns the private directory and supplies already admitted values."""
+    if private.resolve().is_relative_to(bundle.resolve()):
+        raise ValueError("the private directory must be outside the verified archive")
+    content = private / "content"
+    if content.exists() or content.is_symlink():
+        raise FileExistsError(content)
+
+    picks = {
+        name: MemberPick(frozenset(member.values), member.harness)
+        for name, member in members.items()
+        if member.values
+    }
+    registry = registry_options or {}
+    with TemporaryDirectory(dir=private) as directory:
+        staging = Path(directory)
+        copy = staging / "content"
+        shutil.copytree(bundle, copy, symlinks=True)
+        resolved = resolve_launcher_inputs(
+            copy,
+            declaration,
+            task_id=task_id,
+            archive_digest=archive_digest,
+            picks=picks,
+            registry_options=registry,
+        )
+        if resolved is None:
+            raise LauncherInputError("selected members require an input declaration")
+        for name, pick in picks.items():
+            if "command" in pick.fields:
+                raise LauncherInputError(f"member {name!r}: cannot select command")
+            kinds = _field_types(name, pick, registry)
+            for option, value in members[name].values.items():
+                if type(value) is not kinds[option]:
+                    raise LauncherInputError(
+                        f"member {name!r}: invalid selected field {option!r}"
+                    )
+        changes: dict[str, list[tuple[ResolvedField, Scalar]]] = defaultdict(list)
+        for field in resolved:
+            value = members[field.member].values[field.field]
+            if (
+                not field.present
+                or type(value) is not type(field.value)
+                or value != field.value
+            ):
+                changes[field.path].append((field, value))
+
+        temporary = staging / "roster"
+        for relative, fields in changes.items():
+            updated = _updated_input(copy, relative, fields)
+            for path in (relative, *fields[0][0].mirrors):
+                target = copy / path
+                temporary.write_bytes(updated)
+                temporary.chmod(stat.S_IMODE(target.stat().st_mode))
+                temporary.replace(target)
+        copy.rename(content)
+    return content
