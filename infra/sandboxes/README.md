@@ -1,7 +1,7 @@
 # infra/sandboxes: what sandboxes run on
 
 Declares the network, firewall, accounts, signing key, output bucket, sandbox secret bucket,
-image repository and event topic that sandboxes use. It starts no machine. A customer has
+image repository and topics that sandboxes use. It starts no machine. A customer has
 root on a sandbox VM, so what holds it in is this network and the fact that no VM carries a
 Google identity.
 
@@ -9,7 +9,7 @@ Google identity.
 
 | Variable | Holds |
 | --- | --- |
-| `sandbox_project_id` | The network, the firewall, both service accounts and the event topic; later the VMs, disks and images |
+| `sandbox_project_id` | The network, the firewall, both service accounts and the topics; later the VMs, disks and images |
 | `project_id` | The app's project. The signing key, the output bucket, the sandbox secret bucket and the gateway's image repository stay here, so they outlive a suspended sandbox project. This root's state is here too, in `<project_id>-tfstate` under `sandboxes` |
 
 Both may name one project.
@@ -55,9 +55,18 @@ accept mail, as they were.
 | `se-sandbox-gateway` | The gateway machine |
 
 Their rights are the grants in [`accounts.tf`](accounts.tf), [`buckets.tf`](buckets.tf),
-[`events.tf`](events.tf) and [`registry.tf`](registry.tf); the grant to sign with `ssh-ca` is in
-[`kms.tf`](kms.tf). This root makes no key file for either account: `api_service_account` and
-`launcher_token_creators` mint the launcher's short-lived tokens.
+[`events.tf`](events.tf), [`build_events.tf`](build_events.tf) and [`registry.tf`](registry.tf); the
+grant to sign with `ssh-ca` is in [`kms.tf`](kms.tf). This root makes no key file for either
+account: `api_service_account` and `launcher_token_creators` mint the launcher's short-lived tokens.
+
+## A sandbox build's log
+
+[`build_events.tf`](build_events.tf) declares a log sink, a topic and one subscription per
+deployment for what a sandbox image build prints. The sink passes a serial port 1 line only when it
+comes from an `se-sbx-build-` VM and starts with `se-build:`, because other console lines name the
+zone and project. So a builder's output passes only if its VM has serial port logging on and it
+writes each line to the serial port with that marker first. Each deployment's subscription gets
+every builder's lines.
 
 ## An alarm on what a sandbox VM sends
 
@@ -89,3 +98,4 @@ it outside the VM. The alarm stops nothing.
 | `outputs_bucket` | The bucket for saved files |
 | `sandbox_secrets_bucket` | The bucket for app keys a sandbox may use |
 | `sandbox_events_subscriptions` | Each deployment's subscription to what happens to sandbox VMs ([`events.tf`](events.tf)) |
+| `sandbox_build_log_subscriptions` | Each deployment's subscription to sandbox builds' log lines ([`build_events.tf`](build_events.tf)) |

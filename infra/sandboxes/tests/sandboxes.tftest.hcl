@@ -63,6 +63,12 @@ override_resource {
   values          = { writer_identity = "serviceAccount:service-sandbox-events@gcp-sa-logging.iam.gserviceaccount.com" }
 }
 
+override_resource {
+  target          = google_logging_project_sink.sandbox_build_logs
+  override_during = plan
+  values          = { writer_identity = "serviceAccount:service-sandbox-build-logs@gcp-sa-logging.iam.gserviceaccount.com" }
+}
+
 # Every rule that lets anything in, so one opened to the internet or to another port fails.
 run "only_the_gateway_subnet_reaches_a_sandbox_and_only_on_ssh" {
   command = plan
@@ -235,6 +241,8 @@ run "each_grant_has_its_role_member_and_target" {
       [for g in [google_kms_crypto_key_iam_member.api_signs] : "${g.member} ${g.role} on ${g.crypto_key_id}"],
       [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_events] : "${g.member} ${g.role} on ${g.topic}"],
       [for g in google_pubsub_subscription_iam_member.launcher_reads_sandbox_events : "${g.member} ${g.role} on ${g.subscription}"],
+      [for g in [google_pubsub_topic_iam_member.sink_publishes_sandbox_build_logs] : "${g.member} ${g.role} on ${g.topic}"],
+      [for g in google_pubsub_subscription_iam_member.launcher_reads_sandbox_build_logs : "${g.member} ${g.role} on ${g.subscription}"],
       )) == toset([
       "serviceAccount:api@app-test.iam.gserviceaccount.com roles/iam.serviceAccountTokenCreator on projects/sandboxes-test/serviceAccounts/se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com",
       "user:operator@example.com roles/iam.serviceAccountTokenCreator on projects/sandboxes-test/serviceAccounts/se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com",
@@ -250,6 +258,9 @@ run "each_grant_has_its_role_member_and_target" {
       "serviceAccount:service-sandbox-events@gcp-sa-logging.iam.gserviceaccount.com roles/pubsub.publisher on se-sandbox-events",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-events-prod",
       "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-events-staging",
+      "serviceAccount:service-sandbox-build-logs@gcp-sa-logging.iam.gserviceaccount.com roles/pubsub.publisher on se-sandbox-build-logs",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-build-logs-prod",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/pubsub.subscriber on se-sandbox-build-logs-staging",
     ])
     error_message = "Each grant gives one role, to one member, on one target: the table above."
   }

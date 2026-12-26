@@ -23,6 +23,7 @@ sources:
   - resource: "infra/control-plane/dev/workflow_traces.tf"
   - resource: "infra/refinement/main.tf"
   - resource: "infra/sandboxes/events.tf"
+  - resource: "infra/sandboxes/build_events.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
@@ -431,6 +432,12 @@ A topic for sandbox machines, `se-sandbox-events`, is declared in
 [`infra/sandboxes/events.tf`](../../infra/sandboxes/events.tf) (STA-1161, 2026-12-22) and exists once a
 release applies it. It is in the sandbox project, and the sandbox launcher account reads its
 per-deployment subscriptions. No worker reads them yet, so the metric and alert above do not cover it.
+
+A second one, `se-sandbox-build-logs`, is declared in
+[`infra/sandboxes/build_events.tf`](../../infra/sandboxes/build_events.tf) (STA-1189) for what a
+sandbox image build prints. A log sink passes it the serial port 1 lines of `se-sbx-build-` VMs that
+start with `se-build:`, and the launcher account may read its per-deployment subscriptions. Nothing
+passes those subscriptions to the main VM, so no deployed worker reads them yet.
 
 Eleven other `infra/sandboxes` outputs reach the main VM's `api` and `worker` containers through
 `data.terraform_remote_state.sandboxes`, main VM metadata (`ge-sandbox-*`), `/etc/ge/release.conf`,

@@ -203,6 +203,13 @@ to the sandbox's page and ends it when the sandbox ends. The agents' steps appea
 image sends them, and no platform key goes into the sandbox. So far only the server function
 that starts such a run, `trace_ingest.start_run`, exists, and nothing calls it.
 
+### Build log
+
+A sandbox image build's log leaves its VM on the serial console and reaches the app over Pub/Sub
+([STA-1189](https://linear.app/standard-environments/issue/STA-1189)). The builder marks each line of
+build output with `se-build:`, and a log sink in the sandbox project passes on only the marked lines
+of builder VMs: other console lines name the zone and project, and must not reach a browser.
+
 ### Release placement
 
 [ADR-0083](adr-0083-combined-hosted-release.md) places infrastructure and deployments
