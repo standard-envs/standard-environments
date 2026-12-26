@@ -103,3 +103,10 @@
   status: pass
   method: "Read the first two paragraphs of The agent phase folder against agent_phase_source, _locate_job_trial, owned_run_folder_trial and resolve_trial_artifacts in trial_artifacts.py. The rest of the note was not re-read."
   details: "STA-1624: the log a task names is read from the agent phase folder for whoever may read the trial."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T03:50:50.168660Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for dataset-loading, agent phase, live_log, combined log, artifacts, run folder and trace: the body names dataset-loading once, for another passage, and nothing on the agent phase folder or a log. The note was not re-read."
+  details: "STA-1624: dataset-loading-pipeline.md, which this note depends on, says that the log a task names is read from the agent phase folder."
