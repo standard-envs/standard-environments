@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { TraceBody } from "@/components/trace-body";
@@ -16,6 +16,14 @@ import type { ModuleCapabilities } from "@/modules/types";
 /** The task page's own transcript viewer, so an agent of a team reads as a run with one agent does. */
 const VIEWER = workbenchLayout.slots.run!.instances.find((instance) => instance.moduleId === "transcript-viewer")!;
 
+/** The list a team's agent buttons are drawn from. */
+export function teamTracesQuery(trialId: string, devUserId: string) {
+  return queryOptions({
+    queryKey: tracesQueryKey(trialId, devUserId, false),
+    queryFn: () => fetchTrialTraces(trialId, { outputs: false }),
+  });
+}
+
 /** A team run's agents, one button each, and the chosen one's transcript, the only one that is read. */
 export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities }: {
   trialId: string;
@@ -23,10 +31,7 @@ export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities }:
   runStatus: Transcript["status"] | undefined;
   capabilities: ModuleCapabilities;
 }) {
-  const traces = useQuery({
-    queryKey: tracesQueryKey(trialId, devUserId, false),
-    queryFn: () => fetchTrialTraces(trialId, { outputs: false }),
-  });
+  const traces = useQuery(teamTracesQuery(trialId, devUserId));
   const [chosen, setChosen] = useState<string | null>(null);
   const seats = useMemo(() => seatTraces(traces.data ?? []), [traces.data]);
   const shown = seats.find((seat) => seat.row.name === chosen) ?? seats[0];

@@ -268,7 +268,10 @@ authorization independently of the retained artifact listing, as described in
 [UI Lab and Workbench Console Architecture](ui-lab-consoles.md). A
 grading-retry control sits in the run toolbar beside the agent and model
 chips, offering "Retry grading" when the server marks the trial's grading
-failure retryable and naming why not otherwise.
+failure retryable and naming why not otherwise. The control reads the trial with its regrade
+fields, which is slow for the run's submitter, so the page draws it only once its own trial read
+has answered or failed, and, on a finished team run where neither the job nor the trial failed,
+once the agents' transcript list has answered or failed too (2026-12-25, STA-1602; every lane).
 Its lane picker has Recheck readiness to refresh the available lanes before retrying.
 Both grading actions keep an explicit lane choice and block submission if its
 readiness is unknown or the lane is unavailable without a preparation path.
@@ -877,8 +880,8 @@ Rules that keep it honest:
   task workbench and the trial page loads that trial's rewards and criteria with a
   "regraded" tag (`fetchTrialVerifier`, every lane), keeping the original's grading
   when the regrade cannot be read. A regrade's own page shows itself. The original's
-  rows are unchanged; the field is filled only for the trial's submitter, as the
-  other `grading_retry_*` fields are.
+  rows are unchanged; the field is filled only for the trial's submitter, and only when the
+  request leaves `grading_actions` on (the default), as the other `grading_retry_*` fields are.
 - **Another judge's grading is never the counted grade (2026-10-23).** A regrade job
   carries `grading_purpose` (`job_submissions.grading_purpose`, migration
   `d8e2a61f4c97`): `replace` (every regrade before, and the default) or `additional`,

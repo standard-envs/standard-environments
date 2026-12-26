@@ -52,6 +52,9 @@ function stubTraces(names: string[]) {
 }
 const RUN_JOB = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 
+/** Each trial read so far, as whether it asked for the regrade fields. */
+const trialReads = () => vi.mocked(api.fetchApiTrial).mock.calls.map(([, , options]) => options?.gradingActions ?? false).sort();
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -179,7 +182,8 @@ it("opens the exact task on Enter after a fresh authorized trial read", async ()
   button.focus();
   await userEvent.setup({ delay: null }).keyboard("{Enter}");
   expect(await destination.promise).toBe(`/tasks/${RUN_JOB}`);
-  expect(vi.mocked(api.fetchApiTrial)).toHaveBeenCalledTimes(2);
+  // The page's read, the one with the regrade fields, and the page's fresh read on Enter.
+  expect(trialReads()).toEqual([false, false, true]);
   expect(screen.getByText("Retained playback step.")).toBeVisible();
   expect(screen.queryByRole("tab", { name: "Rubric" })).toBeNull();
 });
@@ -210,12 +214,12 @@ it("retires the invalidated task action while preserving the trial playback", as
   expect(screen.queryByRole("button", { name: /Open task/ })).toBeNull();
 });
 
-it("uses the page's authorized detail for the retained verifier", async () => {
+it("shares one read of the regrade fields between the retained verifier and Retry grading", async () => {
   renderPage(TRIAL);
   await screen.findByRole("button", { name: "SE analyze" });
-  await waitFor(() => expect(api.fetchApiTrial).toHaveBeenCalledTimes(1));
   await screen.findByText("Not graded");
-  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith(`/trials/${TRIAL}`))).toBe(false);
+  await waitFor(() => expect(trialReads()).toEqual([false, true]));
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).split("?")[0].endsWith(`/trials/${TRIAL}`))).toBe(false);
 });
 
 it("lists saved preference decisions when the trial has no readable verdict", async () => {

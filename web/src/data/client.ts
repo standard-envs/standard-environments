@@ -1685,8 +1685,9 @@ export async function fetchCredentialModels(
   };
 }
 
-/** Read one authorized trial detail, retaining fields consumed by its other panels. */
-export async function fetchApiTrial(trialId: string, devUserId?: string) {
+/** Read one authorized trial detail, retaining fields consumed by its other panels.
+ * The regrade fields come only with `gradingActions`: the API works them out from every version of the task. */
+export async function fetchApiTrial(trialId: string, devUserId?: string, { gradingActions = false }: { readonly gradingActions?: boolean } = {}) {
   if (!devUserId) {
     throw new Error(
       `Trial ${trialId} is an API trial but no viewer identity is available.`,
@@ -1694,7 +1695,7 @@ export async function fetchApiTrial(trialId: string, devUserId?: string) {
   }
   // TrialDetail requires these fields even for queued/redacted rows; retry-only fixtures
   // are not endpoint responses (PR 988 review). Keep the server contract validated.
-  const { harbor_payload: payload, imported, ...detail } = trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
+  const { harbor_payload: payload, imported, ...detail } = trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}${gradingActions ? "" : "?grading_actions=false"}`));
   const harbor = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {};
   const agent = typeof harbor.agent_result === "object" && harbor.agent_result !== null
     ? harbor.agent_result as Record<string, unknown> : {};

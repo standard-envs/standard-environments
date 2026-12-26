@@ -874,7 +874,7 @@ describe("trial traces", () => {
       ],
     };
     const fetcher = routed({
-      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}?grading_actions=false`]: { harbor_payload: null },
       [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
         name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json",
         size_bytes: 9_000_000, modified_at: null, truncated: true, text: "tail",
@@ -900,7 +900,7 @@ describe("trial traces", () => {
     vi.stubGlobal(
       "fetch",
       routed({
-        [`/trials/${TRIAL}`]: {
+        [`/trials/${TRIAL}?grading_actions=false`]: {
           harbor_payload: { agent_result: { rollout_details: null } },
         },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
@@ -934,7 +934,7 @@ describe("trial traces", () => {
     vi.stubGlobal(
       "fetch",
       routed({
-        [`/trials/${TRIAL}`]: {
+        [`/trials/${TRIAL}?grading_actions=false`]: {
           harbor_payload: { agent_result: { rollout_details: {
             schema_version: "ATIF-v1.7", agent: { name: "codex" }, steps: [{ step_id: 1, source: "agent", message: "embedded root" }],
           } } },
@@ -980,7 +980,7 @@ describe("trial traces", () => {
     vi.stubGlobal(
       "fetch",
       routed({
-        [`/trials/${TRIAL}`]: {
+        [`/trials/${TRIAL}?grading_actions=false`]: {
           harbor_payload: {
             agent_result: {
               rollout_details: {
@@ -1005,7 +1005,7 @@ describe("trial traces", () => {
     /* GCP trial 945fa7c1 (2026-09-13): a 2.2 MB goose ATIF is one agent step,
        well under the truncation cap, and rendered as a raw terminal blob. */
     const fetchMock = routed({
-      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}?grading_actions=false`]: { harbor_payload: null },
       [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
         name: "agent/trajectory.json",
         kind: "agent-trajectory",
@@ -1049,7 +1049,7 @@ describe("trial traces", () => {
   it("takes a cut trajectory from the server's fold without downloading the whole document", async () => {
     // A cut preview is read_artifact's last 4 MiB; goose's one folded step is what makes it that large.
     const fetchMock = routed({
-      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}?grading_actions=false`]: { harbor_payload: null },
       [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
         name: "agent/trajectory.json", kind: "agent-trajectory", media_type: "application/json",
         size_bytes: 25_000_000, modified_at: null, truncated: true, text: "…tail of a 25 MB document",
@@ -1070,7 +1070,7 @@ describe("trial traces", () => {
 
   it("keeps a single-step trajectory when no projection exists, and never asks for a structured one", async () => {
     const single = routed({
-      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}?grading_actions=false`]: { harbor_payload: null },
       [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
         name: "agent/trajectory.json",
         kind: "agent-trajectory",
@@ -1096,7 +1096,7 @@ describe("trial traces", () => {
     );
 
     const structured = routed({
-      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}?grading_actions=false`]: { harbor_payload: null },
       [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
         name: "agent/trajectory.json",
         kind: "agent-trajectory",
@@ -1129,7 +1129,7 @@ describe("trial traces", () => {
     const fetchMock = vi.fn(async (url: string) => {
       const path = withoutPreviewFlag(url);
       const payloads: Record<string, unknown> = {
-        [`/trials/${TRIAL}`]: { harbor_payload: null },
+        [`/trials/${TRIAL}?grading_actions=false`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
           name: "agent/trajectory.json",
           kind: "agent-trajectory",
@@ -1178,7 +1178,7 @@ describe("trial traces", () => {
     vi.stubGlobal(
       "fetch",
       routed({
-        [`/trials/${TRIAL}`]: { harbor_payload: null },
+        [`/trials/${TRIAL}?grading_actions=false`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
           name: "agent/trajectory.json",
           kind: "agent-trajectory",
@@ -1201,7 +1201,7 @@ describe("trial traces", () => {
     const message = "z".repeat(9 * 1024 * 1024);
     const fetchMock = vi.fn(async (url: string) => {
       const path = withoutPreviewFlag(url);
-      if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
+      if (path === `/trials/${TRIAL}?grading_actions=false`) return Response.json({ harbor_payload: null });
       if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
         return Response.json({
           name: "agent/trajectory.json",

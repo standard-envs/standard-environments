@@ -1045,11 +1045,18 @@ async def get_trial(
     session: DbSession,
     services: CoreServices,
     trial_id: UUID,
+    grading_actions: bool = True,
 ) -> TrialDetail:
-    """Return shared trial evidence and its readable task and job targets."""
+    """Return shared trial evidence and its readable task and job targets.
+    `grading_actions=false` leaves the regrade fields, and their reads, out."""
     # The connection is released before the regrade choices' bundle reads.
     read = await load_trial_detail(
-        session, principal, services, trial_id, before_io=session.close
+        session,
+        principal,
+        services,
+        trial_id,
+        grading_actions=grading_actions,
+        before_io=session.close,
     )
     targets: dict[str, UUID] = {}
     if read.task_id is not None or read.job_id is not None:

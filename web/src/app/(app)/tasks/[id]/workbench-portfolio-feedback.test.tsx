@@ -90,6 +90,9 @@ async function renderWorkbench(job: api.PlatformJob = JOB, cachedVerifier?: Veri
   return { client, fetchJob, verifier };
 }
 
+/** Each trial read so far, as whether it asked for the regrade fields. */
+const trialReads = () => vi.mocked(api.fetchApiTrial).mock.calls.map(([, , options]) => options?.gradingActions ?? false).sort();
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -101,7 +104,8 @@ it("reuses authorized detail when the task inspector opens retained grades", asy
   const { verifier } = await renderWorkbench();
   await userEvent.setup().click(await screen.findByRole("tab", { name: "Grades" }));
   await waitFor(() => expect(verifier).toHaveBeenCalledWith(TRIAL_ID, true, expect.objectContaining({ trial_id: TRIAL_ID })));
-  expect(api.fetchApiTrial).toHaveBeenCalledTimes(1);
+  // The page's read and one with the regrade fields, shared by the inspector and Retry grading.
+  expect(trialReads()).toEqual([false, true]);
 });
 
 it("refreshes cached partial named rewards when a retained run becomes terminal", async () => {
@@ -124,7 +128,7 @@ it("refreshes cached finished-detail grading metadata when the source job become
     ?? Response.json({ details: null, errors: [], evidence_invalid: false })));
   await userEvent.setup().click(await screen.findByRole("tab", { name: "Grades" }));
   await waitFor(() => expect(client.getQueryData<VerifierArtifacts>(verifierKey)?.exceptionType).toBeNull());
-  expect(api.fetchApiTrial).toHaveBeenCalledTimes(1);
+  expect(trialReads()).toEqual([false, true]);
   vi.mocked(api.fetchApiTrial).mockResolvedValue(trialDetail(TRIAL_ID, {
     exception_type: "VerifierError", score_reason: "no_answer",
   }));
@@ -133,7 +137,7 @@ it("refreshes cached finished-detail grading metadata when the source job become
   await waitFor(() => expect(client.getQueryData<VerifierArtifacts>(verifierKey)).toMatchObject({
     exceptionType: "VerifierError", scoreReason: "no_answer",
   }));
-  expect(api.fetchApiTrial).toHaveBeenCalledTimes(2);
+  expect(trialReads()).toEqual([false, false, true, true]);
 });
 
 it("refreshes a previously cached verifier when the retained ID arrives after terminal status", async () => {

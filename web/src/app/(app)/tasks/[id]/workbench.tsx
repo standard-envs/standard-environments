@@ -13,7 +13,7 @@ import { TranscriptReadStatus } from "@/components/transcript-read-status";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { TaskTomlPanel } from "@/components/task-toml-panel";
-import { TeamTranscripts } from "@/components/team-transcripts";
+import { TeamTranscripts, teamTracesQuery } from "@/components/team-transcripts";
 import { JobLogs } from "@/components/job-logs";
 import { LiveLog } from "@/components/live-log";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
@@ -204,9 +204,10 @@ export function Workbench({
     transcriptContext,
   );
   const canReadRunFolder = recordedTrial?.redacted === false && recordedTrial.trial_id === retainedTrial;
+  const trialRead = useQuery({ ...trialDetailQuery(retainedTrial ?? "", identity.userId), enabled: Boolean(retainedTrial) });
   // An upload's regrade keeps no team rows (ADR-0076), so a team is also known by its harness.
-  const isTeamTrial = resources.transcript?.agent === TEAM_HARNESS ||
-    recordedTrial?.trial_id === retainedTrial && Boolean(recordedTrial?.team_members.length);
+  const isTeamTrial = resources.transcript?.agent === TEAM_HARNESS || trialRead.data?.agent_name === TEAM_HARNESS ||
+    Boolean(trialRead.data?.team_members.length);
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);
@@ -240,6 +241,10 @@ export function Workbench({
   const people = usePersonNames(task ? [task.org] : []);
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
+  // The Retry control's slow read waits for a team's agent list; a failed run opens on Logs, which asks for no list.
+  const listFirst = Boolean(retainedTrial && sourceJobTerminal && isTeamTrial && !runHasError);
+  const teamList = useQuery({ ...teamTracesQuery(retainedTrial ?? "", identity.userId), enabled: listFirst });
+  const retryWaits = trialRead.isPending || listFirst && teamList.isPending;
   const startRun = useCallback(() => {
     if (taskRunRefusal) return;
     setConfiguring(false);
@@ -697,7 +702,7 @@ export function Workbench({
                       value={resources.transcript?.model ?? "unknown model"}
                     />
                   )}
-                  {retainedTrial && sourceJobTerminal ? (
+                  {retainedTrial && sourceJobTerminal && !retryWaits ? (
                     <TrialGradingRetryControl
                       trialId={retainedTrial}
                       devUserId={identity.userId}

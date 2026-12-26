@@ -2451,7 +2451,7 @@ describe("useWorkspace with a trial that has no grade or transcript", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        return url.endsWith(`/trials/${wire.trial_id}`)
+        return url.split("?")[0].endsWith(`/trials/${wire.trial_id}`)
           ? Response.json(wire)
           : new Response(JSON.stringify({ detail: "not found" }), {
               status: 404,
@@ -2518,7 +2518,7 @@ describe("useWorkspace grade and queued trials", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const wire = current();
-        return String(input).endsWith(`/trials/${wire.trial_id}`)
+        return String(input).split("?")[0].endsWith(`/trials/${wire.trial_id}`)
           ? Response.json(wire)
           : new Response(JSON.stringify({ detail: "not found" }), {
               status: 404,

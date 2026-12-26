@@ -2043,7 +2043,7 @@ describe("fetchTranscript / fetchGrade", () => {
       readableJobId: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
     });
     expect(fetch).toHaveBeenCalledWith(
-      apiUrl(`/trials/${trialId}`),
+      apiUrl(`/trials/${trialId}?grading_actions=false`),
       expect.objectContaining({ method: "GET" }),
     );
   });
