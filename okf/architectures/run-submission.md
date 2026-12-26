@@ -5919,8 +5919,11 @@ and reads a key's list once per catalog and release. The planner reads the previ
 on a `credentials:` or `listings:` live event. The judge key is checked first: when it is missing,
 not the caller's or unusable, no seat is named. A gateway pick without a key names none;
 for a self-hosted model the page shows its server there, from the viewer's vault.
-For an explicit self-hosted option, the preview reads the caller's alias without a sampling
-hold and reports a missing alias or unsupported level on that seat. Each choice
+For a self-hosted gateway pick without a key and with explicit options, the preview
+reads the caller's alias without a sampling hold. It reports a missing alias, settings
+over the copy budget or an unsupported level on that seat. The preview skips this read
+when the options are empty. It does not check the harness registry, so a seat without
+a preview refusal can still fail gateway routing at launch. Each choice
 runs in a savepoint: an unexpected error in one is logged and leaves out only the seats that share
 it. One outside the choices is logged, rolls the session back and keeps the names already read;
 lineups, trials, compute and rates stay as they were. The launch's checks on the run as a whole,

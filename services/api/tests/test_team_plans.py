@@ -2061,7 +2061,7 @@ def _keys(plan):
 
 
 @pytest.mark.parametrize(
-    "levels", [["low", "high"], ["low"], [], None, "gone", "error"]
+    "levels", [["low", "high"], ["low"], [], None, "gone", "over", "error"]
 )
 async def test_preview_checks_explicit_self_hosted_effort(
     monkeypatch, bundle_storage, levels
@@ -2072,7 +2072,12 @@ async def test_preview_checks_explicit_self_hosted_effort(
     if levels == "error":
         read.side_effect = RuntimeError("offline")
     elif levels != "gone":
-        row = model_row("local/demo", gateway_alias=alias, reasoning_efforts=levels)
+        row = model_row(
+            "local/demo",
+            gateway_alias=alias,
+            reasoning_efforts=[] if levels == "over" else levels,
+            copied_over_budget=levels == "over",
+        )
         read.return_value = {alias: endpoints._alias_facts(alias, row, endpoint_row())}
     monkeypatch.setattr(team_submission, "owned_alias_facts", read)
     pick = dict(
@@ -2089,6 +2094,8 @@ async def test_preview_checks_explicit_self_hosted_effort(
         assert keys["lead"] == _named(HOME)
         if levels == "gone":
             assert "not served" in keys["reviewer"]["refusal"]
+        elif levels == "over":
+            assert keys["reviewer"] == _refused(endpoints.OVER_COPIED_BUDGET_REFUSAL)
         elif levels in (["low"], [], None):
             assert "not offered" in keys["reviewer"]["refusal"]
         else:

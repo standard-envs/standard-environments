@@ -84,3 +84,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for self-hosted models, gateway effort, launch options, seat_keys and team plans after the run-submission edit. Did not reread these notes in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1674-self-hosted-effort"
+  at: "2026-12-26T19:21:49.707026Z"
+  kind: reread
+  status: pass
+  method: "Read the team preview passage against name_seat_keys, _seat_key, preview_endpoint_options, _alias_facts and gateway admission. Other sections were not reread for this correction."
+  details: "Explicit options on an owned self-hosted gateway alias over the copied settings budget report the budget refusal in the seat preview."

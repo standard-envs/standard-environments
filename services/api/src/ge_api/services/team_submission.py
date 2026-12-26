@@ -45,7 +45,11 @@ from ge_api.services.credentials import (
     preferred_credential,
     reresolve_for_retry,
 )
-from ge_api.services.endpoints import owned_alias_facts, self_hosted_seat_refusal
+from ge_api.services.endpoints import (
+    OVER_COPIED_BUDGET_REFUSAL,
+    owned_alias_facts,
+    self_hosted_seat_refusal,
+)
 from ge_api.services.job_env import build_job_env
 from ge_api.services.jobs import (
     DraftRunSubject,
@@ -679,6 +683,8 @@ class TeamLaunch:
                 self.session, user_id=self.principal.user_id, aliases=[seat.model]
             )
             served = facts.get(seat.model)
+            if served is not None and served.copied_over_budget:
+                raise JobSubmissionRefused(OVER_COPIED_BUDGET_REFUSAL)
             endpoint_option_kwargs(
                 seat.cli, seat.options, served.catalog_model if served else None
             )
