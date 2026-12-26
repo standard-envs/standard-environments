@@ -108,41 +108,36 @@ nightly window this ADR first set.
    (commit, digests, Alembic head) to a private bucket with a generation precondition.
    Since 2026-12-17 (STA-1058) the bucket's notification announces each write on the
    `ge-dev-release-changes` topic (`release_events.tf`). Each VM holds a Pub/Sub pull on its
-   own subscription, filtered to its object, and reads the object at start and once per write
-   with its own read-only identity. Every `curl` both agents and both set scripts make, the set
-   scripts' storage writes included, has a one-shot deadline (their `gcloud` calls have none); a held pull's is 120 s, meant to outlast Pub/Sub's hold, which is unmeasured, and a pull it
-   ends counts as an empty answer and is asked again at once (2026-12-21). A pass runs again after
-   30 s unless it reached a finished outcome, and a failed pull waits the same 30 s. The main VM keeps the generation of its last
-   healthy apply with the `release.conf` and `compose.yaml` it ran with, so a restart with both
-   unchanged resumes from it instead of applying the running release again. `startup.sh` drops
-   that record, so a boot still applies it. The VM's containers share its account, so one can take
-   a wake from the subscription. Since 2026-12-18 `set-release.sh` and `set-zero-release.sh`,
-   which Deploy and hand releases both run, therefore stop the agent over IAP SSH as the caller's
-   own login (beast's in Deploy, since the deployer has no SSH) once its pass under way ends,
-   write, and restart it, so its start pass reads the object itself. Each wait on that lock takes up
-   to the script's report deadline on its own, as the report wait after it does, so a run can take
-   several times that deadline (2026-12-19): a pass still holding it leaves the agent running, and
-   the script writes and waits without restarting it. A restart that fails is tried
-   once more as the script exits, and Zero's is queued (`--no-block`), since its agent starts after
-   `ge-zero.service`, whose start takes the same swap lock. A taken wake can hold back a
-   release only where the agent was not stopped, after an SSH call that failed or a lock wait that
-   reached the deadline, where the script warns and goes on rather than failing the release
-   (CLAUDE.md Code 14); a write made outside the two scripts also rests on the wake.
-   Each VM publishes its outcome, the main VM naming the generation it applied and Zero the attempt
-   it ran, to its own topic
-   (`ge-dev-<vm>-release-reports`), which only that VM's account may publish to, so neither VM can
-   send the other's report (2026-12-21). A report Pub/Sub refused goes again on the
-   next pass, and the main VM keeps it in `release.owed` until then, beside any report kept before it
-   (2026-12-22, each send publishes all of them), or publishes it once without keeping it when it
-   cannot write that file. Deploy reads that VM's reports on its own
-   subscription (`ge-dev-<vm>-release-reports`). Waiters sharing one subscription ack the reports
-   each skips, and the operator has no grant on it, so a hand release writes, restarts the agent and
-   waits on no report (2026-12-21). Deploy waits with `scripts/release_report_wait.py` until one
-   deadline: 900 s for the main VM, where 600 s ran out on Deploys 49952728899 and
-   50040086441 (2026-12-17), and 600 s for Zero; a stream that ends by itself, as on a refused
-   grant, fails the wait at once with its error (2026-12-18). Before that the
-   VM polled every 30 s and reported in guest attributes. The deployer can write that bucket,
-   read the VM's metadata and its reports, and since 2026-10-12 set the
+   own subscription, filtered to its object. It reads the current object under lock at startup
+   and after each batch of notifications, using its own read-only bucket access. The agents and
+   setters give each curl request a deadline. A held pull gets 120 s, intended to outlast
+   Pub/Sub's unmeasured hold. An empty answer or curl timeout on that pull starts another
+   pull immediately. Other pull failures and unfinished passes retry after 30 s.
+   The main VM saves the generation of its last healthy apply alongside copies of
+   `release.conf` and `compose.yaml`. On restart it resumes from a numeric generation if both
+   files match. Boot removes that record. Manual env rotation invalidates the generation
+   under the pass lock (see the [runbook](../runbooks/main-vm.md)).
+   A container sharing the VM's account can take a notification. To ensure a startup read,
+   `set-release.sh` and `set-zero-release.sh` try to stop the agent before writing and restart
+   it afterwards. They use the caller's IAP SSH login and take the agent's lock for each
+   command. Each lock wait gets the full report timeout. If the stop times out on the lock,
+   the script warns, writes and skips the restart. Other stop errors warn and still leave
+   the restart scheduled. A failed restart gets one more try on exit after a successful
+   write. Zero queues its restart with `--no-block` because the agent starts after
+   `ge-zero.service`, which needs the same lock.
+   Each VM publishes to its own topic (`ge-dev-<vm>-release-reports`). Terraform grants
+   publication there to that VM's account. The main VM batches reports by generation in
+   `release.owed` and retries a failed publish on the next pass. If it cannot append a
+   report, it tries to publish that report once. Zero retries the pass after a failed
+   publish and reports the current running attempt again when it reconciles that image.
+   Deploy reads each VM's report subscription from metadata before writing. Its
+   `scripts/release_report_wait.py` acknowledges even unrelated reports, so hand releases
+   skip the shared reader. Deploy waits for the main generation or Zero's exact running
+   image and attempt. The defaults are 900 s for main (600 s ran out on Deploys 49952728899
+   and 50040086441, 2026-12-17) and 600 s for Zero. A stream that
+   ends before a match fails the wait. Previously the agents polled every 30 s and
+   reported in guest attributes. The deployer can write that bucket, read the VM's
+   metadata and its reports, and since 2026-10-12 set the
    in-app plugin job's image, acting as the plugin-run account (`plugin_run.tf`, #827),
    so the image it sets runs any code as `ge-dev-plugin-run` with that account's
    grants, as it already does for the VM's runtime account; it reads the `ge` image
@@ -199,9 +194,9 @@ nightly window this ADR first set.
 - The chain runs only for merges pushed and releases published by the owner, since the
   triggering actor carries through each workflow_run and Migrate database admits only
   the owner's actor id.
-- A release starts when its set script restarts the VM's agent after the write, or, after a
-  failed SSH call, a lock wait that reached the deadline, or for a write made outside the scripts,
-  once Pub/Sub delivers the write's notification; overlapping releases are refused rather than one replacing the other.
+- A running agent that the setter leaves in place relies on the bucket notification,
+  as does a direct write such as Zero rollback. Main rejects a write if its generation
+  changed between the read and upload. Zero identifies each setter write by attempt.
 - The VM has no docker worker, so gates and image builds stay on local stacks and beast.
 - The runtime account holds no credential for a VM outside GCP. The AWS Batch key it once
   mounted (`ge-main-awsbatch-credentials`) left with that lane on 2026-10-02, and the

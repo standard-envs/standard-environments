@@ -292,3 +292,17 @@
   status: pass
   method: "Read main-vm.md 563\u2013576, 586\u2013604 and 833\u2013864 against ge-release.sh 122\u2013141, 354\u2013362, 398\u2013415 and 437\u2013449, startup.sh 90\u201398, install_main_vm_runtime.py 74\u201379 and 88\u201395, set-release.sh 12\u201318, 30\u201362 and 77\u2013115 and release_report_wait.py 36\u201350 and 86\u2013109. Other runbook sections were outside this check."
   details: "Documented the locked removal of the saved generation for manual environment changes and distinguished the installer restart decision from the agent resume decision. Kept the 900 s default and documented the deployer lookup before the write."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T01:13:10.517791Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 7 and lines 197-199 against main_vm.tf 279-283, zero.tf 145-148, release_events.tf 21-98, the stop, write and restart paths in both setters, ge-release.sh 63-80, 105-141 and 426-460, ge-zero-release.sh 52-80, 717-738 and 785-850, and release_report_wait.py 35-49 and 86-90. No live IAM or historical Deploy check."
+  details: "Each notification batch triggers a read. Main retries stored reports by generation. Zero reconciles the current image and reports the running attempt. The runbook covers invalidation under lock."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T01:13:15.271901Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 1 against serve.py 29-39 and 67-70, installed uvicorn/server.py 96-109, 140-147, 189-196 and 222-225, test_serve.py 157-190 and ge-release.sh 167-171 and 247-261. No GC benchmarks or production measurements repeated."
+  details: "For a supplied socket the API logs the running line after uvicorn starts listening and before collect and freeze. The swap also checks the listener."
