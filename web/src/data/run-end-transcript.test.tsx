@@ -284,7 +284,7 @@ describe("a run ending while the page follows its stream", () => {
   it("reports none of the stream's failures once the run has ended", async () => {
     answer = pagedSteps;
     storeRow();
-    vi.spyOn(streamApi, "streamTrial").mockRejectedValue(new streamApi.TrialStreamError("refused", false));
+    vi.spyOn(streamApi, "streamTrial").mockRejectedValue(new streamApi.TrialStreamError("refused", null, false));
     const { show, transcript, hook } = openPage();
     await waitFor(() => expect(hook.result.current.transcriptRead?.error).toBeTruthy());
     show({ trialId: TRIAL });

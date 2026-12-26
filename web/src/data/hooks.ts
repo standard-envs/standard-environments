@@ -2369,7 +2369,7 @@ function useKeptStream(
 /** A kept stream's steps under the stored row: cost, failure and answer come from the row, never the stream. */
 function overStoredRow(live: Transcript, row: Transcript | null | undefined): Transcript {
   if (row) return { ...row, steps: live.steps };
-  return { ...live, costUsd: null, costMeasurementSource: undefined, retainedMetrics: undefined, gatewayCost: undefined,
+  return { ...live, costUsd: null, costMeasurementSource: null, retainedMetrics: undefined, gatewayCost: undefined,
     hideMissingCost: true, attemptFailure: null, finalAnswer: undefined };
 }
 
