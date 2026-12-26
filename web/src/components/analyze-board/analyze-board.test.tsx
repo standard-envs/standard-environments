@@ -2437,7 +2437,7 @@ it("draws a new build's figures over REST under its time while the live copy kee
   const { status, figures } = holdReads();
   const client = freshClient();
   visitFresh("/datasets/demo?tab=benchmark&view=analyze");
-  const [dOld, dNew, dLater] = await Promise.all([digestOf("oldboard"), digestOf("newboard"), digestOf("laterboard")]);
+  const [dOld, dNew, dLater] = [digestOf("oldboard"), digestOf("newboard"), digestOf("laterboard")];
   zero.parts = partsOf("oldboard", true);
   const { rerender } = render(rowsAt(client, OLD_BUILD));
   await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true, parts_digest: dOld });
@@ -2459,7 +2459,6 @@ it("draws a new build's figures over REST under its time while the live copy kee
   // It runs again and catches up one build at a time; only the last one's parts match `parts_digest`.
   zero.parts = partsOf("newboard");
   rerender(rowsAt(client, LATER_BUILD));
-  await act(async () => { await new Promise((done) => setTimeout(done)); });
   expect(drawnBoard(), "NEW_TIME_OVER_AN_OLDER_BUILDS_PARTS").toBe("laterboard over laterboard");
   zero.parts = partsOf("laterboard", true);
   rerender(rowsAt(client, LATER_BUILD));
@@ -2498,7 +2497,7 @@ it("keeps REST figures when a first-view rebuild changes only deferred details w
 it("stays on the live copy after a rebuild that leaves every part as it was, and draws the next one from it", async () => {
   const { status, figures } = holdReads();
   const client = freshClient();
-  const [dNew, dLater] = await Promise.all([digestOf("newboard"), digestOf("laterboard")]);
+  const [dNew, dLater] = [digestOf("newboard"), digestOf("laterboard")];
   zero.parts = partsOf("newboard");
   const { rerender } = render(rowsAt(client, OLD_BUILD));
   await status[0].answer({ ...buildAt(OLD_BUILD), replicated: true, parts_digest: dNew });
@@ -2523,7 +2522,7 @@ it.each([["its parts, then its rows", ["parts", "status", "rows"]], ["its parts 
   "draws a new build that shows in %s from the live copy", async (_, order) => {
   const { status, figures } = holdReads();
   const client = freshClient();
-  const [dOld, dNew] = await Promise.all([digestOf("oldboard"), digestOf("newboard")]);
+  const [dOld, dNew] = [digestOf("oldboard"), digestOf("newboard")];
   zero.parts = partsOf("oldboard");
   let rows = OLD_BUILD;
   const { rerender } = render(rowsAt(client, rows));
@@ -2533,7 +2532,6 @@ it.each([["its parts, then its rows", ["parts", "status", "rows"]], ["its parts 
     if (step === "parts") { zero.parts = partsOf("newboard"); }
     if (step === "rows") rows = NEW_BUILD;
     rerender(rowsAt(client, rows));
-    await act(async () => { await new Promise((done) => setTimeout(done)); });
     expect(drawnBoard(), "NEW_TIME_OVER_OLD_FIGURES").not.toBe("newboard over oldboard");
   }
   // Its figures were asked for before its parts came, and the parts are drawn once their digest matches.

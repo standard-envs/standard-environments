@@ -1881,10 +1881,8 @@ const ORDERS: Record<string, { live: boolean; custom: number; figures?: number; 
 it.each([...boards, ["custom", "standard"] as const].flatMap(([kind, grouping]) => Object.keys(ORDERS).map((order) => [kind, grouping, order] as const)))(
   "draws a %s %s board's build that shows %s, asking its status as often as it must", async (kind, grouping, order) => {
   const { live, custom, figures, deliver } = ORDERS[order];
-  const [dBuilt, dRebuilt] = await Promise.all([wholePartsDigest(DELIVERED, null), wholePartsDigest(NEXT_BUILD, null)]);
+  const [dBuilt, dRebuilt] = [wholePartsDigest(DELIVERED, null), wholePartsDigest(NEXT_BUILD, null)];
   const server = live ? await leaveOpenLive(kind, grouping, { parts_digest: dBuilt }) : await leaveOpen(kind, grouping, { replicated: true, parts_digest: dBuilt });
-  // Let the initial whole-board digest resolve before triggering the rebuild.
-  await act(async () => { await new Promise((done) => setTimeout(done)); });
   const asked = statusSources().length;
   vi.mocked(fetchAnalyzeBoard).mockClear();
   server.rows = { ...server.rows, ...storedAt(REBUILT) };

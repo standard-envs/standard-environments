@@ -207,18 +207,22 @@ it("computes synchronous v1 digests for first-view boards and w1 hashes for lega
   expect(viewPartsDigest([...firstView, { part: BOARD_MARK, digest: "m1", content: { why: "dirty" } }], judge)).toBe(v1);
   expect(viewPartsDigest(firstView.map((p) => (p.part === '["board"]' ? { ...p, digest: "moved" } : p)), judge)).not.toBe(v1);
   expect(viewPartsDigest(firstView, [{ part: '["board"]', digest: "j2", content: { pairs: [] } }])).not.toBe(v1);
-  // Whole boards without `first_view` return undefined from `viewPartsDigest` and hash all document parts in `wholePartsDigest`.
+  // Whole boards without `first_view` return undefined from `viewPartsDigest` and hash all document parts synchronously in `wholePartsDigest`.
   expect(viewPartsDigest(parts, null)).toBeUndefined();
-  const w1 = await wholePartsDigest(parts, judge);
+  const w1 = wholePartsDigest(parts, judge);
   expect(w1).toMatch(/^w1:[0-9a-f]{64}$/);
-  expect(await wholePartsDigest([...parts, { part: BOARD_MARK, digest: "m2" }], judge)).toBe(w1);
+  // Verify synchronous SHA-256 matches Web Crypto SHA-256 on the exact canonical map.
+  const canonical = `{${[...parts.map((p) => [`b:${p.part}`, p.digest]), ['j:["board"]', "j1"]].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${JSON.stringify(k)}:${JSON.stringify(v)}`).join(",")}}`;
+  const webHash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  expect(w1).toBe(`w1:${webHash}`);
+  expect(wholePartsDigest([...parts, { part: BOARD_MARK, digest: "m2" }], judge)).toBe(w1);
   const cellAt = parts.findIndex(({ part }) => part.startsWith('["cells"'));
   expect(cellAt).toBeGreaterThanOrEqual(0);
   const movedCell = parts.map((p, i) => (i === cellAt ? { ...p, digest: "changed-cell" } : p));
-  expect(await wholePartsDigest(movedCell, judge), "CHANGED_CELL").not.toBe(w1);
+  expect(wholePartsDigest(movedCell, judge), "CHANGED_CELL").not.toBe(w1);
   const fieldAt = parts.findIndex(({ part }) => part.startsWith('["task_field"'));
   expect(fieldAt).toBeGreaterThanOrEqual(0);
   const movedField = parts.map((p, i) => (i === fieldAt ? { ...p, digest: "changed-field" } : p));
-  expect(await wholePartsDigest(movedField, judge), "CHANGED_TASK_FIELD").not.toBe(w1);
-  expect(await wholePartsDigest([...parts, { part: '["tool_names","c0"]', digest: "t1" }], judge), "CHANGED_TOOL_NAMES").not.toBe(w1);
+  expect(wholePartsDigest(movedField, judge), "CHANGED_TASK_FIELD").not.toBe(w1);
+  expect(wholePartsDigest([...parts, { part: '["tool_names","c0"]', digest: "t1" }], judge), "CHANGED_TOOL_NAMES").not.toBe(w1);
 });

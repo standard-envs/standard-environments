@@ -4,7 +4,7 @@ import { hashKey, skipToken, useQuery, useQueryClient, type QueryClient } from "
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, hasTaskValues, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, withLater, type BoardRead, type BoardConfiguration, type BoardJudge, type BoardSource, type BoardStatus } from "@/data/analyze-board";
-import { isStoredWhole, viewPartsDigest, wholePartsDigest, type BoardPart } from "@/data/board-parts";
+import { viewPartsDigest, wholePartsDigest } from "@/data/board-parts";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
@@ -362,21 +362,6 @@ export function rowsBuild(read: { data?: { computed_at?: string | null; board_co
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
 export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
-/** Hash a legacy whole board's delivered parts asynchronously, returning the digest only for those exact references. */
-function useWholePartsDigest(board: readonly BoardPart[] | undefined, judge: readonly BoardPart[] | null): string | undefined {
-  const [taken, setTaken] = useState<{ board: readonly BoardPart[]; judge: readonly BoardPart[] | null; digest: string | undefined }>();
-  useEffect(() => {
-    if (!board) return;
-    let current = true;
-    wholePartsDigest(board, judge).then(
-      /** Record the digest while these exact part arrays remain current. */ (digest) => { if (current) setTaken({ board, judge, digest }); },
-      /** Leave digest undefined if hashing fails. */ () => { if (current) setTaken({ board, judge, digest: undefined }); },
-    );
-    return () => { current = false; };
-  }, [board, judge]);
-  return board && taken?.board === board && taken.judge === judge ? taken.digest : undefined;
-}
-
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
 export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId, selected, select, standing = () => selected, limit, rowIdOf = boardRowId, actions, attention }: {
@@ -420,12 +405,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const landed = !!ids?.building && Array.isArray(delivered) && isBuilt(delivered);
   const partsReady = Array.isArray(delivered) && (!ids?.judge_board_id || Array.isArray(judgeParts));
   const pairedParts = Array.isArray(judgeParts) ? judgeParts : null;
-  const syncDigest = partsReady ? viewPartsDigest(delivered, pairedParts) : undefined;
-  const wholeBoard = partsReady && isStoredWhole(delivered);
-  const needWhole = wholeBoard && !!ids?.parts_digest?.startsWith("w1:");
-  const wholeDigest = useWholePartsDigest(needWhole ? delivered : undefined, needWhole ? pairedParts : null);
-  // Modern boards match synchronously on `v1:`; legacy whole boards mismatch `v1:` at once and hash `w1:` otherwise.
-  const liveDigest = syncDigest ?? (wholeBoard ? (needWhole ? wholeDigest : "w1:") : undefined);
+  // Modern boards match on `v1:`; legacy whole boards hash all document parts on `w1:` synchronously.
+  const liveDigest = partsReady ? (viewPartsDigest(delivered, pairedParts) ?? wholePartsDigest(delivered, pairedParts)) : undefined;
   const partsBoard = `${keptKey}:${ids?.board_id}`;
   const [lastMatched, setLastMatched] = useState<{ board: string; digest: string }>();
   const matchedDigest = !grant && lastMatched?.board === partsBoard ? lastMatched.digest : undefined;
@@ -435,12 +416,8 @@ export function AnalyzeBoard({ source, revision, scores, rows, splitPage, userId
   const matchedStatus = !!ids?.parts_digest && !!liveDigest && liveDigest === ids.parts_digest;
   // Parts Zero delivers before the status refetch answers are ahead of status, not stale.
   const partsAhead = !!ids?.parts_digest && !!liveDigest && matchedDigest === ids.parts_digest && liveDigest !== matchedDigest;
-  const [outrunDigest, setOutrunDigest] = useState<{ board: string; digest: string }>();
-  const wasOutrun = !grant && outrunDigest?.board === partsBoard && outrunDigest.digest === ids?.parts_digest;
   // Under a build they do not match, REST gives the figures until delivered parts match `ids.parts_digest`.
-  const outrun = !grant && !!ids?.parts_digest && (liveDigest !== undefined ? !matchedStatus && !partsAhead : needWhole && wasOutrun);
-  if (outrun && ids?.parts_digest && !wasOutrun) setOutrunDigest({ board: partsBoard, digest: ids.parts_digest });
-  else if (!outrun && liveDigest !== undefined && outrunDigest?.board === partsBoard) setOutrunDigest(undefined);
+  const outrun = !grant && !!ids?.parts_digest && !!liveDigest && !matchedStatus && !partsAhead;
   useReportFallback("analyzeBoards.view", outrun ? "mismatch" : undefined);
   const parts = outrun ? undefined : delivered;
   const live = outrun ? undefined : assembled;
