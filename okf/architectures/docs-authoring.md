@@ -305,10 +305,12 @@ prompts behind `+ context`, and stream reconnection from the last received step.
 paragraphs (`tasks-agent-traces-run-ended-p` and `tasks-agent-traces-run-ended-answers-p`,
 STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, STA-1372) say
 when and how a workflow sends its run-ended event, and what each answer means.
-Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395, STA-1612) covers
+Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395, STA-1612, STA-1699) covers
 opening `/tasks/workflows/<workflowId>` from any workflow's name (with `Stored:` lane, run and
 upload counts on `Agent traces` when refinement counts also appear), the workflow's lanes with
-stored counts and newest times alongside any refinement controls and `Hide the lanes that are off`
+stored counts and newest times alongside any refinement controls, explicit lane settings in service
+order (including zero, label-only for withheld values, Grouping kept on the Grouping control, and no
+summary when empty or omitted) and `Hide the lanes that are off`
 (which still shows an off lane while `has_open_run` is true), uploaded trace groups kept visible
 while lanes load or fail, each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
 `Show more` and `End run` for open owned runs, each run's status, steps and grade counts, and

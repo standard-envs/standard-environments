@@ -912,7 +912,11 @@ running total inferred from `newest`). Every workflow's name links to level 2,
 `/tasks/workflows/{id}`, whether `folder.refinement` is set or not; when refinement records
 also render on level 1 or level 2, `WorkflowSummary` and `WorkflowLaneRow` keep the stored app
 counts and newest timestamp visible under a `Stored:` label so they never disappear or blend
-with service counts. Level 2 lists lanes from
+with service counts. When a lane's workflow detail record carries safe `overrides`, `WorkflowLaneRow`
+renders them in service order next to that metadata using the supplied labels and values (including
+explicit `0`, label-only when `value` is `null`), omitting `group` so `LaneHeading` remains the single
+Grouping display and showing no settings summary or inheritance claim when `overrides` is empty,
+omitted or `group`-only, with no extra settings requests (STA-1699). Level 2 lists lanes from
 `useWorkflowLanes` newest activity first (labeling an open newest run `newest running` only,
 and keeping an off lane visible under `HideOffLanes` whenever `has_open_run` is true so an older
 open run is never hidden behind an ended newest run),

@@ -7,12 +7,17 @@ import {
   workflowSettingsHref,
 } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { Chip } from "@/components/ui/chip";
-import type { WorkflowRecords } from "@/data/refinement-client";
+import type { RefinementLaneOverride, WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowLane } from "@/data/workflow-runs-client";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOn, LaneHeading } from "./workflow-lane-controls";
 import { counted } from "./workflow-refinement";
+
+/** Format one explicit lane setting override with its label and safe value, omitting withheld null. */
+function formatLaneOverride(entry: RefinementLaneOverride): string {
+  return entry.value === null ? entry.label : `${entry.label}: ${entry.value}`;
+}
 
 /** One lane row on level 2 linking to level 3; uses service records when present and app counts otherwise. */
 export function WorkflowLaneRow({
@@ -40,6 +45,9 @@ export function WorkflowLaneRow({
   const newestRunning = lane !== undefined && lane.newest.ended_at === null;
   const runningLabel = newestRunning ? "newest running" : undefined;
   const off = records !== null && !isOn(records, name);
+  const record = records?.lanes.find((each) => each.name === name);
+  // LaneHeading always shows Grouping when record exists, so keep that as the single Grouping display.
+  const overrides = (record?.overrides ?? []).filter((entry) => entry.name !== "group");
   const title = (
     <Link className="min-w-0 break-words text-[13px] font-medium text-accent hover:underline" href={laneHref}>
       {name}
@@ -75,6 +83,11 @@ export function WorkflowLaneRow({
             runningLabel={runningLabel}
             extra={serviceSettings}
           />
+          {overrides.length > 0 ? (
+            <p className="mt-1 break-words font-mono text-[10.5px] text-muted">
+              {overrides.map(formatLaneOverride).join(" · ")}
+            </p>
+          ) : null}
           {lane ? (
             <p className="mt-1 font-mono text-[10.5px] text-faint">
               Stored: {counted(lane.runs, "run")} · newest {formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
