@@ -19,6 +19,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import operators
 
 from ge_api import deps
@@ -226,7 +227,7 @@ class _FakeWorkflowDb:
             "DISTINCT ON (trace_runs.lane)" in sql
             and "count(*) OVER (PARTITION BY trace_runs.lane)" in sql
         ):
-            found = [
+            matching_runs = [
                 r
                 for r in self.runs.values()
                 if r.workflow_id == params["workflow_id_1"]
@@ -236,14 +237,14 @@ class _FakeWorkflowDb:
             # are sorted by the statement's clauses, so the newest-run asserts fail.
             for clause in reversed(statement._order_by_clauses):
                 column = getattr(clause, "element", clause)
-                found.sort(
+                matching_runs.sort(
                     key=lambda run: getattr(run, column.key),
                     reverse=getattr(clause, "modifier", None) is operators.desc_op,
                 )
             first: dict[str, TraceRun] = {}
-            for run in found:
-                first.setdefault(run.lane, run)
-            counts = Counter(run.lane for run in found)
+            for candidate in matching_runs:
+                first.setdefault(candidate.lane, candidate)
+            counts = Counter(candidate.lane for candidate in matching_runs)
             return SimpleNamespace(
                 all=lambda: [(run, counts[lane]) for lane, run in first.items()]
             )
@@ -1799,14 +1800,24 @@ async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:
     """A batch or an end counts, ties go by name, and the newest run is by its start."""
     db = _FakeWorkflowDb()
 
-    def add(number: int, lane: str, started: int, **times: int) -> None:
+    def add(
+        number: int,
+        lane: str,
+        started: int,
+        *,
+        last_event_at: int | None = None,
+        ended_at: int | None = None,
+    ) -> None:
         """Keep one run whose times are minutes after T0."""
         run = _make_run(
             UUID(int=number),
             lane=lane,
             name=f"run-{number}",
             started_at=T0 + timedelta(minutes=started),
-            **{key: T0 + timedelta(minutes=value) for key, value in times.items()},
+            last_event_at=T0 + timedelta(minutes=last_event_at)
+            if last_event_at is not None
+            else None,
+            ended_at=T0 + timedelta(minutes=ended_at) if ended_at is not None else None,
         )
         db.runs[run.run_id] = run
 
@@ -1821,7 +1832,8 @@ async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:
     add(4, "tie-a", 1, ended_at=30)
     # A batch that arrived after the end counts too.
     add(5, "late", 4, ended_at=5, last_event_at=40)
-    lanes = await trace_reads.list_workflow_lanes(db, OWNER, WORKFLOW)
+    session = cast(AsyncSession, db)
+    lanes = await trace_reads.list_workflow_lanes(session, OWNER, WORKFLOW)
     assert [(lane.name, lane.runs, lane.newest.name) for lane in lanes] == [
         ("running", 1, "run-1"),
         ("late", 1, "run-5"),
@@ -1830,4 +1842,4 @@ async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:
     ]
     assert lanes[0].newest.ended_at is None
     db.runs.clear()
-    assert await trace_reads.list_workflow_lanes(db, OWNER, WORKFLOW) == []
+    assert await trace_reads.list_workflow_lanes(session, OWNER, WORKFLOW) == []
