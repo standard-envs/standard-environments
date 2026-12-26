@@ -18,6 +18,7 @@ const SHARED = "shared-viewer-1";
 const SHOP = "f0000000-0000-4000-8000-000000000099";
 const OTHER = "f0000000-0000-4000-8000-000000000098";
 
+/** A time *minutes* before now, as an ISO timestamp. */
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 /** Owner switch and group actions matching signed `records-v1.json` payloads. */
