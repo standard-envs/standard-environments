@@ -111,7 +111,7 @@ workflows remain familiar. These include `create`, `run`, `ls`, `inspect`, `exec
 ports, schedules, MCP, templates and copying files. The MCP commands are
 `se sandbox mcp ls [SANDBOX]`, `se sandbox mcp auth SERVER`,
 `se sandbox mcp auth status [SERVER]` and `se sandbox mcp auth rm SERVER`; server
-names come from the server's registry, never a hardcoded list. `check`, `build`, `files`, `ssh`
+names come from the server's registry, never a hardcoded list. `check`, `build`, `files`, `ssh`, `cp`
 and `resume` are also available; `check` is local and needs no server. `ttl` shows time
 left or adds time without shortening it. `stop` and `resume` are in the CLI (STA-1186)
 and work once the server has their routes. `attach` opens a sandbox's shell, starting a
@@ -123,8 +123,17 @@ print "This server does not run sandboxes." when the server has no `/sandboxes` 
 
 `se sandbox setup ssh` writes `ssh/config` in the `se` configuration folder and puts one
 `Include` of it at the top of `~/.ssh/config`, so `ssh` and SSH apps reach
-`NAME.sandbox`. `scp`, `sftp` and `rsync` do not work yet: they need a later change to
-the server. The `Include` goes at the top because `ssh` takes the first value it reads.
+`NAME.sandbox`. Run `se sandbox setup ssh` once and copy files both ways using `scp`,
+`scp -O`, `sftp` or `rsync`. Relative paths start in the sandbox's work folder
+(`/run/se/workdir`, `/workspace/<repo>` for a repository sandbox or `/workspace`
+otherwise), or in the container's own folder without warning if that work folder has
+been removed. The host image builds static amd64 `sftp-server`, `scp` (from OpenSSH
+10.6p2) and `rsync` (3.5.2) with musl and mounts them read-only at `/opt/se/bin`, so
+transfers work in a minimal customer image with none of those tools; `PATH` appends
+`/opt/se/bin`, so a customer image's own `scp` or `rsync` wins. File transfers report
+`ssh-signed-in` the same way as a shell or command. `se sandbox cp` runs the person's
+`scp` with `-s` (SFTP) and this config, so it needs OpenSSH 8.7 or newer. The `Include`
+goes at the top because `ssh` takes the first value it reads.
 The rest of the person's file, its permissions and a symlink to it are kept. That
 configuration checks the host key strictly, turns agent and X11 forwarding off, and
 connects through `se sandbox ssh-connect`. `se sandbox ssh NAME [-- command]` runs the

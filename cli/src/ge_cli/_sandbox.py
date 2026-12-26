@@ -1457,11 +1457,11 @@ def resume(names: _NamesArgument, as_json: _EachJsonOption = False) -> None:
 def _remote_side(side: str) -> str | None:
     """The sandbox name in `NAME:PATH`, or `None` when *side* is a local path.
 
-    A side whose part before the first colon is `.` or `..` or holds a `/` is
-    local, so `./a:b` names a local file whose name has a colon.
+    A side starting with `:` or with a `/` before the first colon is local, as
+    `scp` reads it, so `./a:b` names a local file whose name has a colon.
     """
     name, sep, _path = side.partition(":")
-    if not sep or name in (".", "..") or "/" in name:
+    if not sep or not name or "/" in name:
         return None
     return name
 
@@ -1489,8 +1489,8 @@ def cp(
 ) -> None:
     """Copy a file or folder between here and a sandbox.
 
-    One side is NAME:/path; a path with no leading / starts in the sandbox's
-    work folder. Links are followed. A local name with a colon is written ./a:b.
+    One side is NAME:/path; relative paths start in the sandbox work folder.
+    Links are followed; a local colon name is ./a:b; OpenSSH 8.7+ is needed.
     """
     with _errors():
         ends = (_remote_side(src), _remote_side(dst))

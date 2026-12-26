@@ -773,6 +773,44 @@ def test_cp_help_says_how_a_path_is_read(
     assert "./a:b" in text
 
 
+def test_cp_treats_a_leading_colon_as_a_local_name(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A side starting with `:` is local, as `scp` reads it."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+    ran: list[list[str]] = []
+
+    def fake_run(argv: list[str]) -> Any:
+        """Record the scp argv and exit 0."""
+        ran.append(argv)
+        return type("Result", (), {"returncode": 0})()
+
+    monkeypatch.setattr(_sandbox_ssh.subprocess, "run", fake_run)
+    res = CliRunner().invoke(app, ["sandbox", "cp", ":foo", "box:/tmp/x"])
+    assert res.exit_code == 0, res.output
+    assert ran[0][-2:] == [":foo", f"{FIRST}.sandbox:/tmp/x"]
+
+
+def test_cp_reads_dot_names_before_a_colon_as_sandbox_names(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`.` and `..` before a colon are sandbox names, not local paths."""
+    rows = [_sandbox_row(sandbox_id=FIRST, name="box")]
+    _mock_http(monkeypatch, lambda _req: httpx.Response(200, json=rows))
+    ran: list[list[str]] = []
+    monkeypatch.setattr(
+        _sandbox_ssh.subprocess,
+        "run",
+        lambda argv: ran.append(argv) or type("Result", (), {"returncode": 0})(),
+    )
+    for name in (".", ".."):
+        res = CliRunner().invoke(app, ["sandbox", "cp", f"{name}:foo", "box:/tmp/x"])
+        assert res.exit_code == 2, res.output
+        assert "two sandboxes" in res.output
+    assert ran == []
+
+
 def test_exec_preserves_spaces_uses_no_pty_and_returns_exit_code(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
