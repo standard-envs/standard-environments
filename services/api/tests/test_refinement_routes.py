@@ -16,8 +16,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from custom_benchmarks_unit_support import Result
 from fastapi import FastAPI
+from refinement_store_support import Found
 from selected_reads_support import selected_rows
 
 import ge_api.main as main_module
@@ -94,10 +94,10 @@ class Store:
         ]
         self.log: list[str] = []
 
-    async def execute(self, statement: Any) -> Result:
+    async def execute(self, statement: Any) -> Found:
         """The rows read."""
         self.log.append("read")
-        return Result(selected_rows(statement, self.rows, now=NOW))
+        return Found(selected_rows(statement, self.rows, now=NOW))
 
     async def commit(self) -> None:
         """Record that the connection went back."""
