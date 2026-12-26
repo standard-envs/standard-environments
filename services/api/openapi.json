@@ -25750,6 +25750,24 @@
         "title": "RoundDetailOut",
         "type": "object"
       },
+      "RoundDocument": {
+        "additionalProperties": true,
+        "description": "Hosted round records with the app's historical repository when available.",
+        "properties": {
+          "round_repository": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoundRepository"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "RoundDocument",
+        "type": "object"
+      },
       "RoundIn": {
         "description": "A new round: the page's pinned text and who joins it.",
         "properties": {
@@ -25910,6 +25928,30 @@
           "trial_id"
         ],
         "title": "RoundRegradeRead",
+        "type": "object"
+      },
+      "RoundRepository": {
+        "description": "The repository, folder and commit saved when this round began.",
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "full_name",
+          "folder",
+          "commit"
+        ],
+        "title": "RoundRepository",
         "type": "object"
       },
       "RubricDocumentRead": {
@@ -56111,9 +56153,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Getrefinementround",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RoundDocument"
                 }
               }
             },

@@ -73,6 +73,12 @@ the hosted Refinements list. The app forwards one document per signed batch of r
 workflows. The service scopes records to the claimed workflows and supplies the card
 groups, draft visibility and actions (decisions 2–3).
 
+The selected round's app read also returns its historical repository when the hosted
+round and detail identify that round, and its saved admission matches the app round ID,
+workflow, owner and lane. The app supplies the saved name, folder and commit. A master
+with an explicit null lane matches the empty stored lane. The workflow permission
+check precedes the service read.
+
 [STA-1651](https://linear.app/standard-environments/issue/STA-1651) renders the signed
 list in Evaluations → Refinements. The service selects the groups, text, round order
 and plan to open. The app combines batches by the supplied card timestamp. When

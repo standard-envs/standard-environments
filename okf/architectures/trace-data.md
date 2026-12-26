@@ -974,6 +974,16 @@ after approval. In reading mode it shows the supplied `report_index` counts, inc
 zeros, when the selected version is the newest and has readable text. A withheld
 version stays hidden even if an older version has text.
 
+The selected round GET can add `round_repository` with the stored `full_name`,
+`folder` and `commit` (STA-1641). The signed read uses the caller's current workflow
+access, and the service still decides which actions and drafts it returns. The app
+matches the requested round and workflow to the hosted round and its detail. The
+detail's app round ID, the claimed workflow owner, the workflow ID and the actual
+lane select one `refinement_rounds` row. An explicit null lane on a master matches
+the empty lane. Missing identity fields or a missing match leave the property absent.
+Changing or disconnecting a link leaves the saved target readable to authorized
+viewers while the matching round and workflow records exist.
+
 The plan page's other presses are the owner's too (STA-1422): `POST .../rounds/{round}/revise`
 with no body, `.../plan` with `{plan, version}`, `.../approve` with `{version}`, and `plan`
 when the text was edited there, and `.../send` with an edited `plan` and its `version`, or

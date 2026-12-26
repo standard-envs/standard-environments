@@ -16,12 +16,13 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from custom_benchmarks_unit_support import Result
 from fastapi import FastAPI
 from selected_reads_support import selected_rows
 
 import ge_api.main as main_module
 from ge_api import deps
-from ge_api.db.tables import TraceFolder, TraceFolderShare
+from ge_api.db.tables import RefinementRound, TraceFolder, TraceFolderShare, TraceRun
 from ge_api.routers import refinement
 from ge_api.services import refinement_service
 from ge_api.services.refinement_service import RefinementService
@@ -50,6 +51,15 @@ ROUTES = {
     f"/refinement/workflows/{WORKFLOW}/rounds/shop-web-1": "/v1/rounds/shop-web-1",
 }
 ONE = f"/refinement/workflows/{WORKFLOW}"
+HOSTED_ROUND = "shop-web-1"
+APP_ROUND = UUID("4576d795-72b3-5c29-ad66-320a4b334f38")
+ROUND_PATH = f"{ONE}/rounds/{HOSTED_ROUND}"
+HISTORICAL = {
+    "full_name": "example/original",
+    "folder": "deep/evals",
+    "commit": "f" * 40,
+}
+HOSTED_REPOSITORY = {"full_name": "example/other", "folder": "", "commit": "a" * 40}
 
 
 def _pem(key: Any) -> str:
@@ -84,10 +94,10 @@ class Store:
         ]
         self.log: list[str] = []
 
-    async def execute(self, statement: Any) -> Any:
+    async def execute(self, statement: Any) -> Result:
         """The rows read."""
         self.log.append("read")
-        return selected_rows(statement, self.rows, now=NOW)
+        return Result(selected_rows(statement, self.rows, now=NOW))
 
     async def commit(self) -> None:
         """Record that the connection went back."""
@@ -423,6 +433,233 @@ async def test_after_a_failure_no_other_call_is_made(world: World) -> None:
     answer = await world.get(OWNER, "/refinement/workflows")
     assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
     assert len(world.calls) == 3
+
+
+def _stored_round(**scope: Any) -> RefinementRound:
+    """An admitted round whose source has since disconnected."""
+    values = {
+        "round_id": APP_ROUND,
+        "workflow_id": WORKFLOW,
+        "user_id": OWNER.user_id,
+        "source_id": None,
+        "github_repo_id": 1001,
+        "full_name": HISTORICAL["full_name"],
+        "folder": HISTORICAL["folder"],
+        "commit_sha": HISTORICAL["commit"],
+        "lane": "web",
+        "created_at": NOW,
+    }
+    return RefinementRound(**(values | scope))
+
+
+def _round_document(*, app_round_id: UUID = APP_ROUND) -> dict[str, Any]:
+    """The hosted records that tie a selected lane round to its app admission."""
+    return {
+        "format": 1,
+        "rounds": [
+            {
+                "id": HOSTED_ROUND,
+                "kind": "lane",
+                "workflow": str(WORKFLOW),
+                "lane": "web",
+                "run": "monday",
+                "retry_of": None,
+            }
+        ],
+        "details": [
+            {
+                "round": HOSTED_ROUND,
+                "app_round_id": str(app_round_id),
+                "plan_versions": 0,
+            }
+        ],
+        "pull_requests": [{"round": HOSTED_ROUND, "url": None}],
+    }
+
+
+async def test_selected_round_shows_the_historical_repository(world: World) -> None:
+    """The detail uses the pin even after the original source disconnects."""
+    world.store.rows.extend(
+        [
+            _stored_round(),
+            TraceRun(
+                run_id=UUID(int=3),
+                workflow_id=WORKFLOW,
+                lane="web",
+                folder="monday",
+                name="Monday checks",
+                started_at=NOW,
+                last_event_at=NOW,
+                ended_at=NOW,
+            ),
+        ]
+    )
+    document = _round_document()
+    world.answer = lambda _request: httpx.Response(
+        200, json={**document, "round_repository": HOSTED_REPOSITORY}
+    )
+
+    answer = await world.get(OWNER, ROUND_PATH)
+
+    document["rounds"][0]["run_name"] = "Monday checks"
+    assert (answer.status_code, answer.json()) == (
+        200,
+        {**document, "round_repository": HISTORICAL},
+    )
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {"round_id": UUID(int=9)},
+        {"workflow_id": ADMINS_WORKFLOW},
+        {"workflow_id": None},
+        {"user_id": ADMIN.user_id},
+        {"lane": "other"},
+    ],
+    ids=["round-id", "workflow", "deleted-workflow", "owner", "lane"],
+)
+async def test_repository_pin_requires_exact_scope(
+    world: World, scope: dict[str, Any]
+) -> None:
+    """A candidate that differs on one scope field cannot supply the target."""
+    world.store.rows.append(_stored_round(**scope))
+    document = _round_document()
+    world.answer = lambda _request: httpx.Response(
+        200, json={**document, "round_repository": HOSTED_REPOSITORY}
+    )
+
+    answer = await world.get(OWNER, ROUND_PATH)
+
+    assert (answer.status_code, answer.json()) == (200, document)
+
+
+async def test_explicit_master_uses_the_lane_less_repository_pin(world: World) -> None:
+    """An explicitly lane-less master retains an empty folder for the full repo."""
+    world.store.rows.append(_stored_round(lane="", folder=""))
+    document = _round_document()
+    document["rounds"][0].update(kind="master", lane=None, run=None)
+    world.answer = lambda _request: httpx.Response(200, json=document)
+
+    answer = await world.get(OWNER, ROUND_PATH)
+
+    assert (answer.status_code, answer.json()) == (
+        200,
+        {**document, "round_repository": {**HISTORICAL, "folder": ""}},
+    )
+
+
+@pytest.mark.parametrize("kind", ["lane", "custom"])
+async def test_the_selected_retry_or_custom_round_uses_its_own_pin(
+    world: World, kind: str
+) -> None:
+    """Use the opened round's app ID without substituting its source round's pin."""
+    retry = UUID("684ecb2d-58e5-55e8-bbeb-091f365d8051")
+    world.store.rows.extend(
+        [_stored_round(full_name="example/source"), _stored_round(round_id=retry)]
+    )
+    document = _round_document(app_round_id=retry)
+    document["rounds"][0].update(
+        kind=kind, retry_of="older-round" if kind == "lane" else None
+    )
+    world.answer = lambda _request: httpx.Response(200, json=document)
+
+    answer = await world.get(OWNER, ROUND_PATH)
+
+    assert (answer.status_code, answer.json()) == (
+        200,
+        {**document, "round_repository": HISTORICAL},
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "key", "value"),
+    [
+        ("rounds", "lane", None),
+        ("rounds", "workflow", str(ADMINS_WORKFLOW)),
+        ("rounds", "id", "other-round"),
+        ("details", "round", "other-round"),
+        ("details", "app_round_id", "invalid"),
+    ],
+    ids=["null-lane", "hosted-workflow", "hosted-id", "detail-id", "malformed-uuid"],
+)
+async def test_invalid_hosted_scope_cannot_supply_a_repository(
+    world: World, target: str, key: str, value: str | None
+) -> None:
+    """An unusable hosted join key leaves the received round detail readable."""
+    lane = "" if key == "lane" else "web"
+    world.store.rows.append(_stored_round(lane=lane))
+    document = _round_document()
+    document[target][0][key] = value
+    world.answer = lambda _request: httpx.Response(200, json=document)
+
+    answer = await world.get(OWNER, ROUND_PATH)
+
+    assert (answer.status_code, answer.json()) == (200, document)
+
+
+@pytest.mark.parametrize("missing", ["lane", "app_round_id", "details"])
+async def test_older_rounds_remain_readable_without_a_repository(
+    world: World, missing: str
+) -> None:
+    """Require explicit hosted round fields even when another field names a target."""
+    world.store.rows.append(_stored_round(lane="" if missing == "lane" else "web"))
+    document = _round_document()
+    document["rounds"][0]["kind"] = "master" if missing == "lane" else "lane"
+    fields = {"lane": document["rounds"][0], "app_round_id": document["details"][0]}
+    del fields.get(missing, document)[missing]
+    world.answer = lambda _request: httpx.Response(
+        200, json={**document, "round_repository": HOSTED_REPOSITORY}
+    )
+
+    answer = await world.get(OWNER, ROUND_PATH)
+
+    assert (answer.status_code, answer.json()) == (200, document)
+
+
+async def test_shared_round_uses_owners_history_until_share_is_revoked(
+    world: World,
+) -> None:
+    """Current workflow access gates the signed round read and its saved target."""
+    world.store.rows.extend(
+        [_stored_round(), _stored_round(round_id=UUID(int=9), user_id=SHAREE.user_id)]
+    )
+
+    def service_reply(request: httpx.Request) -> httpx.Response:
+        """Mirror the hosted split between owner-only and shared records."""
+        claim = _claim(request)
+        assert claim["owner"] == OWNER.user_id
+        document = _round_document()
+        document["rounds"][0]["actions"] = (
+            [{"name": "comment"}] if claim["may_act"] else []
+        )
+        document["detail_texts"] = (
+            [{"goal": "Private draft"}] if claim["may_act"] else []
+        )
+        return httpx.Response(200, json=document)
+
+    world.answer = service_reply
+    owner = (await world.get(OWNER, ROUND_PATH)).json()
+    shared = await world.get(SHAREE, ROUND_PATH)
+    assert owner["detail_texts"] == [{"goal": "Private draft"}]
+    assert shared.status_code == 200
+    assert shared.json()["round_repository"] == owner["round_repository"] == HISTORICAL
+    assert shared.json()["detail_texts"] == []
+    assert shared.json()["rounds"][0]["actions"] == []
+
+    world.store.rows = [
+        row for row in world.store.rows if not isinstance(row, TraceFolderShare)
+    ]
+    world.store.log.clear()
+    world.calls.clear()
+    revoked = await world.get(SHAREE, ROUND_PATH)
+
+    assert (revoked.status_code, revoked.json()) == (
+        404,
+        {"detail": "Workflow not found"},
+    )
+    assert world.store.log == ["read", "commit"]
+    assert world.calls == []
 
 
 async def test_a_round_the_service_does_not_have_is_not_found(world: World) -> None:
