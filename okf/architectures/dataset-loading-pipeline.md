@@ -1024,9 +1024,9 @@ reachable member by member through the Outputs catalog, which scrubs each member
 file over `MAX_OUTPUT_MEMBER_BYTES` that the rule above serves (text) is listed there with
 `previewable: false`, and `open_artifact_download` streams it through the run folder's own
 `_run_entry_download` to whoever may read the trial (`trial_readable_to`), not only the
-submitter or an admin (2026-12-25). Outputs decides this from the file's first 8 KiB, while the
-manifest listing below decides by name, so Outputs can offer a file the run folder lists as
-unservable. The catalog names what it will not serve, marks it `downloadable: false` and serves
+submitter or an admin (2026-12-25). Outputs decides this from the file's name and first 8 KiB,
+while the manifest listing below decides by name alone, so Outputs can offer a file the run
+folder lists as unservable. The catalog names what it will not serve, marks it `downloadable: false` and serves
 no byte of it: a binary or compressed declared file over the cap, a file over its read bound
 (`MAX_SOURCE_BYTES`, and `MAX_OUTPUT_ARCHIVE_BYTES` in a stored phase tree's `trial_slice`), a
 member over the cap or named as a container, and, by its own name alone, an archive over

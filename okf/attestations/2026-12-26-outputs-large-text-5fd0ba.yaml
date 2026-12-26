@@ -74,9 +74,16 @@
   status: pass
   method: "Re-read at 75307102a after the by-name lookup change: the sentences on what a first page reads against list_artifacts, _output_catalog, _run_serves and _run_file_read. The rest of the note was not re-read."
   details: "A first page also reads the head of each loose output over the member cap."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:54:33.145623Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded sentence on how Outputs and the manifest listing decide, against classify (name and head), _run_file_read and _manifest_row. The rest of the note was not re-read for this stamp."
+  details: "Outputs decides from the name and the head, not from the head alone."
 - note: "okf/architectures/ui-lab-consoles.md"
   by: "claude/outputs-large-text"
-  at: "2026-12-26T04:49:44.977601Z"
+  at: "2026-12-26T04:54:35.837017Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: the change to web/src/components/run-folder.tsx is the NotServed docstring. Searched the note for run-folder, run folder, NotServed, not served, no download, 32 MiB, large text, previewable and downloadable and read the matched passages: none depends on that docstring. The note was not otherwise re-read."
+  method: "Dependency-only: the change to web/src/components/run-folder.tsx is the NotServed docstring. Searched the note for run-folder, run folder, NotServed, not served, no download, 32 MiB, large text, previewable and downloadable; read every line that matched (56, 159, 205, 207, 254, 380, 385, 387, 772, 816) with lines 203-208, 252-255, 378-388 and 815-817 around them: none depends on that docstring. The note was not otherwise re-read."

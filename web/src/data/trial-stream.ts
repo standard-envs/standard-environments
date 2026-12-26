@@ -663,7 +663,7 @@ export interface TrialTrace {
   readonly members?: readonly TrialOutputMember[];
   /** False for an output the server lists but does not serve from this list. */
   readonly downloadable?: boolean;
-  /** False for an output the server has no inline preview of. */
+  /** The server's `previewable`, kept only when false. */
   readonly previewable?: boolean;
 }
 
@@ -673,7 +673,7 @@ export interface TrialOutputMember {
   readonly sizeBytes: number;
   /** False for a member the server lists but never serves. */
   readonly downloadable?: boolean;
-  /** False for a loose output the server has no inline preview of. */
+  /** A loose output row's `previewable`; an archive member has none. */
   readonly previewable?: boolean;
 }
 
