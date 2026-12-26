@@ -79,18 +79,16 @@ gateway can read the CA private key and mint certificates sandboxes trust; the g
 covers that one secret only. The gateway refuses to start while the secret has no
 readable version, so the version comes before the gateway:
 
-1. Apply this root with `gateway_enabled = false`; the secret then exists with no version.
+1. Let Deploy apply this root with `gateway_enabled = true` (the committed value in
+   `identity.auto.tfvars`); the secret then exists with no version, and no gateway VM
+   starts while `SANDBOX_GATEWAY_PROJECT` is unset.
 2. Run the subshell below once with `<project_id>` replaced by the app project. It keeps
    the key in a private temporary directory, sends the key and certificate to Secret
    Manager, prints nothing, and deletes the directory when the subshell exits. Run it
    once: running it again adds another version and rotates the CA, so sandboxes that
    already booted keep the old certificate and stop trusting the proxy.
-3. Set `gateway_enabled = true` and let Deploy apply. The first gateway machine's metadata
-   names the secret, and its container starts with the proxy on port 8444.
-
-If a deployment already has `gateway_enabled = true` when this change is applied, the
-apply creates the secret and replaces the template; add version 1 before the next
-gateway rollout rolls a VM from that template, or the gateway refuses to start.
+3. The first gateway rollout (main VM runbook) starts the container with the proxy on
+   port 8444; the gateway refuses to start until the secret has a readable version.
 
 ```sh
 (

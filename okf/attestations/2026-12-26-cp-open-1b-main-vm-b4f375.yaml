@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/CP-OPEN-1B"
+  at: "2026-12-26T04:36:36.269734Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Sandbox gateway rollouts section (lines 1917-1936) against infra/sandboxes/identity.auto.tfvars, gateway.tf, main.tf, outputs.tf, accounts.tf, README.md, infra/terraform-roots.toml, infra/control-plane/dev/main_vm.tf, .github/workflows/deploy.yml (apply, terraform, sandbox-gateway jobs), scripts/deploy_sandbox_gateway.py, infra/main-vm/startup.sh and ge-release.sh; rest of runbook not re-read."
+  details: "Rewrote gateway rollout order: switch committed on in identity.auto.tfvars, Deploy apply creates resources with no VM while SANDBOX_GATEWAY_PROJECT is unset, public DNS A record before proxy CA version 1, metadata, startup, release, then production env vars and repository variable last. sb-settings section untouched."
