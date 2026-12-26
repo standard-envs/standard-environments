@@ -45,6 +45,13 @@ interface PendingAgentBatch {
   interrupted: boolean;
 }
 
+/** Ephemeral outcome of a settled retired-client batch, delivered once to active same-scope views. */
+interface LateBatchOutcome {
+  readonly committed: boolean;
+  readonly interrupted: boolean;
+  readonly refusal: readonly [string, string] | null;
+}
+
 /** Minimal non-secret save lifecycle shared across QueryClient replacements for one viewer scope. */
 interface ScopeLifecycle {
   readonly chains: Map<string, Promise<void>>;
@@ -53,7 +60,7 @@ interface ScopeLifecycle {
   pendingAgentBatches: number;
   suppressedRepair: boolean;
   interrupted: boolean;
-  readonly views: Set<(interrupted: boolean, refusal?: readonly [string, string]) => void>;
+  readonly views: Set<(outcome: LateBatchOutcome) => void>;
 }
 
 /** Per-QueryClient map of scope coordinators, isolated by viewer, workflow and lane. */
@@ -212,31 +219,32 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     const scope = coordinatorFor(client, scopeKey);
     scope.listeners.add(refreshStatus);
     const life = lifecycleFor(scopeKey);
-    /** Reread settings on late commit, or surface a refusal from a retired client on the active scope. */
-    const onLateCommit = (wasInterrupted: boolean, refusal?: readonly [string, string]) => {
+    /** Apply one retired-client batch outcome (refusal, interruption banner, and/or reread) to the active scope. */
+    const onLateOutcome = (outcome: LateBatchOutcome) => {
       if (!viewerStillActive()) return;
-      if (refusal) {
+      if (outcome.refusal) {
         const activeScope = coordinatorFor(client, scopeKey);
-        activeScope.failed[refusal[0]] = refusal[1];
+        activeScope.failed[outcome.refusal[0]] = outcome.refusal[1];
         notifyScope(activeScope, false);
-        return;
       }
-      if (wasInterrupted) setInterrupted(true);
-      // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
-      void client
-        .cancelQueries({ queryKey: refinementKeys.settings(userId, workflowId) }, { silent: true })
-        .then(() => {
-          if (viewerStillActive()) {
-            void client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
-          }
-        });
+      if (outcome.interrupted) setInterrupted(true);
+      if (outcome.committed) {
+        // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
+        void client
+          .cancelQueries({ queryKey: refinementKeys.settings(userId, workflowId) }, { silent: true })
+          .then(() => {
+            if (viewerStillActive()) {
+              void client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+            }
+          });
+      }
     };
-    life.views.add(onLateCommit);
+    life.views.add(onLateOutcome);
     return () => {
       mountedRef.current = false;
       unsubscribeAccount();
       scope.listeners.delete(refreshStatus);
-      life.views.delete(onLateCommit);
+      life.views.delete(onLateOutcome);
       pruneLifecycle(scopeKey);
       const allowFlush = viewerStillActive();
       const pending = Object.entries(timersRef.current);
@@ -362,25 +370,21 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
             }
           }
           const viewerInactive = viewerSwitched || !viewerStillActive();
-          if (refused && viewerInactive && life.views.size > 0) {
-            for (const notify of life.views) notify(false, refused);
+          const uncompleted = Boolean(batch && batch.uncompleted.size > 0);
+          const partialSwitch = isAgent && anySucceeded && viewerInactive && uncompleted;
+          if (batch && partialSwitch) batch.interrupted = true;
+          if (isAgent && anySucceeded && !viewerInactive && !uncompleted) {
+            delete scope.failed[DEPENDENCY_ERROR_KEY];
+            life.interrupted = false;
           }
-          if (anySucceeded) {
-            const uncompleted = Boolean(batch && batch.uncompleted.size > 0);
-            const partialSwitch = isAgent && viewerInactive && uncompleted;
-            if (batch && partialSwitch) batch.interrupted = true;
-            if (isAgent && !viewerInactive && !uncompleted) {
-              delete scope.failed[DEPENDENCY_ERROR_KEY];
-              life.interrupted = false;
-            }
-            if (partialSwitch) life.interrupted = true;
-            if (!viewerInactive) {
-              await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
-            } else if (life.views.size > 0) {
-              for (const notify of life.views) notify(partialSwitch);
-            } else if (!isViewerClientRetired(client)) {
-              await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId), refetchType: "none" });
-            }
+          if (partialSwitch) life.interrupted = true;
+          if (!viewerInactive) {
+            if (anySucceeded) await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+          } else if (life.views.size > 0 && (anySucceeded || refused)) {
+            const outcome: LateBatchOutcome = { committed: anySucceeded, interrupted: partialSwitch, refusal: refused };
+            for (const notify of life.views) notify(outcome);
+          } else if (anySucceeded && !isViewerClientRetired(client)) {
+            await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId), refetchType: "none" });
           }
         } finally {
           const viewerInactive = viewerSwitched || !viewerStillActive();

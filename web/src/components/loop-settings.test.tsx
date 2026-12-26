@@ -3257,3 +3257,161 @@ it("preserves scoped pending agent across remounts and repeated edits without ex
   expect(screen.queryByRole("alert")).toBeNull();
   expect(serverEffort).toBe("low");
 });
+
+it("delivers one unified late-batch outcome across ViewerQueryClient replacement for ordinary 422 and mixed CLI 200 + model 422", async () => {
+  const user = userEvent.setup();
+  const WF_L = "f0000000-0000-4000-8000-000000000092";
+  const SAVE_L = `/refinement/workflows/${WF_L}/settings`;
+  const ownerBase = { userId: "user-late-outcome", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const ownerPromoted = { userId: "user-late-outcome", displayName: "Owner", role: "admin" as const, canReview: true };
+  const otherUser = { userId: "user-late-other", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  let serverCompact = 80;
+  let holdCompact = true;
+  let releaseCompact!: () => void;
+  let refuseCompact = true;
+  let holdModel = false;
+  let releaseModel!: () => void;
+  let refuseModel = false;
+  let wfSettingsGets = 0;
+
+  const docNow = (lane?: string) =>
+    serviceDoc({
+      lane,
+      wfOverrides: {
+        cli: { workflow: WF_L, value: serverCli, set: true, inherited_from: "workflow" },
+        model: { workflow: WF_L, value: serverModel, set: true, inherited_from: "workflow" },
+        compact_at: { workflow: WF_L, value: serverCompact, set: serverCompact !== 80, inherited_from: serverCompact !== 80 ? "workflow" : "default" },
+      },
+      ...(lane
+        ? {
+            laneOverrides: {
+              cli: { workflow: WF_L, lane, value: "claude", set: true, inherited_from: "lane" },
+              model: { workflow: WF_L, lane, value: "claude-opus-5-5", set: true, inherited_from: "lane" },
+            },
+          }
+        : {}),
+    });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        if (path === `${SAVE_L}/compact_at`) {
+          if (holdCompact) {
+            holdCompact = false;
+            await new Promise<void>((r) => { releaseCompact = r; });
+          }
+          if (refuseCompact) return new Response(JSON.stringify({ detail: "Compact at must be 1 to 100." }), { status: 422 });
+          serverCompact = Number(body.value);
+          return new Response(JSON.stringify(docNow()));
+        }
+        if (path === `${SAVE_L}/cli`) {
+          serverCli = body.value;
+          return new Response(JSON.stringify(docNow()));
+        }
+        if (path === `${SAVE_L}/model`) {
+          if (holdModel) {
+            holdModel = false;
+            await new Promise<void>((r) => { releaseModel = r; });
+          }
+          if (refuseModel) return new Response(JSON.stringify({ detail: "Model refused after switch." }), { status: 422 });
+          serverModel = body.value;
+          return new Response(JSON.stringify(docNow()));
+        }
+        return new Response(JSON.stringify(docNow()));
+      }
+      const lane = new URL(`http://x${path}`).searchParams.get("lane") ?? undefined;
+      if (!lane) wfSettingsGets += 1;
+      return new Response(JSON.stringify(docNow(lane)));
+    }),
+  );
+
+  const tree = (identity: { userId: string; displayName: string; role: "contributor" | "admin"; canReview: boolean }, withLane = false) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_L, owner_id: ownerBase.userId })} userId={identity.userId} />
+          {withLane ? <LoopSettingsCard folder={folder({ folder_id: WF_L, owner_id: ownerBase.userId })} userId={identity.userId} lane="mac" /> : null}
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  // Case 1: Ordinary field late 422 on 1st step after client replacement surfaces refusal with 0 extra rereads and clears on valid save.
+  const view = render(tree(ownerBase));
+  const compact1 = await screen.findByRole("textbox", { name: "Compact at" });
+  vi.useFakeTimers();
+  fireEvent.change(compact1, { target: { value: "999" } });
+  await act(async () => { vi.advanceTimersByTime(600); });
+  vi.useRealTimers();
+
+  view.rerender(tree(ownerPromoted, true));
+  const wf1 = await screen.findByRole("region", { name: "Loop settings" });
+  const lane1 = await screen.findByRole("region", { name: "Loop settings for mac" });
+  await within(wf1).findByRole("textbox", { name: "Compact at" });
+  const getsBeforeCompactRefusal = wfSettingsGets;
+  act(() => releaseCompact());
+  await waitFor(() => expect(within(wf1).getByRole("alert")).toHaveTextContent("Not saved: Compact at must be 1 to 100."));
+  expect(within(lane1).queryByRole("alert")).toBeNull();
+  expect(wfSettingsGets).toBe(getsBeforeCompactRefusal);
+
+  refuseCompact = false;
+  vi.useFakeTimers();
+  fireEvent.change(within(wf1).getByRole("textbox", { name: "Compact at" }), { target: { value: "70" } });
+  await act(async () => { vi.advanceTimersByTime(600); });
+  vi.useRealTimers();
+  await waitFor(() => expect(within(wf1).getByRole("status")).toHaveTextContent("Saved."));
+  expect(within(wf1).queryByRole("alert")).toBeNull();
+  view.unmount();
+
+  // Case 2: Mixed CLI 200 + model 422 after client replacement triggers ONE reread, preserves committed CLI, surfaces both alerts, and recovers cleanly.
+  holdModel = true;
+  refuseModel = true;
+  const view2 = render(tree(ownerBase));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(serverCli).toBe("codex"));
+
+  view2.rerender(tree(ownerPromoted, true));
+  const wf2 = await screen.findByRole("region", { name: "Loop settings" });
+  const lane2 = await screen.findByRole("region", { name: "Loop settings for mac" });
+  await within(wf2).findByRole("combobox", { name: "Agent CLI" });
+  const getsBeforeMixed = wfSettingsGets;
+
+  act(() => releaseModel());
+  await waitFor(() => expect(within(wf2).getAllByRole("alert")).toHaveLength(2));
+  const alerts = within(wf2).getAllByRole("alert").map((el) => el.textContent);
+  expect(alerts).toContain("Not saved: Model refused after switch.");
+  expect(alerts).toContain("Not saved: Account changed during a save; review the current settings and choose again.");
+  expect(within(lane2).queryByRole("alert")).toBeNull();
+  // Exactly one reread on the active workflow scope (committed CLI=codex preserved).
+  await waitFor(() => expect(within(wf2).getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(wfSettingsGets).toBe(getsBeforeMixed + 1);
+
+  refuseModel = false;
+  await user.selectOptions(within(wf2).getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(within(wf2).getByRole("status")).toHaveTextContent("Saved."));
+  expect(within(wf2).queryByRole("alert")).toBeNull();
+  expect(serverModel).toBe("gpt-6.2-mini");
+  view2.unmount();
+
+  // Case 3: Different account never receives mixed outcome alerts.
+  serverCli = "claude";
+  serverModel = "claude-opus-5-5";
+  holdModel = true;
+  refuseModel = true;
+  const view3 = render(tree(ownerBase));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(serverCli).toBe("codex"));
+  view3.rerender(tree(otherUser));
+  await screen.findByRole("region", { name: "Loop settings" });
+  act(() => releaseModel());
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
