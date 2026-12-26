@@ -2470,6 +2470,12 @@ async def _repair_stored(sessions: async_sessionmaker[AsyncSession]) -> None:
 
     with startup_pass(_drain_line, "backfill_task_totals"):
         await backfill_task_totals(sessions)
+    # Non-legacy benchmark pages stored before STA-1554 missing an owner regrade
+    # task id are asked for a recount pass once after totals are in place.
+    from ge_api.services.analyze_stats import ask_regrade_coverage_rebuilds
+
+    with startup_pass(_drain_line, "ask_regrade_coverage_rebuilds"):
+        await ask_regrade_coverage_rebuilds(sessions)
     # Each benchmark's readers' answer not covered is stored whole, after its owner.
     from ge_api.services.benchmark_reader_totals import backfill_reader_totals
 

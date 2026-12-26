@@ -46,6 +46,7 @@ from ge_api.db.tables import (
     LeaderboardGroup,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
+    LeaderboardTaskTotals,
     LeaderboardTotalsAudience,
     PublicAnalyzeAsk,
     PublicAnalyzeBoard,
@@ -2541,6 +2542,62 @@ async def _dataset_holdings(
     for held_by, org, name in await session.execute(query):
         held.setdefault(held_by, set()).add((org, name))
     return dict(sorted(held.items()))
+
+
+async def ask_regrade_coverage_rebuilds(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Request benchmark passes for stored non-legacy group pages missing an owner
+    regrade task id from `task_ids` (STA-1554); returns how many were asked."""
+    totals = LeaderboardTaskTotals
+    attempt = (
+        sa.func.unnest(totals.task_ids, totals.ran_task_ids)
+        .table_valued(
+            sa.column("slot_task_id", sa.Uuid),
+            sa.column("ran_task_id", sa.Uuid),
+        )
+        .render_derived(name="attempt")
+    )
+    missing = (
+        sa.select(AnalyzeGroupStats.benchmark_id)
+        .select_from(AnalyzeGroupStats)
+        .join(
+            LeaderboardGroup,
+            sa.and_(
+                LeaderboardGroup.custom_benchmark_id == AnalyzeGroupStats.benchmark_id,
+                LeaderboardGroup.group_id == AnalyzeGroupStats.group_id,
+            ),
+        )
+        .join(
+            totals,
+            sa.and_(
+                totals.owner_kind == "benchmark",
+                totals.owner_id == AnalyzeGroupStats.benchmark_id,
+                totals.creator == "",
+            ),
+        )
+        .join(attempt, sa.true())
+        .where(
+            AnalyzeGroupStats.page_id.is_not(None),
+            AnalyzeGroupStats.task_ids.is_not(None),
+            sa.func.coalesce(
+                LeaderboardGroup.definition["legacy"].as_boolean(), False
+            ).is_(False),
+            attempt.c.ran_task_id != attempt.c.slot_task_id,
+            sa.not_(attempt.c.ran_task_id == sa.any_(AnalyzeGroupStats.task_ids)),
+        )
+        .distinct()
+        .order_by(AnalyzeGroupStats.benchmark_id)
+    )
+    async with sessions() as session, session.begin():
+        pending = list(await session.scalars(missing))
+        if pending:
+            request_rebuilds(
+                session,
+                [("benchmark", benchmark_id) for benchmark_id in pending],
+                cause="regrade_coverage",
+            )
+    return len(pending)
 
 
 async def backfill_stored_pages(sessions: async_sessionmaker[AsyncSession]) -> int:

@@ -18,3 +18,10 @@
   status: pass
   method: "Re-read the final edited passages of okf/architectures/analyze-board.md (lines 335-370, 1010-1045, 2025-2075) at acc92ba28 against analyze_stats.py (lines 1700-1770, 3290-3625) and leaderboard_totals.py (lines 230-430), plus stored_leaderboard.py and page_keys.py. The rest of the note was not re-read."
   details: "Confirmed all three passages accurately state that non-legacy custom benchmark group pages record executed regrade task versions (ran_task_id != slot_task_id) in task_ids on full rebuild and recount."
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1554-private-task-version-visibility"
+  at: "2026-12-26T08:39:14.600453Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited passage of okf/architectures/analyze-board.md (lines 2040-2068) after local-review fix against analyze_stats.ask_regrade_coverage_rebuilds (lines 2546-2601) and score_projection.project_queued (lines 2470-2481). The rest of the note was not re-read."
+  details: "Documented startup ask_regrade_coverage_rebuilds pass after backfill_task_totals so pre-change stored pages pick up owner regrade task ids once without waiting for another event."

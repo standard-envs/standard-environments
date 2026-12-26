@@ -2050,8 +2050,10 @@ rebuild (`_refresh_group`) and recount (`_recount_groups`), so both REST
 (`viewer_may_read_stored_page` on group pages, missing partitions and group summaries) and
 Zero (`analyze_page_keys`) refuse that owner page to any reader who cannot see the
 version, on every lane; an admitted private version on the group's own tasks was already
-covered in `page_trial_ids` and `task_ids`, and a page stored before this change gets its
-regrade task ids at its owner's next pass.
+covered in `page_trial_ids` and `task_ids`, and the score worker's start-up pass asks a
+recount pass (`ask_regrade_coverage_rebuilds`, after `backfill_task_totals`) for any
+stored non-legacy group page missing an owner regrade task id, so pre-change pages pick
+them up once without waiting for another event.
 
 **Which runs a page names.** A saved group's page names every run its owner sees
 (`_named_runs`), also when the group compares selected runs only, because "Run group not

@@ -659,3 +659,50 @@ async def test_owner_regrade_tasks_handles_empty_pools_and_live_fallback():
     assert found == {TASK_OUT_V2}
     sql = str(session.scalars.await_args.args[0].compile(dialect=postgresql.dialect()))
     assert "trials.task_id != group_evidence.task_id" in sql
+
+
+async def test_ask_regrade_coverage_rebuilds_requests_only_missing_benchmarks(
+    monkeypatch,
+):
+    """Startup backfill queries missing regrade ids and asks rebuilds for them."""
+    asked: list[Any] = []
+    statements: list[str] = []
+
+    @asynccontextmanager
+    async def sessions(pending: list[UUID]):
+        """Yield a session double returning *pending* benchmark ids."""
+
+        class _Session:
+            """Session stub recording compiled SQL and supporting `begin()`."""
+
+            @asynccontextmanager
+            async def begin(self):
+                """Yield a no-op transaction block."""
+                yield
+
+            async def scalars(self, statement: Any) -> list[UUID]:
+                """Record compiled SQL and return *pending*."""
+                statements.append(str(statement.compile(dialect=postgresql.dialect())))
+                return list(pending)
+
+        yield _Session()
+
+    monkeypatch.setattr(
+        analyze_stats,
+        "request_rebuilds",
+        lambda _s, owners, *, cause: asked.append((owners, cause)),
+    )
+
+    assert (
+        await analyze_stats.ask_regrade_coverage_rebuilds(
+            lambda: sessions([BENCHMARK_ID])
+        )
+        == 1
+    )
+    assert asked == [([("benchmark", BENCHMARK_ID)], "regrade_coverage")]
+    assert "attempt.ran_task_id != attempt.slot_task_id" in statements[0]
+    assert "ANY (analyze_group_stats.task_ids)" in statements[0]
+
+    asked.clear()
+    assert await analyze_stats.ask_regrade_coverage_rebuilds(lambda: sessions([])) == 0
+    assert asked == []
