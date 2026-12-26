@@ -23,7 +23,7 @@ import type { WorkflowRefinement } from "./workflow-refinement";
 /** How many runs one page asks for, matching the route's own default. */
 const PAGE_LIMIT = 50;
 
-/** A workflow's runs a page at a time. Passing *lane* filters level 3 and omits `gateway_calls`. */
+/** A workflow's runs a page at a time; passing *lane* filters level 3, and owned queries keep `gateway_calls`. */
 export function useRunPages(workflowId: string, userId: string, owned: boolean, lane?: string) {
   const key = workflowKeys.runs(userId, workflowId, lane);
   const list = useInfiniteQuery({
@@ -41,7 +41,7 @@ export function useRunPages(workflowId: string, userId: string, owned: boolean, 
   useLiveSubjects(
     [
       liveSubject.traceFolder(workflowId),
-      lane === undefined && owned ? liveSubject.gatewayCalls(userId) : null,
+      owned ? liveSubject.gatewayCalls(userId) : null,
     ],
     key,
   );

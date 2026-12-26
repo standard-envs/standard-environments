@@ -719,7 +719,9 @@ deleted, 30 days before its other rows, and hands their passwords to the cleanup
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:
 `GET /refinement/workflows` for every workflow the caller may read and
-`GET /refinement/workflows/{id}` for one. `_read_access` decides first, so a workflow the
+`GET /refinement/workflows/{id}` for one (which also attaches `run_name` to rounds and master
+`sources` via `_with_run_names` in one batched lookup with deduplicated folders, keeping raw
+`lane` and `run` folders intact). `_read_access` decides first, so a workflow the
 caller can't read answers 404 and the service is never asked. Each call carries a signed
 claim with the caller, the owner and the workflows; only the owner's says they may act. The
 list makes one call for each owner and each 200 of their workflows, one after another, and
@@ -827,7 +829,8 @@ keeps the `Runs` and `Event log` tabs, `LaneHeading`, `HideOffLanes`, `MasterPla
 disabled refinement controls when it is not. Each lane links to level 3,
 `/tasks/workflows/{id}/lanes/{lane}` (`encodeURIComponent(lane)`), which reads
 `GET /workflows/{id}/runs?lane=` a page at a time via `useRunPages` (re-read on
-`trace_folder:<id>` only, omitting `gateway_calls`) and shows both running (`EndRun` for the
+`trace_folder:<id>` and, when `owned`, `gateway_calls:<user_id>`, matching
+[the runs list](#live-updates) with no `trace_run` subscription) and shows both running (`EndRun` for the
 owner, unchanged payload) and ended runs; when `folder.refinement` is set it joins each run
 to `GET /refinement/workflows/{id}` by lane and run folder, keeps the unsent notice and run
 actions on ended runs only, and follows the owner/Plugins rules (STA-1440, ADR-0092). After a

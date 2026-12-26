@@ -226,8 +226,42 @@ it("renders crumbs, dated runs, End run for open owned runs, and no off-state co
   expect(made.calls).toEqual([]);
 
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
-  expect(streamSubjects()).not.toContain(`gateway_calls:${USER}`);
+  expect(streamSubjects()).toContain(`gateway_calls:${USER}`);
   expect(streamSubjects()).not.toContain("trace_run:r-open");
+  expect(streamSubjects()).not.toContain("trace_run:r-done");
+});
+
+it("refreshes owned lane gateway cost on gateway_calls and omits it for shared readers", async () => {
+  service();
+  const initialCost = {
+    cost_usd: 0.42,
+    cost_usd_known: 1,
+    call_count: 1,
+    unmatched_session_count: 0,
+    unmatched_estimated_cost_usd: null,
+  };
+  const updatedCost = { ...initialCost, cost_usd: 1.25 };
+  const { fetchRuns } = setup({
+    runs: [makeLaneRun("r-done", "finished-run", { gateway_cost: initialCost })],
+  });
+  const row = await screen.findByRole("listitem", { name: "finished-run" });
+  expect(row).toHaveTextContent("$0.42");
+  await waitFor(() => expect(streamSubjects()).toContain(`gateway_calls:${USER}`));
+  expect(streamSubjects()).not.toContain("trace_run:r-done");
+
+  fetchRuns.mockResolvedValue([makeLaneRun("r-done", "finished-run", { gateway_cost: updatedCost })]);
+  act(() => emitChange([`gateway_calls:${USER}`]));
+  await waitFor(() => expect(row).toHaveTextContent("$1.25"));
+  expect(streamSubjects()).not.toContain("trace_run:r-done");
+
+  cleanup();
+  setup({
+    owner: "someone-else",
+    runs: [makeLaneRun("r-done", "finished-run")],
+  });
+  await screen.findByRole("listitem", { name: "finished-run" });
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
+  expect(streamSubjects()).not.toContain(`gateway_calls:${USER}`);
   expect(streamSubjects()).not.toContain("trace_run:r-done");
 });
 

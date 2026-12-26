@@ -106,7 +106,7 @@ function RefinedLaneRuns({
   );
 }
 
-/** Paged runs for one lane, re-read on `trace_folder` only (run start and end). */
+/** Paged runs for one lane, re-read on `trace_folder` and, when owned, `gateway_calls`. */
 function LaneRunList({
   workflowId,
   lane,

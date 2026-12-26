@@ -388,6 +388,30 @@ it("says what each master drew from, and folds the earlier ones", async () => {
   expect(within(shown).getByText("1 earlier master")).toBeInTheDocument();
 });
 
+it("resolves master source labels and offered plan names from run_name without loaded runs", async () => {
+  const made = show({
+    lanes: [lane("billing"), lane("docs")],
+    rounds: [
+      round("b1", "billing", 90, { run_name: "older-billing-run" }),
+      round("d1", "docs", 80, { run_name: "older-docs-run" }),
+      master("m1", 2, [{ lane: "billing", run: "f-b1", run_name: "older-billing-run", round: "b1" }, { lane: null, run: null, round: "m0" }]),
+    ],
+    runs: [],
+  });
+  const shown = await card();
+  expect(shown).toHaveTextContent("Drawn from billing (older-billing-run) · An earlier master plan");
+  await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again…" }));
+  const boxes = within(shown).getAllByRole("checkbox");
+  expect(boxes.map((box) => box.closest("label")?.textContent)).toEqual([
+    "billing older-billing-run · plan done 1h ago",
+    "docs older-docs-run · plan done 1h ago",
+    "Master of group 2 · plan done 15m ago",
+  ]);
+  await userEvent.click(boxes[0]);
+  await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again from the ticked plans" }));
+  await waitFor(() => expect(made.presses).toEqual([{ to: "/replan", body: { n: 3, rounds: ["b1"] } }]));
+});
+
 it("says why the group before this one had no master", async () => {
   show({ group: group({ last: { number: 2, round: null, note: { code: "all_failed", summary: "Every lane's plan failed twice." } } }) });
   expect(await card()).toHaveTextContent("Group 2 had no master: Every lane's plan failed twice.");
