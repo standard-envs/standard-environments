@@ -169,8 +169,15 @@ async def test_refresh_writes_counts_and_readiness_onto_custom_member_rows(
     )
     monkeypatch.setattr(
         canonical_task_counts,
-        "audience_graded_counts",
-        AsyncMock(side_effect=[{("o", "t"): (3, 2)}, {("o", "t"): (5, 4)}, {}]),
+        "all_audience_graded_counts",
+        AsyncMock(
+            return_value=(
+                {},
+                {("o", "t"): (3, 2)},
+                {("o", "t"): (5, 4)},
+                {("o", "t"): [uuid4()]},
+            )
+        ),
     )
     monkeypatch.setattr(
         canonical_task_counts,

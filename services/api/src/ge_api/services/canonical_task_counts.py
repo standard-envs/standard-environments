@@ -3,7 +3,7 @@ on canonical and custom benchmark member rows alike."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 from operator import itemgetter
@@ -51,7 +51,7 @@ from ge_api.services.run_visibility import (
     AUDIENCES,
     EVIDENCE_KEY,
     HARBOR_RUN_KIND,
-    audience_graded_counts,
+    all_audience_graded_counts,
     batch_task_graded_counts,
     run_family,
 )
@@ -584,6 +584,7 @@ async def _reconcile_viewer_overrides(
     evidence_counts: dict[Family, CountPair],
     *,
     user_ids: Iterable[str] | None = None,
+    candidate_jobs: Mapping[Family, Sequence[UUID]] | None = None,
 ) -> int:
     """Recompute and reconcile `canonical_task_viewer_counts` for *families*."""
     orgs = text_array(org for org, _ in families)
@@ -626,9 +627,17 @@ async def _reconcile_viewer_overrides(
             ev_pair = evidence_counts.get(fam, (0, 0))
             if ev_pair != signed_in_counts.get(fam, (0, 0)):
                 desired[(EVIDENCE_KEY, fam[0], fam[1])] = ev_pair
-        candidate_ids = await _candidate_user_ids(session, families)
-    else:
-        candidate_ids = set(scoped_users)
+    override_families = (
+        list(families)
+        if candidate_jobs is None
+        else [fam for fam in families if candidate_jobs.get(fam)]
+    )
+    candidate_ids: set[str] = set()
+    if override_families:
+        if scoped_users is None:
+            candidate_ids = await _candidate_user_ids(session, override_families)
+        else:
+            candidate_ids = set(scoped_users)
 
     if candidate_ids:
         user_rows = (
@@ -651,13 +660,21 @@ async def _reconcile_viewer_overrides(
             for uid, _role in active_users:
                 groups.setdefault(sigs[uid], []).append(uid)
             reps = [principals_by_id[uids[0]] for uids in groups.values()]
-            sample_tasks = [_FamilyRef(org=org, name=name) for org, name in families]
-            batched = await batch_task_graded_counts(session, reps, sample_tasks)
+            sample_tasks = [
+                _FamilyRef(org=org, name=name) for org, name in override_families
+            ]
+            batched = (
+                await batch_task_graded_counts(
+                    session, reps, sample_tasks, candidate_jobs=candidate_jobs
+                )
+                if candidate_jobs is not None
+                else await batch_task_graded_counts(session, reps, sample_tasks)
+            )
             for uids in groups.values():
                 rep = principals_by_id[uids[0]]
                 viewer_counts = batched.get(rep.user_id, {})
                 baseline = evidence_counts if rep.is_admin else signed_in_counts
-                for fam in families:
+                for fam in override_families:
                     actual = viewer_counts.get(fam, (0, 0))
                     if actual != baseline.get(fam, (0, 0)):
                         for uid in uids:
@@ -775,12 +792,13 @@ async def refresh_canonical_task_counts(
         return changed
     active_families = [fam for fam in target_families if fam in present_set]
 
-    signed_in_counts = await audience_graded_counts(
-        session, "signed_in", active_families
-    )
-    evidence_counts = await audience_graded_counts(session, "evidence", active_families)
+    (
+        public_counts,
+        signed_in_counts,
+        evidence_counts,
+        candidate_jobs,
+    ) = await all_audience_graded_counts(session, active_families)
     if user_ids is None:
-        public_counts = await audience_graded_counts(session, "public", active_families)
         readiness_by_task: dict[UUID, dict[str, Any]] | None = None
         if include_readiness:
             member_task_ids = sorted({m.task_id for m in locked_members})
@@ -807,6 +825,7 @@ async def refresh_canonical_task_counts(
         signed_in_counts,
         evidence_counts,
         user_ids=user_ids,
+        candidate_jobs=candidate_jobs,
     )
     return changed
 
@@ -1104,6 +1123,12 @@ def _benchmark_families_select(
     )
 
 
+async def benchmark_families(session: AsyncSession, benchmark_id: UUID) -> list[Family]:
+    """Return `(org, name)` families touched by members or runs of *benchmark_id*."""
+    rows = (await session.execute(_benchmark_families_select(benchmark_id))).all()
+    return [(org, name) for org, name in rows]
+
+
 async def invalidate_viewer_overrides(
     session: AsyncSession,
     user_id: str,
@@ -1114,10 +1139,7 @@ async def invalidate_viewer_overrides(
     """Lock canonical members then delete `user:<id>` overrides on revoked scope."""
     target_families: list[Family]
     if benchmark_id is not None:
-        fam_rows = (
-            await session.execute(_benchmark_families_select(benchmark_id))
-        ).all()
-        target_families = [(org, name) for org, name in fam_rows]
+        target_families = await benchmark_families(session, benchmark_id)
     else:
         target_families = list(families)
     locked = await lock_canonical_members(session, families=target_families)
@@ -1148,8 +1170,22 @@ async def queue_imported_member_counts(session: AsyncSession) -> int:
     return await _queue_families(session, families.subquery())
 
 
-async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:
+async def queue_benchmark_families(
+    session: AsyncSession,
+    benchmark_id: UUID,
+    *,
+    families: Sequence[Family] | None = None,
+) -> int:
     """Queue `(org, name)` families touched by runs or members of *benchmark_id*."""
+    if families is not None:
+        ordered = sorted(set(families))
+        if not ordered:
+            return 0
+        fams = sa.select(
+            sa.func.unnest(text_array(org for org, _ in ordered)).label("org"),
+            sa.func.unnest(text_array(name for _, name in ordered)).label("name"),
+        ).subquery("benchmark_families")
+        return await _queue_families(session, fams)
     return await _queue_families(
         session, _benchmark_families_select(benchmark_id).subquery("benchmark_families")
     )

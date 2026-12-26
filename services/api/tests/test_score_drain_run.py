@@ -220,6 +220,8 @@ class _Stages:
             (sp, "_decide", self.decide),
             (sp, "_mark_skipped", self.mark_skipped),
             (sp, "_project_and_mark", self.project),
+            (sp, "_project_only", self.batch_project),
+            (sp, "_mark_and_dequeue_batch", self.commit_batch),
             (run_ends, "settled_runs", self.settled_runs),
             (run_ends, "run_families", self.run_families),
             (run_ends, "ask_settled_now", self.ask),
@@ -300,6 +302,20 @@ class _Stages:
         self.clock.now += PROJECT_SECONDS
         if (org, name) in self.options.get("project_fails", ()):
             raise RuntimeError(f"project {name}")
+
+    async def batch_project(
+        self, session: Any, org: str, name: str, plan: sp._Plan, tally: Any
+    ) -> None:
+        """Fail if asked so batch savepoint rolls back before per-family fallback."""
+        if (org, name) in self.options.get("project_fails", ()):
+            raise RuntimeError(f"project {name}")
+
+    async def commit_batch(self, session: Any, batch: Any, tally: Any) -> None:
+        """Record committed batch projections once the batch savepoint succeeds."""
+        for (org, name), plan, _ in batch:
+            self.calls.append(("project", (org, name)))
+            self.projections[(org, name)] = (session, plan.rows, tally)
+            self.clock.now += PROJECT_SECONDS
 
     async def ask(self, _s: Any) -> None:
         """Record the settled-ask flush."""

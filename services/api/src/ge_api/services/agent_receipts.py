@@ -1,7 +1,7 @@
 """Match scoped agent roots to unambiguous execution receipts across retries."""
 
 import functools
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 from uuid import UUID
 
@@ -129,26 +129,113 @@ def superseded_agent_jobs() -> sa.Select[tuple[Any]]:
         ),
     ).subquery("retry_jobs")
     retry = sa.orm.aliased(JobSubmission, name="superseding_retry")
-    ancestors = (
+    retry_parent = (
         sa.select(_parent_job(retry).label("job_id"))
+        .correlate(retry)
+        .lateral("superseding_retry_parent")
+    )
+    ancestors = (
+        sa.select(retry_parent.c.job_id)
         .select_from(retries)
         .join(retry, retry.job_id == retries.c.job_id)
+        .join(retry_parent, sa.true())
         .where(
             replaces_its_ancestors(retry),
             # Rounds reach a retry only through one of its trials.
             sa.exists().where(Trial.job_id == retry.job_id),
-            _parent_job(retry).is_not(None),
+            retry_parent.c.job_id.is_not(None),
         )
         .cte("superseded_agent_jobs", recursive=True)
     )
     parent = sa.orm.aliased(JobSubmission, name="superseded_parent")
+    next_parent = (
+        sa.select(_parent_job(parent).label("job_id"))
+        .correlate(parent)
+        .lateral("superseded_next_parent")
+    )
     ancestors = ancestors.union(
-        sa.select(_parent_job(parent))
+        sa.select(next_parent.c.job_id)
         .select_from(ancestors)
         .join(parent, parent.job_id == ancestors.c.job_id)
-        .where(_parent_job(parent).is_not(None))
+        .join(next_parent, sa.true())
+        .where(next_parent.c.job_id.is_not(None))
     )
     return sa.select(ancestors.c.job_id)
+
+
+def _retry_children(parent_col: Any, *, suffix: str) -> Any:
+    """Direct retry children whose `_parent_job` equals *parent_col*."""
+    direct = sa.orm.aliased(JobSubmission, name=f"scoped_direct_retry_{suffix}")
+    slot_job = sa.orm.aliased(JobSubmission, name=f"scoped_slot_retry_{suffix}")
+    slot_exec = sa.orm.aliased(
+        RunGroupAttemptExecution, name=f"scoped_slot_exec_{suffix}"
+    )
+    by_retry = sa.select(direct.job_id.label("job_id")).where(
+        direct.retry_of_job_id == parent_col
+    )
+    by_slot = (
+        sa.select(slot_exec.job_id.label("job_id"))
+        .join(slot_job, slot_job.job_id == slot_exec.job_id)
+        .where(
+            slot_exec.predecessor_job_id == parent_col,
+            slot_exec.attempt_number > 0,
+            slot_job.retry_of_job_id.is_(None),
+            ~sa.exists()
+            .where(
+                RunGroupAttemptCurrentExecution.job_id == slot_exec.predecessor_job_id
+            )
+            .correlate(slot_exec),
+        )
+    )
+    return sa.union(by_retry, by_slot).subquery().lateral(f"retry_children_{suffix}")
+
+
+def superseded_among(
+    candidate_jobs: sa.Select[tuple[Any]] | Collection[UUID],
+) -> sa.Select[tuple[Any]]:
+    """Roots of *candidate_jobs* superseded by a retry, walked forward from those roots
+    instead of scanning every retry in the database."""
+    if isinstance(candidate_jobs, Collection) and not candidate_jobs:
+        return sa.select(sa.cast(sa.null(), sa.Uuid).label("job_id")).where(sa.false())
+    regraded = sa.orm.aliased(Trial, name="scoped_regraded_trial")
+    cand = sa.orm.aliased(JobSubmission, name="scoped_cand_job")
+    match = (
+        cand.job_id == sa.any_(uuid_array(candidate_jobs))
+        if isinstance(candidate_jobs, Collection)
+        else cand.job_id.in_(candidate_jobs)
+    )
+    roots = (
+        sa.select(sa.func.coalesce(regraded.job_id, cand.job_id).label("root_job_id"))
+        .select_from(cand)
+        .outerjoin(regraded, regraded.trial_id == cand.retry_of_trial_id)
+        .where(match)
+        .distinct()
+        .cte("scoped_candidate_roots")
+    )
+    first_children = _retry_children(roots.c.root_job_id, suffix="base")
+    walk = (
+        sa.select(roots.c.root_job_id, first_children.c.job_id)
+        .select_from(roots)
+        .join(first_children, sa.true())
+        .cte("scoped_superseded_walk", recursive=True)
+    )
+    next_children = _retry_children(walk.c.job_id, suffix="step")
+    walk = walk.union(
+        sa.select(walk.c.root_job_id, next_children.c.job_id)
+        .select_from(walk)
+        .join(next_children, sa.true())
+    )
+    winner = sa.orm.aliased(JobSubmission, name="scoped_superseding_job")
+    return (
+        sa.select(walk.c.root_job_id.label("job_id"))
+        .select_from(walk)
+        .join(winner, winner.job_id == walk.c.job_id)
+        .where(
+            replaces_its_ancestors(winner),
+            sa.exists().where(Trial.job_id == winner.job_id),
+        )
+        .distinct()
+    )
 
 
 def replaced_by_retry() -> sa.ColumnElement[bool]:

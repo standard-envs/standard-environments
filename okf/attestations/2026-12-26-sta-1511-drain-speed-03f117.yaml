@@ -1,0 +1,120 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:04.797034Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 225-245 after editing against score_projection.py (_project_only, _mark_and_dequeue_batch, _drain) and leaderboard_totals.py (_benchmarks_with_eligible_outcomes, store_owner_totals, store_task_totals). The rest of the note was not re-read."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:06.059701Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 100-120 after editing against leaderboard_totals.py (_benchmarks_with_eligible_outcomes, store_task_totals) and benchmark_reader_totals.py (reader_replacement, store_reader_totals, store_readers). The rest of the note was read before editing."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:07.290977Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 588-600 after editing against canonical_task_counts.py (refresh_canonical_task_counts, _reconcile_viewer_overrides, benchmark_families, queue_benchmark_families) and routers/custom_benchmarks.py (remove_benchmark_share). The rest of the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:08.550911Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 3020-3045 after editing against run_visibility.py (all_audience_graded_counts, _candidate_graded_counts_select, batch_task_graded_counts) and agent_receipts.py (superseded_among, replaced_by_retry_among). The rest of the note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:09.864008Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched custom-benchmarks.md for agent_receipts, remove_benchmark_share, invalidate_viewer_overrides, and queue_benchmark_families; this change preserves share-revocation and superseded-retry semantics (only resolving benchmark_families once and adding scoped superseded_among). Full note not re-read."
+- note: "okf/adrs/adr-0038-share-suggestions-from-organization.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:11.213482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read full ADR (lines 1-77); covers GET share-candidates and email grants, untouched by remove_benchmark_share family resolution reuse."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:12.470068Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read full ADR (lines 1-232); covers run_group_revisions and stored_benchmark_rounds GET freshness, untouched by remove_benchmark_share family resolution reuse."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:13.730800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read full ADR (lines 1-41); covers CLI --benchmark push create/append routes, untouched by remove_benchmark_share."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:15.038644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read full ADR (lines 1-214); covers analytics precision/recall/ROC-AUC/hallucination sources, untouched by score_projection._drain multi-family post-projection batching."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:16.271398Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read full ADR (lines 1-155); covers gateway and session TTFT attribution inside _metric_values, untouched by score_projection._drain multi-family post-projection batching."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T09:59:17.498847Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read full ADR (lines 1-209); covers stored_dataset_rounds withdrawal triggers, _removes(), and settled_headers; _drain keeps per-family projection and round registry marks intact."
+- note: "okf/architectures/campaigns.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T10:00:33.491430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six downstream notes with rg for audience_graded_counts, batch_task_graded_counts, superseded_agent_jobs, store_task_totals, store_owner_totals, store_readers, invalidate_viewer_overrides, queue_benchmark_families, remove_benchmark_share, and _project_and_mark (0 matches); full notes were not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T10:00:33.491430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six downstream notes with rg for audience_graded_counts, batch_task_graded_counts, superseded_agent_jobs, store_task_totals, store_owner_totals, store_readers, invalidate_viewer_overrides, queue_benchmark_families, remove_benchmark_share, and _project_and_mark (0 matches); full notes were not read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T10:00:33.491430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six downstream notes with rg for audience_graded_counts, batch_task_graded_counts, superseded_agent_jobs, store_task_totals, store_owner_totals, store_readers, invalidate_viewer_overrides, queue_benchmark_families, remove_benchmark_share, and _project_and_mark (0 matches); full notes were not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T10:00:33.491430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six downstream notes with rg for audience_graded_counts, batch_task_graded_counts, superseded_agent_jobs, store_task_totals, store_owner_totals, store_readers, invalidate_viewer_overrides, queue_benchmark_families, remove_benchmark_share, and _project_and_mark (0 matches); full notes were not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T10:00:33.491430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six downstream notes with rg for audience_graded_counts, batch_task_graded_counts, superseded_agent_jobs, store_task_totals, store_owner_totals, store_readers, invalidate_viewer_overrides, queue_benchmark_families, remove_benchmark_share, and _project_and_mark (0 matches); full notes were not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T10:00:33.491430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six downstream notes with rg for audience_graded_counts, batch_task_graded_counts, superseded_agent_jobs, store_task_totals, store_owner_totals, store_readers, invalidate_viewer_overrides, queue_benchmark_families, remove_benchmark_share, and _project_and_mark (0 matches); full notes were not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T11:04:22.117190Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 225-248 after editing against score_projection.py (_project_only, _mark_and_dequeue_batch, single-savepoint _run_batch and per-family _project_and_mark fallback in _drain) and leaderboard_totals.py (_benchmarks_with_eligible_outcomes, store_owner_totals, store_task_totals). The rest of the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T11:35:28.071613Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 225-250 after editing against score_projection.py (_project_only, _mark_and_dequeue_batch with per-family mark_family_boards, single-savepoint _run_batch and per-family _project_and_mark fallback in _drain) and leaderboard_totals.py (_benchmarks_with_eligible_outcomes, store_owner_totals, store_task_totals). The rest of the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent5/sta-1511-drain-speed"
+  at: "2026-12-26T11:35:29.283364Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 3020-3048 after removing unused replaced_by_retry_among against run_visibility.py (all_audience_graded_counts, _candidate_graded_counts_select, batch_task_graded_counts) and agent_receipts.py (superseded_among). The rest of the note was not re-read."

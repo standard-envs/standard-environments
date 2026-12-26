@@ -3028,7 +3028,12 @@ Two of these statements pin their plan with `plan_as` (`ge_api/db/plan_mode.py`,
 2026-11-17), so a connection's sixth run no longer moves them to a slower plan. The
 graded-count statement of `task_graded_counts` runs under `force_custom_plan` for every
 caller (`audience_graded_counts` shares `_graded_counts_for_clauses` for the identity-free
-`"signed_in"` and `"evidence"` baselines used by `canonical_task_counts` in
+`"signed_in"` and `"evidence"` baselines; since STA-1511, `canonical_task_counts` uses
+`all_audience_graded_counts` to compute `"public"`, `"signed_in"`, and `"evidence"` plus
+non-baseline `override_candidates` in one `force_custom_plan` statement scoped via
+`agent_receipts.superseded_among`, and passes those candidates into `batch_task_graded_counts`
+so per-viewer queries share one candidate-scoped `_shared_job_ids` CTE and recheck
+`JobSubmission.purged_at IS NULL`, in
 [Zero display sync](zero-display-sync.md)): since STA-408 the signed-in baseline builds
 `shared_job` as one family-filtered set joined into the count statement, so its plan no longer
 carries the per-row lineage walk and a returned fork is included through its parent family;

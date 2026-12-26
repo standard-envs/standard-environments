@@ -1609,109 +1609,133 @@ async def _decide(
         plan.marks = {(org, name), *plan.ended}
 
 
+async def _project_only(
+    session: AsyncSession, org: str, name: str, plan: _Plan, tally: _Tally
+) -> FamilyProjection | None:
+    """Project one family and mark its round registry, returning its projection."""
+    from ge_api.services.completed_rounds import mark_round_registry
+
+    with _lap(tally.laps, "projection"):
+        projections = await project_changes(
+            session, [(org, name, row.job_id) for row in plan.rows]
+        )
+    await mark_round_registry(session, {(org, name)})
+    _note_projection(session.sync_session, tally.line)
+    return projections.get((org, name))
+
+
+async def _mark_and_dequeue_batch(
+    session: AsyncSession,
+    batch: Sequence[tuple[tuple[str, str], _Plan, FamilyProjection | None]],
+    tally: _Tally,
+) -> None:
+    """Refresh counts, mark boards, rewrite totals, and dequeue a batch of already
+    projected families once, preserving each family's board mark semantics."""
+    from ge_api.services.analyze_parts import SCORE
+    from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
+    from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
+    from ge_api.services.leaderboard_totals import store_task_totals
+    from ge_api.services.publication_ranking import refresh_publication_run_counts
+    from ge_api.services.stored_dataset_rounds import ROUND_PROJECTED
+
+    families = {family for family, _, _ in batch}
+    await refresh_publication_run_counts(session, families=families)
+    await refresh_canonical_task_counts(session, families=families)
+
+    totals_held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
+    scored_families: set[tuple[str, str]] = set()
+    finished_owners: list[tuple[str, UUID]] = []
+    other_owners: list[tuple[str, UUID]] = []
+    all_causes: dict[tuple[str, UUID], set[str]] = {}
+    for (org, name), plan, projected in batch:
+        if plan.marks:
+            scored_families.add((org, name))
+        settled = None
+        if (
+            projected
+            and not projected.moved & ROUND_PROJECTED
+            and all(
+                row.drain_only and row.queued_at >= REREADS_FLAGGED_AT
+                for row in plan.rows
+            )
+        ):
+            settled = [t for t, row in projected.outcomes.items() if row["eligible"]]
+        owners: Collection[tuple[str, UUID]] = []
+        held: Collection[tuple[str, UUID]] = []
+        if plan.holds and plan.going and not plan.marks_family:
+            scored = sorted(projected.digests) if projected else []
+            held = await mark_family_boards(
+                session,
+                {(org, name)},
+                SCORE,
+                [(org, name, scored)],
+                jobs=plan.jobs,
+                settled=settled,
+            )
+            note_held_scores(session, held)
+        elif plan.holds or plan.closed:
+            if plan.marks_family:
+                changed_owners = await mark_family_boards(session, {(org, name)})
+                ended_owners = await mark_family_boards(
+                    session, plan.ended, jobs=plan.finished
+                )
+                owners = [*changed_owners, *ended_owners]
+                for owner in changed_owners:
+                    all_causes.setdefault(owner, set()).add(
+                        "removal" if plan.removes else "score_data"
+                    )
+                for owner in ended_owners:
+                    all_causes.setdefault(owner, set()).add("run_completion")
+            else:
+                owners = await mark_family_boards(
+                    session,
+                    plan.marks,
+                    jobs=plan.jobs | plan.finished,
+                    settled=settled,
+                )
+                for owner in owners:
+                    all_causes.setdefault(owner, set()).add(
+                        "run_completion" if plan.closed else "score_data"
+                    )
+        if plan.closed:
+            finished_owners.extend(owners)
+        else:
+            other_owners.extend(owners)
+        for owner in [*held, *owners]:
+            totals_held.setdefault(owner, set()).add((org, name))
+
+    with _lap(tally.laps, "totals"):
+        await store_task_totals(session, totals_held, scored_families)
+    finished_set = set(finished_owners)
+    remaining_owners = [o for o in other_owners if o not in finished_set]
+    if finished_owners:
+        request_rebuilds(
+            session,
+            finished_owners,
+            run_finished=True,
+            causes={o: all_causes[o] for o in finished_owners if o in all_causes},
+        )
+    if remaining_owners:
+        request_rebuilds(
+            session,
+            remaining_owners,
+            run_finished=False,
+            causes={o: all_causes[o] for o in remaining_owners if o in all_causes},
+        )
+    if not finished_owners and not remaining_owners:
+        request_rebuilds(session, [], run_finished=False, causes=all_causes)
+    ids = [row.queue_id for _, plan, _ in batch for row in plan.rows]
+    await _dequeue(session, ids)
+
+
 async def _project_and_mark(
     session: AsyncSession, org: str, name: str, plan: _Plan, tally: _Tally
 ) -> None:
     """Project one family, mark the boards its decision named, ask for their rebuild
     and dequeue its rows; every lock it needs is held already."""
-    # Imported here because the board reads leaderboards, whose modules import this one.
-    from ge_api.services.analyze_parts import SCORE
-    from ge_api.services.analyze_rebuild import note_held_scores, request_rebuilds
-    from ge_api.services.analyze_stats import mark_family_boards
-    from ge_api.services.canonical_task_counts import refresh_canonical_task_counts
-    from ge_api.services.completed_rounds import mark_round_registry
-    from ge_api.services.leaderboard_totals import store_task_totals
-    from ge_api.services.publication_ranking import refresh_publication_run_counts
-    from ge_api.services.stored_dataset_rounds import ROUND_PROJECTED
-
-    rows, jobs = plan.rows, plan.jobs
-    with _lap(tally.laps, "projection"):
-        projections = await project_changes(
-            session, [(org, name, row.job_id) for row in rows]
-        )
-    projected = projections.get((org, name))
-    # Metric re-reads that moved no row the rounds are built from leave them alone where
-    # they store each eligible trial.
-    settled = None
-    if (
-        projected
-        and not projected.moved & ROUND_PROJECTED
-        and all(row.drain_only and row.queued_at >= REREADS_FLAGGED_AT for row in rows)
-    ):
-        settled = [t for t, row in projected.outcomes.items() if row["eligible"]]
-    # The mark commits with the projection and the dequeue, so a family never leaves the
-    # queue without its datasets marked for the round registry's next sweep.
-    await mark_round_registry(session, {(org, name)})
-    # Review (STA-1533, recount an ended run's other tasks) does not hold: a job counts
-    # on its own task alone, every change to a job queues that task
-    # (`queue_score_refresh`), readiness reads the version's own rows, and a full
-    # recount after whole-run ends changed nothing.
-    await refresh_publication_run_counts(session, families={(org, name)})
-    await refresh_canonical_task_counts(session, families={(org, name)})
-    _note_projection(session.sync_session, tally.line)
-    owners: Collection[tuple[str, UUID]] = []
-    held: Collection[tuple[str, UUID]] = []
-    causes: dict[tuple[str, UUID], set[str]] = {}
-    # Review (a run end that skips the drain strands a held mark) does not hold: a
-    # status change drains, a retry decision asks, a cancel asks at its commit, a
-    # deletion asks as a removal, and a failed drain keeps its row for the next change.
-    if plan.holds and plan.going and not plan.marks_family:
-        scored = sorted(projected.digests) if projected else []
-        # Review (#1830, a private job's digests ride a shared mark) does not hold:
-        # `changes` is outside Zero's publication, and the narrowed rebuild recalculates
-        # those cells from what its builder reads, so a reader sees nothing of that job.
-        # Review (name a returned fork's parent in the change) does not hold: a board
-        # files a fork's trial under the fork's own family (843 of 843 on the
-        # 2026-11-10 copy), and those are the cells this recalculates.
-        held = await mark_family_boards(
-            session,
-            {(org, name)},
-            SCORE,
-            [(org, name, scored)],
-            jobs=jobs,
-            settled=settled,
-        )
-        note_held_scores(session, held)
-    elif plan.holds or plan.closed:
-        # Review (#1830, skip the run-end call when no run closed) does not hold:
-        # `ended` is then empty and each kind's `holdings` returns before any read.
-        if plan.marks_family:
-            # Review (#1830, merge these two calls) kept: an owner named twice is asked
-            # once (`request_rebuilds` keeps a set), and Evidence rule 4 asks for a
-            # measured slow drain first.
-            changed = await mark_family_boards(session, {(org, name)})
-            ended = await mark_family_boards(session, plan.ended, jobs=plan.finished)
-            owners = [*changed, *ended]
-            for owner in changed:
-                causes.setdefault(owner, set()).add(
-                    "removal" if plan.removes else "score_data"
-                )
-            for owner in ended:
-                causes.setdefault(owner, set()).add("run_completion")
-        else:
-            owners = await mark_family_boards(
-                session, plan.marks, jobs=jobs | plan.finished, settled=settled
-            )
-            for owner in owners:
-                causes.setdefault(owner, set()).add(
-                    "run_completion" if plan.closed else "score_data"
-                )
-    # Totals move with every score, held mid-run or not, in the projection's commit; a
-    # plan marking nothing (a launch) changed no evidence and locked no holder.
-    with _lap(tally.laps, "totals"):
-        await store_task_totals(
-            session,
-            {owner: {(org, name)} for owner in [*held, *owners]},
-            {(org, name)} if plan.marks else set(),
-        )
-    # Review (PR 1381), kept: a start that fails after this commit loses the ask until
-    # the next event. Production logged none in the 30 days to 2026-11-01, and holding
-    # the row until Temporal answers needs a second commit.
-    # Review (#1525, cap this fan-out) does not hold: this is the pass a reader already
-    # started, one per owner at a time. Production holds 14 saved groups, at most 6 on a
-    # benchmark (2026-11-06), and a cap needs a measured reason.
-    request_rebuilds(session, owners, run_finished=bool(plan.closed), causes=causes)
-    await _dequeue(session, [row.queue_id for row in rows])
+    projected = await _project_only(session, org, name, plan, tally)
+    await _mark_and_dequeue_batch(session, [((org, name), plan, projected)], tally)
 
 
 async def _mark_skipped(
@@ -1868,9 +1892,37 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # A family-wide row (a task change) names no job, so its carries follow by family.
     # Skipped families follow too: a returned fork's carried run sits under the fork.
     changed: set[tuple[str, str]] = set() if unmarked else set(skipped)
-    for (org, name), plan in plans.items():
+    ready: list[tuple[tuple[str, str], _Plan]] = []
+    for family, plan in plans.items():
+        if (error := errors.get(family)) is not None:
+            failed += 1
+            await _fail(
+                session,
+                [row.queue_id for row in plan.rows],
+                f"{family[0]}/{family[1]}",
+                error,
+            )
+            continue
+        ready.append((family, plan))
+    if len(ready) > 1:
+
+        async def _run_batch() -> None:
+            """Project and mark all ready families atomically in one savepoint."""
+            batch = [
+                (family, plan, await _project_only(session, *family, plan, tally))
+                for family, plan in ready
+            ]
+            await _mark_and_dequeue_batch(session, batch, tally)
+
+        if await _isolated(session, _run_batch) is None:
+            for family, plan in ready:
+                projected |= plan.jobs
+                if any(row.job_id is None for row in plan.rows):
+                    changed.add(family)
+            ready = []
+    for (org, name), plan in ready:
         ids = [row.queue_id for row in plan.rows]
-        error = errors.get((org, name)) or await _isolated(
+        error = await _isolated(
             session, partial(_project_and_mark, session, org, name, plan, tally)
         )
         if error is None:

@@ -275,13 +275,14 @@ async def test_refresh_canonical_task_counts_stores_shared_and_sparse_overrides(
     )
     monkeypatch.setattr(
         canonical_task_counts,
-        "audience_graded_counts",
+        "all_audience_graded_counts",
         AsyncMock(
-            side_effect=[
+            return_value=(
+                {("o", "t"): (1, 1)},  # public
                 {("o", "t"): (1, 1)},  # signed_in
                 {("o", "t"): (2, 2)},  # evidence
-                {("o", "t"): (1, 1)},  # public
-            ]
+                {("o", "t"): [uuid4()]},  # candidate_jobs
+            )
         ),
     )
     monkeypatch.setattr(
@@ -730,7 +731,9 @@ async def test_refresh_canonical_task_counts_deletes_orphans_in_mixed_batches(
         canonical_task_counts, "_lock_member_rows", AsyncMock(return_value=[member])
     )
     monkeypatch.setattr(
-        canonical_task_counts, "audience_graded_counts", AsyncMock(return_value={})
+        canonical_task_counts,
+        "all_audience_graded_counts",
+        AsyncMock(return_value=({}, {}, {}, {})),
     )
     monkeypatch.setattr(
         canonical_task_counts, "_update_member_rows", AsyncMock(return_value=0)

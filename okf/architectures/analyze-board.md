@@ -227,7 +227,17 @@ the commit (see "Marks and the rebuild"). The writers:
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
   marks its boards (`mark_family_boards`) unless the change cannot reach one, and in the
   family's savepoint marks the datasets pinning it for the round registry
-  (`round_registry_marks`, see run-outcome-classification.md). After its loop
+  (`round_registry_marks`, see run-outcome-classification.md). Since STA-1511, when a
+  drain has more than one ready family (`len(ready) > 1`), `_drain` runs all
+  `_project_only` calls together with `_mark_and_dequeue_batch` (batching
+  `refresh_publication_run_counts`, `refresh_canonical_task_counts`,
+  `store_task_totals`, scoped `request_rebuilds`, and `_dequeue` while still calling
+  `mark_family_boards` per family)
+  inside one `_isolated` savepoint, rolling back all batch projections atomically and
+  falling back to per-family `_isolated(_project_and_mark)` on any non-`LockOrderError`
+  failure; `store_task_totals` also prechecks `_benchmarks_with_eligible_outcomes` so
+  benchmarks with zero eligible outcomes for the rewritten scope delete stale rows and
+  update reader manifests while skipping `scope_totals`. After its loop
   it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, passing the
   families of its family-wide rows so a task change's carried tiles follow too (2026-11-24).
   A campaign failure leaves the scores and marks written, and its `campaign_follow_asks` row

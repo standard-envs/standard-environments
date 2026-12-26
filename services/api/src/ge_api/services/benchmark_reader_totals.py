@@ -133,6 +133,8 @@ async def reader_replacement(
     session: AsyncSession,
     benchmark_id: UUID,
     families: Collection[Family] | None = None,
+    *,
+    skip_query: bool = False,
 ) -> Replacement:
     """Compare the readers' totals of *families* with the owner's stored rows, which a
     caller has just rewritten in this transaction; every family when None."""
@@ -146,7 +148,7 @@ async def reader_replacement(
     if families is not None:
         base = base.where(stored.task_key == sa.any_(text_array(keys)))
     owners = list((await session.execute(base)).mappings())
-    readers = await reader_totals(session, benchmark_id, families)
+    readers = [] if skip_query else await reader_totals(session, benchmark_id, families)
     return family_replacement(owners, readers, keys)
 
 
@@ -267,7 +269,11 @@ async def _reader_write(session: AsyncSession, statement: Any, *args: Any) -> No
 
 
 async def store_reader_totals(
-    session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
+    session: AsyncSession,
+    benchmark_id: UUID,
+    families: Collection[Family] | None,
+    *,
+    skip_query: bool = False,
 ) -> bool:
     """Rewrite the ordinary readers' rows of *families* (every family when None) where
     they differ from the owner's, returning False when the benchmark is gone."""
@@ -294,7 +300,11 @@ async def store_reader_totals(
             )
         ).mappings()
     }
-    found = await reader_replacement(session, benchmark_id, families)
+    found = (
+        await reader_replacement(session, benchmark_id, families, skip_query=True)
+        if skip_query
+        else await reader_replacement(session, benchmark_id, families)
+    )
     if families is not None:
         mine.append(totals.task_key == sa.any_(text_array(sorted(found.compared))))
     await _reader_write(session, sa.delete(totals).where(*mine))
@@ -423,9 +433,17 @@ async def _reader_page_benchmarks(
 
 
 async def _written(
-    session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
+    session: AsyncSession,
+    benchmark_id: UUID,
+    families: Collection[Family] | None,
+    *,
+    skip_query: bool = False,
 ) -> bool:
     """`store_reader_totals` result; None from `_isolated` signals a failure."""
+    if skip_query:
+        return await store_reader_totals(
+            session, benchmark_id, families, skip_query=True
+        )
     return await store_reader_totals(session, benchmark_id, families)
 
 
@@ -449,16 +467,24 @@ async def store_readers(
     unread: Collection[UUID] = (),
     *,
     first_coverage: Collection[UUID] = (),
+    empty_benchmarks: Collection[UUID] = (),
 ) -> None:
     """Write each benchmark's readers in its own savepoint, mark failed/unread ones
     uncovered, and ask rebuilds for live stored or first-covered stamp moves."""
     stale = set(unread) - set(writes)
+    empty = set(empty_benchmarks)
     written: set[UUID] = set()
     for benchmark_id, families in sorted(writes.items()):
         outcome = await _isolated(
             session,
             f"benchmark={benchmark_id}",
-            partial(_written, session, benchmark_id, families),
+            partial(
+                _written,
+                session,
+                benchmark_id,
+                families,
+                skip_query=benchmark_id in empty,
+            ),
         )
         if outcome is None:
             stale.add(benchmark_id)
