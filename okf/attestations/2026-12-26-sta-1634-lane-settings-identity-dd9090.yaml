@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1634-lane-settings-identity"
+  at: "2026-12-26T09:01:57.282814Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:757-772,842-850 and docs-authoring.md:319-332 against refinement.py:195-214,311-328,488-512, refinement_credentials.py:50-55, trace_ingest.py:108-109, workflow_names.py:7-19, and the Tasks guide block at docs_seed/tasks.json:126. Compared the service code pattern and setting registry check. Other passages were outside this reread."
+  details: "Both writes use the ingest lane name rule. The settings save path takes the service code format and the guide gives the read and write scope spellings."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1634-lane-settings-identity"
+  at: "2026-12-26T09:01:57.282814Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:757-772,842-850 and docs-authoring.md:319-332 against refinement.py:195-214,311-328,488-512, refinement_credentials.py:50-55, trace_ingest.py:108-109, workflow_names.py:7-19, and the Tasks guide block at docs_seed/tasks.json:126. Compared the service code pattern and setting registry check. Other passages were outside this reread."
+  details: "Both writes use the ingest lane name rule. The settings save path takes the service code format and the guide gives the read and write scope spellings."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1634-lane-settings-identity"
+  at: "2026-12-26T09:01:59.289162Z"
+  kind: reread
+  status: pass
+  method: "Read rest-inventory.md:23,159-166 against rest-inventory.mjs:175-189, web/rest-inventory.json:281 and the path parameter in services/api/openapi.json:56801-56814. Other passages were outside this reread."
+  details: "The updated OpenAPI pattern applies to the settings save name. The inventory builds the row from the operation method, path, tag, summary, classification and callers."
