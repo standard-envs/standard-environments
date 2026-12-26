@@ -292,6 +292,7 @@ def test_preview_and_launch_take_a_member_with_its_own_container(field):
     run = JobSubmitRequest.model_validate({"task_id": uuid4(), "team_lineup": {}})
     shown = team_plans.plan_version(raw, team_plans.SeatChoices(), 1, 1)
     targets, [team] = team_submission.plan_lineups(raw, run, {})
+    assert shown is not None
     assert (shown.lineups, len(targets)) == ("1", 1)
     assert team["members"][0][field] == "own"
 
@@ -324,6 +325,22 @@ async def test_the_preview_refuses_a_field_in_the_launch_words(
         await plan_tasks_without_prices(plan, ALICE, session, bundle_storage)
     assert str(refused.value) == f"task acme/team: a hosted team cannot use {place}"
     assert (shown.value.status_code, shown.value.detail) == (409, str(refused.value))
+
+
+async def test_a_refused_task_deleted_during_the_preview_is_gone(
+    monkeypatch, bundle_storage
+):
+    """The row is deleted between the preview's two reads: it answers as gone."""
+    task = uuid4()
+    digest = await stored(bundle_storage, TEAM + b'mystery="PRIVATE"\n')
+    read = AsyncMock(return_value={task: digest})
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", read)
+    plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(task): {}}})
+    session = AsyncMock()
+    session.get.return_value = None
+    with pytest.raises(HTTPException) as gone:
+        await plan_tasks_without_prices(plan, ALICE, session, bundle_storage)
+    assert (gone.value.status_code, gone.value.detail) == (404, f"no task {task}")
 
 
 def test_authored_download_includes_the_trial_settings():

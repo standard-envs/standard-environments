@@ -850,8 +850,12 @@ async def plan_tasks(
                             batch=services.settings.gcpbatch,
                         )
                     except RunGroupRefused as exc:
+                        # Review finding shown invalid: a closed session reads
+                        # again, as `price_plans` relies on.
                         refused = await session.get(Task, task_id)
-                        assert refused is not None
+                        # Its owner can delete it while this request reads files.
+                        if refused is None:
+                            raise TaskTreeNotFound(f"no task {task_id}") from exc
                         # The launch's own status and words for this task.
                         raise HTTPException(
                             409, detail=f"task {refused.org}/{refused.name}: {exc}"

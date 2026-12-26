@@ -36,7 +36,7 @@ from ge_core.ports.runner import (
 PLAIN_TEAM_CLASS = "team_harness.harbor:PlainTeam"
 TEAM_SEATS_ENV = "TEAM_SEATS_FILE"
 TEAM_SEATS_FILE = "team-seats.json"
-#: A member's own container in the older team form, which no hosted run uses.
+#: A member's own container in the older team form, which no lineup run uses.
 OWN_CONTAINER = ("image", "dockerfile")
 
 
@@ -72,7 +72,8 @@ class _Member(FrozenSeat):
     """The workflow lists members before the planner keys them by name."""
 
     name: str = Field(min_length=1)
-    #: Kept in the roster so a start.sh swap can still drop them (ADR-0095).
+    #: Kept in the roster so a start.sh swap can drop them (ADR-0098). They count in
+    #: the lineup digest: a run group's tasks must name the same ones.
     image: str | None = None
     dockerfile: str | None = None
 
