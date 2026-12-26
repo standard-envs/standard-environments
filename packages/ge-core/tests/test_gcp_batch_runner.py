@@ -2922,6 +2922,63 @@ async def test_google_secret_ensure_reuses_only_an_exact_existing_payload() -> N
     assert raw.version_adds == 0
 
 
+async def test_google_secret_held_for_the_worker_opens_on_a_later_call() -> None:
+    """No accessor binds the worker alone; the same payload with one adds only it."""
+    from google.api_core.exceptions import NotFound
+
+    payload = b'{"judge_credential":"opaque"}'
+
+    class RawSecrets:
+        """A Secret Manager client that keeps one policy and one version."""
+
+        def __init__(self) -> None:
+            """Start with nobody bound and no version."""
+            self.policy = SimpleNamespace(bindings=_Bindings())
+            self.stored: bytes | None = None
+
+        def create_secret(self, **_kwargs: object) -> None:
+            """Create the secret; the real call's result is unused."""
+
+        def get_iam_policy(self, **_kwargs: object) -> SimpleNamespace:
+            """Return the one policy this fake keeps."""
+            return self.policy
+
+        def set_iam_policy(self, **_kwargs: object) -> None:
+            """Accept the policy write."""
+
+        def access_secret_version(self, **_kwargs: object) -> SimpleNamespace:
+            """Return the stored version, or answer that there is none."""
+            if self.stored is None:
+                raise NotFound("no version yet")
+            return SimpleNamespace(
+                name="v/1", payload=SimpleNamespace(data=self.stored)
+            )
+
+        def add_secret_version(self, *, parent: str, payload: Any) -> SimpleNamespace:
+            """Store the one version."""
+            self.stored = payload.data
+            return SimpleNamespace(name="v/1")
+
+    raw = RawSecrets()
+    client = GoogleSecretClient.__new__(GoogleSecretClient)
+    client._project = PROJECT
+    client._worker_email = "worker@proj.iam.gserviceaccount.com"
+    client._client = raw
+
+    async def readers(accessor: str | None) -> set[str]:
+        """Ensure the secret for *accessor* and return who may read it."""
+        await client.ensure_secret("ge-job-1", payload, accessor=accessor, labels={})
+        [binding] = raw.policy.bindings
+        return set(binding.members)
+
+    worker = "serviceAccount:worker@proj.iam.gserviceaccount.com"
+    assert await readers(None) == {worker}
+    assert await readers("runner@proj.iam.gserviceaccount.com") == {
+        worker,
+        "serviceAccount:runner@proj.iam.gserviceaccount.com",
+    }
+
+
 async def test_status_discards_clients_but_does_not_repeat_a_cancel_action(
     tmp_path: Path,
 ) -> None:

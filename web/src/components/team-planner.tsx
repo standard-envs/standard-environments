@@ -105,10 +105,17 @@ function StartShAlone({ user, startSh }: { user: string; startSh: StartSh }) {
   </div>;
 }
 
+/** `StartShAlone` from the first time the option is on, hidden while it is off so its judge stays picked. */
+function StartShKept({ user, startSh }: { user: string; startSh?: StartSh }) {
+  const [last, setLast] = useState(startSh);
+  if (startSh && startSh !== last) setLast(startSh);
+  return last && <Activity mode={startSh ? "visible" : "hidden"}><StartShAlone user={user} startSh={last} /></Activity>;
+}
+
 /** The ordinary launcher, or a start.sh run's names over it while it keeps its state. */
 function Ordinary({ user, startSh, children }: { user: string; startSh?: StartSh; children: ReactNode }) {
   return <>
-    {startSh && <StartShAlone user={user} startSh={startSh} />}
+    <StartShKept user={user} startSh={startSh} />
     <Activity mode={startSh ? "hidden" : "visible"}>{children}</Activity>
   </>;
 }
@@ -159,7 +166,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
     {/* A start.sh run needs none of this read, so its names stay when it fails. Review finding (show
         them while it loads too) declined, PR 4762: the panel fills some of these names, so their
         rows would show and then vanish, and a start before that would carry no picks. */}
-    {initial.isError && startSh && <StartShAlone user={user} startSh={startSh} />}
+    {initial.isError && <StartShKept user={user} startSh={startSh} />}
   </>;
   const plans = initial.data.tasks;
   const teams = versions.filter(({ id }) => plans[id]);
