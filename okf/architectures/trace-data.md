@@ -1301,7 +1301,7 @@ first gets no link. A deleted workflow starts no run, and a link that does not b
 | `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
 | `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session; with `type` and `version`, also the run's one [run-ended event](#the-run-ended-event-sta-1364) |
 | `GET /workflows/{workflow_id}/runs` | lists runs newest start first (`limit`, `before`, `lane`) |
-| `GET /workflows/{workflow_id}/lanes` | lists each lane that has a run, with its count of runs and its newest run |
+| `GET /workflows/{workflow_id}/lanes` | lists each lane that has a run, its run count, whether any run is open and its newest run |
 | `GET /workflows/{workflow_id}/runs/{run_id}` | reads one run and its sessions, oldest start first |
 | `GET /workflows/{workflow_id}/sessions/{session_id}/stream` | streams `step` and `state` SSE frames without polling |
 
@@ -1324,9 +1324,10 @@ missing or cross-workflow IDs get 404.
 `estimated_cost_usd` (null while any session that stored a batch has no figure) across
 each run's sessions.
 
-**Lanes (STA-1611).** `GET /workflows/{workflow_id}/lanes` returns `{lanes: [{name, runs, newest}]}`
+**Lanes (STA-1611, STA-1640).** `GET /workflows/{workflow_id}/lanes` returns `{lanes: [{name, runs, has_open_run, newest}]}`
 for every lane that has a run, from one statement on `trace_runs`, with no limit or cursor. `runs`
-counts the lane's runs. `newest` is its first run by the list's `(started_at DESC, run_id ASC)`,
+counts the lane's runs. `has_open_run` is true if any run in that workflow and lane has a null
+`ended_at`, even when it falls beyond the first page. `newest` is the first run by `(started_at DESC, run_id ASC)`,
 running or ended, as the list returns it, with its session sums and, for the owner, its gateway cost.
 Lanes are ordered by the later of their newest run's `last_event_at` and `ended_at`, latest first,
 then by name. A workflow the caller may not open gets the list's 404.

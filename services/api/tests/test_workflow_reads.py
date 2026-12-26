@@ -223,9 +223,11 @@ class _FakeWorkflowDb:
                     )
                 )
             return SimpleNamespace(all=lambda: rows)
+        lane_window = "OVER (PARTITION BY trace_runs.lane)"
         if (
             "DISTINCT ON (trace_runs.lane)" in sql
-            and "count(*) OVER (PARTITION BY trace_runs.lane)" in sql
+            and f"count(*) {lane_window}" in sql
+            and f"bool_or(trace_runs.ended_at IS NULL) {lane_window}" in sql
         ):
             matching_runs = [
                 r
@@ -245,8 +247,12 @@ class _FakeWorkflowDb:
             for candidate in matching_runs:
                 first.setdefault(candidate.lane, candidate)
             counts = Counter(candidate.lane for candidate in matching_runs)
+            open_lanes = {r.lane for r in matching_runs if r.ended_at is None}
             return SimpleNamespace(
-                all=lambda: [(run, counts[lane]) for lane, run in first.items()]
+                all=lambda: [
+                    (run, counts[lane], lane in open_lanes)
+                    for lane, run in first.items()
+                ]
             )
         if "FROM trace_sessions JOIN trace_runs" in sql:
             wf_id = params.get("workflow_id_1")
@@ -1748,22 +1754,28 @@ async def test_lanes_count_every_run_and_keep_a_lane_past_the_50th(
             lane="busy",
             name=f"busy-{number}",
             started_at=T0 + timedelta(minutes=number),
+            ended_at=None if number == 1 else T0 + timedelta(minutes=number + 1),
         )
         db.runs[run.run_id] = run
-    quiet = _make_run(UUID(int=900), lane="quiet", started_at=T0)
+    quiet = _make_run(UUID(int=900), lane="quiet", ended_at=T0)
     db.runs[quiet.run_id] = quiet
+    other = _make_run(UUID(int=901), workflow_id=OTHER_WORKFLOW, lane="quiet")
+    db.runs[other.run_id] = other
     app = _build_app(db, _SpyStore(tmp_path))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://api"
     ) as client:
         page = (await client.get(f"/workflows/{WORKFLOW}/runs")).json()["runs"]
         assert "quiet" not in {run["lane"] for run in page}
+        assert len(page) == 50 and all(run["ended_at"] is not None for run in page)
         found = await client.get(f"/workflows/{WORKFLOW}/lanes")
     assert found.status_code == 200
+    lanes = found.json()["lanes"]
     assert [
-        (lane["name"], lane["runs"], lane["newest"]["run_id"])
-        for lane in found.json()["lanes"]
+        (lane["name"], lane["runs"], lane["newest"]["run_id"]) for lane in lanes
     ] == [("busy", 60, str(UUID(int=860))), ("quiet", 1, str(quiet.run_id))]
+    assert lanes[0].get("has_open_run") is True
+    assert lanes[1].get("has_open_run") is False
 
 
 async def test_lanes_are_read_by_the_runs_lists_rule(tmp_path: Path) -> None:
@@ -1780,6 +1792,10 @@ async def test_lanes_are_read_by_the_runs_lists_rule(tmp_path: Path) -> None:
             lanes = (await client.get(f"{path}/lanes")).json()["lanes"]
         listed = {run["lane"]: run for run in runs}
         assert {lane["name"]: lane["newest"] for lane in lanes} == listed
+        assert {lane["name"]: lane.get("has_open_run") for lane in lanes} == {
+            "default": False,
+            "second": True,
+        }
         assert all(("gateway_cost" in run) is (principal is OWNER) for run in runs)
     admin = Principal(user_id=SHAREE.user_id, role=Role.ADMIN)
     for principal, workflow in (
@@ -1794,6 +1810,12 @@ async def test_lanes_are_read_by_the_runs_lists_rule(tmp_path: Path) -> None:
             refused = await client.get(f"/workflows/{workflow}/lanes")
         assert refused.status_code == 404
         assert refused.json() == {"detail": "Workflow not found"}
+    db.readers.remove(SHAREE.user_id)
+    app = _build_app(db, _SpyStore(tmp_path), principal=SHAREE)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        assert (await client.get(f"{path}/lanes")).status_code == 404
 
 
 async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:

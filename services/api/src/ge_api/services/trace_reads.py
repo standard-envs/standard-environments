@@ -83,10 +83,11 @@ class WorkflowRunsRead(BaseModel):
 
 
 class WorkflowLaneRead(BaseModel):
-    """One lane of a workflow: how many runs it has, and its newest."""
+    """A lane's run count, whether any run is open, and its newest run."""
 
     name: str
     runs: int
+    has_open_run: bool
     newest: WorkflowRunRead
 
 
@@ -446,21 +447,29 @@ def _last_activity(run: WorkflowRunRead) -> datetime:
 async def list_workflow_lanes(
     session: AsyncSession, principal: Principal, workflow_id: UUID
 ) -> list[WorkflowLaneRead]:
-    """Each lane's run count and newest run, by that run's activity, then by name."""
+    """List lanes by their newest run's activity, then by name."""
     owned = await _require_workflow_read(session, principal, workflow_id)
     rows = (
         await session.execute(
-            sa.select(TraceRun, sa.func.count().over(partition_by=TraceRun.lane))
+            sa.select(
+                TraceRun,
+                sa.func.count().over(partition_by=TraceRun.lane),
+                sa.func.bool_or(TraceRun.ended_at.is_(None)).over(
+                    partition_by=TraceRun.lane
+                ),
+            )
             .where(TraceRun.workflow_id == workflow_id)
             # The newest run of each lane, by the runs list's order.
             .distinct(TraceRun.lane)
             .order_by(TraceRun.lane, TraceRun.started_at.desc(), TraceRun.run_id.asc())
         )
     ).all()
-    newest = await _run_reads(session, principal, owned, [run for run, _ in rows])
+    newest = await _run_reads(session, principal, owned, [run for run, _, _ in rows])
     lanes = [
-        WorkflowLaneRead(name=run.lane, runs=count, newest=run)
-        for run, (_, count) in zip(newest, rows, strict=True)
+        WorkflowLaneRead(
+            name=run.lane, runs=count, has_open_run=has_open_run, newest=run
+        )
+        for run, (_, count, has_open_run) in zip(newest, rows, strict=True)
     ]
     # Review, shown invalid: "rank a lane by all its runs". By design its newest run
     # alone places it: an older run still going does not move it up.
