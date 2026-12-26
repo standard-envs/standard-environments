@@ -63,6 +63,7 @@ sources:
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-agent.tsx"
   - resource: "web/src/components/workflow-manage.tsx"
   - resource: "web/src/components/workflow-download.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
@@ -75,6 +76,7 @@ sources:
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
 covers:
   - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
+  - "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.test.tsx"
   - "packages/ge-core/tests/test_trace_convert.py"
   - "cli/tests/test_trace_discovery.py"
   - "cli/tests/test_traces_push.py"
@@ -858,6 +860,15 @@ On a lane's run row (STA-1648), Refine takes `seen` from the final ID in the ser
 oldest-first history for that run's lane and folder. Mark can clear the displayed round
 while history still holds earlier rounds. With empty history the click uses the
 displayed round, or null if there is none or the service has no record of the run.
+
+On every lane, an owner's finished run with an optional agent input on Refine
+uses the lane's Loop settings read (STA-1693). The row lists CLI choices with
+model lists in service order. A disabled or pending Refine disables the picker.
+Each row keeps its choice across redraws within the current viewer, workflow and
+lane. A missing model selects the first remaining model. Effort stays selected
+if that model supports it. Clearing or losing the CLI removes the override.
+Missing settings or lost settings access hide the picker and leave the run
+actions in place. Mark sends no agent, and picking an agent saves no settings.
 
 Two press for a group of lanes (STA-1402): `POST /refinement/workflows/{id}/master` with the
 number `n` of the group the page showed, and `.../replan` with `n` and the ticked round ids.

@@ -52,25 +52,26 @@ export function WorkflowLaneView({
             </header>
             <div className="space-y-3 p-4">
               {failed}
-              <LoopSettingsCard folder={folder} userId={userId} lane={lane} credentialMode="summary" />
-              {serviceOn ? (
-                <RefinedLaneRuns
-                  workflowId={workflowId}
-                  lane={lane}
-                  userId={userId}
-                  owned={owned}
-                  linked={Boolean(repositoryForLane(folder.refinement, lane))}
-                />
-              ) : (
-                <LaneRunList
-                  workflowId={workflowId}
-                  lane={lane}
-                  userId={userId}
-                  owned={owned}
-                  linked={false}
-                  records={null}
-                />
-              )}
+              <LoopSettingsCard folder={folder} userId={userId} lane={lane} credentialMode="summary">
+                {serviceOn ? (
+                  <RefinedLaneRuns
+                    workflowId={workflowId}
+                    lane={lane}
+                    userId={userId}
+                    owned={owned}
+                    linked={Boolean(repositoryForLane(folder.refinement, lane))}
+                  />
+                ) : (
+                  <LaneRunList
+                    workflowId={workflowId}
+                    lane={lane}
+                    userId={userId}
+                    owned={owned}
+                    linked={false}
+                    records={null}
+                  />
+                )}
+              </LoopSettingsCard>
             </div>
           </div>
         );

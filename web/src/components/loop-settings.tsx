@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
 import { WorkflowAgentRows } from "@/components/workflow-credential-field";
@@ -20,7 +20,7 @@ import {
 } from "@/components/workflow-setting-field";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { DEFAULT_LOOP_SETTINGS } from "@/data/loop-settings-defaults";
-import { fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick } from "@/data/refinement-client";
+import { agentSettingOf, fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick, type SettingChoice } from "@/data/refinement-client";
 import { repositoryForLane, traceKeys, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
 import { onAccountChange } from "@/lib/early-mint";
 import { useIdentity } from "@/lib/identity";
@@ -156,11 +156,20 @@ const NOOP_SAVER: SettingSaver = {
   markDirty: () => {},
 };
 
+/** Share the owner's lane choices with the runs below the card, without saved values or a settings writer. */
+export const LaneAgentCatalog = createContext<{
+  cli: string;
+  model: string;
+  effort: string;
+  choices: readonly SettingChoice[];
+} | null>(null);
+
 /** Reusable collapsible Loop settings card for a workflow or one of its lanes. */
-export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit" }: {
+export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit", children }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
+  children?: ReactNode;
   /** `"summary"` on mounted workflow/lane pages; `"edit"` (default) on standalone `/settings`. */
   credentialMode?: "edit" | "summary";
 }) {
@@ -186,18 +195,21 @@ export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit"
       serviceOn={serviceOn}
       credentialMode={credentialMode}
       canKeepWriting={canKeepWriting}
-    />
+    >
+      {children}
+    </LoopSettingsScope>
   );
 }
 
 /** One workflow-or-lane scope of the Loop settings card, holding its own debounced save queue. */
-function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, canKeepWriting }: {
+function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, canKeepWriting, children }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
   serviceOn: boolean;
   credentialMode: "edit" | "summary";
   canKeepWriting: (expectedUserId: string) => boolean;
+  children?: ReactNode;
 }) {
   const workflowId = folder.folder_id;
   const owned = folder.owner_id === userId;
@@ -577,6 +589,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const cliRecord = rows.find((each) => each.name === "cli");
   const modelRecord = rows.find((each) => each.name === "model");
   const effortRecord = rows.find((each) => each.name === "effort");
+  const catalog = useMemo(() => {
+    if (!owned || !serviceOn || !lane) return null;
+    const agent = agentSettingOf(source?.lane);
+    const choices = agent?.choices.filter((choice) => choice.models);
+    if (!agent || !choices?.length) return null;
+    // Legacy combined Agent records have no separate field labels.
+    return { cli: agent.label, model: modelRecord?.label ?? "Model", effort: effortRecord?.label ?? "Effort", choices };
+  }, [owned, serviceOn, lane, source, modelRecord, effortRecord]);
   const wfCli = lane ? workflowRows.find((each) => each.name === "cli") : undefined;
   const wfModel = lane ? workflowRows.find((each) => each.name === "model") : undefined;
   const wfEffort = lane ? workflowRows.find((each) => each.name === "effort") : undefined;
@@ -641,7 +661,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   }
   if (!accessLost && !databasePlaced) flatRows.push(databaseRow);
 
-  return (
+  const card = (
     <div className="space-y-2">
       <section aria-label={heading} className="surface-card">
         <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -708,4 +728,10 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       ) : null}
     </div>
   );
+  return children ? (
+    <>
+      {card}
+      <LaneAgentCatalog.Provider value={catalog}>{children}</LaneAgentCatalog.Provider>
+    </>
+  ) : card;
 }

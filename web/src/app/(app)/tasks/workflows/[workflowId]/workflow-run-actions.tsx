@@ -1,6 +1,7 @@
 "use client";
 
 import { useIsMutating, useMutation, useQueryClient, type MutationKey } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
 import { refusalOf, useSwitchedOn } from "@/components/workflow-refinement";
@@ -12,11 +13,14 @@ import {
   replanMaster,
   retryBuild,
   retryPullRequest,
+  type AgentPick,
   type RefinementAction,
   type RefinementRound,
   type RefinementRun,
 } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
+
+import { useRunAgent } from "./workflow-run-agent";
 
 const NO_ANSWER = "No answer came back, so this may already be under way.";
 /** The app's 503 for a press that never left it, word for word. */
@@ -79,8 +83,11 @@ function Refused({ error, on }: { error: unknown; on: "run" | "round" }) {
 
 /** The owner's buttons on one finished run. */
 export function RunActions({ userId, run, record }: { userId: string; run: WorkflowRun; record: RefinementRun | undefined }) {
+  const submitting = useRef(false);
   const pressed = { lane: run.lane, run: run.folder };
-  const refine = usePress(userId, run.workflow_id, (seen: string | null) => refineRun(run.workflow_id, pressed, seen));
+  const refine = usePress(userId, run.workflow_id, ({ seen, agent }: { seen: string | null; agent?: AgentPick }) =>
+    agent ? refineRun(run.workflow_id, pressed, seen, agent) : refineRun(run.workflow_id, pressed, seen),
+  );
   const mark = usePress(userId, run.workflow_id, (refined: boolean) => markRun(run.workflow_id, pressed, refined));
   // Review note: a run the service has no record of offers nothing, and can be refined all the same:
   // also where it holds nothing of the workflow, which a click makes known to it, and with no
@@ -88,25 +95,37 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   const starts = useSwitchedOn("workflow-refinement");
   const unknown = starts ? { label: "Refine this run", enabled: true, whyNot: null } : null;
   const offer = record ? record.refine : unknown;
+  const disabled = refine.isPending || !offer?.enabled;
+  // The owner's catalog is not a Refine offer. Unknown runs and older actions keep the three-argument press.
+  const { fields, agent } = useRunAgent(record?.refine?.acceptsAgent === true, disabled);
   const marking = record?.mark;
   if (!offer && !marking) return null;
   const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter(Boolean);
   const markLabel = record?.refined ? "Mark as not refined" : "Mark as refined";
+
+  /** Block a second click before the pending render and through the workflow refresh. */
+  function submit() {
+    if (submitting.current) return;
+    submitting.current = true;
+    if (mark.isError) mark.reset();
+    refine.mutate({ seen: record?.rounds.at(-1) ?? record?.round ?? null, agent }, {
+      /** A later press can retry a refusal. */
+      onSettled: () => { submitting.current = false; },
+    });
+  }
+
   return (
     <div className="space-y-1">
       {/* Review note: one press leaves the other button on: the service takes a mark while a
           Refine is being asked, and the run's row says how it then stands. */}
       <div className="flex flex-wrap items-center gap-2">
+        {fields}
         {offer ? (
           <button
             type="button"
             className="button-secondary"
-            disabled={refine.isPending || !offer.enabled}
-            onClick={() => {
-              // An earlier refusal is not about this press.
-              if (mark.isError) mark.reset();
-              refine.mutate(record?.rounds.at(-1) ?? record?.round ?? null);
-            }}
+            disabled={disabled}
+            onClick={submit}
           >
             {refine.isPending ? "Sending…" : offer.label}
           </button>
@@ -117,7 +136,7 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
             className="button-secondary"
             disabled={mark.isPending || !marking.enabled}
             onClick={() => {
-              if (refine.isError) refine.reset();
+              if (!submitting.current && refine.isError) refine.reset();
               mark.mutate(!record.refined);
             }}
           >

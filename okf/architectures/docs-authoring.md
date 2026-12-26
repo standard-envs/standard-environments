@@ -324,6 +324,7 @@ finished run and on a failed or unstarted build, what a pressed run reads until 
 or while a new sign-in's models are being read, what the page says when a press gets no answer,
 and what is left for an owner whom Settings → Plugins leaves out. It also says that
 earlier rounds count for Refine's newer-round check after Mark (STA-1648).
+It explains how to choose an agent for one round or clear the CLI to use the lane settings (STA-1693).
 The Plugins paragraph (`tasks-agent-traces-workflow-plugin-p`, STA-1646) explains where the
 viewer sees their Workflow refinement pick, how to change it and what the credential states mean.
 Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a
