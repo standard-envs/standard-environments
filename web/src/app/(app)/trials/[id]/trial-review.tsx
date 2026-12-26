@@ -594,6 +594,8 @@ export function Traces({
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const none = (!rows || rows.length === 0) && missingSeats.length === 0;
+  // Review finding (this hides a failed read), shown invalid: `error` is set only with nothing
+  // read, when no log or transcript is known, so `shownAbove` is false.
   if (shownAbove && none) return null;
 
   return (

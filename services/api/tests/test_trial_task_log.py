@@ -212,12 +212,23 @@ READER = Principal(user_id="reader", role=Role.CONTRIBUTOR)
 
 
 async def _resolved(
-    monkeypatch: pytest.MonkeyPatch, session: _Session, trial: Any, trees: dict, **asks
+    monkeypatch: pytest.MonkeyPatch,
+    session: _Session,
+    trial: Any,
+    trees: dict,
+    agent_trees: dict | None = None,
+    **asks: Any,
 ) -> tuple[ta.ResolvedTrialArtifacts, AsyncMock]:
-    """Resolve *trial*, each trial's files found in *trees* by its id."""
+    """Resolve *trial*, each trial's files found in *trees* by its id, and those of a
+    run graded on a machine of its own in *agent_trees* too."""
 
-    async def locate(_session: Any, row: Any, **_options: Any) -> Any:
-        """The stored tree of one trial."""
+    async def locate(
+        _session: Any, row: Any, *, phase: str | None = None, **_options: Any
+    ) -> Any:
+        """The stored tree of one trial, or its agent phase's, None when it has none."""
+        if phase is not None:
+            assert phase == "agent"
+            return (agent_trees or {}).get(row.trial_id)
         return trees[row.trial_id]
 
     monkeypatch.setattr(ta, "locate_trial_artifacts", locate)
@@ -294,6 +305,38 @@ async def test_a_regrade_shows_the_log_of_the_run_it_graded(monkeypatch, readabl
     await resolved.aclose()
     held[regrade.trial_id].close.assert_awaited_once()
     assert held[graded.trial_id].close.await_count == int(readable)
+
+
+@pytest.mark.parametrize("regraded", [False, True], ids=["the-run", "its-regrade"])
+async def test_a_run_graded_on_its_own_machine_shows_the_log_its_agent_left(
+    monkeypatch, regraded
+):
+    """The grader's folder holds the agents' files and no log, which stays in the agent
+    phase's tree; every bucket opened for it is released."""
+    ran, regrade = _row(), _row()
+    walk = AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=ran)})
+    monkeypatch.setattr("ge_api.services.regrade.resolve_regrade_roots", walk)
+    own, agent = (SimpleNamespace(close=AsyncMock()) for _ in range(2))
+    shown = regrade if regraded else ran
+    copied = {"agent/lead/trajectory.json": "{}"}
+    resolved, _named = await _resolved(
+        monkeypatch,
+        _Session(regrade, ran.trial_id, ran) if regraded else _Session(ran, None),
+        shown,
+        {
+            ran.trial_id: _trial(copied),
+            shown.trial_id: _trial(copied, reference=cast(Any, own)),
+        },
+        {ran.trial_id: _trial({**copied, LOG: TEXT}, reference=cast(Any, agent))},
+        task_storage=cast(Any, object()),
+    )
+    names = [row.name for row in ta.artifact_page(resolved, "", False)[0]]
+    assert sorted(names) == ["agent/lead/trajectory.json", LOG]
+    read = ta.read_artifact(resolved, LOG)
+    assert read is not None and "planner  says  Start." in read.text
+    await resolved.aclose()
+    own.close.assert_awaited_once()
+    agent.close.assert_awaited_once()
 
 
 async def test_a_graded_run_that_cannot_be_read_releases_the_regrades_bucket(

@@ -74,6 +74,7 @@ new kind.
 | When the run ends | A tab that is open keeps its text and the reader's place, also when the run fails. Its stream brings the last lines and closes, and the page opens no second one. If that stream was lost, the tab reads the stored trial's log from the first line. If the run failed before the log had a line, the page opens `Logs`. |
 | After the end | The tab is named `Combined log`, so it is not mistaken for `Logs`. Opened then, it reads the stored file whole, from its first line, and offers it as a download. A run that stored no such file, or an empty one, replays its stream, which is kept where live previews are kept: in the lane's bucket, or in the stored run folder of a Docker run. The trial page shows the stored file under `combined log`, and nothing there when there is none. |
 | A regrade | Its pages show the log of the run it graded, when the reader may read that run. The grader's own run stores none. |
+| A run graded on a machine of its own | Its log is read from the agent phase's tree. The grader's tree holds none. |
 
 ## What the page knows about a line
 
@@ -97,4 +98,6 @@ filter needs only the source.
 - **A task with `[[steps]]`.** The live preview reads no step's log folder, for any agent,
   and after the end only a file in the trial's own folder is read.
 - **The output of a second container,** unless the task writes it to the file.
+- **A saved group's automatic grading retry.** It names its source job and no trial, so its
+  pages show no log.
 - **The draft page.** It shows no live transcript of any run.

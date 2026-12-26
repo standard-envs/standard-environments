@@ -329,12 +329,13 @@ ran, never a fixed name. It takes the place of an `agent-transcript` row of the 
 as another kind keeps that kind and is not shown as the log. A version that names no log, a file that was not
 stored, one with no text and one over `MAX_SOURCE_BYTES` (512 MiB, for every trace) show no log, and no empty box
 on the trial page. A log past one JSON read is read whole through the download route. A regrade shows the log of the
-run it graded when the reader may read that run (`_log_trial`), since a grader's run stores none. Whoever may read
+run it graded when the reader may read that run (`_log_trial`), since a grader's run stores none. A run graded on a
+machine of its own ships two trees, and its log is read from the agent phase's (`resolve_trial_artifacts`). Whoever may read
 the trial may read its log, masked by the run's credentials as every trace is; the rest of the run folder keeps its own
 rule. Without `task_log=true` no route names the log, so other readers of the list are unchanged.
 
-Not covered: a log inside a step's folder, for a task with `[[steps]]`, and a team run whose version named no log, which
-shows its agents' transcripts only.
+Not covered: a log inside a step's folder, for a task with `[[steps]]`; a team run whose version named no log, which
+shows its agents' transcripts only; and a saved group's automatic grading retry, which names its source job and no trial.
 
 ### 5. The task page and its bundle files
 

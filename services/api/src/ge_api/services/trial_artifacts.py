@@ -301,8 +301,8 @@ class ResolvedTrialArtifacts:
     scrubber: Callable[[str], str] = scrub
     #: The owning job's purge fact when it was loaded; a purged tree still resolves.
     purged: bool = False
-    #: The log its task names (ADR-0097), for a request that asks for it, and the run a
-    #: regrade graded, which holds that log; None for the trial's own.
+    #: The log its task names (ADR-0097), for a request that asks for it, and the tree
+    #: that holds it: the agent phase's, or the run a regrade graded; None for this one.
     task_log: str | None = None
     log_run: ResolvedTrialArtifacts | None = None
 
@@ -660,10 +660,15 @@ async def resolve_trial_artifacts(
         return None
     try:
         if task_log is not None:
-            log_run = None if log_trial is trial else await locate(log_trial)
+            # A grader on its own machine copies no log: the agent phase's tree has it.
+            log_run = await locate(log_trial, phase=AGENT_PHASE)
+            if log_run is None and log_trial is not trial:
+                log_run = await locate(log_trial)
             resolved = replace(resolved, task_log=task_log, log_run=log_run)
         if secrets is None:
             return resolved
+        # Review (STA-1624, a regrade's log misses its run's keys), shown invalid: this
+        # joins those of `source_agent_job_id`, which `retry_grading_job` always sets.
         scrubber = await run_scrubber(session, secrets, job_id)
         # Review (PR 1899), shown invalid: a local tree keeps the session, as on `main`,
         # where `open_job_trial` releases it only before object I/O. No production lane

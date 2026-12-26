@@ -82,3 +82,24 @@
   status: pass
   method: "Read the sentences on when Retry grading is drawn against listFirst and retryWaits in workbench.tsx, after the rebase on STA-1602. The rest of the note was not re-read."
   details: "STA-1624: a failed team run that opens on its log holds the Retry grading read until the file list has answered or failed, as a finished one does."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T03:43:09.085646Z"
+  kind: reread
+  status: pass
+  method: "Read the row on a run graded on a machine of its own against resolve_trial_artifacts in trial_artifacts.py, and the left-out item on a group's retry against _log_trial there and _build_frozen_grading_replacement in run_group_retries.py. The rest of the note was not re-read."
+  details: "STA-1624: the log of a run graded on a machine of its own is read from the agent phase's tree, and a saved group's automatic grading retry shows none."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T03:43:16.534928Z"
+  kind: reread
+  status: pass
+  method: "Read the last two paragraphs of What a team run shows against resolve_trial_artifacts and _log_trial in trial_artifacts.py and _build_frozen_grading_replacement in run_group_retries.py. The rest of the note was not re-read."
+  details: "STA-1624: the log of a run graded on a machine of its own is read from the agent phase's tree, and a saved group's automatic grading retry shows none."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T03:44:10.008760Z"
+  kind: reread
+  status: pass
+  method: "Read the first two paragraphs of The agent phase folder against agent_phase_source, _locate_job_trial, owned_run_folder_trial and resolve_trial_artifacts in trial_artifacts.py. The rest of the note was not re-read."
+  details: "STA-1624: the log a task names is read from the agent phase folder for whoever may read the trial."

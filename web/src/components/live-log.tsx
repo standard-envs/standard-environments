@@ -101,6 +101,8 @@ export function StoredLog({ trialId, devUserId, name, onText }: {
   onText?: () => void;
 }) {
   const log = useQuery({
+    // Review finding (`TraceBody` shares this key), shown invalid: the list holds one row per
+    // name, so a page draws a file here or there, never both.
     queryKey: ["trial", trialId, "trace", name, devUserId],
     queryFn: ({ signal }) => fetchTrialTrace(trialId, name, signal, { taskLog: true }),
     // As any whole trace, it leaves memory once it is closed.
