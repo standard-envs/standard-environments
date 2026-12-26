@@ -115,3 +115,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: gcp-control-plane.md added one clause about analyzeBoards.view mismatch fallback. Searched both notes for gcp-control-plane, mismatch, analyzeBoards, board_computed_at, read_fallback, and fallback (only frontmatter source/depends_on references and unrelated compute-usage/GPU fallback lines matched). Neither note was re-read in full."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "antigravity/sta-1544-build-names"
+  at: "2026-12-26T06:30:47.081098Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-282 (in full) against the diff in web/src/lib/zero-leaderboard-page.ts:93-101 (pageForRead adds board_computed_at equal to computed_at), web/src/components/analyze-board/analyze-board.tsx:355-500, and web/src/components/benchmark-analyze.tsx:692-757,:1192-1197. None of ADR-0049's cold-read subscription waits or split-page rules changed."
+  details: "Re-verified after STA-1544 added board_computed_at in zero-leaderboard-page.ts:pageForRead; cold-read subscription behavior is unchanged."
