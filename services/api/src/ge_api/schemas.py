@@ -997,7 +997,10 @@ class JobSubmitRequest(BaseModel):
                 "estimated_usd",
                 "start_sh",
                 "team_lineup",
-                # The judge, for our grader or, as names, for the launcher's own.
+                # The judge, for our grader or, as names, for the launcher's own. Review
+                # finding (its login is in the secret the launcher's machine can read)
+                # shown invalid: only the person who added the version launches it, and
+                # the login, or the gateway key made from it, spends that person's own.
                 "env",
                 "judge_credential_id",
             }

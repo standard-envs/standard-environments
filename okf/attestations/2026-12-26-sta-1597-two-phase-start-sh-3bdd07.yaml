@@ -82,3 +82,10 @@
   status: pass
   method: "Read the whole note. Checked the new section against GcpBatchRunner.submit, _grader_config and start_env.start_sh_grading; the other sections' claims were not checked against the code again."
   details: "Adds that a start.sh run is two-VM unless one of ADR-0098's cases keeps the grading with its script."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-two-phase-start-sh"
+  at: "2026-12-26T04:12:18.611455Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on the judge a regrade of a start.sh run takes against jobs.start_sh_judge_env, jobs.judge_selectors_for_jobs, jobs.start_sh_judge_login and jobs.retry_grading_job. The rest of the note was not re-read."
+  details: "Says the job's judge rows go over the launch's picks, for the reader and the regrade."

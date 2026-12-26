@@ -1487,10 +1487,10 @@ since in production they were mostly quotas that reset hours later.
   judge role): Cursor, Meta and xAI always, Google whenever the effective env (the
   request's, or the one inherited) names a judge selector and accepted when it names none, a
   credential-required judge with no credential is refused before enqueue. A run of a
-  package's `start.sh` whose request named its judge in `start_sh.env` has no judge rows and
-  no judge credential: its judge is the
-  reviewed selection among those plain values (`start_sh_judge_env`), which
-  `judge_selectors_for_jobs` reads when the job has no judge rows, and a regrade takes, as the source's
+  package's `start.sh` can hold its judge in its rows, in `start_sh.env`, or its name in the
+  rows and its model and effort in `start_sh.env`. `start_sh_judge_env` puts the rows over the
+  reviewed selection among those plain values, for `judge_selectors_for_jobs` and for a
+  regrade. A regrade of a run with no judge credential takes, as the source's
   judge credential, the one saved login its `JUDGE_ENV_*` names picked
   (`start_sh_judge_login`; none when they pick two). A judge the request leaves unchanged keeps only what it grades with
   (`_regrade_source_judge_route`, 2026-10-10): a source judge on the gateway

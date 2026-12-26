@@ -156,7 +156,7 @@ def _regrade(
         monkeypatch.setattr(jobs, name, value)
     admit = AsyncMock(return_value=(ADMITTED, {"wait_reason": "image_publish"}))
 
-    async def press(submitter: str = "alice") -> None:
+    async def press(submitter: str = "alice", env: dict | None = None) -> None:
         """Press it as *submitter*; only another person must name a judge."""
         own = submitter == "alice"
         await jobs.retry_grading_job(
@@ -165,7 +165,7 @@ def _regrade(
             meter=MagicMock(),
             principal=MagicMock(user_id=submitter),
             storage=MagicMock(),
-            env=None if own else {"REWARDKIT_JUDGE": "claude-code"},
+            env=env if own else {"REWARDKIT_JUDGE": "claude-code"},
             admit_version=admit,
             may_spend_owner_keys=False,
             purpose=jobs.REPLACE_GRADING if own else jobs.ADDITIONAL_GRADING,
@@ -209,6 +209,40 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
     ]
     selected = regrade.select.await_args_list[-1].kwargs
     assert selected["judge_credential_id"] == LOGIN
+
+
+async def test_a_regrade_keeps_the_model_only_the_script_was_given(monkeypatch):
+    """A judge named in the request, with its model and effort in `start_sh.env`,
+    grades again with all three and its login."""
+    source = _start_sh_job()
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value="claude-code")]
+    regrade = _regrade(monkeypatch, source)
+
+    await regrade.press()
+
+    queued = regrade.queued.call_args.kwargs
+    assert {row.name: row.value for row in queued["env"]} == {
+        name: entry["value"] for name, entry in JUDGE.items()
+    }
+    assert [c.credential_id for c in queued["credentials"]] == [LOGIN]
+
+
+async def test_a_picked_judge_replaces_a_row_no_list_admits(monkeypatch):
+    """An ordinary run's judge may be off today's lists; naming another still grades."""
+    source = _job(JOB, {"tasks": []}, sandbox_images=[])
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="codex"),
+        JobEnv(name="REWARDKIT_MODEL", value="old/model"),
+    ]
+    source.credential_for.return_value = LOGIN
+    regrade = _regrade(monkeypatch, source)
+
+    await regrade.press(env={"REWARDKIT_JUDGE": "claude-code"})
+
+    queued = regrade.queued.call_args.kwargs
+    assert {row.name: row.value for row in queued["env"]} == {
+        "REWARDKIT_JUDGE": "claude-code"
+    }
 
 
 @pytest.mark.parametrize("again", [False, True])
@@ -303,6 +337,29 @@ async def test_a_start_sh_job_with_judge_rows_shows_the_rows(rows_first):
 
     judge = found[JOB]
     assert (judge.backend, judge.model, judge.effort) == ("codex", "gpt-6-luna", None)
+
+
+@pytest.mark.parametrize(
+    "launch, row, expected",
+    [
+        (JUDGE, "claude-code", ("claude-code", "claude-opus-5-5", "medium")),
+        # A saved key's gateway route is what graded, not the name the script got.
+        (
+            {"REWARDKIT_JUDGE": {"value": "openrouter/openai/gpt-6-luna"}},
+            "openai/byok/openrouter/openai/gpt-6-luna",
+            ("openai/byok/openrouter/openai/gpt-6-luna", None, None),
+        ),
+    ],
+)
+async def test_a_judge_row_is_read_with_what_only_the_script_was_given(
+    launch, row, expected
+):
+    """The row names the judge; its model and effort may be in `start_sh.env` alone."""
+    session = _session((JOB, "REWARDKIT_JUDGE", row), _launch_row(launch))
+
+    judge = (await jobs.judge_selectors_for_jobs(session, [JOB]))[JOB]
+
+    assert (judge.backend, judge.model, judge.effort) == expected
 
 
 async def test_the_judge_read_takes_the_judge_names_alone():
