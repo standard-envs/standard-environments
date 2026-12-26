@@ -232,6 +232,8 @@ class _FakeWorkflowDb:
                 if r.workflow_id == params["workflow_id_1"]
             ]
             # DISTINCT ON keeps each lane's first row in the statement's ORDER BY.
+            # Review, shown invalid: "an ascending ORDER BY would pass". These rows
+            # are sorted by the statement's clauses, so the newest-run asserts fail.
             for clause in reversed(statement._order_by_clauses):
                 column = getattr(clause, "element", clause)
                 found.sort(
@@ -1812,6 +1814,8 @@ async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:
     add(1, "running", 0, last_event_at=50)
     # Ended late, but not the newest start in its lane, so that end does not count.
     add(2, "tie-b", 1, ended_at=90)
+    # Two runs started together: the lower id is the newest, as in the runs list.
+    add(6, "tie-b", 2, ended_at=30)
     add(3, "tie-b", 2, ended_at=30)
     # Started before the other tied lane's newest run, so only the two ends tie them.
     add(4, "tie-a", 1, ended_at=30)
@@ -1822,7 +1826,7 @@ async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:
         ("running", 1, "run-1"),
         ("late", 1, "run-5"),
         ("tie-a", 1, "run-4"),
-        ("tie-b", 2, "run-3"),
+        ("tie-b", 3, "run-3"),
     ]
     assert lanes[0].newest.ended_at is None
     db.runs.clear()

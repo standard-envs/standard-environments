@@ -38775,7 +38775,7 @@
         "type": "object"
       },
       "WorkflowLanesRead": {
-        "description": "A workflow's lanes that have a run, the latest active first.",
+        "description": "A workflow's lanes that have a run, ordered by their newest run's activity.",
         "properties": {
           "lanes": {
             "items": {
