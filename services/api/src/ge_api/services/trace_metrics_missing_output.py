@@ -1,5 +1,4 @@
-"""The missing-local-output marker: a stale trace projection replaced once a finished
-trial's output path is confirmed absent and no stored tree is named (#2470)."""
+"""Markers for a missing local output path or a stored tree without a trace."""
 
 from __future__ import annotations
 
@@ -15,10 +14,43 @@ from ge_api.db.tables import (
     Trial,
     TrialMetricProjection,
 )
-from ge_api.services.run_outputs import phase_output_digests
-from ge_api.services.trial_artifacts import has_trial_snapshot_reference
+from ge_api.services.cli_evidence_policy import protected_projection
+from ge_api.services.run_outputs import _PHASE_ORDER, phase_output_digests
+from ge_api.services.trial_artifacts import (
+    AGENT_PHASE,
+    has_trial_snapshot_reference,
+    regraded_source,
+)
+from ge_core.bundle import task_reference_digest
 
 _MISSING_LOCAL_OUTPUT = {"state": "unavailable", "reason": "files_not_on_host"}
+
+
+def _empty_trace_marker(
+    trial: Trial, job: JobSubmission
+) -> dict[str, str | None] | None:
+    """Bind absence to the selected tree and any regrade fallback."""
+    if (
+        trial.finished_at is None
+        or job.finished_at is None
+        or not job.output_dir
+        or protected_projection(job.harbor_job_config)
+    ):
+        return None
+    snapshot = task_reference_digest(job.output_dir)
+    digests = phase_output_digests(job, job.provider_phases)
+    primary = snapshot or next(
+        (digests[name] for name in _PHASE_ORDER if digests.get(name)), None
+    )
+    if not primary:
+        return None
+    agent = digests.get(AGENT_PHASE) if regraded_source(trial) else None
+    return {
+        "state": "unavailable",
+        "reason": "no_trace",
+        "tree": primary,
+        "agent_tree": (snapshot or agent) if agent else None,
+    }
 
 
 def _stale_projection(

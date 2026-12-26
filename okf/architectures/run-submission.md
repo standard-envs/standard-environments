@@ -3750,8 +3750,19 @@ marker skips further refreshes until either value changes or a shipped phase tre
 recorded. An authorized cold read can replace it when the files become readable.
 Unreadable stores remain retryable.
 Private and public reads apply the trace-visibility predicate before a cache lookup.
-After artifact I/O a normal cache write locks the job against purge. A marker write
-updates only a still-matching stale row and source without taking that job lock.
+After artifact I/O a normal cache write locks the job against purge. The
+`files_not_on_host` update checks the stale row and source without that job lock.
+
+For a finished trial and job on any lane, a verified stored tree can establish that
+the selected trajectories yield no document. The reader can save `no_trace` under
+the normal job lock for missing entries, including missing steps alongside malformed
+ones, or an empty root object. A complete trace with zero steps keeps its counts.
+A failed file read, an unresolved agent fallback, a protected CLI projection or
+a failed native fold with a readable root entry cannot establish absence.
+The marker preserves compatible figures by skipping the write when they exist.
+A viewer or saver reuses it for the same revision, extractor version and selected
+tree digests, including the agent tree for a regrade. The response stays
+`unavailable` and carries no measurements (STA-1575).
 
 The metrics reader uses the shared bounded artifact reader, in recorded step order,
 and keeps missing steps uncovered. It excludes copied context and preserves measured

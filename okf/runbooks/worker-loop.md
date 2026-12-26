@@ -2097,7 +2097,10 @@ The mark makes later starts and the backfill skip that row until the revision or
 extractor version changes or a shipped phase tree is recorded. A cold read can still
 fill it if the files become readable. The marker
 update triggers one refresh of the trial's task family for its job, through
-the existing score projection queue. A read that stores nothing leaves the trace stale
+the existing score projection queue. The worker and backfill also skip a
+[`no_trace` marker](../architectures/run-submission.md#where-run-files-live-2026-10-05-710)
+at the current revision and extractor version. A direct read or save checks the tree
+digests too. A read that stores nothing leaves the trace stale
 for the next start. This includes unreadable sources, partial traces (counted as
 `available`) and a regrade during the read (counted as `pending`). The pass logs
 `trace metrics refresh unsaved trial=… run=… tree=…` for each one, where `tree` is the tree
