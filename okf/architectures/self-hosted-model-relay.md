@@ -694,9 +694,12 @@ refreshed after a model reload.
 in `web/src/data/client.ts`, non-null only for `unsloth_studio`. The shared
 `ModelSettingsForm` combines `ModelSamplingForm` and the load editor, and renders
 wherever a model's `loadOptions` is non-null: the settings card
-(`self-hosted-servers/module.tsx`, per model row) and the run launcher
+(`self-hosted-servers/module.tsx`, per model row), the run launcher
 (`agent-selector.tsx`, inline under the model picker for a chosen self-hosted
-target). Context length and lanes are never defaulted by the client — the
+target), and team setup (`team-model-settings.tsx` inside `team-planner.tsx`,
+once per selected alias across seats and judge outside `start.sh` mode, keeping
+state across seat and task switches and verifying Studio saves and alias
+refreshes before creating a new batch). Context length and lanes are never defaulted by the client — the
 form prefills from `loadOptions.requested`, then observed context and lanes,
 otherwise the field starts empty and required.
 The module action registry gained `endpoints.load` / `endpoints.unload` /

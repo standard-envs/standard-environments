@@ -1838,3 +1838,16 @@ def test_the_team_files_in_the_import_guide_are_ones_the_site_reads(tmp_path):
     ]
     assert team.usage is not None
     assert (team.usage.cost_usd, team.usage.covers_trial) == (0.07, True)
+
+
+def test_run_setup_explains_team_model_settings():
+    """Run setup documents shared model settings and load controls in team setup."""
+    text = _text(_block("run-setup", "run-setup-team-model-settings"))
+    assert "Shared model settings" in text
+    assert "alias" in text
+    assert "every seat and run" in text
+    assert "switching seats" in text
+    assert "Save sampling" in text
+    assert "start.sh" in text
+    assert "one model at a time" in text
+    assert "judge" in text

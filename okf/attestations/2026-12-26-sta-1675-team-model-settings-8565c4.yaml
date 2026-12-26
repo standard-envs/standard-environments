@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent5/sta-1675-team-model-settings"
+  at: "2026-12-26T19:12:42.472790Z"
+  kind: reread
+  status: pass
+  method: "Read team-model-settings.tsx, team-planner.tsx, team-launch.tsx, and adr-0063-team-evaluations.md lines 40-120; verified with team-model-settings.test.tsx (9/9) and team-planner.test.tsx. Other sections of the ADR were not re-read."
+  details: "Updated lines 80-84 for shared model settings and Studio load editors across team seats and judge outside start.sh mode (leaving lines 113-119 for STA-1682)."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent5/sta-1675-team-model-settings"
+  at: "2026-12-26T19:12:44.463272Z"
+  kind: reread
+  status: pass
+  method: "Read self-hosted-model-relay.md lines 690-765 and 1015-1055 against team-model-settings.tsx, team-planner.tsx, and team-launch.tsx. Other sections of the note were not re-read."
+  details: "Updated Studio load/unload UI paragraph to list team-model-settings.tsx inside team-planner.tsx alongside self-hosted-servers/module.tsx and agent-selector.tsx."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent5/sta-1675-team-model-settings"
+  at: "2026-12-26T19:12:46.257430Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md lines 530-560, run-setup.json block run-setup-team-model-settings, and test_docs_seed_content.py (15/15 run_setup tests passed). Other sections of the note were not re-read."
+  details: "Added run-setup-team-model-settings and test_run_setup_explains_team_model_settings to the Run setup Harness options summary."

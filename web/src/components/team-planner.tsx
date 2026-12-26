@@ -1,24 +1,47 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Activity, type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Activity, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import {
+  createStudioSave,
+  recordFailedRefresh,
+  recordSupersededRefresh,
+  recordUnverifiedStudioModel,
+  verifyLaunchStudioRefreshes,
+  type PendingStudioRefresh,
+  type ReconcileModelSpec,
+  type StudioSave,
+  type SupersededStudioRefresh,
+} from "@/app/(app)/runs/studio-launch-verification";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { CredentialProvider, ModelEndpoint, RunTargetSelection } from "@/contracts";
-import { useVault } from "@/data/hooks";
+import type { Credential, CredentialOption, CredentialProvider, EndpointModel, ModelEndpoint, RunTargetSelection } from "@/contracts";
+import { fetchEndpoint } from "@/data/client";
+import { queryKeys, useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
 import { seatEffortLabel } from "@/lib/effort-label";
+import {
+  samplingPendingRefusal,
+  studioLoadNotices,
+  studioLoadNoticeText,
+  studioLoadRefusal,
+  withSamplingPending,
+} from "@/lib/harness-routing";
 import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
 import { editedChoices, judgeNames, startShChoices, startShJudge, startShRefusal } from "@/lib/start-sh-picks";
 import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHostedSourceLabel } from "@/lib/self-hosted";
+import { useModelSettings } from "@/lib/use-model-settings";
+import { useStudioAliasHandoff } from "@/lib/use-studio-alias-handoff";
+import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, NO_MODEL_REFUSAL, useJudgeSetup, useTargetPick } from "./run-setup";
 import type { StartSh } from "./start-sh-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
+import { collectTeamModelSettings, TeamModelSettingsPanel } from "./team-model-settings";
 import { TeamSeatPicker } from "./team-seat-picker";
 import { TeamLaunch } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
@@ -26,6 +49,9 @@ import type { BenchmarkSource } from "@/data/run-groups-client";
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
 /** Run setup's refusal of each picked seat, keyed by the pick as JSON. */
 type Refusals = Readonly<Record<string, string>>;
+type StudioStatus = { readonly refusal: string | null; readonly notices: readonly string[] };
+const EMPTY_STUDIO_STATUS: StudioStatus = { refusal: null, notices: [] };
+const RELOAD_REFUSAL = "A self-hosted model is reloading; wait for it to finish before launching.";
 const input = "min-w-0 rounded border border-border bg-elev px-2 py-1 text-xs text-text";
 const caption = "font-mono text-[11px] text-muted";
 /** A seat is judged from its roster row alone, so the planner passes no key's own list.
@@ -60,8 +86,13 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   onLaunchingChange?: (launching: boolean) => void; startSh?: StartSh;
 }) {
   const offer = startSh?.offer;
+  const queryClient = useQueryClient();
+  const modelSettings = useModelSettings();
   const judge = startShJudge(useJudgeSetup(user), offer);
-  const { credentials, endpoints } = useVault(user).resources;
+  const vault = useVault(user, { credentialOptions: true });
+  const credentials = vault.resources.credentials;
+  const credentialOptions = vault.resources.credentialOptions;
+  const rawEndpoints = vault.resources.endpoints;
   const [review, setReview] = useState(0);
   const [original] = useState<TeamRequest>(() => ({
     tasks: Object.fromEntries(versions.map(({ id }) => [id, {}])), rounds: 1, concurrency: 1,
@@ -72,6 +103,54 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
+  const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(() => new Set());
+  const [pendingSampling, setPendingSampling] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [studioStatus, setStudioStatus] = useState<StudioStatus>(EMPTY_STUDIO_STATUS);
+  const selectionScope = useMemo(
+    () => `${user}:${versions.map((task) => task.id).sort().join(",")}`,
+    [user, versions],
+  );
+  const mounted = useRef(true);
+  const currentSelectionKey = useRef(selectionScope);
+  const currentStudioPicks = useRef({ draft, judgeBackend: judge.judgeBackend, judgeModel: judge.judgeModel });
+  const studioSave = useRef<StudioSave | null>(null);
+  const pendingStudioRefreshes = useRef(new Set<PendingStudioRefresh>());
+  const unverifiedStudioModels = useRef(new Map<string, SupersededStudioRefresh>());
+  const unresolvedPrefixEndpoints = useRef(new Map<string, Set<string>>());
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useLayoutEffect(() => {
+    currentSelectionKey.current = selectionScope;
+    currentStudioPicks.current = { draft, judgeBackend: judge.judgeBackend, judgeModel: judge.judgeModel };
+  }, [draft, judge.judgeBackend, judge.judgeModel, selectionScope]);
+  const selectedAliases = useMemo(() => {
+    if (offer) return [];
+    const seatAliases = Object.values(draft.tasks).flatMap((choices) =>
+      Object.values(choices.seats ?? {}).flatMap((pick) =>
+        "harness" in pick && pick.gateway === "litellm" && !pick.credentialId && pick.providerModelId
+          ? [pick.providerModelId]
+          : [],
+      ),
+    );
+    return judge.judgeBackend && judge.judgeModel ? [...seatAliases, judge.judgeModel] : seatAliases;
+  }, [draft.tasks, judge.judgeBackend, judge.judgeModel, offer]);
+  const studioAliasHandoff = useStudioAliasHandoff(rawEndpoints ?? [], selectedAliases, selectionScope);
+  const endpoints = rawEndpoints ? studioAliasHandoff.endpoints : undefined;
+  const studioBindings = useStudioModelBindings(endpoints, selectedAliases, selectionScope);
+  const onStudioLoadActive = useCallback((gatewayAlias: string, activeLoad: boolean) => {
+    setActiveStudioLoads((previous) => {
+      if (previous.has(gatewayAlias) === activeLoad) return previous;
+      const next = new Set(previous);
+      if (activeLoad) next.add(gatewayAlias);
+      else next.delete(gatewayAlias);
+      return next;
+    });
+  }, []);
+  const onModelSamplingPending = useCallback((gatewayAlias: string, pending: boolean, formId: string) => {
+    setPendingSampling((previous) => withSamplingPending(previous, formId, gatewayAlias, pending));
+  }, []);
   // A sweep or Refresh models is heard with no picker open too: re-read the seats' rows.
   useLiveSubjects([liveSubject.listings(user)], ["agents", user, "models"]);
   // The preview names each seat's key, which a saved key, its default or a model list can change.
@@ -91,6 +170,182 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
   // A start.sh agent with no login picked runs on its package's own, which this page cannot judge.
   const picks = useMemo(() => harnessPicks(shown).filter((pick) => !offer || pick.credentialId), [offer, shown]);
+  const modelActions = useMemo(() => ({
+    setSampling: vault.actions?.["endpoints.setSampling"],
+    load: vault.actions?.["endpoints.load"],
+    unload: vault.actions?.["endpoints.unload"],
+    loadProgress: vault.actions?.["endpoints.loadProgress"],
+  }), [vault.actions]);
+
+  /** Reuse the awaited endpoint list when its query is fresh and idle. */
+  function freshRestEndpoints() {
+    const query = queryClient.getQueryCache().find<readonly ModelEndpoint[]>({
+      queryKey: queryKeys.endpoints(user),
+      exact: true,
+    });
+    return query?.isActive()
+      && query.state.status === "success"
+      && query.state.fetchStatus === "idle"
+      && !query.state.isInvalidated
+      && query.state.data
+      ? studioAliasHandoff.reconcile(query.state.data)
+      : undefined;
+  }
+
+  /** Apply one verified owner-detail snapshot to handoff state, launch tracking, and matching picks only. */
+  function applyEndpointDetail(
+    current: ModelEndpoint,
+    save: StudioSave | null,
+    modelsToReconcile: readonly ReconcileModelSpec[],
+  ) {
+    if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
+    if (save) save.endpoints.set(current.id, current);
+    const previous = endpoints?.find((endpoint) => endpoint.id === current.id);
+    const aliases = new Map<string, string>();
+    for (const model of previous?.models ?? []) {
+      const next = current.models.find((candidate) => candidate.modelId === model.modelId);
+      if (next && next.gatewayAlias !== model.gatewayAlias) aliases.set(model.gatewayAlias, next.gatewayAlias);
+    }
+    for (const { modelId, liveModel, extraPreviousAliases, requirePresent } of modelsToReconcile) {
+      const next = current.models.find((candidate) => candidate.modelId === modelId);
+      const modelKey = `${current.id}:${modelId}`;
+      if (!next) {
+        if (requirePresent) {
+          throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
+        }
+        if (liveModel) recordUnverifiedStudioModel(unverifiedStudioModels.current, current.id, liveModel);
+        continue;
+      }
+      if (save) save.verifiedModels.add(modelKey);
+      unverifiedStudioModels.current.delete(modelKey);
+      if (liveModel) studioAliasHandoff.remember(current, liveModel);
+      const previousAliases = liveModel ? [liveModel.gatewayAlias, ...extraPreviousAliases] : extraPreviousAliases;
+      for (const previousAlias of previousAliases) {
+        if (previousAlias !== next.gatewayAlias) aliases.set(previousAlias, next.gatewayAlias);
+      }
+    }
+    if (!aliases.size) return;
+    const { draft: currentDraft, judgeBackend, judgeModel } = currentStudioPicks.current;
+    const judgeAlias = judgeBackend ? aliases.get(judgeModel) : undefined;
+    const seatHit = Object.values(currentDraft.tasks).some((choices) =>
+      Object.values(choices.seats ?? {}).some(
+        (pick) => "harness" in pick && pick.gateway === "litellm" && !pick.credentialId
+          && pick.providerModelId != null && aliases.has(pick.providerModelId),
+      ),
+    );
+    if (save && (judgeAlias || seatHit)) save.rekeyed = true;
+    setDraft((previousDraft) => {
+      let changed = false;
+      const tasks = Object.fromEntries(
+        Object.entries(previousDraft.tasks).map(([taskId, choices]) => {
+          if (!choices.seats) return [taskId, choices];
+          let taskChanged = false;
+          const seats = Object.fromEntries(
+            Object.entries(choices.seats).map(([seatName, pick]) => {
+              if (
+                "harness" in pick
+                && pick.gateway === "litellm"
+                && !pick.credentialId
+                && pick.providerModelId
+                && aliases.has(pick.providerModelId)
+              ) {
+                taskChanged = true;
+                changed = true;
+                return [seatName, { ...pick, providerModelId: aliases.get(pick.providerModelId)! }];
+              }
+              return [seatName, pick];
+            }),
+          );
+          return [taskId, taskChanged ? { ...choices, seats } : choices];
+        }),
+      );
+      return changed ? { ...previousDraft, tasks } : previousDraft;
+    });
+    if (judgeAlias) judge.pickJudgeModel(judgeAlias);
+  }
+
+  /** Reconcile a model's alias after a Studio action before any launch can proceed. */
+  async function refreshStudioSettings(endpointId: string, selectedModel: EndpointModel) {
+    /** Run one owner-detail read and apply it when this selection is still active. */
+    const execute = async () => {
+      if (!endpoints?.some((endpoint) => endpoint.id === endpointId)) return;
+      const staleForSelection = () => !mounted.current || currentSelectionKey.current !== selectionScope;
+      let current: ModelEndpoint;
+      try {
+        current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
+          ?? await fetchEndpoint(endpointId);
+      } catch (detailError) {
+        if (staleForSelection()) {
+          recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
+          if (mounted.current) recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
+          return;
+        }
+        recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
+        recordFailedRefresh(studioSave.current, endpointId, selectedModel, detailError);
+        throw detailError;
+      }
+      if (staleForSelection()) {
+        recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
+        if (mounted.current) recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
+        return;
+      }
+      try {
+        applyEndpointDetail(current, studioSave.current, [{
+          modelId: selectedModel.modelId,
+          liveModel: selectedModel,
+          extraPreviousAliases: [],
+          requirePresent: Boolean(studioSave.current),
+        }]);
+      } catch (applyError) {
+        recordUnverifiedStudioModel(unverifiedStudioModels.current, endpointId, selectedModel);
+        recordFailedRefresh(studioSave.current, endpointId, selectedModel, applyError);
+        throw applyError;
+      }
+    };
+    const tracked = execute().finally(() => {
+      pendingStudioRefreshes.current.delete(pending);
+    });
+    const pending: PendingStudioRefresh = {
+      endpointId,
+      modelId: selectedModel.modelId,
+      gatewayAlias: selectedModel.gatewayAlias,
+      promise: tracked,
+    };
+    pendingStudioRefreshes.current.add(pending);
+    await tracked;
+  }
+
+  /** Save mounted Studio editors and verify alias refreshes before creating any team run group. */
+  async function verifyTeamLaunch(tasksToLaunch: readonly { id: string; title: string }[]) {
+    if (offer) return true;
+    const groups = tasksToLaunch.map((task) =>
+      Object.values(submitted.tasks[task.id]?.seats ?? {}).filter(
+        (pick): pick is RunTargetSelection => "harness" in pick,
+      ),
+    );
+    const save = createStudioSave();
+    studioSave.current = save;
+    const launchedFor = selectionScope;
+    try {
+      return await verifyLaunchStudioRefreshes({
+        groups,
+        judgeBackend: submitted.judge ? judge.judgeBackend : "",
+        judgeModel: submitted.judge ? judge.judgeModel : "",
+        endpoints: endpoints ?? [],
+        freshRestEndpoints,
+        saveModelSettings: modelSettings.save,
+        pendingStudioRefreshes: pendingStudioRefreshes.current,
+        unverifiedStudioModels: unverifiedStudioModels.current,
+        unresolvedPrefixEndpoints: unresolvedPrefixEndpoints.current,
+        save,
+        stale: () => !mounted.current || currentSelectionKey.current !== launchedFor,
+        fetchEndpoint,
+        applyEndpointDetail,
+      });
+    } finally {
+      if (studioSave.current === save) studioSave.current = null;
+    }
+  }
   // Review #4173: a failed read leaves the workflow unknown. Retry keeps the
   // same selection. A verified non-team response restores ordinary submission.
   if (!initial.data) return <>
@@ -109,6 +364,36 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const members = plans[id]!.members;
   const choices = shown.tasks[id];
   const compatible = teams.filter((task) => JSON.stringify(plans[task.id]?.members) === JSON.stringify(members));
+  const modelEntries = collectTeamModelSettings({
+    teams,
+    draft,
+    judgeBackend: judge.judgeBackend,
+    judgeModel: judge.judgeModel,
+    endpoints,
+    studioBindings,
+    actions: modelActions,
+    disabled: Boolean(startSh),
+  });
+  const judgeAlias = !offer && judge.judgeBackend && judge.judgeModel ? judge.judgeModel : undefined;
+  const submittedTargets = Object.values(submitted.tasks).flatMap((choices) =>
+    Object.values(choices.seats ?? {}).filter((pick): pick is RunTargetSelection => "harness" in pick),
+  );
+  const pendingTargets = judgeAlias
+    ? [...submittedTargets, { harness: "", providerModelId: judgeAlias }]
+    : submittedTargets;
+  const judgeReloadRefusal = judgeAlias && activeStudioLoads.has(judgeAlias) ? RELOAD_REFUSAL : null;
+  const launchRefusal = offer
+    ? null
+    : studioStatus.refusal
+      ?? judgeReloadRefusal
+      ?? samplingPendingRefusal(pendingTargets, pendingSampling);
+  const loadNotices = offer
+    ? []
+    : picks.length > 0
+      ? studioStatus.notices
+      : judgeAlias
+        ? studioLoadNotices([], [], endpoints, judgeAlias).map(studioLoadNoticeText)
+        : [];
   const judgeArgs = [judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort] as const;
   const refusal = judge.judgeBackend
     // A start.sh judge with no login picked runs on the package's own, so none is asked for.
@@ -185,9 +470,31 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         </div>
         {refusal && <p role="status" className="text-warn">{refusal}</p>}
       </div>
-      {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} startSh={offer && { choices, members }} onRead={setRefusals} />}
+      {picks.length > 0 && (
+        <SeatRefusalRead
+          user={user}
+          picks={picks}
+          startSh={offer && { choices, members }}
+          endpoints={endpoints}
+          endpointsError={vault.endpointsError ?? null}
+          activeStudioLoads={activeStudioLoads}
+          judgeAlias={judgeAlias}
+          onRead={setRefusals}
+          onStudioStatus={setStudioStatus}
+        />
+      )}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
-        keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins} />
+        keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins}
+        credentials={credentials} credentialOptions={credentialOptions} endpoints={endpoints}
+        vaultError={Boolean(vault.error)} vaultLoading={vault.isLoading} />
+      <TeamModelSettingsPanel
+        entries={modelEntries}
+        actions={modelActions}
+        onModelSettingsReady={modelSettings.register}
+        onModelSamplingPending={onModelSamplingPending}
+        onStudioLoadSettled={refreshStudioSettings}
+        onStudioLoadActive={onStudioLoadActive}
+      />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
       {startSh ? <div className="mt-3 border-t border-border">{startSh.form({
@@ -269,7 +576,9 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
       {!startSh && current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
       </fieldset>
       {source && <TeamLaunch source={source} user={user} tasks={teams} request={submitted}
-        confirmed={Boolean(confirmed)} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange} />}
+        confirmed={Boolean(confirmed)} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange}
+        launchRefusal={launchRefusal} loadNotices={loadNotices}
+        beforeLaunch={startSh ? undefined : verifyTeamLaunch} />}
     </section>
   );
 }
@@ -332,8 +641,14 @@ function refusalKey(pick: SeatPick, seat?: Seat): string {
 
 /** One roster read judges every picked seat, mounted only while a seat has a harness pick.
  *  It hands up Run setup's own refusal of each pick; nothing here is blocked. */
-function SeatRefusalRead({ user, picks, startSh, onRead }: {
-  user: string; picks: RunTargetSelection[]; startSh?: { choices: Choices; members: Seat[] }; onRead: (refusals: Refusals) => void;
+function SeatRefusalRead({
+  user, picks, startSh, endpoints, endpointsError, activeStudioLoads, judgeAlias, onRead, onStudioStatus,
+}: {
+  user: string; picks: RunTargetSelection[]; startSh?: { choices: Choices; members: Seat[] };
+  endpoints?: readonly ModelEndpoint[]; endpointsError: Error | null;
+  activeStudioLoads: ReadonlySet<string>; judgeAlias?: string;
+  onRead: (refusals: Refusals) => void;
+  onStudioStatus: (status: StudioStatus) => void;
 }) {
   const vault = useVault(user);
   // Review (PR 4521), declined: the open picker's live list is not passed here. Holding it was built and taken out:
@@ -353,10 +668,18 @@ function SeatRefusalRead({ user, picks, startSh, onRead }: {
     const unproven = route?.catalog.truncated && pickRefusal === routeLacksModelRefusal(row!, pick);
     return unproven || !pickRefusal ? [] : [[refusalKey(pick), pickRefusal]];
   })));
+  const studio = JSON.stringify(startSh ? EMPTY_STUDIO_STATUS : {
+    refusal: studioLoadRefusal(roster, picks, endpoints, activeStudioLoads, endpointsError),
+    notices: studioLoadNotices(roster, picks, endpoints, judgeAlias).map(studioLoadNoticeText),
+  } satisfies StudioStatus);
   useEffect(() => {
     onRead(JSON.parse(read) as Refusals);
     return () => onRead({});
   }, [onRead, read]);
+  useEffect(() => {
+    onStudioStatus(JSON.parse(studio) as StudioStatus);
+    return () => onStudioStatus(EMPTY_STUDIO_STATUS);
+  }, [onStudioStatus, studio]);
   return null;
 }
 
@@ -373,18 +696,18 @@ function SeatRefusal({ text }: { text?: string | null }) {
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, refusals, keys, logins }: {
+function Editor({ user, members, value, change, refusals, keys, logins, credentials, credentialOptions, endpoints, vaultError, vaultLoading }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
   refusals: Refusals; keys?: Record<string, SeatKey>;
   /** Set for a start.sh run, whose agents keep their package's login and effort until one is picked. */
   logins?: StartSh["offer"]["agent_logins"];
+  credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[]; endpoints?: readonly ModelEndpoint[];
+  vaultError: boolean; vaultLoading: boolean;
 }) {
   const [selected, setSelected] = useState<string>();
   const active = members.find((member) => member.name === selected);
   const seats = value.seats ?? {};
   const credentialPrefix = useId();
-  const vault = useVault(user, { credentialOptions: true });
-  const credentials = vault.resources.credentials;
   const saved = new Map(credentials?.map((item) => [item.id, item]));
   const pickedHarness = active && Object.hasOwn(seats, active.name) && "harness" in seats[active.name];
 
@@ -412,7 +735,7 @@ function Editor({ user, members, value, change, refusals, keys, logins }: {
           const chosen = keys?.[member.name];
           const line = seatLine(refusals, pick, chosen?.refusal, logins && member);
           const unnamed = pick && !logins ? "Harness default" : "Task default";
-          const runsOn = serverName(pick, vault.resources.endpoints) ?? unnamed;
+          const runsOn = serverName(pick, endpoints) ?? unnamed;
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
             aria-label={fixed ? member.name : `Configure ${member.name}`}
@@ -422,14 +745,14 @@ function Editor({ user, members, value, change, refusals, keys, logins }: {
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, vault.resources.endpoints, line.asksLevel || Boolean(logins))}</span>
+              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, endpoints, line.asksLevel || Boolean(logins))}</span>
               <span id={refusalId}><SeatRefusal text={line.text} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
               <span className={caption}>Credential</span>
               <span className={unavailable ? "break-words text-warn" : "break-words text-accent"}>
                 {credential && <>{credential.label} · {providerLabel(credential.provider)}{!credential.usable && " · Unavailable"}</>}
-                {!credential && pick?.credentialId && (vault.isLoading ? "Loading…" : "Unavailable")}
+                {!credential && pick?.credentialId && (vaultLoading ? "Loading…" : "Unavailable")}
                 {!pick?.credentialId && (chosen?.label ? keyName(chosen) : runsOn)} ›
               </span>
             </span>}
@@ -444,8 +767,8 @@ function Editor({ user, members, value, change, refusals, keys, logins }: {
         </div>
         <div className="break-all font-mono text-xs text-muted">Task default · {description(active, undefined, pickedHarness ? undefined : keys?.[active.name])}</div>
         <TeamSeatPicker key={active.name} user={user} credentials={credentials}
-          credentialOptions={vault.resources.credentialOptions}
-          endpoints={vault.resources.endpoints} vaultError={Boolean(vault.error)}
+          credentialOptions={credentialOptions}
+          endpoints={endpoints} vaultError={vaultError}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
           startSh={logins && { seat: active, logins }}
           change={(pick) => edit(active.name, pick)} />

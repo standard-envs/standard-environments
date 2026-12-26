@@ -12,15 +12,21 @@ type Task = { id: string; title: string };
 type Result = { groupId?: string; error?: string };
 
 /** Launch each task separately so its reviewed seat choices remain independent. */
-export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChange, onLaunchingChange }: {
+export function TeamLaunch({
+  source, user, tasks, request, confirmed, onLockChange, onLaunchingChange,
+  launchRefusal = null, loadNotices = [], beforeLaunch,
+}: {
   source: BenchmarkSource; user: string; tasks: readonly Task[]; request: TeamRequest; confirmed: boolean;
   onLockChange: (locked: boolean) => void; onLaunchingChange?: (launching: boolean) => void;
+  launchRefusal?: string | null; loadNotices?: readonly string[];
+  beforeLaunch?: (tasks: readonly Task[]) => Promise<boolean>;
 }) {
   const readiness = useExecutionLanes(user);
   const [provider, setProvider] = useState("");
   const [retry, setRetry] = useState(true);
   const [provisioning, setProvisioning] = useState<ProvisioningModel | "">("");
   const [busy, setBusy] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, Result>>({});
   const batch = useRef<Record<string, SubmitRunGroupInput> | null>(null);
   const inFlight = useRef(false);
@@ -35,8 +41,35 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
 
   /** Keep successful groups visible and retry failed requests with their original keys. */
   async function submit() {
-    if (inFlight.current || !available || !confirmed || !selected) return;
+    if (inFlight.current || !available || !confirmed || !selected || launchRefusal) return;
     const newBatch = !batch.current;
+    inFlight.current = true;
+    setBusy(true);
+    setBatchError(null);
+    onLockChange(true);
+    onLaunchingChange?.(true);
+    if (newBatch && beforeLaunch) {
+      try {
+        const verified = await beforeLaunch(tasks);
+        if (!verified || !mounted.current) {
+          inFlight.current = false;
+          if (mounted.current) {
+            setBusy(false);
+            onLockChange(false);
+            onLaunchingChange?.(false);
+          }
+          return;
+        }
+      } catch (error) {
+        inFlight.current = false;
+        if (!mounted.current) return;
+        setBatchError(error instanceof Error ? error.message : "Could not verify model settings.");
+        setBusy(false);
+        onLockChange(false);
+        onLaunchingChange?.(false);
+        return;
+      }
+    }
     if (!batch.current) {
       batch.current = Object.fromEntries(tasks.map((task) => {
         const seats = request.tasks[task.id]?.seats ?? {};
@@ -53,10 +86,6 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
         return [task.id, input];
       }));
     }
-    inFlight.current = true;
-    setBusy(true);
-    onLockChange(true);
-    onLaunchingChange?.(true);
     const next = newBatch ? {} : { ...results };
     for (const task of tasks) {
       if (next[task.id]?.groupId) continue;
@@ -99,11 +128,14 @@ export function TeamLaunch({ source, user, tasks, request, confirmed, onLockChan
       </label>}
       <label><input type="checkbox" checked={retry} disabled={busy || failures}
         onChange={(event) => setRetry(event.target.checked)} /> Automatic retry</label>
-      <Button type="button" variant="primary" disabled={busy || !available || !confirmed} onClick={() => void submit()}>
+      <Button type="button" variant="primary" disabled={busy || !available || !confirmed || Boolean(launchRefusal)} onClick={() => void submit()}>
         {busy ? "Submitting…" : failures ? "Retry failed tasks" : "Submit team tasks"}
       </Button>
-      {failures && <Button type="button" disabled={busy} onClick={() => { batch.current = null; setResults({}); onLockChange(false); }}>Edit setup</Button>}
+      {failures && <Button type="button" disabled={busy} onClick={() => { batch.current = null; setResults({}); setBatchError(null); onLockChange(false); }}>Edit setup</Button>}
     </div>
+    {loadNotices.length > 0 && <p role="status" className="text-muted">{loadNotices.join(" ")}</p>}
+    {launchRefusal && <p role="status" className="text-warn">{launchRefusal}</p>}
+    {batchError && <p role="alert" className="text-err">{batchError}</p>}
     {readiness.error && <p role="alert" className="text-err">Could not load execution lanes. <Button type="button" size="sm" onClick={() => void readiness.refetch()}>Retry lanes</Button></p>}
     {selected && !selected.supportsTeamHarness && <p role="status" className="text-warn">This lane does not support team launches yet.</p>}
     {selected && selected.supportsTeamHarness && !selected.ready && <p role="status" className="text-warn">
