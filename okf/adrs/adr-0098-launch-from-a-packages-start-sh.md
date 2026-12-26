@@ -125,8 +125,8 @@ Self-hosted judges are left out, as they take no login. Otherwise the script gra
 page offers what a script can take, asks for no login, and writes the judge to
 `start_sh.env`. The page cannot tell when the images or the Compose file make the launcher
 grade. The API then writes the picked login into `.env`. A sign-in that is a file does not
-fit there, and a judge only our gateway serves cannot be reached from there, so such a
-judge cannot run.
+fit there, nor does a Codex judge's API proxy, whose address needs `/v1` added. A judge only
+our gateway serves cannot be reached from there. None of these three judges can run then.
 
 Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
