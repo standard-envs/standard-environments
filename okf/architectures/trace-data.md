@@ -1003,9 +1003,11 @@ visible in the outer card status area, `"Default"` for Brief, `"—"` for unfetc
 Database (no absent-repo/DB claims), locked non-selected choice options, read-only typed inputs,
 and zero `/refinement/*` or `/credentials` requests (shared readers see plain values with no
 model list). When `serviceOn === true`, the card never substitutes defaults during errors or
-empty responses, distinguishes `401`/`403` denied, `404` missing (hiding cached private rows and
-dropping delayed writes without Retry, visible even when folded via outer alerts and
-`SettingFailure`), `200` empty scope, and retryable outages (`503`/standalone `422`), and
+empty responses, distinguishes `401`/`403` denied and `404` missing on reads or saves (hiding
+cached private rows and dropping delayed writes without Retry, visible even when folded via
+outer alerts and `SettingFailure`; `useRefinementCredentials` also drops cached `credentials.data`
+on `401`/`403`/`404` so split and legacy agent rows do not retain stale Plugins picks),
+`200` empty scope, and retryable outages (`503`/standalone `422`), and
 `WorkflowFolder` unmounts stale private views on `404`, `401`, and `403`. On mounted workflow
 and lane pages (`credentialMode="summary"`), the header `WorkflowProxyLine` remains the single
 Plugins pick/link while `WorkflowCredentialSummary` appears inline only when an actual saved

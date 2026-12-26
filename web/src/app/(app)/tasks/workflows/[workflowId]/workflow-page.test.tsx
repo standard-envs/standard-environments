@@ -447,11 +447,15 @@ it("reads the rounds when the list had cached the workflow without them", async 
   client.setQueryData(refinementKeys.workflow(USER, WF), recordsOf([listed as never], WF));
   renderPage(client);
   expect(await screen.findByText("12 runs · 3 not refined yet")).toBeInTheDocument();
-  expect(
-    made.calls.filter(
-      (path) => !path.endsWith("/refinements") && !path.includes("/settings") && !path.endsWith("/database") && !path.includes("/credentials"),
-    ),
-  ).toEqual([`/refinement/workflows/${WF}`]);
+  expect(made.calls.filter((path) => path === `/refinement/workflows/${WF}`)).toHaveLength(1);
+  expect(new Set(made.calls)).toEqual(
+    new Set([
+      `/refinement/workflows/${WF}`,
+      `/refinement/workflows/${WF}/refinements`,
+      `/refinement/workflows/${WF}/settings`,
+      `/refinement/workflows/${WF}/database`,
+    ]),
+  );
 });
 
 it.each([true, false])("links the workflow's name on level 1 to level 2 whether refinement is set up (%s)", async (setUp) => {

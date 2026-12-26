@@ -3993,3 +3993,132 @@ it("hides cached private rows and drops delayed writes on 403/404 access loss, s
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.queryByText(/Work Claude/)).toBeNull();
 });
+
+it.each([401, 403, 404] as const)("hides stale fields and drops pending edits when a save returns %i while GET stays cached", async (writeStatus) => {
+  const docLive = serviceDoc({
+    wfOverrides: { notes: { set: true, inherited_from: "workflow" } },
+    texts: [{ lane: null, field: "notes", value: "Cached owner note" }],
+  });
+  const made = stubService(docLive);
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST" && url.includes(SAVE)) {
+        made.saves.push({ path: url.replace(/^.*?(\/refinement\/)/, "$1"), body: JSON.parse(String(init.body)) });
+        return new Response(JSON.stringify({ detail: writeStatus === 404 ? "Not found" : "Denied" }), { status: writeStatus });
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: liveWrapper().Wrapper });
+  const notes = await screen.findByRole("textbox", { name: "Notes" });
+  const stopAt = screen.getByRole("combobox", { name: "Stop at" });
+  expect(notes).toHaveValue("Cached owner note");
+
+  vi.useFakeTimers();
+  fireEvent.change(notes, { target: { value: "pending-before-save-denied" } });
+  fireEvent.change(stopAt, { target: { value: "pr" } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+
+  const expectedText = writeStatus === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
+  expect(await screen.findByRole("alert")).toHaveTextContent(expectedText);
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Stop at" })).toBeNull();
+  expect(screen.queryByDisplayValue("Cached owner note")).toBeNull();
+  expect(made.saves).toEqual([{ path: `${SAVE}/stop_at`, body: { value: "pr" } }]);
+});
+
+it.each([401, 403, 404] as const)("drops stale Plugins-derived agent selection after credentials %i refetch on split and legacy rows while keeping 503 retryable", async (credErrStatus) => {
+  const pluginsCredentials = {
+    clis: [
+      { cli: "claude-code", credentials: [{ credential_id: "c1", label: "Work Claude", kind: "api_key" }], default_id: "c1", default_problem: null },
+      { cli: "codex", credentials: [{ credential_id: "c2", label: "Work Codex", kind: "api_key" }], default_id: "c2", default_problem: null },
+    ],
+    choices: [],
+    picks: [{ plugin: "workflow-refinement", role: "builder", agent: { cli: "codex", model: "gpt-6.2-sol", effort: "high" }, credential: { credential_id: "c2", label: "Work Codex", kind: "api_key" }, problem: null }],
+  };
+
+  // 1. Split AgentSettingsRows: all-default starts on Plugins codex, drops back to default claude after 401/403/404.
+  let status = 200;
+  const madeSplit = stubService(serviceDoc());
+  madeSplit.credentials = pluginsCredentials;
+  const baseSplit = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (status !== 200 && String(input).includes("/credentials")) {
+        return new Response(JSON.stringify({ detail: "Refused" }), { status });
+      }
+      return baseSplit(input, init);
+    }),
+  );
+  const splitView = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: liveWrapper().Wrapper });
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("gpt-6.2-sol");
+
+  status = credErrStatus;
+  act(() => emitChange([`credentials:${USER}`]));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("claude"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  if (credErrStatus === 404) {
+    expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  } else {
+    expect(screen.getByRole("alert")).toHaveTextContent("You don't have access to sign-in or key overrides.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  }
+  splitView.unmount();
+
+  // 2. Legacy WorkflowAgentRows: default starts on Plugins codex, drops back to claude after 401/403/404; 503 stays retryable.
+  status = 200;
+  const legacyDoc: RawSettingsDoc = {
+    format: 1,
+    settings: [
+      rec("agent", "agent", {
+        label: "Agent",
+        value: { cli: "claude", model: "claude-opus-5-5", effort: "high" },
+        set: true,
+        inherited_from: "default",
+        choices: CLI_CHOICES,
+      }),
+    ],
+    setting_texts: [],
+    setting_defaults: [],
+  };
+  const madeLegacy = stubService(legacyDoc);
+  madeLegacy.credentials = pluginsCredentials;
+  const baseLegacy = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (status !== 200 && String(input).includes("/credentials")) {
+        return new Response(JSON.stringify({ detail: "Refused" }), { status });
+      }
+      return baseLegacy(input, init);
+    }),
+  );
+  const legacyView = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: liveWrapper().Wrapper });
+  await waitFor(() => expect(screen.getByLabelText("Harness")).toHaveValue("codex"));
+
+  status = 503;
+  act(() => emitChange([`credentials:${USER}`]));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your sign-ins and keys.");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+  status = credErrStatus;
+  act(() => emitChange([`credentials:${USER}`]));
+  await waitFor(() => expect(screen.getByLabelText("Harness")).toHaveValue("claude"));
+  if (credErrStatus === 404) {
+    expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  } else {
+    expect(screen.getByRole("alert")).toHaveTextContent("You don't have access to sign-in or key overrides.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  }
+  legacyView.unmount();
+});

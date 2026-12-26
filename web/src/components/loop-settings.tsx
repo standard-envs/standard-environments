@@ -219,7 +219,15 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     key,
   );
 
-  const settingsAccessErr = serviceOn && settings.isError ? accessErrorStatus(settings.error) : null;
+  const [writeAccessLost, setWriteAccessLost] = useState<{ status: 401 | 403 | 404; at: number } | null>(null);
+  const settingsUpdatedAtRef = useRef(settings.dataUpdatedAt);
+  useLayoutEffect(() => {
+    settingsUpdatedAtRef.current = settings.dataUpdatedAt;
+  }, [settings.dataUpdatedAt]);
+  const activeWriteErr =
+    writeAccessLost && settings.dataUpdatedAt <= writeAccessLost.at ? writeAccessLost.status : null;
+  const settingsAccessErr =
+    (serviceOn && settings.isError ? accessErrorStatus(settings.error) : null) ?? activeWriteErr;
   const accessLost = settingsAccessErr !== null;
   const accessLostRef = useRef(accessLost);
 
@@ -357,6 +365,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       if (lost !== null) {
         accessLostRef.current = true;
         dropPendingTimers();
+        if (mountedRef.current) setWriteAccessLost({ status: lost, at: settingsUpdatedAtRef.current });
         scope.failed[field] =
           lost === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
       } else {

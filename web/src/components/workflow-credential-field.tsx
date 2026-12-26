@@ -82,7 +82,9 @@ export function useRefinementCredentials(userId: string, workflowId: string, lan
     [enabled && liveSubject.credentials(userId), enabled && liveSubject.refinement(workflowId)],
     refinementKeys.credentials(userId, workflowId),
   );
-  return read;
+  const errStatus = read.error instanceof DatasetRequestError ? read.error.status : null;
+  const hideData = read.isError && (errStatus === 401 || errStatus === 403 || errStatus === 404);
+  return hideData ? { ...read, data: undefined } : read;
 }
 
 /** Legacy combined `type: "agent"` setting with its owner's planner and builder credentials under it. */

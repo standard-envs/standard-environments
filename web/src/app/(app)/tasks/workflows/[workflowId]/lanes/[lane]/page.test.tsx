@@ -44,15 +44,35 @@ it.each([
   ["unstripped BOM", "%EF%BB%BFmac%EF%BB%BF", "\ufeffmac\ufeff", "%EF%BB%BFmac%EF%BB%BF"],
 ])("decodes once and canonicalizes %s to %s without double-decoding", async (_label, raw, canonical, encoded) => {
   const folder = { folder_id: WF, owner_id: USER, name: "Rex Agent Teams", created_at: "2026-12-04T10:00:00Z" };
-  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...folder, groups: [], refinement: null });
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    ...folder,
+    groups: [],
+    refinement: { repository: null, lane_repositories: new Map() },
+  });
   const fetchRuns = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/settings")) {
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      if (url.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: null }));
+      }
+      return new Response(JSON.stringify({ format: 1, workflows: [], lanes: [], runs: [], rounds: [] }));
+    }),
+  );
 
   await renderLaneRoute(raw);
 
   await waitFor(() => expect(document.querySelector("h1")?.textContent).toBe(canonical));
   expect(document.querySelector("section")).toHaveAttribute("aria-label", `Loop settings for ${canonical}`);
   await waitFor(() => expect(fetchRuns).toHaveBeenCalledWith(WF, undefined, expect.any(AbortSignal), canonical));
-  expect(encodeURIComponent(canonical)).toBe(encoded);
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/settings?lane=${encoded}`,
+  );
 });
 
 it.each([
