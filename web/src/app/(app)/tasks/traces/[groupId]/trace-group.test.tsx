@@ -9,7 +9,6 @@ import type { TraceGroupDetail, TraceLane } from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import type { ModuleHostProps } from "@/modules/host";
-import { appears } from "@/test/events";
 
 import { TraceGroupView } from "./trace-group";
 
@@ -187,9 +186,8 @@ it("lists every lane of a 2,000-level subagent chain, each one level under the l
 
   renderGroup();
 
-  // A lookup by role reads every one of the 2,000 rows, so the list is found by its label alone.
-  const rows = (await appears(() => document.querySelector('nav[aria-label="Lanes"]'))).querySelectorAll("li");
-  expect(document.querySelector("h1")?.textContent).toBe("Refactor session");
+  expect(await screen.findByRole("heading", { name: "Refactor session" })).toBeInTheDocument();
+  const rows = screen.getByRole("navigation", { name: "Lanes" }).querySelectorAll("li");
   expect(rows).toHaveLength(2000);
   expect(rows[1999]).toHaveAttribute("aria-level", "2000");
 });
