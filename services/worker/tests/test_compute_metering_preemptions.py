@@ -20,9 +20,11 @@ class _FakeResult:
     """Minimal SQLAlchemy result wrapper for mocked async sessions."""
 
     def __init__(self, rows: list[Any]) -> None:
+        """Store *rows* to return from `scalars`."""
         self._rows = rows
 
     def scalars(self) -> list[Any]:
+        """Return stored rows."""
         return self._rows
 
 
@@ -30,9 +32,11 @@ class _NestedTx:
     """No-op async savepoint context manager."""
 
     async def __aenter__(self) -> _NestedTx:
+        """Enter the no-op savepoint."""
         return self
 
     async def __aexit__(self, *_: object) -> bool:
+        """Exit without suppressing errors."""
         return False
 
 
@@ -40,6 +44,7 @@ class _Session:
     """In-memory session recording inserts into `compute_usage_attempts` and closes."""
 
     def __init__(self, attempts: list[ComputeUsageAttempt]) -> None:
+        """Seed the session with open *attempts*."""
         self.attempts = {a.attempt_key: a for a in attempts}
         self.closed_ids: set[Any] = set()
         self.attempt_inserts: list[dict[str, Any]] = []
@@ -48,21 +53,27 @@ class _Session:
         self.committed = 0
 
     def begin_nested(self) -> _NestedTx:
+        """Return a no-op savepoint context manager."""
         return _NestedTx()
 
     async def __aenter__(self) -> _Session:
+        """Enter the session context."""
         return self
 
     async def __aexit__(self, *_: object) -> bool:
+        """Exit without suppressing errors."""
         return False
 
     async def commit(self) -> None:
+        """Count committed calls."""
         self.committed += 1
 
     async def get(self, _model: Any, _pk: Any) -> Any:
+        """Return no job row for measurement lookups."""
         return None
 
     async def scalars(self, stmt: Any) -> list[Any]:
+        """Return empty closed months or open attempts."""
         sql = str(stmt)
         if "compute_month_closes" in sql:
             return []
@@ -71,6 +82,7 @@ class _Session:
         ]
 
     async def scalar(self, stmt: Any) -> Any:
+        """Record a close insert once or look up an attempt by key."""
         sql = str(stmt)
         if sql.startswith("INSERT INTO compute_usage_closes"):
             params = stmt.compile().params
@@ -85,6 +97,7 @@ class _Session:
         return self.attempts.get(key)
 
     async def execute(self, stmt: Any) -> _FakeResult:
+        """Record attempt and measurement inserts idempotently."""
         sql = str(stmt)
         params = stmt.compile().params
         if sql.startswith("INSERT INTO compute_usage_attempts"):
@@ -246,6 +259,7 @@ async def test_close_job_attempts_handles_exhausted_spot_and_pre_running_slice()
     }
 
     async def get_report() -> dict[str, Any]:
+        """Return the synthetic phase report."""
         return report
 
     closed = await close_job_attempts(
@@ -302,6 +316,7 @@ async def test_close_job_attempts_keeps_succeeded_agent_on_grader_preempt() -> N
     }
 
     async def get_report() -> dict[str, Any]:
+        """Return the synthetic phase report."""
         return report
 
     await close_job_attempts(
@@ -327,3 +342,40 @@ async def test_close_job_attempts_keeps_succeeded_agent_on_grader_preempt() -> N
         AttemptOutcome.PREEMPTED,
         Payer.PLATFORM,
     )
+
+
+async def test_completed_retry_without_final_running_at_falls_back() -> None:
+    """Missing `final_running_at` on a succeeded retry uses the last slice end."""
+    job_id = uuid4()
+    end = NOW + timedelta(minutes=15)
+    preempt1 = NOW + timedelta(minutes=6)
+    job = JobSubmission(job_id=job_id, status=RunStatus.SUCCEEDED, finished_at=end)
+    attempt = _attempt(job_id)
+    session = _Session([attempt])
+    report = {
+        "phases": {
+            "agent": {
+                "job_name": f"projects/p/locations/us-east1/jobs/{attempt.attempt_key}",
+                "state": "SUCCEEDED",
+                "running_at": NOW.isoformat(),
+                "final_running_at": None,
+                "ended_at": end.isoformat(),
+                "preempted_slices": [
+                    {"running_at": NOW.isoformat(), "ended_at": preempt1.isoformat()}
+                ],
+            }
+        }
+    }
+
+    async def get_report() -> dict[str, Any]:
+        """Return the synthetic succeeded-retry phase report."""
+        return report
+
+    await close_job_attempts(session, job, RunStatus.SUCCEEDED, get_report, end)  # type: ignore[arg-type]
+    by_id = {a.attempt_id: a.attempt_key for a in session.attempts.values()}
+    closes = {by_id[row["attempt_id"]]: row for row in session.close_inserts}
+    assert (
+        closes[attempt.attempt_key]["outcome"],
+        closes[attempt.attempt_key]["payer"],
+        closes[attempt.attempt_key]["running_at"],
+    ) == (AttemptOutcome.COMPLETED, Payer.USER, preempt1)

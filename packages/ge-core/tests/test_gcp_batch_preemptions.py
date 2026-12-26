@@ -170,9 +170,30 @@ async def test_client_task_preemptions_reads_task_and_handles_missing() -> None:
 
 @pytest.mark.parametrize("code", [50002, 50003, 50006])
 def test_non_spot_vm_lost_codes_are_not_marked_preempted(code: int) -> None:
-    """Per ruling D1, only Spot exit code 50001 is treated as preemption."""
+    """Only Spot exit code 50001 is treated as preemption."""
     events = [
         _ev(1, description="to RUNNING"),
         _ev(5, description=f"exit code {code}", exit_code=code),
     ]
     assert parse_task_preemptions(events) == TaskPreemptions()
+
+
+def test_exit_50001_takes_precedence_over_running_state() -> None:
+    """An event carrying both `task_state=RUNNING` and exit 50001 closes the slice."""
+    events = [
+        _ev(1, task_state=batch_v1.TaskStatus.State.RUNNING),
+        _ev(
+            5,
+            task_state=batch_v1.TaskStatus.State.RUNNING,
+            exit_code=PREEMPTION_EXIT_CODE,
+        ),
+        _ev(7, task_state=batch_v1.TaskStatus.State.RUNNING),
+        _ev(10, task_state=batch_v1.TaskStatus.State.SUCCEEDED),
+    ]
+    assert parse_task_preemptions(events) == TaskPreemptions(
+        preempted_slices=(
+            PreemptedSlice(T0 + timedelta(minutes=1), T0 + timedelta(minutes=5)),
+        ),
+        final_preempted=False,
+        final_running_at=T0 + timedelta(minutes=7),
+    )
