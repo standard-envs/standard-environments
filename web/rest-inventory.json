@@ -250,7 +250,7 @@
     {"method":"GET","path":"/refinement/evals/{eval_id}/target","tag":"refinement","summary":"The repository a task of the caller's eval would be published to","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/evals/{eval_id}/tasks/{task}/decision","tag":"refinement","summary":"Accept, take or drop one task of the caller's eval","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/evals/{eval_id}/tasks/{task}/files","tag":"refinement","summary":"The files of one task of the caller's eval, or the text of one","kind":"page-read","files":["src/data/refinement-client.ts"]},
-    {"method":"GET","path":"/refinement/refinements","tag":"refinement","summary":"Refinement cards across workflows the caller can read","kind":"api-read","files":[]},
+    {"method":"GET","path":"/refinement/refinements","tag":"refinement","summary":"Refinement cards across workflows the caller can read","kind":"page-read","files":["src/data/refinement-cards-client.ts"]},
     {"method":"GET","path":"/refinement/workflows","tag":"refinement","summary":"Refinement records of every workflow the caller can read","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/workflows/{workflow_id}","tag":"refinement","summary":"One workflow's refinement records","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/workflows/{workflow_id}/credentials","tag":"refinement","summary":"Which sign-in or key the agents of the caller's workflow use","kind":"page-read","files":["src/data/refinement-client.ts"]},

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -90,13 +91,18 @@ async def list_trace_folders(
 
 
 async def readable_trace_folders(
-    session: AsyncSession, principal: Principal, folder_ids: set[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    folder_ids: Collection[UUID],
+    *,
+    listed_only: bool = False,
 ) -> set[UUID]:
-    """Return the requested folders visible to this subscriber."""
+    """Return the requested folders this subscriber can open or, if asked, list."""
+    visible = _listed(principal) if listed_only else _opened(principal)
     return set(
         await session.scalars(
             sa.select(TraceFolder.folder_id).where(
-                TraceFolder.folder_id.in_(folder_ids), _opened(principal)
+                TraceFolder.folder_id.in_(folder_ids), visible
             )
         )
     )

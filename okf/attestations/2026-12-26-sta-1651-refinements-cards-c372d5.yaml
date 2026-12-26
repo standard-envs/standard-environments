@@ -1,0 +1,62 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T11:41:23.272289Z"
+  kind: reread
+  status: pass
+  method: "Read the changed list client and panel, the existing scope and signed-list handlers, live readiness and reread hooks, the Tasks guide, and the regenerated REST inventory. Compared private service card creation and list schema from the synthetic fixture revision. Deployed behavior was not checked."
+  details: "The Refinements page reads and displays signed cards. It keeps joins within each response document, merges by the card timestamp, and follows existing workflow visibility and refinement notices."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T11:41:23.272289Z"
+  kind: reread
+  status: pass
+  method: "Read the changed list client and panel, the existing scope and signed-list handlers, live readiness and reread hooks, the Tasks guide, and the regenerated REST inventory. Compared private service card creation and list schema from the synthetic fixture revision. Deployed behavior was not checked."
+  details: "The Refinements page reads and displays signed cards. It keeps joins within each response document, merges by the card timestamp, and follows existing workflow visibility and refinement notices."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T11:41:23.272289Z"
+  kind: reread
+  status: pass
+  method: "Read the changed list client and panel, the existing scope and signed-list handlers, live readiness and reread hooks, the Tasks guide, and the regenerated REST inventory. Compared private service card creation and list schema from the synthetic fixture revision. Deployed behavior was not checked."
+  details: "The Refinements page reads and displays signed cards. It keeps joins within each response document, merges by the card timestamp, and follows existing workflow visibility and refinement notices."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T11:41:23.272289Z"
+  kind: reread
+  status: pass
+  method: "Read the changed list client and panel, the existing scope and signed-list handlers, live readiness and reread hooks, the Tasks guide, and the regenerated REST inventory. Compared private service card creation and list schema from the synthetic fixture revision. Deployed behavior was not checked."
+  details: "The Refinements page reads and displays signed cards. It keeps joins within each response document, merges by the card timestamp, and follows existing workflow visibility and refinement notices."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T11:41:23.272289Z"
+  kind: reread
+  status: pass
+  method: "Read the changed list client and panel, the existing scope and signed-list handlers, live readiness and reread hooks, the Tasks guide, and the regenerated REST inventory. Compared private service card creation and list schema from the synthetic fixture revision. Deployed behavior was not checked."
+  details: "The Refinements page reads and displays signed cards. It keeps joins within each response document, merges by the card timestamp, and follows existing workflow visibility and refinement notices."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T11:41:24.796939Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The impact check follows this note through live-events.md. Searched for its live subject and refinement references and read the live-subject paragraph only. The panel adds subscribers for existing workflow subjects. Documentation persistence handlers and tests were not reread."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T12:36:27.538330Z"
+  kind: reread
+  status: pass
+  method: "Read the new list live subject, publisher audience, stream batching and authentication, and shared listed-workflow query against the reviewed notes. Checked the real publisher, delivery query and local bridge in an isolated PostgreSQL browser fixture. Deployed delivery was not checked."
+  details: "The card list uses a viewer-scoped subscription. Internal workflow candidates recheck current listed-workflow access before the stream emits the aggregate wake."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T12:36:27.538330Z"
+  kind: reread
+  status: pass
+  method: "Read the new list live subject, publisher audience, stream batching and authentication, and shared listed-workflow query against the reviewed notes. Checked the real publisher, delivery query and local bridge in an isolated PostgreSQL browser fixture. Deployed delivery was not checked."
+  details: "The card list uses a viewer-scoped subscription. Internal workflow candidates recheck current listed-workflow access before the stream emits the aggregate wake."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1651-refinements-cards"
+  at: "2026-12-26T12:36:27.538330Z"
+  kind: reread
+  status: pass
+  method: "Read the new list live subject, publisher audience, stream batching and authentication, and shared listed-workflow query against the reviewed notes. Checked the real publisher, delivery query and local bridge in an isolated PostgreSQL browser fixture. Deployed delivery was not checked."
+  details: "The card list uses a viewer-scoped subscription. Internal workflow candidates recheck current listed-workflow access before the stream emits the aggregate wake."

@@ -24,7 +24,7 @@ it.each([
   ["a dev", identityStore.PRESETS.dev],
   ["a contributor", identityStore.PRESETS.contributor],
 ])("shows Refinements to %s with no Collect sessions switch or fetch", async (_label, preset) => {
-  const fetched = vi.fn(async () => Response.json({ collecting: false, workflow_id: null }));
+  const fetched = vi.fn(async () => Response.json([]));
   vi.stubGlobal("fetch", fetched);
   identityStore.setIdentity(preset);
   renderPage({ section: "refinements" });
@@ -33,10 +33,10 @@ it.each([
     "href", "/tasks?section=refinements",
   );
   expect(within(nav).queryByRole("link", { name: "Refinement sessions" })).toBeNull();
-  const section = await screen.findByRole("region", { name: "Refinements" });
-  expect(within(section).getByText("One entry per broken-down session: what you typed and every plan and build made from it.")).toBeInTheDocument();
-  expect(within(section).getByRole("status")).toHaveTextContent("No runs yet.");
+  const section = screen.getByRole("region", { name: "Refinements" });
+  expect(await within(section).findByText("No workflows available.")).toBeVisible();
   expect(within(section).queryByRole("checkbox", { name: "Collect sessions" })).toBeNull();
+  expect(fetched).toHaveBeenCalledWith("/api/ge/refinement/refinements", expect.anything());
   expect(fetched).not.toHaveBeenCalledWith("/api/ge/refinement-sessions", expect.anything());
 });
 

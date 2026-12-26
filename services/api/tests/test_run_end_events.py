@@ -125,6 +125,10 @@ class World:
         found = selected_rows(statement, self.rows, now=self.now)
         return found[0][0] if found else None
 
+    async def scalars(self, statement: Any) -> list[Any]:
+        """The first values of rows selected for notice recipients."""
+        return [row[0] for row in selected_rows(statement, self.rows, now=self.now)]
+
     def _update(self, statement: Any) -> list[WorkflowRunEvent]:
         """Change the events the statement's own condition picks."""
         folders = [row for row in self.rows if isinstance(row, TraceFolder)]
@@ -239,6 +243,10 @@ async def test_an_event_is_sent_whole_and_marked_delivered(world: World) -> None
     assert world.headers[0]["X-Serverless-Authorization"] == "Bearer id-token"
     assert (event.delivered_at, event.refused_at, event.attempts) == (NOW, None, 1)
     assert f"refinement:{event.workflow_id}" in world.notices
+    assert (
+        f"__live_refinement_cards__:{json.dumps(['ann', str(event.workflow_id)])}"
+        in world.notices
+    )
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from google.api_core.exceptions import Forbidden, NotFound
 from google_identity_support import JOB, settings, token, trust_google_key
 from pydantic import ValidationError
+from selected_reads_support import selected_rows
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql import operators
@@ -98,6 +99,7 @@ class Database:
         """Start with one empty workflow and no open connection."""
         self.rows: dict[str, list[Any]] = {
             "trace_folders": [TraceFolder(folder_id=WORKFLOW, owner_id=OWNER)],
+            "trace_folder_shares": [],
             "refinement_rounds": [],
             "refinement_jobs": [],
             "trace_runs": [],
@@ -237,6 +239,14 @@ class Database:
 
     async def scalars(self, statement: Any) -> list[Any]:
         """The first value of each row a select returns."""
+        if isinstance(statement, sa.CompoundSelect):
+            return [
+                row[0]
+                for row in selected_rows(
+                    statement,
+                    self.rows["trace_folders"] + self.rows["trace_folder_shares"],
+                )
+            ]
         return [found[0] for found in self._select(statement)]
 
 
@@ -1679,7 +1689,10 @@ async def test_a_refused_event_says_why_and_is_logged_without_what_was_sent(
     assert run is not None and run.ended_at is None and _events(database) == []
     assert (call.workflow_id, call.outcome) == (WORKFLOW, answer[1])
     assert call.run_id == (run.run_id if names_the_run else None)
-    assert database.subjects == [f"refinement:{WORKFLOW}"]
+    assert database.subjects == [
+        f"refinement:{WORKFLOW}",
+        f"__live_refinement_cards__:{json.dumps([OWNER, str(WORKFLOW)])}",
+    ]
     kept = [getattr(call, column.name) for column in call.__table__.columns]
     assert _LEAK not in refused.text and _LEAK not in str(kept)
 

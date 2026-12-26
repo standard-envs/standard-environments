@@ -50,6 +50,8 @@ LANE_READINESS_SUBJECT = "lane_readiness"
 RETIRE_PREFIX = "__live_retire__:"
 REFINEMENT_MODELS_SUBJECT = "refinement_models"
 REFINEMENT_MODEL_NOTICE_PREFIX = f"__live_{REFINEMENT_MODELS_SUBJECT}__:"
+REFINEMENT_CARDS_SUBJECT = "refinement_cards"
+REFINEMENT_CARD_NOTICE_PREFIX = f"__live_{REFINEMENT_CARDS_SUBJECT}__:"
 
 
 async def notify_stream_retirement(
@@ -95,6 +97,7 @@ LIVE_KINDS: dict[
     "refinement": "guarded",
     "refinement_evals": "self",
     REFINEMENT_MODELS_SUBJECT: "self",
+    REFINEMENT_CARDS_SUBJECT: "self",
     "user": "self",
     "user_runs": "self",
     "gateway_call_deletion": "self",
@@ -340,19 +343,24 @@ async def notify_benchmark_analyses(
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changes.c.subject)))
 
 
-async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
-    """Queue `trace_folder:<id>` and `trace_folders:<user>` for each reader that
-    the rows name when this statement runs; the notices go out on commit."""
-    # Every write that adds a group or moves its status must call this as well
-    # (`okf/architectures/trace-data.md`).
-    readers = sa.union(
+def _trace_folder_audience(folder_id: UUID) -> sa.CompoundSelect:
+    """Select the folder's owner and stored share recipients."""
+    return sa.union(
         sa.select(TraceFolder.owner_id.label("user_id")).where(
             TraceFolder.folder_id == folder_id, TraceFolder.owner_id.is_not(None)
         ),
         sa.select(TraceFolderShare.user_id).where(
             TraceFolderShare.folder_id == folder_id
         ),
-    ).subquery()
+    )
+
+
+async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
+    """Queue `trace_folder:<id>` and `trace_folders:<user>` for each reader that
+    the rows name when this statement runs; the notices go out on commit."""
+    # Every write that adds a group or moves its status must call this as well
+    # (`okf/architectures/trace-data.md`).
+    readers = _trace_folder_audience(folder_id).subquery()
     subjects = sa.union_all(
         sa.select(sa.literal(f"trace_folder:{folder_id}").label("subject")),
         sa.select((sa.literal("trace_folders:") + readers.c.user_id).label("subject")),
@@ -389,7 +397,7 @@ async def notify_refinement(
     evals_of: str | None = None,
     models_of: str | None = None,
 ) -> None:
-    """Queue workflow, round, eval or model notices for delivery on commit.
+    """Queue workflow, round, card, eval or model notices for delivery on commit.
     A model notice travels with the workflow's notice so the settings re-read once."""
     subjects = [f"refinement_evals:{evals_of}"] if evals_of is not None else []
     if workflow_id is not None:
@@ -397,9 +405,13 @@ async def notify_refinement(
         subjects += [about, *(f"{about}:{name}" for name in rounds)]
     if models_of is not None:
         subjects.append(f"{REFINEMENT_MODELS_SUBJECT}:{models_of}")
-        payload = REFINEMENT_MODEL_NOTICE_PREFIX + json.dumps(subjects)
-        await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload)))
-        return
+        subjects = [REFINEMENT_MODEL_NOTICE_PREFIX + json.dumps(subjects)]
+    if workflow_id is not None:
+        audience = await session.scalars(_trace_folder_audience(workflow_id))
+        subjects.extend(
+            REFINEMENT_CARD_NOTICE_PREFIX + json.dumps([viewer_id, str(workflow_id)])
+            for viewer_id in sorted(audience)
+        )
     changed = sa.func.unnest(text_array(subjects)).column_valued("subject")
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changed)))
 
@@ -630,6 +642,7 @@ class LiveStream:
     subjects: frozenset[str]
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     changed: set[str] = field(default_factory=set)
+    card_workflows: set[UUID] = field(default_factory=set)
     resync: bool = False
     heartbeat: bool = False
     retiring: bool = False
@@ -691,13 +704,40 @@ class LiveWakes:
                 del self._by_subject[subject]
         stream.subjects &= subjects
         stream.changed.intersection_update(stream.subjects)
+        if stream.card_workflows and not any(
+            subject.startswith(f"{REFINEMENT_CARDS_SUBJECT}:")
+            for subject in stream.subjects
+        ):
+            stream.card_workflows.clear()
+
+    def _listening(self, subject: str) -> Iterator[LiveStream]:
+        """Yield the streams still accepting notices on this subject."""
+        for stream in self._by_subject.get(subject, ()):
+            if not (stream.retiring and stream.safe_to_end):
+                yield stream
 
     def notify(self, subject: str) -> None:
         """Mark the subject changed on every stream that subscribed to it."""
-        for stream in self._by_subject.get(subject, ()):
-            if stream.retiring and stream.safe_to_end:
-                continue
+        if subject.startswith(f"{REFINEMENT_CARDS_SUBJECT}:"):
+            return  # Card wakes come only from candidates checked at delivery.
+        for stream in self._listening(subject):
             stream.changed.add(subject)
+            stream.wake.set()
+
+    def _receive_card_candidate(self, payload: str) -> None:
+        """Keep a targeted workflow ID for the stream's delivery-time access check."""
+        try:
+            candidate = json.loads(payload[len(REFINEMENT_CARD_NOTICE_PREFIX) :])
+            if not isinstance(candidate, list):
+                return
+            viewer_id, workflow = candidate
+            if not isinstance(viewer_id, str) or not isinstance(workflow, str):
+                return
+            workflow_id = UUID(workflow)
+        except (TypeError, ValueError):
+            return
+        for stream in self._listening(f"{REFINEMENT_CARDS_SUBJECT}:{viewer_id}"):
+            stream.card_workflows.add(workflow_id)
             stream.wake.set()
 
     def resync(self) -> None:
@@ -751,6 +791,9 @@ class LiveWakes:
             if isinstance(subjects, list) and all(isinstance(s, str) for s in subjects):
                 for subject in subjects:
                     self.notify(subject)
+            return
+        if payload.startswith(REFINEMENT_CARD_NOTICE_PREFIX):
+            self._receive_card_candidate(payload)
             return
         self.notify(payload)
 

@@ -159,8 +159,8 @@ attributed to `web/src/data/task-qa-client.ts` via `qaRequest`'s glued literal.
 STA-1631 adds `POST /refinement/workflows/{workflow_id}/models`. The inventory
 classifies it as a `write`.
 
-STA-1641 adds `GET /refinement/refinements`. The inventory classifies it as an
-`api-read` because no web data client calls it.
+STA-1641 adds `GET /refinement/refinements`. The inventory classifies it as a
+`page-read` once the Refinements page calls it through `web/src/data/refinement-cards-client.ts` (STA-1651).
 
 ## Drift
 

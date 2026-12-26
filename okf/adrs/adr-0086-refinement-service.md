@@ -15,6 +15,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1241"
   - "https://linear.app/standard-environments/issue/STA-1631"
   - "https://linear.app/standard-environments/issue/STA-1641"
+  - "https://linear.app/standard-environments/issue/STA-1651"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -70,6 +71,12 @@ owner and supplies its validation and settings records (decisions 1–3).
 the hosted Refinements list. The app forwards one document per signed batch of readable
 workflows. The service scopes records to the claimed workflows and supplies the card
 groups, draft visibility and actions (decisions 2–3).
+
+[STA-1651](https://linear.app/standard-environments/issue/STA-1651) renders the signed
+list in Evaluations → Refinements. The service selects the groups, text, round order
+and plan to open. The app combines batches by the supplied card timestamp. When
+the service announces a workflow change, the app checks the viewer's listed-workflow
+access before sending a card-list notice on the existing stream (decisions 2–3).
 
 ## Context
 
