@@ -283,7 +283,7 @@ that file as raw text for every harness, codex's rollout tree included, in place
 output (2026-12-24, [ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). It reads the setting
 from the trial's `task.toml` at each publication (`read_task_live_log`). When `config.json` omits
 `agent.name` or sets it to `null` with a structurally valid `module:Class` `agent.import_path`,
-`TrialWatcher` accepts the trial only when the validated absolute `task.path` declares a valid
+`TrialWatcher` accepts the trial only when the absolute `task.path` declares a valid
 `live_log`, publishing that log as `agent_name="unknown"` without importing the module, broadcasting
 `import_path`, or selecting a native file from it. The rest of the path is that
 of any raw log: the same scrubbing, stream limit and move to the grader's output.

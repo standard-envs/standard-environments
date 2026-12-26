@@ -1009,7 +1009,7 @@ bypasses that window and joins the active watcher before the final flush.
 Each publication writes every trial's `.ge-live/` as the worker does (from the log that the task
 names with `live_log`, when it names one: [ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md);
 a Harbor config whose `agent.name` is omitted or `null` with a structurally valid `module:Class`
-`agent.import_path` is accepted by `TrialWatcher` when the validated absolute `task.path` declares
+`agent.import_path` is accepted by `TrialWatcher` when the absolute `task.path` declares
 `live_log`, publishing it with `agent_name="unknown"` without importing or broadcasting
 `import_path`), then
 `LiveRelayPush` mirrors what changed to `jobs/<job>/agent/live/` in the named

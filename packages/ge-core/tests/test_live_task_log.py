@@ -328,14 +328,14 @@ def test_invalid_import_path_or_config_stays_degraded(
 
 
 @pytest.mark.parametrize(
-    "case",
+    ("setting", "task_path", "with_task", "with_toml"),
     [
-        {"setting": ""},
-        {"setting": 'live_log = "verifier/test-stdout.txt"'},
-        {"setting": 'live_log = "../outside.log"'},
-        {"with_task": False},
-        {"task_path": "data/task"},
-        {"with_toml": False},
+        ("", None, True, True),
+        ('live_log = "verifier/test-stdout.txt"', None, True, True),
+        ('live_log = "../outside.log"', None, True, True),
+        ('live_log = "live/combined.log"', None, False, True),
+        ('live_log = "live/combined.log"', "data/task", True, True),
+        ('live_log = "live/combined.log"', None, True, False),
     ],
     ids=[
         "undeclared",
@@ -347,11 +347,20 @@ def test_invalid_import_path_or_config_stays_degraded(
     ],
 )
 def test_import_path_without_declared_live_log_stays_degraded(
-    tmp_path: Path, case: dict[str, object]
+    tmp_path: Path,
+    setting: str,
+    task_path: str | None,
+    with_task: bool,
+    with_toml: bool,
 ) -> None:
     """An import-path-only config stays degraded even when decoy native files exist."""
     output, trial, _task = _watched_trial(
-        tmp_path, {"name": None, "import_path": _IMPORT_PATH}, **case
+        tmp_path,
+        {"name": None, "import_path": _IMPORT_PATH},
+        setting=setting,
+        task_path=task_path,
+        with_task=with_task,
+        with_toml=with_toml,
     )
     (trial / "agent" / "unknown.txt").write_text("decoy unknown")
     (trial / "agent" / "example.txt").write_text("decoy example")
