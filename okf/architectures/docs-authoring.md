@@ -321,6 +321,7 @@ text, Approve and build and Send to the master, what each charges for, and what 
 or an unanswered press shows.
 The plan guide also explains the saved round details, who sees a draft goal,
 when report counts appear and how to retry a failed patch download (STA-1653).
+It identifies the original repository, subfolder and short commit on the plan page (STA-1641).
 Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401) covers
 the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
 retry buttons, what Not published means and the change's download. Its eval paragraph

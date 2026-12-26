@@ -246,6 +246,9 @@ const roundDocumentSchema = z.object({
     z.object({ round: z.string(), id: z.string(), item: z.string().nullable(), text: z.string(), answer: z.string().nullable() }),
   ),
 });
+// The app supplies the saved repository on GET. Comment replies carry the service's records.
+const roundRepositorySchema = z.object({ full_name: z.string(), folder: z.string(), commit: z.string() });
+const roundReadSchema = roundDocumentSchema.extend({ round_repository: roundRepositorySchema.nullish() });
 
 /** A heading a comment can be about: its name, and the line of the text it is on, from 0. */
 export interface PlanPoint {
@@ -277,6 +280,7 @@ export interface PlanComment {
 /** What the page of one round shows. */
 export interface RoundPlan {
   readonly id: string;
+  readonly repository: z.infer<typeof roundRepositorySchema> | undefined;
   readonly createdAt: string | null;
   readonly number: number | undefined;
   readonly tree: string | undefined;
@@ -316,8 +320,7 @@ export interface RoundPlan {
 }
 
 /** The document of one round as the page keeps it. */
-function roundPlanOf(payload: unknown, workflowId: string, roundId: string): RoundPlan {
-  const document = roundDocumentSchema.parse(payload);
+function roundPlanOf(document: z.infer<typeof roundReadSchema>, workflowId: string, roundId: string): RoundPlan {
   const [round] = document.rounds;
   if (document.rounds.length !== 1 || round.id !== roundId || round.workflow !== workflowId) {
     throw new Error("The answer does not match the requested round.");
@@ -330,6 +333,7 @@ function roundPlanOf(payload: unknown, workflowId: string, roundId: string): Rou
   const pull = document.pull_requests?.find(matches);
   return {
     id: round.id,
+    repository: document.round_repository ?? undefined,
     createdAt: round.created_at ?? null,
     number: detail?.number,
     tree: detail?.tree,
@@ -384,14 +388,16 @@ function roundPath(workflowId: string, roundId: string): string {
 
 /** One round's plan and comments. */
 export async function fetchRoundPlan(workflowId: string, roundId: string, signal?: AbortSignal): Promise<RoundPlan> {
-  return roundPlanOf(await datasetJson(roundPath(workflowId, roundId), signal), workflowId, roundId);
+  const document = roundReadSchema.parse(await datasetJson(roundPath(workflowId, roundId), signal));
+  return roundPlanOf(document, workflowId, roundId);
 }
 
 /** Keep *text* as the draft comment on the point *item*; "" removes it. The answer is the round's own read. */
 export async function savePlanComment(workflowId: string, roundId: string, item: string, text: string): Promise<RoundPlan> {
   // Written out, as the REST inventory reads a route's caller from the path's own text.
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/rounds/${encodeURIComponent(roundId)}/comments`;
-  return roundPlanOf(await datasetJson(path, undefined, false, "POST", { item, text }), workflowId, roundId);
+  const document = roundDocumentSchema.parse(await datasetJson(path, undefined, false, "POST", { item, text }));
+  return roundPlanOf(document, workflowId, roundId);
 }
 
 /** A plan's text as a page sends it: *version* is the one it was made from. */

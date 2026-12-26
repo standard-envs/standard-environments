@@ -3,9 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DatasetRequestError } from "./dataset-client";
 import {
   fetchRefinementList,
+  fetchRoundPlan,
   fetchWorkflowRefinement,
   recordsOf,
   resolvedTrackerOf,
+  savePlanComment,
   saveRefinementSetting,
   switchLane,
   withoutStarts,
@@ -143,6 +145,26 @@ function mockFetch(status: number, body: unknown) {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("reads the saved repository from the app round GET and ignores a hosted comment location", async () => {
+  const repository = { full_name: "example/original", folder: "deep/evals", commit: "f".repeat(40) };
+  const body = {
+    format: 1, rounds: [round("run-8")],
+    details: [{ round: "run-8", app_round_id: "4576d795-72b3-5c29-ad66-320a4b334f38", plan_versions: 1 }],
+    plans: [{
+      round: "run-8", approved: null, problem: null, actions: [action("comment", "Comment")],
+      versions: [{ version: 1, source: "draft", at: at(2), withheld: null }],
+    }],
+    plan_texts: [{ round: "run-8", version: 1, text: "### R1 Checkout", points: [{ item: "R1", line: 0 }] }],
+    comments: [], comment_texts: [], pull_requests: [],
+  };
+  const calls = mockFetch(200, { ...body, round_repository: repository });
+  expect((await fetchRoundPlan(WF, "run-8")).repository).toEqual(repository);
+  expect((await savePlanComment(WF, "run-8", "R1", "")).repository).toBeUndefined();
+  expect(calls).toHaveLength(2);
+  mockFetch(200, { ...body, round_repository: null });
+  expect((await fetchRoundPlan(WF, "run-8")).repository).toBeUndefined();
 });
 
 it("preserves tracker order, missing times, full history and exact lane+folder saved_at in one fetch", async () => {
