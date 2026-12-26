@@ -1,0 +1,35 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "antigravity/sta-1679-import-path-live-log"
+  at: "2026-12-26T17:43:58.925076Z"
+  kind: reread
+  status: pass
+  method: "Read lines 985-1050 (Live publication from the agent VM) against watcher.py (_read_candidate, _is_import_path), publisher.py, native_tail.py, vm.py and live_relay.py; rest of note not re-read."
+  details: "STA-1679: document TrialWatcher import-path-only live_log acceptance as agent_name=\"unknown\""
+- note: "okf/runbooks/worker-loop.md"
+  by: "antigravity/sta-1679-import-path-live-log"
+  at: "2026-12-26T17:44:01.025090Z"
+  kind: reread
+  status: pass
+  method: "Read lines 270-330 (live_log paragraph) against watcher.py (_read_candidate, _is_import_path), task_log.py and publisher.py; rest of note not re-read."
+  details: "STA-1679: document TrialWatcher import-path-only live_log acceptance as agent_name=\"unknown\""
+- note: "okf/schemas/task-toml.md"
+  by: "antigravity/sta-1679-import-path-live-log"
+  at: "2026-12-26T17:44:02.836735Z"
+  kind: reread
+  status: pass
+  method: "Read lines 100-170 (Live log section) against watcher.py (_read_candidate, _is_import_path) and task_log.py; rest of note not re-read."
+  details: "STA-1679: note TrialWatcher uses read_task_live_log for import-path-only configs with no extra author step"
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "antigravity/sta-1679-import-path-live-log"
+  at: "2026-12-26T17:44:04.677470Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0097 in full (lines 1-86) against watcher.py (_read_candidate, _is_import_path), task_log.py, publisher.py and native_tail.py."
+  details: "STA-1679: confirmed ADR-0097 line 54 already covers module:Class launchers; no ADR edit needed"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1679-import-path-live-log"
+  at: "2026-12-26T17:44:06.732388Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched with rg for task-format|live_log|live log (0 matches); 784-line body not re-read."
+  details: "STA-1679: named only via dependency on services/api/src/ge_api/docs_seed/task-format.json"

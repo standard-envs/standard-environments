@@ -14,6 +14,7 @@ from uuid import UUID
 
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.live.publisher import LiveTrialPublisher
+from ge_core.live.task_log import read_task_live_log
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -290,18 +291,46 @@ def _read_candidate(
         os.close(trial_fd)
 
     agent = config.get("agent")
-    if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
+    if not isinstance(agent, dict):
         return _TrialCandidate(output_dir / name, None, None)
     model_name = agent.get("model_name")
     if model_name is not None and not isinstance(model_name, str):
         return _TrialCandidate(output_dir / name, None, None)
     task = config.get("task")
     task_path = task.get("path") if isinstance(task, dict) else None
-    return _TrialCandidate(
-        output_dir / name,
-        agent["name"],
-        model_name,
-        task_dir=_absolute_task_dir(task_path),
+    task_dir = _absolute_task_dir(task_path)
+    agent_name = agent.get("name")
+    if isinstance(agent_name, str):
+        return _TrialCandidate(
+            output_dir / name,
+            agent_name,
+            model_name,
+            task_dir=task_dir,
+        )
+    if (
+        agent_name is None
+        and _is_import_path(agent.get("import_path"))
+        and read_task_live_log(task_dir) is not None
+    ):
+        # Reuse the unavailable-agent sentinel without broadcasting import_path.
+        return _TrialCandidate(
+            output_dir / name,
+            "unknown",
+            model_name,
+            task_dir=task_dir,
+        )
+    return _TrialCandidate(output_dir / name, None, None)
+
+
+def _is_import_path(value: Any) -> bool:
+    """Check Harbor's `module:Class` syntax without importing the target."""
+    if not isinstance(value, str):
+        return False
+    module_name, separator, class_name = value.partition(":")
+    return (
+        separator == ":"
+        and all(part.isidentifier() for part in module_name.split("."))
+        and class_name.isidentifier()
     )
 
 
