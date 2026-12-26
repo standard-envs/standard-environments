@@ -83,7 +83,7 @@ PS = "\n".join(
 LOGS = "".join(f"log line {n}\n" for n in range(40))
 
 
-async def test_a_failed_start_keeps_each_service_and_a_down_ones_last_lines(
+async def test_a_failed_start_keeps_each_service_and_a_down_ones_whole_log(
     tmp_path, monkeypatch
 ):
     """One `ps`, logs for the unhealthy service alone, and Harbor's error unchanged."""
@@ -109,12 +109,12 @@ async def test_a_failed_start_keeps_each_service_and_a_down_ones_last_lines(
 
     assert raised.value is failure
     assert [command[0] for command in calls] == ["ps", "logs"]
-    assert calls[1][-1] == "observer"
+    assert calls[1] == ["logs", "--no-color", "--no-log-prefix", "observer"]
     main, seed, observer = report(env)["containers"]
     assert (main["service"], main["up"], main["log"]) == ("main", True, [])
     assert (seed["service"], seed["up"], seed["log"]) == ("seed", True, [])
     assert (observer["up"], observer["health"]) == (False, "unhealthy")
-    assert observer["log"] == [f"log line {n}" for n in range(20, 40)]
+    assert observer["log"] == [f"log line {n}" for n in range(40)]
 
 
 async def test_a_start_harbor_cuts_off_at_its_limit_is_still_recorded(
@@ -152,14 +152,17 @@ async def test_a_start_harbor_cuts_off_at_its_limit_is_still_recorded(
     ("failure", "kept"),
     [
         (
-            RuntimeError(f"Docker compose command failed. Stdout: {LOGS}"),
-            [f"log line {n}" for n in range(20, 40)],
+            RuntimeError(f"Docker compose command failed.\n{LOGS}"),
+            [
+                "Docker compose command failed.",
+                *(f"log line {n}" for n in range(40)),
+            ],
         ),
         (asyncio.CancelledError(), ["CancelledError"]),
     ],
     ids=["build-failed", "cut-off"],
 )
-async def test_a_start_that_fails_before_any_container_keeps_its_last_lines(
+async def test_a_start_that_fails_before_any_container_keeps_its_whole_error(
     tmp_path, monkeypatch, failure, kept
 ):
     """A build or early Compose failure leaves nothing for `ps` to list."""
@@ -236,7 +239,7 @@ async def test_a_refused_compose_file_is_a_start_that_failed(tmp_path, kind):
 
     [row] = report(env)["containers"]
     assert row["state"] == "did not start"
-    assert row["log"] == str(raised.value).splitlines()[-20:]
+    assert row["log"] == str(raised.value).splitlines()
 
 
 @pytest.mark.parametrize("works", [False, True], ids=["failed", "working"])
@@ -305,7 +308,7 @@ async def test_a_record_that_fails_leaves_the_start_as_it_was(tmp_path, monkeypa
     [(1, HealthcheckError), (TIMED_OUT, RuntimeError)],
     ids=["failed", "ended-by-its-time-limit"],
 )
-async def test_a_startup_step_that_fails_keeps_its_last_output_lines(
+async def test_a_startup_step_that_fails_keeps_its_whole_output(
     tmp_path, monkeypatch, answer, raised
 ):
     """Harbor drops the step's output, and a timed-out command returns none at all."""
@@ -320,7 +323,7 @@ async def test_a_startup_step_that_fails_keeps_its_last_output_lines(
 
     startup = report(env)["startup"]
     assert startup["passed"] is False
-    assert startup["log"] == [f"log line {n}" for n in range(20, 40)]
+    assert startup["log"] == [f"log line {n}" for n in range(40)]
     assert startup["error"]
 
 
@@ -370,9 +373,7 @@ async def test_a_cancelled_command_is_recorded_with_a_reason(
 async def test_a_declared_collector_keeps_its_exit_and_message(tmp_path, monkeypatch):
     """Harbor only warns on a failed collector; a command that is none is not kept."""
     env = environment(tmp_path, COLLECT)
-    message = ExecResult(
-        stdout="Incomplete observer export. Missing x\n", return_code=3
-    )
+    message = ExecResult(stdout=f"Missing x\n{LOGS}", return_code=3)
     compose(monkeypatch, env, {"exec": message})
 
     await env.service_exec("ls /", service="observer")
@@ -385,7 +386,7 @@ async def test_a_declared_collector_keeps_its_exit_and_message(tmp_path, monkeyp
             "command": "sh /collect.sh",
             "exit_code": 3,
             "error": None,
-            "log": ["Incomplete observer export. Missing x"],
+            "log": ["Missing x", *(f"log line {n}" for n in range(40))],
         }
     ]
 

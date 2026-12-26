@@ -19,11 +19,6 @@ from ge_core.harbor.regrade_policy import (
 )
 from ge_core.task_tree import TaskPath
 
-#: The lines shown per container, start-up step and collector; the run is not limited.
-#: Review finding (PR 4737, a cap under Code rule 12) shown invalid: the record is a
-#: summary, the end of each output, and it is stored in the trial's row, where a
-#: container's whole log does not belong.
-SHOWN_LINES = 20
 #: A one-shot deadline for the commands that only read what happened.
 RECORD_TIMEOUT_SEC = 30
 #: The trial payload key ingest keeps the report under.
@@ -43,11 +38,11 @@ def report_path(trial_dir: Path, session_id: str) -> Path:
     return trial_dir / f"{_PREFIX}{session_id.replace('/', '-')}.json"
 
 
-def last_lines(chunks: Iterable[str]) -> list[str]:
-    """The last `SHOWN_LINES` lines of command output."""
-    # Review (PR 4737), declined: no byte cap on a long line, as no measured or
-    # experienced incident asks for one (CLAUDE.md Code rule 12).
-    return "".join(chunks).splitlines()[-SHOWN_LINES:]
+def output_lines(chunks: Iterable[str]) -> list[str]:
+    """Command output as lines, all of it."""
+    # Review (PR 4737), declined: no cap on the lines or their length, as no measured
+    # or experienced incident asks for one (CLAUDE.md Code rule 12).
+    return "".join(chunks).splitlines()
 
 
 def compose_containers(output: str) -> list[dict[str, Any]]:
@@ -91,7 +86,7 @@ def not_started(error: BaseException) -> dict[str, Any]:
         "health": "",
         "exit_code": None,
         "up": False,
-        "log": last_lines([str(error) or type(error).__name__]),
+        "log": output_lines([str(error) or type(error).__name__]),
     }
 
 

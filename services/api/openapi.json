@@ -12643,7 +12643,7 @@
         "type": "object"
       },
       "GateStartContainerRead": {
-        "description": "One container after the start; *log* holds its last lines if it is not up.",
+        "description": "One container after the start; *log* holds its whole log if it is not up.",
         "properties": {
           "exit_code": {
             "anyOf": [

@@ -366,7 +366,7 @@ class QualityCheckReportRead(BaseModel):
 
 
 class GateStartContainerRead(BaseModel):
-    """One container after the start; *log* holds its last lines if it is not up."""
+    """One container after the start; *log* holds its whole log if it is not up."""
 
     service: str
     state: str

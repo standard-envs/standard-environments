@@ -625,6 +625,9 @@ async def get_task_start_sheet(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     # A task page's own slots: a very large task takes seconds of processor time.
+    # Review finding (PR 4734) shown invalid: no per-user limit on waiting sheets, as
+    # the task page's read waits in these slots too and no incident asks for a cap or
+    # a refusal (CLAUDE.md Code rules 12 and 14).
     async with _projection_semaphore():
         lines = await stored_start_sheet(session, principal.user_id, storage, digest)
     return StartSheetRead(lines=lines)

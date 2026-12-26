@@ -4,7 +4,6 @@ record what the start did beside the trial (`start_report`)."""
 import asyncio
 import json
 import os
-from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -27,11 +26,10 @@ from ge_core.harbor.compose_networks import (
 )
 from ge_core.harbor.start_report import (
     RECORD_TIMEOUT_SEC,
-    SHOWN_LINES,
     collect_hooks,
     compose_containers,
-    last_lines,
     not_started,
+    output_lines,
     report_path,
 )
 
@@ -161,12 +159,12 @@ class GuardedDockerEnvironment(DockerEnvironment):
         self, healthcheck: HealthcheckConfig | None = None
     ) -> None:
         """Run the start-up step as Harbor does, noting whether it passed and, if not,
-        its last output lines, which Harbor drops."""
+        its whole output, which Harbor drops."""
         if healthcheck is None and self.task_env_config.healthcheck is None:
             return
         # Review finding shown invalid: Harbor ends a trial at a failed step's
         # healthcheck (multi_step.py), so a later pass never replaces a failure.
-        with self._last_output() as lines:
+        with self._kept_output() as lines:
             try:
                 await super().run_healthcheck(healthcheck)
             except BaseException as exc:
@@ -174,7 +172,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
                     startup={
                         "passed": False,
                         "error": str(exc) or type(exc).__name__,
-                        "log": last_lines(lines),
+                        "log": output_lines(lines),
                     }
                 )
                 raise
@@ -189,7 +187,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
         if hook not in await asyncio.to_thread(collect_hooks, root / "task.toml"):
             return await super().service_exec(command, service=service, **kwargs)
         entry = {"service": hook[0], "command": command, "exit_code": None}
-        with self._last_output() as lines:
+        with self._kept_output() as lines:
             try:
                 result = await super().service_exec(command, service=service, **kwargs)
             except BaseException as exc:
@@ -202,10 +200,10 @@ class GuardedDockerEnvironment(DockerEnvironment):
         return result
 
     @contextmanager
-    def _last_output(self) -> Iterator[deque[str]]:
-        """Keep the last output lines of the commands run inside, as they stream, so a
-        command ended by its time limit still has them."""
-        lines: deque[str] = deque(maxlen=SHOWN_LINES)
+    def _kept_output(self) -> Iterator[list[str]]:
+        """Keep the output of the commands run inside, as it streams, so a command
+        ended by its time limit still has it."""
+        lines: list[str] = []
 
         async def keep(chunk: str, _stream: str) -> None:
             """Hold one line Harbor read from the command."""
@@ -214,13 +212,13 @@ class GuardedDockerEnvironment(DockerEnvironment):
         with self.scoped_output_callback(keep):
             yield lines
 
-    def _note_collector(self, entry: dict[str, Any], lines: deque[str]) -> None:
+    def _note_collector(self, entry: dict[str, Any], lines: list[str]) -> None:
         """Add one collect hook's outcome to the report."""
         done = self._start_report.get("collectors", [])
-        self._note(collectors=[*done, {**entry, "log": last_lines(lines)}])
+        self._note(collectors=[*done, {**entry, "log": output_lines(lines)}])
 
     async def _note_containers(self) -> None:
-        """One `ps` after a start, with the last log lines of each service not up."""
+        """One `ps` after a start, with the whole log of each service not up."""
         try:
             listed = await self._run_docker_compose_command(
                 ["ps", "--all", "--format", "json"],
@@ -239,7 +237,6 @@ class GuardedDockerEnvironment(DockerEnvironment):
                             "logs",
                             "--no-color",
                             "--no-log-prefix",
-                            f"--tail={SHOWN_LINES}",
                             container["service"],
                         ],
                         check=False,
@@ -249,7 +246,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
                     # A time limit raises despite `check=False`; the row stays.
                     self.logger.warning("could not read a log", exc_info=True)
                     continue
-                container["log"] = last_lines([logs.stdout or ""])
+                container["log"] = output_lines([logs.stdout or ""])
         except Exception:
             self.logger.warning("could not record the containers", exc_info=True)
             return

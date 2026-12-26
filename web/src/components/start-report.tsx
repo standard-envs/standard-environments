@@ -68,7 +68,7 @@ function Part({ title, empty, children }: { title: string; empty: boolean; child
   );
 }
 
-/** One line of a part, with the last output lines under a failed one. */
+/** One line of a part, with the whole output under a failed one. */
 function Item({
   name,
   ok,

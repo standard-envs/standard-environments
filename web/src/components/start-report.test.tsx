@@ -1,4 +1,4 @@
-/** STA-1574: a run's start, part by part, with the last lines of what failed. */
+/** STA-1574: a run's start, part by part, with the output of what failed. */
 
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -24,7 +24,7 @@ function part(name: string) {
 }
 
 describe("StartReport", () => {
-  it("says which part failed and shows that part's last lines", () => {
+  it("says which part failed and shows that part's output", () => {
     render(<StartReport start={startWireSchema.parse(WIRE)} />);
 
     expect(part("Containers").getByText("healthy")).toBeTruthy();

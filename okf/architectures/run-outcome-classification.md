@@ -3305,19 +3305,20 @@ task's own record is `.ge-start-<trial>__env.json` in the agent machine's trial 
 one is a grader's, and without the task's own there is no start at all. A file holds three things:
 
 - each Compose service from one `ps` after the start, one that failed or was cancelled included, with
-  the last 20 log lines of a service that is neither running (healthy, or with no health check) nor
+  the whole log of a service that is neither running (healthy, or with no health check) nor
   exited 0. A start that raised with no service listed (a Compose file our check refuses, an image
   recipe or Compose build that fails, an early Compose failure, or a `ps` that failed) gets one row
-  instead, `environment`, `did not start`, with the last 20 lines of the error
+  instead, `environment`, `did not start`, with the whole error
   (`start_report.not_started`). A log that cannot be read is left empty and its row stays;
-- the `[environment.healthcheck]` step: passed, or its error and last 20 output lines, a step ended by
+- the `[environment.healthcheck]` step: passed, or its error and whole output, a step ended by
   its time limit included;
-- each declared `[[verifier.collect]]` command's exit or error and last 20 lines.
+- each declared `[[verifier.collect]]` command's exit or error and whole output.
 
 Only the task environment's start-up step is shown; a grader's own is not. Recording changes nothing
-Harbor raises or returns, and a failure to record is only logged. The rest
-of a container's log and of the start-up step's output is not kept. A collector that exits nonzero has
-its whole output in `trial.log`.
+Harbor raises or returns, and a failure to record is only logged.
+No log or output is shortened, in the record, the stored trial, the API's answers or on the page, where a
+long one scrolls in its box (decided 2026-12-26). Ingest reads each file under the shared limit for a
+trial's JSON (`safe_read.MAX_INGEST_JSON_BYTES`, 64 MiB); a larger one counts as no record.
 
 Ingest (`services/api/src/ge_api/services/results.py`) reads the files from the trial folder, on GCP
 Batch from both the agent's and the grader's, and keeps the result as `harbor_payload["_ge_start"]`,

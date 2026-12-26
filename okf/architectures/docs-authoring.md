@@ -465,7 +465,7 @@ when it reads `—`, and the benchmark guide's `benchmarks-open-a-benchmark-rows
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-team-why` paragraph says what a team trial shows about
 why it ended, a failed seat and its messages, and who sees each; `read-a-trial-no-trajectory` leaves team trials out.
 Since STA-1574 (2026-12-24) the Validate and push guide's What the start did section says where a gate
-run's start shows, its three parts, who sees it, what is not kept and which lanes record it.
+run's start shows, its three parts, who sees it, that each log is kept whole and which lanes record it.
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an
 error with Retry, and keeps a known grade when only a regrade or the grading details cannot be read.
 Its `read-a-trial-traces-unread-p` paragraph says Traces shows a file list it cannot read as an error with Retry, and keeps one already shown.
