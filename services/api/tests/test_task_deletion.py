@@ -209,7 +209,7 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
 
     from ge_api.services import task_deletion
 
-    held, spared = uuid4(), uuid4()
+    held = uuid4()
     session = AsyncMock()
     session.scalars.side_effect = [[], ["benchmark:held:deployment:local"], [held]]
     session.execute.return_value = Mock(all=Mock(return_value=[]))
@@ -229,7 +229,27 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
         for item in (value if isinstance(value, list) else [value])
     ]
     assert held in bound
-    assert spared not in bound
+
+
+async def test_version_removal_skips_the_reset_when_no_scope_held_it(monkeypatch):
+    """No captured pin of the deleted version means no surviving pin is reset."""
+    from unittest.mock import AsyncMock, Mock
+
+    from ge_api.services import task_deletion
+
+    session = AsyncMock()
+    session.scalars.side_effect = [[], []]
+    session.execute.return_value = Mock(all=Mock(return_value=[]))
+    monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
+    monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
+    task = Task(task_id=uuid4(), org="acme", name="report", version=2)
+    await task_deletion.remove_version(session, task, [])
+    assert [
+        call.args[0]
+        for call in session.execute.await_args_list
+        if isinstance(call.args[0], sa.Update)
+        and getattr(call.args[0].table, "name", None) == "run_group_tasks"
+    ] == []
 
 
 async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch):

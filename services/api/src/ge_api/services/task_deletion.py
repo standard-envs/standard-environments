@@ -446,6 +446,30 @@ async def remove_version(
             .order_by(CustomBenchmark.benchmark_id)
         )
     )
+    # Read before anything removes a pin: a group holding only this version is
+    # deleted below, and a draft revision that made one private cascades with it.
+    affected_scopes = list(
+        await session.scalars(
+            sa.select(scope_key())
+            .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+            .where(
+                RunGroupTask.task_id == task_id,
+                RunGroupTask.review_snapshot.is_not(None),
+            )
+            .distinct()
+        )
+    )
+    affected_groups = (
+        list(
+            await session.scalars(
+                sa.select(RunGroup.group_id)
+                .where(scope_key().in_(affected_scopes))
+                .distinct()
+            )
+        )
+        if affected_scopes
+        else []
+    )
     await _shrink_run_groups(session, task_id)
     # Membership changed, as `set_member_order` and the other member paths record.
     await session.execute(
@@ -464,33 +488,6 @@ async def remove_version(
     # Review (PR 844) asked to refuse archived memberships: no route unarchives, so a
     # refusal would strand the version for good; the preview counts every membership,
     # and the runs the archived benchmark showed go with the version either way.
-    # Read before the pins go: a group's review scope is what it is while this
-    # version's slot is in it, and the delete below can change it, since a draft
-    # revision that made the group private cascades away with the slot.
-    affected_scopes = list(
-        await session.scalars(
-            sa.select(scope_key())
-            .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-            .where(
-                RunGroupTask.task_id == task_id,
-                RunGroupTask.review_snapshot.is_not(None),
-            )
-            .distinct()
-        )
-    )
-    # The groups too: after the delete a group's scope key can change, so the
-    # reset matches the groups captured now rather than a key read later.
-    affected_groups = (
-        list(
-            await session.scalars(
-                sa.select(RunGroup.group_id)
-                .where(scope_key().in_(affected_scopes))
-                .distinct()
-            )
-        )
-        if affected_scopes
-        else []
-    )
     for model in CLEARED:
         await session.execute(sa.delete(model).where(model.task_id == task_id))
     # The rounds that held this version left with its slots, so the surviving
