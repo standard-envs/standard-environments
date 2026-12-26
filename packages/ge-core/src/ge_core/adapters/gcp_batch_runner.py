@@ -4329,6 +4329,8 @@ class GcpBatchRunner:
 
         if cancel_at is not None:
             if view.state == CANCELLED:
+                record = await self._with_preemptions(typed, typed.live(), view)
+                typed = _with_record(typed, record)
                 return await self._finish_group_grader_cancel(typed, cancel_at)
             if view.state in LIVE_STATES:
                 typed, waiting = await self._cancel_unstarted_grader(
@@ -4402,6 +4404,8 @@ class GcpBatchRunner:
                     # The final check saw the job running before we sent anything.
                     typed = typed.model_copy(update={"pause_cancel_requested_at": None})
             if typed.pause_cancel_requested_at is not None and view.state == CANCELLED:
+                record = await self._with_preemptions(typed, typed.live(), view)
+                typed = _with_record(typed, record)
                 return await self._finish_pause_cancel(typed, observer)
             if (
                 typed.pause_cancel_requested_at is not None
@@ -4687,6 +4691,8 @@ class GcpBatchRunner:
             view = await self._get_job(job_name)
         typed = _with_record(typed, await self._looked(record, view))
         if view.state == CANCELLED:
+            record = await self._with_preemptions(typed, typed.live(), view)
+            typed = _with_record(typed, record)
             return await self._terminal(typed, RunStatus.CANCELLED, None)
         await self._write_handle(typed)
         return self._run_handle(

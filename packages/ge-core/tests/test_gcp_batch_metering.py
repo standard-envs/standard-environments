@@ -515,3 +515,35 @@ async def test_standard_phase_skips_preemption_reads_and_spot_fails_open(
     assert ending.completed is True
     assert ending.preempted_slices == []
     assert ending.running_at == h2.now
+
+
+async def test_direct_cancel_captures_preempted_spot_slices(tmp_path: Path) -> None:
+    """`cancel()` observing CANCELLED immediately still records prior 50001 slices."""
+    from ge_core.gcp_batch.client import PreemptedSlice, TaskPreemptions
+
+    h, _ = _metered(tmp_path)
+    h.settings = h.settings.model_copy(update={"provisioning_model": "SPOT"})
+    h.runner._settings = h.settings
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    ran1 = h.now
+    preempt1 = ran1 + timedelta(minutes=4)
+    ran2 = ran1 + timedelta(minutes=6)
+    h.batch.preemptions[agent] = TaskPreemptions(
+        preempted_slices=(PreemptedSlice(ran1, preempt1),),
+        final_preempted=False,
+        final_running_at=ran2,
+    )
+    h.batch.set_state(agent, RUNNING, at=ran1)
+    handle = await h.runner.status(handle)
+    cancelled = await h.runner.cancel(handle)
+
+    assert cancelled.status.value == "cancelled"
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.agent is not None
+    assert typed.agent.final_running_at == ran2
+    assert [(s.running_at, s.ended_at) for s in typed.agent.preempted_slices] == [
+        (ran1, preempt1)
+    ]
+    assert h.batch.preemption_reads == [f"{agent}/taskGroups/group0"]
