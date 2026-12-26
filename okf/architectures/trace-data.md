@@ -1325,7 +1325,17 @@ cuts that list short, the picker says so and offers only the whole repository.
 The row also shows what the refinement service knows (STA-1393,
 `web/src/components/workflow-refinement.tsx`): the workflow's status and counts, and on
 each lane its status, counts, grouping and On switch. `web/src/data/refinement-client.ts`
-is the one place the service's records become front-end types. The list is read once for
+is the one place the service's records become front-end types. On a workflow detail read
+(STA-1645), it parses each run's optional `saved_at` (`savedAt`, null when omitted) and
+the optional `tracker` list (`round`, `role`, `phase`, `at`, `queued_at`, `pr_url`),
+keeping unknown role or phase strings and ignoring unknown extra fields. `recordsOf`
+distinguishes an omitted `tracker` (`null` on list seeds, older details or unseen
+workflows) from an empty `tracker` (`[]`), filters tracker rows to the requested
+workflow's `rounds` by id in service order while keeping full round history, and
+`withoutStarts` keeps `tracker` while stripping start actions. `resolvedTrackerOf` joins
+those rows against the same records' filtered rounds by id and, for non-master rounds
+(`kind !== "master"`), to the matching run by exact lane and folder so each row keeps that
+run's `savedAt` even when another run was saved later. The list is read once for
 the page; each row then re-reads its own workflow on its `refinement:<id>` subject. Only
 the owner gets controls. "Hide the lanes that are off" keeps a lane with a run still
 going, a round still working or a plan waiting for review, and hides nothing before the

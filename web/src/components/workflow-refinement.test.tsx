@@ -644,7 +644,7 @@ it.each([
   const agent = { cli: "claude", model: "made-up-model", effort: "high" };
   const lane = { kind: "lane", run: null, group: null, sources: [] };
   const rounds = [{ ...lane, id: "run-1", lane: "mac", status, createdAt: null, retryOf: null, agent, stages: [], failure: null, retryBuild: null, retryPullRequest: null }];
-  expect(hideable({ name: "mac", runs: [] }, { workflow: null, lanes: [], runs: [], rounds })).toBe(left);
+  expect(hideable({ name: "mac", runs: [] }, { workflow: null, lanes: [], runs: [], rounds, tracker: null })).toBe(left);
 });
 
 it("keeps an off lane listed while the group holds its plan or an unfinished master drew from it", () => {
@@ -667,13 +667,14 @@ it("keeps an off lane listed while the group holds its plan or an unfinished mas
     runs: [],
     // docs' master waits for review; mobile's has its pull request.
     rounds: [master("m1", "plan_ready", "docs"), master("m0", "pr_opened", "mobile")],
+    tracker: null,
   };
   expect(["billing", "docs", "mobile"].map((name) => hideable({ name, runs: [] }, records))).toEqual([false, false, true]);
 });
 
 it("keeps an off lane visible when hasOpenRun is true even if its newest run ended", () => {
   const ended = [{ ended_at: "2026-12-22T01:00:00Z" }];
-  const records = { workflow: null, lanes: [], runs: [], rounds: [] };
+  const records = { workflow: null, lanes: [], runs: [], rounds: [], tracker: null };
   expect(hideable({ name: "older-open", runs: ended, hasOpenRun: true }, records)).toBe(false);
   expect(hideable({ name: "all-ended", runs: ended, hasOpenRun: false }, records)).toBe(true);
   expect(hideable({ name: "newest-open", runs: [{ ended_at: null }], hasOpenRun: true }, records)).toBe(false);

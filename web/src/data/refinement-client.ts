@@ -73,6 +73,7 @@ const runSchema = z.object({
   workflow: z.string(),
   lane: z.string(),
   name: z.string(),
+  saved_at: z.string().nullable().optional(),
   importing_since: z.string().nullable(),
   waiting: noteSchema,
   round: z.string().nullable(),
@@ -115,12 +116,22 @@ const roundSchema = z.object({
   failure: noteSchema,
   actions: z.array(actionSchema),
 });
-/** One document of the service. The list of workflows answers no runs and no rounds. */
+/** A service-selected tracker row; unknown roles and phases stay as their words. */
+const trackerRowSchema = z.object({
+  round: z.string(),
+  role: z.string(),
+  phase: z.string().nullable(),
+  at: z.string().nullable(),
+  queued_at: z.string().nullable(),
+  pr_url: z.string().nullable(),
+});
+/** One document of the service. The list of workflows answers no runs, rounds or tracker. */
 const documentSchema = z.object({
   workflows: z.array(workflowSchema),
   lanes: z.array(laneSchema),
   runs: z.array(runSchema).optional(),
   rounds: z.array(roundSchema).optional(),
+  tracker: z.array(trackerRowSchema).optional(),
 });
 
 const settingModelSchema = z.object({
@@ -513,6 +524,8 @@ export interface RefinementRun {
   readonly lane: string;
   /** The run's folder, which is what the service knows it by; the app's run has a name of its own. */
   readonly folder: string;
+  /** When the service saved the run, or null on older payloads that omit it. */
+  readonly savedAt: string | null;
   /** Since when its traces are being imported for a round; null otherwise. */
   readonly importingSince: string | null;
   readonly waiting: Reason | null;
@@ -567,6 +580,24 @@ export interface RefinementRound {
   readonly retryPullRequest: RefinementAction | null;
 }
 
+/** One service-selected row in a workflow's tracker, kept in service order. */
+export interface RefinementTrackerRow {
+  readonly round: string;
+  readonly role: string;
+  readonly phase: string | null;
+  readonly at: string | null;
+  readonly queuedAt: string | null;
+  readonly prUrl: string | null;
+}
+
+/** One tracker row joined to its round and, for a non-master round, its matching run record. */
+export interface ResolvedTrackerRow {
+  readonly entry: RefinementTrackerRow;
+  readonly round: RefinementRound;
+  readonly run: RefinementRun | null;
+  readonly runSavedAt: string | null;
+}
+
 /** What the service holds of one workflow. */
 export interface WorkflowRecords {
   /** Null until a run of it has ended or something was saved for it. */
@@ -575,6 +606,8 @@ export interface WorkflowRecords {
   /** Runs and rounds are null on records taken from the list, which answers neither. */
   readonly runs: readonly RefinementRun[] | null;
   readonly rounds: readonly RefinementRound[] | null;
+  /** Service-selected tracker rows; null when omitted (list, unseen or older detail), empty when none selected. */
+  readonly tracker: readonly RefinementTrackerRow[] | null;
 }
 
 /** *records* with nothing that starts a job; an owner may still turn off a lane that is on. */
@@ -584,7 +617,24 @@ export function withoutStarts(records: WorkflowRecords): WorkflowRecords {
     lanes: records.lanes.map((lane) => (lane.on ? lane : { ...lane, switchAction: null })),
     runs: records.runs && records.runs.map((run) => ({ ...run, refine: null })),
     rounds: records.rounds && records.rounds.map((round) => ({ ...round, retryBuild: null, retryPullRequest: null })),
+    tracker: records.tracker,
   };
+}
+
+/** Join *records*'s tracker rows to its filtered rounds by id and non-master runs by lane and folder. */
+export function resolvedTrackerOf(records: WorkflowRecords): readonly ResolvedTrackerRow[] | null {
+  if (records.tracker === null || records.rounds === null) return null;
+  const roundById = new Map(records.rounds.map((round) => [round.id, round]));
+  const runs = records.runs ?? [];
+  return records.tracker.flatMap((entry) => {
+    const round = roundById.get(entry.round);
+    if (!round) return [];
+    const run =
+      round.kind !== "master" && round.lane !== null && round.run !== null
+        ? (runs.find((each) => each.lane === round.lane && each.folder === round.run) ?? null)
+        : null;
+    return [{ entry, round, run, runSavedAt: run?.savedAt ?? null }];
+  });
 }
 
 /** *plan* to read, with none of its buttons. */
@@ -656,6 +706,66 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
   const workflow = documents.flatMap((each) => each.workflows).find((each) => each.id === workflowId);
   const lanes = documents.flatMap((each) => each.lanes).filter((lane) => lane.workflow === workflowId);
   const full = documents.every((each) => each.runs !== undefined && each.rounds !== undefined);
+  const runs = full
+    ? documents.flatMap((each) => each.runs ?? []).filter((run) => run.workflow === workflowId).map((run) => ({
+        lane: run.lane,
+        folder: run.name,
+        savedAt: run.saved_at ?? null,
+        importingSince: run.importing_since,
+        waiting: reasonOf(run.waiting),
+        round: run.round,
+        rounds: run.rounds,
+        finished: run.finished,
+        refined: run.refined,
+        refine: actionOf(run.actions, "refine"),
+        mark: actionOf(run.actions, "mark_refined"),
+        refinedBy: run.refined_by,
+        refinedAt: run.refined_at,
+        traceFiles: run.trace_files,
+        outcomes: run.outcomes,
+        board: run.board?.summary ?? null,
+      }))
+    : null;
+  const rounds = full
+    ? documents.flatMap((each) => each.rounds ?? []).filter((round) => round.workflow === workflowId).map((round) => ({
+        id: round.id,
+        kind: round.kind,
+        run: round.run,
+        runName: round.run_name,
+        group: round.group,
+        sources: round.sources.map((source) => ({
+          lane: source.lane,
+          run: source.run,
+          runName: source.run_name,
+          round: source.round,
+        })),
+        lane: round.lane,
+        status: round.status,
+        createdAt: round.created_at,
+        retryOf: round.retry_of,
+        agent: round.agent,
+        stages: stagesOf(round.stages),
+        failure: reasonOf(round.failure),
+        retryBuild: actionOf(round.actions, "retry_build"),
+        retryPullRequest: actionOf(round.actions, "retry_pull_request"),
+      }))
+    : null;
+  const matching = full ? documents.filter((each) => each.workflows.some((eachWorkflow) => eachWorkflow.id === workflowId)) : [];
+  const roundIds = rounds ? new Set(rounds.map((round) => round.id)) : null;
+  const tracker =
+    roundIds && matching.some((each) => each.tracker !== undefined)
+      ? matching
+          .flatMap((each) => each.tracker ?? [])
+          .filter((row) => roundIds.has(row.round))
+          .map((row) => ({
+            round: row.round,
+            role: row.role,
+            phase: row.phase,
+            at: row.at,
+            queuedAt: row.queued_at,
+            prUrl: row.pr_url,
+          }))
+      : null;
   return {
     workflow: workflow
       ? {
@@ -681,49 +791,9 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
       switchAction: actionOf(lane.actions, "switch"),
       groupAction: actionOf(lane.actions, "group"),
     })),
-    runs: full
-      ? documents.flatMap((each) => each.runs ?? []).filter((run) => run.workflow === workflowId).map((run) => ({
-          lane: run.lane,
-          folder: run.name,
-          importingSince: run.importing_since,
-          waiting: reasonOf(run.waiting),
-          round: run.round,
-          rounds: run.rounds,
-          finished: run.finished,
-          refined: run.refined,
-          refine: actionOf(run.actions, "refine"),
-          mark: actionOf(run.actions, "mark_refined"),
-          refinedBy: run.refined_by,
-          refinedAt: run.refined_at,
-          traceFiles: run.trace_files,
-          outcomes: run.outcomes,
-          board: run.board?.summary ?? null,
-        }))
-      : null,
-    rounds: full
-      ? documents.flatMap((each) => each.rounds ?? []).filter((round) => round.workflow === workflowId).map((round) => ({
-          id: round.id,
-          kind: round.kind,
-          run: round.run,
-          runName: round.run_name,
-          group: round.group,
-          sources: round.sources.map((source) => ({
-            lane: source.lane,
-            run: source.run,
-            runName: source.run_name,
-            round: source.round,
-          })),
-          lane: round.lane,
-          status: round.status,
-          createdAt: round.created_at,
-          retryOf: round.retry_of,
-          agent: round.agent,
-          stages: stagesOf(round.stages),
-          failure: reasonOf(round.failure),
-          retryBuild: actionOf(round.actions, "retry_build"),
-          retryPullRequest: actionOf(round.actions, "retry_pull_request"),
-        }))
-      : null,
+    runs,
+    rounds,
+    tracker,
   };
 }
 

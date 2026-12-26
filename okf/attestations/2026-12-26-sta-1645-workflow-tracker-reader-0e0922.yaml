@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1645-workflow-tracker-reader"
+  at: "2026-12-26T10:19:00.467534Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow refinement reader passage (okf/architectures/trace-data.md lines 1325-1343) against rebased web/src/data/refinement-client.ts (lines 70-145, 605-785) and web/src/data/refinement-client.test.ts. The rest of trace-data.md was not re-read."
+  details: "Documented optional tracker row parsing, run saved_at preservation, absent-vs-empty distinction, workflow/round and lane/folder resolution in resolvedTrackerOf, and withoutStarts preservation in web/src/data/refinement-client.ts (STA-1645, rebased onto origin/main 2af87d363)."
