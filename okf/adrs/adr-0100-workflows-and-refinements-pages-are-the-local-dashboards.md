@@ -34,30 +34,30 @@ Workflows and Refinements, match dev one to one in logic and behavior.
 
 1. **The app's pages, dev's logic.** The pages are the app's own, built to dev's page as the
    spec, and the logic is dev's own code, through the service's records.
-2. **Ported one by one.** What dev's page does is matched in the app's pages function by
-   function: the same order, words, states and behavior, in the app's colors and controls. The
+2. **Ported one by one.** The app's pages match what dev's page does, function by function:
+   the same order, words, states and behavior, in the app's colors and controls. The
    decisions and sentences dev's Python makes come through the service's records, and none of
    that logic gets a second copy in TypeScript, so a change to it reaches the app with the
    service's next version.
 3. **Dev wins.** Where an earlier design or ticket decided differently from dev, dev's way is
-   taken. Every setting is mapped, and one that cannot be the same hosted gets the nearest
+   taken. Every setting is mapped, and one that cannot be the same when hosted gets the nearest
    thing, which the user is told.
 4. **Four levels.** Workflows shows the list of workflows, a workflow's lanes, a lane's runs
    by time, and one run's sessions and traces. The fourth level is the app's own live page,
-   which dev does not have, and only its way back changes. Settings are a card on levels 2
-   and 3.
+   which dev does not have, and only its way back to the levels above changes. Settings are a
+   card on levels 2 and 3.
 5. **Before the service is on, and without one.** The levels show real runs from the app's own
    rows, with refinement's controls off. The settings card shows every setting with dev's
    defaults, open, as dev opens it while no target is set. Its lists open and show each choice,
    but nothing can be picked, typed or saved, and one line says why. The default brief is the
    engine's own text and this repository is public, so its box only says `Default`. The service
    sends the text to the signed-in owner once it is on.
-6. **Runs and seats.** Levels 2 and 3 count and list the app's own rows, running and ended
+6. **Runs and End run.** Levels 2 and 3 count and list the app's own rows, running and ended
    alike. The End run button sends the run-ended event, so a run of a lane that is on is
    refined however it ended, and a run of a lane that is off is not.
-7. **Refinements.** The section is renamed to Refinements for everyone and shows dev's cards.
-   The admins' switch for collecting sessions, and what it collects, move to Settings,
-   Plugins, on the Workflow refinement card, for admins only.
+7. **Refinements.** The Refinement sessions section is renamed to Refinements for everyone
+   and shows dev's cards. The admins' switch for collecting sessions, and what it collects,
+   move to Settings, Plugins, on the Workflow refinement card, for admins only.
 8. **Where hosted differs.**
 
    | In dev | In the app |
@@ -69,7 +69,7 @@ Workflows and Refinements, match dev one to one in logic and behavior.
 
 ## Alternatives
 
-- **Serve dev's own files.** There is no service to serve them before it is switched on, they
+- **Serve dev's own files.** Nothing can serve them until the service is switched on, they
   know nothing of runs still going or of the fourth level, and they ask again on a timer,
   which the app may not do.
 
