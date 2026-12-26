@@ -3348,6 +3348,71 @@ def test_attach_opens_a_stopped_sandbox_and_refuses_an_ended_one(
     assert server.starts == []
 
 
+def test_attach_follows_a_start_that_answers_resuming(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that answers `resuming` is followed to ready, then opened."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    server.rows = [server.row("stopped", ready_at=kept)]
+    server.reads = [server.row("stopped", ready_at=kept), server.ready()]
+    server.start = httpx.Response(202, json=server.row("resuming", ready_at=kept))
+    _wakes(server, 1)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert opened == [SANDBOX]
+    assert server.starts == [f"/sandboxes/{SANDBOX}/start"]
+    assert any("/live/stream" in path for path in server.paths)
+
+
+@pytest.mark.parametrize(
+    ("final", "said"),
+    [("stopped", "is stopped"), ("failed", "has ended")],
+)
+def test_a_resuming_start_that_settles_to_stopped_or_failed_opens_no_shell(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    final: str,
+    said: str,
+) -> None:
+    """A followed `resuming` start that stops or fails prints why, opens nothing."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    server.rows = [server.row("stopped", ready_at=kept)]
+    extra = {"error": "The machine never came up."} if final == "failed" else {}
+    server.reads = [
+        server.row("stopped", ready_at=kept),
+        server.row(final, ready_at=kept, **extra),
+    ]
+    server.start = httpx.Response(202, json=server.row("resuming", ready_at=kept))
+    _wakes(server, 1)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert said in res.stderr
+    assert opened == []
+
+
+def test_detach_json_of_a_teammates_resuming_start_prints_the_row(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A teammate's `resuming` start prints the row with `--json`, no shell."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    server.rows = [server.row("stopped", user_id="alice", ready_at=kept)]
+    server.reads = [server.row("stopped", user_id="alice", ready_at=kept)]
+    bare = server.row("resuming", user_id="alice", ready_at=kept)
+    server.start = httpx.Response(202, json=bare)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    assert "is starting" not in res.stderr
+    assert opened == []
+
+
 def test_run_path_creates_then_opens_the_shell_unless_detached(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

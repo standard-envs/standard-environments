@@ -1299,7 +1299,10 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
         started = row["state"] in _STARTABLE
         if started:
             row = _ask_move(row, "start", login=login, client=http)
-        if mine and row["state"] in ("starting", "running") and not _settled(row):
+        if mine and (
+            row["state"] == "resuming"
+            or (row["state"] in ("starting", "running") and not _settled(row))
+        ):
             try:
                 _follow_start(row, user_id=user_id, login=login, client=http)
             except _push.PushRefused as exc:
@@ -1319,7 +1322,7 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
             _print_error(_cell(row["error"]))
         typer.echo(f"Opening {_cell(row['name'])}.", err=True)
         return _sandbox_ssh.run(sandbox_id, [])
-    if detach and started and not mine and row["state"] == "running":
+    if detach and started and not mine and row["state"] in ("running", "resuming"):
         if as_json:
             _emit_row(row)
         else:
