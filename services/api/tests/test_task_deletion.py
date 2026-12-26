@@ -209,11 +209,23 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
 
     from ge_api.services import task_deletion
 
+    benchmark_id = uuid4()
     session = AsyncMock()
+    scopes = Mock(all=Mock(return_value=[(benchmark_id, "owner-1", False, "local")]))
     empty = Mock(all=Mock(return_value=[]))
-    held_scope = Mock(all=Mock(return_value=[(uuid4(), "owner-1", False, "local")]))
-    answers = iter([empty, held_scope])
-    session.execute = AsyncMock(side_effect=lambda *_a, **_k: next(answers, empty))
+
+    def answer(statement, *_a, **_k):
+        """The scope read selects the benchmark first; the run read selects org."""
+        first = (
+            next(iter(statement.selected_columns), None)
+            if isinstance(statement, sa.Select)
+            else None
+        )
+        return (
+            scopes if getattr(first, "name", None) == "custom_benchmark_id" else empty
+        )
+
+    session.execute = AsyncMock(side_effect=answer)
     session.scalars.return_value = []
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
@@ -225,9 +237,10 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
         if isinstance(call.args[0], sa.Update)
         and getattr(call.args[0].table, "name", None) == "run_group_tasks"
     ]
-    compiled = str(reset.compile(compile_kwargs={"literal_binds": True}))
-    assert "run_groups.group_id" in compiled
-    assert "review_snapshot IS NOT NULL" in compiled
+    compiled = " ".join(str(reset.compile()).split())
+    assert benchmark_id in reset.compile().params.values()
+    assert "NOT (run_groups.owner_only IS true" in compiled
+    assert "submitted_by" not in compiled
 
 
 async def test_version_removal_skips_the_reset_when_no_scope_held_it(monkeypatch):
