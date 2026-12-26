@@ -9,9 +9,11 @@ tags:
   - repo-sources
   - refinement
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-26"
 sources:
   - "services/api/src/ge_api/services/workflow_repositories.py"
+  - "services/api/src/ge_api/services/refinement_jobs.py"
+  - "services/api/src/ge_api/services/repo_sources.py"
   - "services/api/src/ge_api/db/tables/traces.py"
   - "services/api/src/ge_api/routers/workflows.py"
 related:
@@ -21,6 +23,8 @@ related:
   - "okf/architectures/repo-sources.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1419"
+  - "https://linear.app/standard-environments/issue/STA-1619"
+  - "https://linear.app/standard-environments/issue/STA-1635"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -29,9 +33,14 @@ links:
 ## Status
 
 Accepted on 2026-12-22 for [STA-1419](https://linear.app/standard-environments/issue/STA-1419).
-Setting, showing and removing the link are built. The app reads the link when it admits
-a round's first job ([ADR-0092](adr-0092-refinement-job-admission.md)), as decision 6
-says.
+Setting, showing and removing the workflow link are built. The app reads the link when
+it admits a round's first job ([ADR-0092](adr-0092-refinement-job-admission.md)), as
+decision 6 says. Updated on 2026-12-26 for
+[STA-1635](https://linear.app/standard-environments/issue/STA-1635) (part of
+[STA-1619](https://linear.app/standard-environments/issue/STA-1619)) to add explicit
+per-lane link storage (`workflow_lane_repositories`) and exact-scope lookup behind the
+existing services; API route wiring, job callers, hosted adapters and UI follow
+separately.
 
 ## Context
 
@@ -43,15 +52,28 @@ files a workflow's rounds are about.
 
 ## Decision
 
-1. **One link per workflow.** `workflow_repositories` holds a workflow, a connected
-   repository, a folder in it and when it was set. An empty folder is the whole
-   repository. Linking again replaces the link.
+1. **Explicit link per target, with no fallback.** `workflow_repositories` holds one
+   workflow-wide link per workflow (`PRIMARY KEY (workflow_id)`) so existing upserts
+   (`ON CONFLICT (workflow_id)`), default unlinks and reads stay compatible through
+   rolling deployment. `workflow_lane_repositories` holds one explicit link per
+   `(workflow_id, lane)` (`lane <> ''`), with the same `folder_inside_repository` check
+   and cascade foreign keys from `trace_folders` and `repo_sources`. An empty folder is
+   the whole repository. Linking again replaces that scope's link. An omitted or empty
+   lane targets `workflow_repositories`; any other lane string is validated with
+   `clean_lane` (rejecting supplied whitespace or invalid names before selecting a
+   table) and targets `workflow_lane_repositories` alone. A lane with no row in
+   `workflow_lane_repositories` — absent, unlinked or disconnected — has no repository
+   and never falls back to `workflow_repositories` or any other source. Sending data
+   through `se` stays independent of GitHub App repository linking.
 2. **Both ends belong to the same person.** Only the workflow's owner sets or removes
-   the link, and only to a repository they connected themselves. GitHub is read with
-   the access of whoever connected the repository, so an admin, who can open anyone's
-   connection elsewhere, cannot link one here.
+   a workflow or lane link, and only to a repository they connected themselves. GitHub
+   is read with the access of whoever connected the repository, so an admin, who can
+   open anyone's connection elsewhere, cannot link one here. A stored link row alone
+   does not prove current GitHub write access; live GitHub checks remain authoritative
+   at admission and token minting.
 3. **Readers see the name, not the connection.** Someone the workflow is shared with
-   sees the repository's name and the folder. The connection's id goes to the owner only.
+   sees the repository's name and folder for workflow and lane links alike. The
+   connection's id (`source_id`) goes to the owner only.
 4. **Saving does not ask GitHub.** It checks the owner and the folder's form: every
    part has a name, and none is `.` or `..`. The branch moves after saving anyway, so
    whether the folder exists is a question for the round.
@@ -70,8 +92,8 @@ files a workflow's rounds are about.
 
 | Event | Link | Next round |
 | -- | -- | -- |
-| The owner unlinks | removed | stops: no repository linked |
-| The repository is removed in Settings | removed with it, and open pages update | stops: no repository linked |
+| The owner unlinks a workflow or lane | that scope's row is removed; other scopes stay | stops for that scope: no repository linked (no fallback) |
+| The repository is removed in Settings | matching workflow and lane rows cascade-delete, and each affected workflow is notified once | stops for each affected scope: no repository linked (no fallback); pinned rounds report disconnected |
 | The App is uninstalled, or loses the repository | kept | stops until it is connected again |
 | The repository is renamed | kept, by GitHub's id | runs |
 | The owner loses access on GitHub | kept | stops: no access |

@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import httpx
@@ -26,14 +26,23 @@ from selected_reads_support import passes, selected_rows
 
 from ge_api import deps
 from ge_api.db.tables import (
+    RefinementRound,
     RepoSource,
     TraceFolder,
     TraceFolderShare,
+    WorkflowLaneRepository,
     WorkflowRepository,
 )
 from ge_api.routers import repo_sources as repo_routes
 from ge_api.routers import traces, workflows
-from ge_api.services import repo_sources, workflow_repositories
+from ge_api.services import (
+    refinement_jobs,
+    repo_sources,
+    workflow_repositories,
+)
+from ge_api.services.refinement_roles import RefinementRefused
+from ge_api.services.repo_sources import RepoSourceNotFound
+from ge_api.services.traces import TraceNotFound
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal, Role
 
@@ -87,32 +96,42 @@ class Store:
             if isinstance(row, WorkflowRepository)
         ]
 
+    @property
+    def lane_links(self) -> list[tuple[UUID, str, UUID, str]]:
+        """Each stored lane link's workflow, lane, repository and folder."""
+        return [
+            (row.workflow_id, row.lane, row.source_id, row.folder)
+            for row in self.rows
+            if isinstance(row, WorkflowLaneRepository)
+        ]
+
     async def scalar(self, statement: Any) -> Any:
         """The first value read, or what the upsert or the delete returns."""
         if isinstance(statement, sa.sql.dml.Insert):
-            values = {
-                column.key: value.value for column, value in statement._values.items()
-            }
-            (key,) = statement._post_values_clause.inferred_target_elements
+            stmt = cast(Any, statement)
+            entity = stmt.entity_description["entity"]
+            values = {column.key: value.value for column, value in stmt._values.items()}
+            keys = tuple(stmt._post_values_clause.inferred_target_elements)
             self.rows = [
                 row
                 for row in self.rows
-                if not isinstance(row, WorkflowRepository)
-                or getattr(row, key) != values[key]
+                if not isinstance(row, entity)
+                or any(getattr(row, key) != values[key] for key in keys)
             ]
-            self.rows.append(WorkflowRepository(linked_at=NOW, **values))
+            self.rows.append(entity(linked_at=NOW, **values))
             self.log.append("write")
             return NOW
         if isinstance(statement, sa.sql.dml.Delete):
-            entity = statement.entity_description["entity"]
+            stmt = cast(Any, statement)
+            entity = stmt.entity_description["entity"]
             removed = [
                 row
                 for row in self.rows
-                if isinstance(row, entity) and passes(row, statement)
+                if isinstance(row, entity) and passes(row, stmt)
             ]
             self.rows = [row for row in self.rows if row not in removed]
             self.log.append("write")
-            (column,) = statement._returning
+            (column,) = stmt._returning
             return getattr(removed[0], column.key) if removed else None
         found = selected_rows(statement, self.rows, now=NOW)
         return found[0][0] if found else None
@@ -124,11 +143,41 @@ class Store:
     async def execute(self, statement: Any) -> Any:
         """The rows read."""
         found = selected_rows(statement, self.rows, now=NOW)
-        return SimpleNamespace(one_or_none=lambda: found[0] if found else None)
+        return SimpleNamespace(
+            one_or_none=lambda: found[0] if found else None,
+            all=lambda: found,
+        )
+
+    async def get(self, entity: type[Any], key: Any) -> Any:
+        """The stored row for *entity* with primary key *key*, or None."""
+        (pk,) = sa.inspect(entity).primary_key
+        return next(
+            (
+                row
+                for row in self.rows
+                if isinstance(row, entity) and getattr(row, pk.key) == key
+            ),
+            None,
+        )
 
     async def delete(self, row: Any) -> None:
-        """Remove one loaded row."""
+        """Remove one loaded row and mirror RepoSource cascade/set-null FKs."""
         self.rows.remove(row)
+        if isinstance(row, RepoSource):
+            self.rows = [
+                item
+                for item in self.rows
+                if not (
+                    isinstance(item, (WorkflowRepository, WorkflowLaneRepository))
+                    and item.source_id == row.source_id
+                )
+            ]
+            for item in self.rows:
+                if (
+                    isinstance(item, RefinementRound)
+                    and item.source_id == row.source_id
+                ):
+                    item.source_id = None
         self.log.append("write")
 
     async def commit(self) -> None:
@@ -279,9 +328,10 @@ async def test_without_the_services_address_there_is_no_refinement(store, call):
 
 def _table_takes(folder: str) -> bool:
     """Whether the table's own CHECK, read as Postgres would, lets *folder* in."""
+    table = cast(sa.Table, WorkflowRepository.__table__)
     (check,) = (
         constraint
-        for constraint in WorkflowRepository.__table__.constraints
+        for constraint in table.constraints
         if isinstance(constraint, sa.CheckConstraint)
     )
     refused = re.fullmatch(r"folder = '' OR folder !~ '(.+)'", str(check.sqltext))
@@ -408,3 +458,322 @@ async def test_an_unreadable_repository_says_why(call, recorded_source, route, s
     answer = await call(OWNER, "GET", recorded_source, github={route: (status, {})})
     assert answer.status_code == 409
     assert answer.json()["detail"]
+
+
+async def test_lane_link_stored_replaced_and_cleared_without_workflow_fallback(
+    store,
+):
+    """Two lanes keep separate links without changing the workflow default, and an
+    absent or cleared lane never falls back to the workflow's repository."""
+    workflow = _workflow(WORKFLOW, OWNER)
+    await workflow_repositories.link_workflow_repository(
+        store,
+        OWNER,
+        WORKFLOW,
+        workflow_repositories.WorkflowRepositoryWrite(source_id=SOURCE, folder="root"),
+    )
+    mac = await workflow_repositories.link_workflow_repository(
+        store,
+        OWNER,
+        WORKFLOW,
+        workflow_repositories.WorkflowRepositoryWrite(
+            source_id=NEW_SOURCE, folder="apps/mac"
+        ),
+        lane="mac",
+    )
+    assert (mac.full_name, mac.folder, mac.source_id) == (
+        "acme/tools",
+        "apps/mac",
+        NEW_SOURCE,
+    )
+    replaced = await workflow_repositories.link_workflow_repository(
+        store,
+        OWNER,
+        WORKFLOW,
+        workflow_repositories.WorkflowRepositoryWrite(
+            source_id=SOURCE, folder="apps/mac-v2"
+        ),
+        lane=" mac ",
+    )
+    assert (replaced.full_name, replaced.folder, replaced.source_id) == (
+        "acme/evals",
+        "apps/mac-v2",
+        SOURCE,
+    )
+    await workflow_repositories.link_workflow_repository(
+        store,
+        OWNER,
+        WORKFLOW,
+        workflow_repositories.WorkflowRepositoryWrite(
+            source_id=NEW_SOURCE, folder="linux"
+        ),
+        lane="linux",
+    )
+    assert list(
+        (
+            await workflow_repositories.read_workflow_lane_repositories(
+                store, OWNER, workflow
+            )
+        ).keys()
+    ) == ["linux", "mac"]
+    assert (
+        await workflow_repositories.read_lane_repository(
+            store, OWNER, workflow, "staging"
+        )
+        is None
+    )
+    with pytest.raises(RefinementRefused) as missing:
+        await refinement_jobs.linked_repository(store, WORKFLOW, lane="staging")
+    assert missing.value.code == "no_repository"
+    await workflow_repositories.unlink_workflow_repository(
+        store, OWNER, WORKFLOW, lane="mac"
+    )
+    # Clearing an already absent lane emits no second notice.
+    before_second_clear = list(store.log)
+    await workflow_repositories.unlink_workflow_repository(
+        store, OWNER, WORKFLOW, lane="mac"
+    )
+    assert store.log == [*before_second_clear, "write"]
+    assert (
+        await workflow_repositories.read_lane_repository(store, OWNER, workflow, "mac")
+        is None
+    )
+    with pytest.raises(RefinementRefused) as cleared:
+        await refinement_jobs.linked_repository(store, WORKFLOW, lane="mac")
+    assert cleared.value.code == "no_repository"
+    linux_source, linux_folder = await refinement_jobs.linked_repository(
+        store, WORKFLOW, lane="linux"
+    )
+    assert (linux_source.source_id, linux_folder) == (NEW_SOURCE, "linux")
+    default_source, default_folder = await refinement_jobs.linked_repository(
+        store, WORKFLOW
+    )
+    assert (default_source.source_id, default_folder) == (SOURCE, "root")
+    # Removing the workflow default leaves explicit lane links intact.
+    await workflow_repositories.unlink_workflow_repository(store, OWNER, WORKFLOW)
+    with pytest.raises(RefinementRefused) as no_default:
+        await refinement_jobs.linked_repository(store, WORKFLOW)
+    assert no_default.value.code == "no_repository"
+    assert store.lane_links == [(WORKFLOW, "linux", NEW_SOURCE, "linux")]
+
+
+async def test_a_reader_sees_lane_links_without_the_owners_connection(store):
+    """Owner sees each lane link's source_id; sharee sees full_name and folder only."""
+    workflow = _workflow(WORKFLOW, OWNER)
+    await workflow_repositories.link_workflow_repository(
+        store,
+        OWNER,
+        WORKFLOW,
+        workflow_repositories.WorkflowRepositoryWrite(
+            source_id=NEW_SOURCE, folder="apps/mac"
+        ),
+        lane="mac",
+    )
+    owner_one = await workflow_repositories.read_lane_repository(
+        store, OWNER, workflow, "mac"
+    )
+    sharee_one = await workflow_repositories.read_lane_repository(
+        store, SHAREE, workflow, "mac"
+    )
+    assert owner_one is not None and sharee_one is not None
+    assert (owner_one.source_id, sharee_one.source_id) == (NEW_SOURCE, None)
+    assert (owner_one.full_name, owner_one.folder) == (
+        sharee_one.full_name,
+        sharee_one.folder,
+    )
+    owner_all = await workflow_repositories.read_workflow_lane_repositories(
+        store, OWNER, workflow
+    )
+    sharee_all = await workflow_repositories.read_workflow_lane_repositories(
+        store, SHAREE, workflow
+    )
+    assert owner_all["mac"].source_id == NEW_SOURCE
+    assert sharee_all["mac"].source_id is None
+
+
+@pytest.mark.parametrize("who", [SHAREE, ADMIN], ids=["sharee", "admin"])
+async def test_only_the_owner_changes_a_lanes_link(store, who):
+    """Sharees and admins cannot link or unlink another owner's lane, and an admin
+    cannot link another owner's repository onto their own workflow's lane."""
+    store.rows.append(
+        WorkflowLaneRepository(
+            workflow_id=WORKFLOW,
+            lane="mac",
+            source_id=SOURCE,
+            folder="evals",
+            linked_at=NOW,
+        )
+    )
+    other_source = _source(UUID(int=9), who, "theirs/repo")
+    store.rows.append(other_source)
+    body = workflow_repositories.WorkflowRepositoryWrite(
+        source_id=other_source.source_id, folder=""
+    )
+    with pytest.raises(TraceNotFound):
+        await workflow_repositories.link_workflow_repository(
+            store, who, WORKFLOW, body, lane="mac"
+        )
+    with pytest.raises(TraceNotFound):
+        await workflow_repositories.unlink_workflow_repository(
+            store, who, WORKFLOW, lane="mac"
+        )
+    assert (store.lane_links, store.log) == ([(WORKFLOW, "mac", SOURCE, "evals")], [])
+    if who is ADMIN:
+        with pytest.raises(RepoSourceNotFound):
+            await workflow_repositories.link_workflow_repository(
+                store,
+                ADMIN,
+                ADMINS_WORKFLOW,
+                workflow_repositories.WorkflowRepositoryWrite(
+                    source_id=SOURCE, folder=""
+                ),
+                lane="mac",
+            )
+        assert store.log == []
+
+
+@pytest.mark.parametrize(
+    "bad_lane",
+    ["   ", "\t\n", ".", "..", "a/b", "a\\b", "a\x00b", "x" * 256],
+)
+async def test_whitespace_and_invalid_lanes_are_refused_before_selecting_a_table(
+    store, bad_lane
+):
+    """Supplied whitespace or invalid lane names raise ValueError before any table
+    read or write, never falling back to the workflow link."""
+    store.rows.append(
+        WorkflowRepository(
+            workflow_id=WORKFLOW, source_id=SOURCE, folder="root", linked_at=NOW
+        )
+    )
+    body = workflow_repositories.WorkflowRepositoryWrite(
+        source_id=NEW_SOURCE, folder=""
+    )
+    with pytest.raises(ValueError):
+        await workflow_repositories.link_workflow_repository(
+            store, OWNER, WORKFLOW, body, lane=bad_lane
+        )
+    with pytest.raises(ValueError):
+        await workflow_repositories.unlink_workflow_repository(
+            store, OWNER, WORKFLOW, lane=bad_lane
+        )
+    with pytest.raises(ValueError):
+        await workflow_repositories.read_lane_repository(
+            store, OWNER, _workflow(WORKFLOW, OWNER), bad_lane
+        )
+    with pytest.raises(ValueError):
+        await refinement_jobs.linked_repository(store, WORKFLOW, lane=bad_lane)
+    assert (store.links, store.lane_links, store.log) == (
+        [(WORKFLOW, SOURCE, "root")],
+        [],
+        [],
+    )
+
+
+async def test_read_lane_repository_refuses_empty_lane(store):
+    """Reading one lane rejects an empty lane string instead of reading workflow."""
+    with pytest.raises(ValueError):
+        await workflow_repositories.read_lane_repository(
+            store, OWNER, _workflow(WORKFLOW, OWNER), ""
+        )
+
+
+def test_lane_table_constraints_enforce_nonempty_lane_and_folder_rule():
+    """WorkflowLaneRepository defines lane_not_empty and folder_inside_repository."""
+    table = cast(sa.Table, WorkflowLaneRepository.__table__)
+    checks = {
+        c.name: str(c.sqltext)
+        for c in table.constraints
+        if isinstance(c, sa.CheckConstraint)
+    }
+    assert checks["ck_workflow_lane_repositories_lane_not_empty"] == "lane <> ''"
+    assert checks["ck_workflow_lane_repositories_folder_inside_repository"] == (
+        r"folder = '' OR folder !~ '(^|/)\.{0,2}(/|$)'"
+    )
+
+
+async def test_removing_a_source_notifies_each_workflow_once_across_default_and_lanes(
+    store,
+):
+    """Deleting a source notifies each linked workflow once, leaves disconnected lanes
+    unlinked with no fallback, and keeps pinned rounds reporting disconnected."""
+    other_wf = _workflow(UUID(int=20), OWNER)
+    third_wf = _workflow(UUID(int=21), OWNER)
+    store.rows += [other_wf, third_wf]
+    store.rows += [
+        WorkflowRepository(
+            workflow_id=WORKFLOW, source_id=SOURCE, folder="root", linked_at=NOW
+        ),
+        WorkflowLaneRepository(
+            workflow_id=WORKFLOW,
+            lane="mac",
+            source_id=SOURCE,
+            folder="apps/mac",
+            linked_at=NOW,
+        ),
+        WorkflowLaneRepository(
+            workflow_id=WORKFLOW,
+            lane="linux",
+            source_id=SOURCE,
+            folder="apps/linux",
+            linked_at=NOW,
+        ),
+        WorkflowLaneRepository(
+            workflow_id=other_wf.folder_id,
+            lane="ci",
+            source_id=SOURCE,
+            folder="",
+            linked_at=NOW,
+        ),
+        WorkflowLaneRepository(
+            workflow_id=third_wf.folder_id,
+            lane="ci",
+            source_id=NEW_SOURCE,
+            folder="",
+            linked_at=NOW,
+        ),
+    ]
+    pinned = RefinementRound(
+        round_id=UUID(int=90),
+        workflow_id=WORKFLOW,
+        user_id=OWNER.user_id,
+        source_id=SOURCE,
+        github_repo_id=SOURCE.int,
+        full_name="acme/evals",
+        folder="apps/mac",
+        lane="mac",
+        commit_sha="a" * 40,
+        created_at=NOW,
+    )
+    store.rows.append(pinned)
+    # Pinned round keeps its own source/folder even if another lane or default changes.
+    await workflow_repositories.link_workflow_repository(
+        store,
+        OWNER,
+        WORKFLOW,
+        workflow_repositories.WorkflowRepositoryWrite(
+            source_id=NEW_SOURCE, folder="other"
+        ),
+    )
+    kept_source, kept_folder = await refinement_jobs._kept(store, pinned)
+    assert (kept_source.source_id, kept_folder) == (SOURCE, "apps/mac")
+    store.log.clear()
+    await repo_sources.delete_repo_source(store, OWNER, SOURCE)
+    assert store.log == [
+        ("notice", WORKFLOW),
+        ("notice", other_wf.folder_id),
+        "write",
+    ]
+    assert store.lane_links == [(third_wf.folder_id, "ci", NEW_SOURCE, "")]
+    # Workflow default is still NEW_SOURCE, yet disconnected lane "mac" has NO fallback.
+    with pytest.raises(RefinementRefused) as after_disconnect:
+        await refinement_jobs.linked_repository(store, WORKFLOW, lane="mac")
+    assert after_disconnect.value.code == "no_repository"
+    default_source, default_folder = await refinement_jobs.linked_repository(
+        store, WORKFLOW
+    )
+    assert (default_source.source_id, default_folder) == (NEW_SOURCE, "other")
+    # Pinned round now reports disconnected because its source_id was cleared.
+    with pytest.raises(RefinementRefused) as round_disconnected:
+        await refinement_jobs._kept(store, pinned)
+    assert round_disconnected.value.code == "disconnected"

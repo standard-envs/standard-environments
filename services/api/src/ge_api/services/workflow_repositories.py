@@ -11,10 +11,16 @@ from pydantic import AfterValidator, BaseModel, ConfigDict
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import RepoSource, TraceFolder, WorkflowRepository
+from ge_api.db.tables import (
+    RepoSource,
+    TraceFolder,
+    WorkflowLaneRepository,
+    WorkflowRepository,
+)
 from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.repo_sources import load_own_repo_source
 from ge_api.services.traces import require_owned_folder
+from ge_cli_core.workflow_names import clean_lane
 from ge_core.ports.identity import Principal
 
 
@@ -24,6 +30,11 @@ def repository_folder(value: str) -> str:
     if "\x00" in value or (value and {"", ".", ".."} & set(value.split("/"))):
         raise ValueError("must be a folder inside the repository, such as evals/web")
     return value
+
+
+def target_lane(value: str) -> str:
+    """Empty for the workflow itself; any other string must be a valid lane name."""
+    return "" if value == "" else clean_lane(value)
 
 
 class WorkflowRepositoryWrite(BaseModel):
@@ -51,6 +62,21 @@ class WorkflowRefinementRead(BaseModel):
     repository: WorkflowRepositoryRead | None
 
 
+def _repository_read(
+    link: WorkflowRepository | WorkflowLaneRepository,
+    full_name: str,
+    *,
+    owned: bool,
+) -> WorkflowRepositoryRead:
+    """One link as a caller sees it: the connection id goes to the owner alone."""
+    return WorkflowRepositoryRead(
+        full_name=full_name,
+        folder=link.folder,
+        linked_at=link.linked_at,
+        source_id=link.source_id if owned else None,
+    )
+
+
 async def read_workflow_refinement(
     session: AsyncSession, principal: Principal, workflow: TraceFolder
 ) -> WorkflowRefinementRead:
@@ -67,13 +93,51 @@ async def read_workflow_refinement(
     link, full_name = found
     owned = workflow.owner_id == principal.user_id
     return WorkflowRefinementRead(
-        repository=WorkflowRepositoryRead(
-            full_name=full_name,
-            folder=link.folder,
-            linked_at=link.linked_at,
-            source_id=link.source_id if owned else None,
-        )
+        repository=_repository_read(link, full_name, owned=owned)
     )
+
+
+async def read_lane_repository(
+    session: AsyncSession, principal: Principal, workflow: TraceFolder, lane: str
+) -> WorkflowRepositoryRead | None:
+    """One lane's explicit link for an authorized *workflow*; never falls back to the
+    workflow link."""
+    cleaned = clean_lane(lane)
+    found = (
+        await session.execute(
+            sa.select(WorkflowLaneRepository, RepoSource.full_name)
+            .join(RepoSource, RepoSource.source_id == WorkflowLaneRepository.source_id)
+            .where(
+                WorkflowLaneRepository.workflow_id == workflow.folder_id,
+                WorkflowLaneRepository.lane == cleaned,
+            )
+        )
+    ).one_or_none()
+    if found is None:
+        return None
+    link, full_name = found
+    return _repository_read(
+        link, full_name, owned=workflow.owner_id == principal.user_id
+    )
+
+
+async def read_workflow_lane_repositories(
+    session: AsyncSession, principal: Principal, workflow: TraceFolder
+) -> dict[str, WorkflowRepositoryRead]:
+    """Every explicit lane link of an authorized *workflow*, ordered by lane."""
+    rows = (
+        await session.execute(
+            sa.select(WorkflowLaneRepository, RepoSource.full_name)
+            .join(RepoSource, RepoSource.source_id == WorkflowLaneRepository.source_id)
+            .where(WorkflowLaneRepository.workflow_id == workflow.folder_id)
+            .order_by(WorkflowLaneRepository.lane)
+        )
+    ).all()
+    owned = workflow.owner_id == principal.user_id
+    return {
+        link.lane: _repository_read(link, full_name, owned=owned)
+        for link, full_name in rows
+    }
 
 
 async def link_workflow_repository(
@@ -81,23 +145,49 @@ async def link_workflow_repository(
     principal: Principal,
     workflow_id: UUID,
     body: WorkflowRepositoryWrite,
+    *,
+    lane: str = "",
 ) -> WorkflowRepositoryRead:
-    """Set or replace the link between a workflow and a repository the caller owns."""
+    """Set or replace the link for a workflow or one explicit *lane* owned by caller."""
+    cleaned = target_lane(lane)
     await require_owned_folder(session, principal, workflow_id)
     source = await load_own_repo_source(session, principal, body.source_id, lock=True)
-    linked_at = await session.scalar(
-        insert(WorkflowRepository)
-        .values(workflow_id=workflow_id, source_id=source.source_id, folder=body.folder)
-        .on_conflict_do_update(
-            index_elements=["workflow_id"],
-            set_={
-                "source_id": source.source_id,
-                "folder": body.folder,
-                "linked_at": sa.func.now(),
-            },
+    if cleaned:
+        statement = (
+            insert(WorkflowLaneRepository)
+            .values(
+                workflow_id=workflow_id,
+                lane=cleaned,
+                source_id=source.source_id,
+                folder=body.folder,
+            )
+            .on_conflict_do_update(
+                index_elements=["workflow_id", "lane"],
+                set_={
+                    "source_id": source.source_id,
+                    "folder": body.folder,
+                    "linked_at": sa.func.now(),
+                },
+            )
+            .returning(WorkflowLaneRepository.linked_at)
         )
-        .returning(WorkflowRepository.linked_at)
-    )
+    else:
+        statement = (
+            insert(WorkflowRepository)
+            .values(
+                workflow_id=workflow_id, source_id=source.source_id, folder=body.folder
+            )
+            .on_conflict_do_update(
+                index_elements=["workflow_id"],
+                set_={
+                    "source_id": source.source_id,
+                    "folder": body.folder,
+                    "linked_at": sa.func.now(),
+                },
+            )
+            .returning(WorkflowRepository.linked_at)
+        )
+    linked_at = await session.scalar(statement)
     assert linked_at is not None  # the upsert always returns its row
     await notify_trace_folder(session, workflow_id)
     return WorkflowRepositoryRead(
@@ -109,14 +199,26 @@ async def link_workflow_repository(
 
 
 async def unlink_workflow_repository(
-    session: AsyncSession, principal: Principal, workflow_id: UUID
+    session: AsyncSession, principal: Principal, workflow_id: UUID, *, lane: str = ""
 ) -> None:
-    """Remove the link from the caller's workflow; the repository stays connected."""
+    """Remove the link from the caller's workflow or explicit *lane*; source stays."""
+    cleaned = target_lane(lane)
     await require_owned_folder(session, principal, workflow_id)
-    removed = await session.scalar(
-        sa.delete(WorkflowRepository)
-        .where(WorkflowRepository.workflow_id == workflow_id)
-        .returning(WorkflowRepository.workflow_id)
-    )
+    if cleaned:
+        statement = (
+            sa.delete(WorkflowLaneRepository)
+            .where(
+                WorkflowLaneRepository.workflow_id == workflow_id,
+                WorkflowLaneRepository.lane == cleaned,
+            )
+            .returning(WorkflowLaneRepository.workflow_id)
+        )
+    else:
+        statement = (
+            sa.delete(WorkflowRepository)
+            .where(WorkflowRepository.workflow_id == workflow_id)
+            .returning(WorkflowRepository.workflow_id)
+        )
+    removed = await session.scalar(statement)
     if removed is not None:
         await notify_trace_folder(session, workflow_id)
