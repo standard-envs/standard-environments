@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent9/sb44c"
+  at: "2026-12-26T00:45:53.301863Z"
+  kind: reread
+  status: pass
+  method: "Read lines 150-215 of okf/architectures/repo-sources.md (the sandbox CLI passages) against this PR's diff of cli/src/ge_cli/_sandbox.py and cli/tests/test_sandbox.py; the rest of the note was not read."
+  details: "Described attach, run NAME on stopped/stopping/resuming sandboxes, a start answering resuming followed to ready, detach failure exit and row, lost start answers, and Ctrl-C after start."

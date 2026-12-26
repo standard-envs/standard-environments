@@ -3413,6 +3413,83 @@ def test_detach_json_of_a_teammates_resuming_start_prints_the_row(
     assert opened == []
 
 
+def test_detach_json_of_a_failed_resuming_start_prints_the_row(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A followed start that fails prints the row and exits 1 under --json."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    failed = server.row("failed", ready_at=kept, error="The machine never came up.")
+    server.rows = [server.row("stopped", ready_at=kept)]
+    server.reads = [server.row("stopped", ready_at=kept), failed]
+    server.start = httpx.Response(202, json=server.row("resuming", ready_at=kept))
+    _wakes(server, 1)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    assert res.exit_code == 1, res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    assert "did not start" in res.stderr
+    assert "never came up" in res.stderr
+    assert opened == []
+
+
+def test_ctrl_c_after_start_names_the_sandbox_and_emits_the_row(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl-C while following says the sandbox may run, emits the row."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped")]
+    server.start = httpx.Response(202, json=server.row("running", ready_at=None))
+
+    def interrupted(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("ge_cli._sandbox._follow_start", interrupted)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    assert res.exit_code == 130, res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    assert "delete" in res.stderr and f"se sandbox rm {SANDBOX}" in res.stderr
+    assert opened == []
+
+
+def test_attach_of_an_already_resuming_sandbox_does_not_advise_delete(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-existing resuming row gets its own refusal, with no delete hint."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    server.rows = [server.row("resuming", ready_at=kept)]
+    server.reads = [server.row("resuming", ready_at=kept)]
+    server.start = httpx.Response(202, json=server.row("resuming", ready_at=kept))
+    server.stream_steps = [httpx.Response(200, content=_sse_body(("ready", [])))]
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "not enabled" in res.stderr
+    assert "delete" not in res.stderr
+    assert opened == []
+
+
+def test_a_lost_start_answer_says_it_may_have_started(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 5xx start answer says the start may have been sent, and names ls."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped")]
+    server.start = httpx.Response(
+        503, json={"detail": "The start was not confirmed. Try again."}
+    )
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "may have been sent" in res.stderr
+    assert "se sandbox ls" in res.stderr
+    assert opened == []
+
+
 def test_run_path_creates_then_opens_the_shell_unless_detached(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

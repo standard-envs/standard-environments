@@ -1290,31 +1290,54 @@ def _why_not(row: dict[str, Any]) -> str:
 def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) -> int:
     """Start the sandbox *row* names, once, and open its shell unless *detach*."""
     login, sandbox_id = _push.load_login(), row["sandbox_id"]
-    with _push.client() as http:
-        user_id = _push.whoami(login, http)
-        row = request("GET", f"/sandboxes/{sandbox_id}", login=login, client=http)
-        mine = row["user_id"] == user_id
-        if row["state"] == "stopping" and mine:
-            _follow_start(row, user_id=user_id, login=login, client=http)
-        started = row["state"] in _STARTABLE
-        if started:
-            row = _ask_move(row, "start", login=login, client=http)
-        if mine and (
-            row["state"] == "resuming"
-            or (row["state"] in ("starting", "running") and not _settled(row))
-        ):
-            try:
+    note = "Nothing was started."
+    try:
+        with _push.client() as http:
+            user_id = _push.whoami(login, http)
+            row = request("GET", f"/sandboxes/{sandbox_id}", login=login, client=http)
+            mine = row["user_id"] == user_id
+            if row["state"] == "stopping" and mine:
                 _follow_start(row, user_id=user_id, login=login, client=http)
-            except _push.PushRefused as exc:
-                if not started:
-                    raise
-                if as_json:
-                    _emit_row(row)
+            to_start = row["state"] in _STARTABLE
+            started = to_start and row["state"] == "stopped"
+            if to_start:
+                note = (
+                    f"The start of {_cell(row['name'])} may have been sent; check "
+                    f"`{COMMAND} sandbox ls`."
+                )
+                try:
+                    row = _ask_move(row, "start", login=login, client=http)
+                except (httpx.TransportError, ServerError, InvalidResponse) as exc:
+                    raise _push.PushRefused(
+                        f"{exc}; the start may have been sent, check "
+                        f"`{COMMAND} sandbox ls`"
+                    ) from exc
                 remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
-                raise _push.PushRefused(
-                    f"{exc}; {_cell(row['name'])} may still be running, delete it "
-                    f"with {remove}"
-                ) from exc
+                note = (
+                    f"{_cell(row['name'])} may be running and costs money; delete "
+                    f"it with {remove}."
+                )
+            if mine and (
+                row["state"] == "resuming"
+                or (row["state"] in ("starting", "running") and not _settled(row))
+            ):
+                try:
+                    _follow_start(row, user_id=user_id, login=login, client=http)
+                except _push.PushRefused as exc:
+                    if not started:
+                        raise
+                    if as_json:
+                        _emit_row(row)
+                    remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
+                    raise _push.PushRefused(
+                        f"{exc}; {_cell(row['name'])} may still be running, delete "
+                        f"it with {remove}"
+                    ) from exc
+    except KeyboardInterrupt:
+        typer.echo(note, err=True)
+        if as_json and row:
+            _emit_row(row)
+        raise typer.Exit(130) from None
     if row["state"] == "running" and _settled(row):
         if detach:
             return _report_start(row, as_json=as_json)
@@ -1328,6 +1351,8 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
         else:
             typer.echo(f"{_cell(row['name'])} is starting.", err=True)
         return 0
+    if detach and started and row["state"] in ("stopped", "failed", "ended", "saving"):
+        return _report_start(row, as_json=as_json)
     raise _push.PushRefused(_why_not(row))
 
 

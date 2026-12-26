@@ -114,7 +114,9 @@ ports, schedules, MCP, templates and copying files. The MCP commands are
 names come from the server's registry, never a hardcoded list. `check`, `build`, `files`, `ssh`
 and `resume` are also available; `check` is local and needs no server. `ttl` shows time
 left or adds time without shortening it. `stop` and `resume` are in the CLI (STA-1186)
-and work once the server has their routes; attach comes after. Commands that need a server
+and work once the server has their routes. `attach` opens a sandbox's shell, starting a
+stopped or resuming one first, and `run NAME` starts a stopped or resuming sandbox
+that already exists (and a stopping one of the caller's). Commands that need a server
 print "This server does not run sandboxes." when the server has no `/sandboxes` route.
 
 ### SSH
