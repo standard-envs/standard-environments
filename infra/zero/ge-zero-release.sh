@@ -835,7 +835,7 @@ case "${1:-}" in
     docker logs "$(slot_container "$2")" >&2; exit 1 ;;
   --once) apply_once; exit 0 ;;
 esac
-# The start pass applies what was written while this agent was down; after it, each write wakes one pass.
+# Read the current release at startup and after each batch of notifications.
 apply_once
 while :; do
   if [ "$retry_pass" = 1 ]; then
