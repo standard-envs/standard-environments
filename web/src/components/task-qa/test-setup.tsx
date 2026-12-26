@@ -46,7 +46,8 @@ vi.mock("@/data/dataset-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/dataset-client")>(),
   fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
 }));
-vi.mock("@/data/analyses-client", () => ({
+vi.mock("@/data/analyses-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/analyses-client")>(),
   fetchAnalyses: vi.fn().mockResolvedValue([]),
 }));
 
