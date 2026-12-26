@@ -12,7 +12,11 @@ from ge_api import deps
 from ge_api.db.tables import TrialMetricProjection
 from ge_api.routers import observability
 from ge_api.schemas import TraceProjectionRead
-from ge_api.services.trace_metrics import EXTRACTOR_VERSION, current_projection
+from ge_api.services.trace_metrics import (
+    EXTRACTOR_VERSION,
+    compact_trajectory,
+    current_projection,
+)
 
 TRIAL_ID = UUID("11111111-1111-4111-8111-111111111111")
 PROJECTION = {
@@ -183,6 +187,65 @@ def test_valid_cached_projection_preserves_recorded_fields(document):
         document=document,
     )
     assert current_projection(cached, "source-v1") == document
+
+
+@pytest.mark.parametrize(
+    ("version", "revision", "change"),
+    [
+        (9, "r", {}),
+        (EXTRACTOR_VERSION + 1, "r", {}),
+        (10, "different", {}),
+        (10, "r", {"trace_status": "unavailable"}),
+        (10, "r", {"tools": {"exec": -1}}),
+        (10, "r", {"tools": {"exec": "1"}}),
+        (10, "r", {"drop": "commands"}),
+        (10, "r", {"drop": "mcp_servers"}),
+        (10, "r", {"tools": {"é" * 129: 1}}),
+        (10, "r", {"metrics": {}}),
+        (10, "r", {"drop": "tools"}),
+        (10, "r", {"drop": "trace_steps"}),
+    ],
+)
+def test_older_trace_requires_compatible_complete_evidence(version, revision, change):
+    """Opting in cannot turn unsupported, incomplete or malformed traces into hits."""
+    document = compact_trajectory({"steps": []})
+    del document["skill_reads"]
+    if "drop" in change:
+        del document[change["drop"]]
+    else:
+        document.update(change)
+    cached = TrialMetricProjection(
+        trial_id=TRIAL_ID,
+        source_revision=revision,
+        extractor_version=version,
+        document=document,
+    )
+    assert current_projection(cached, "r", allow_prior=True) is None
+
+
+@pytest.mark.parametrize("key", ["tool_calls", "steps"])
+@pytest.mark.parametrize("change", [{"value": None}, {"covered": 0}])
+def test_a_prior_projection_needs_full_counts(key, change):
+    """An available row still needs both counts with full coverage."""
+    document = compact_trajectory({"steps": []})
+    del document["skill_reads"]
+    document["metrics"][key].update(change)
+    cached = TrialMetricProjection(
+        trial_id=TRIAL_ID, source_revision="r", extractor_version=10, document=document
+    )
+    assert current_projection(cached, "r", allow_prior=True) is None
+
+
+@pytest.mark.parametrize("reason", ["files_not_on_host", "projection_limit"])
+def test_an_old_refusal_is_not_a_compatible_trace(reason):
+    """A refusal from another version must not prevent a fresh read."""
+    cached = TrialMetricProjection(
+        trial_id=TRIAL_ID,
+        source_revision="r",
+        extractor_version=10,
+        document={"state": "unavailable", "reason": reason},
+    )
+    assert current_projection(cached, "r", allow_prior=True) is None
 
 
 def test_openapi_reuses_the_projection_contract(wire_app):

@@ -23,6 +23,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-121"
   - "https://linear.app/standard-environments/issue/STA-940"
   - "https://linear.app/standard-environments/issue/STA-966"
+  - "https://linear.app/standard-environments/issue/STA-1538"
 ---
 
 # ADR-0035: Gateway Time to First Token by Read-Time Trial Attribution
@@ -136,3 +137,19 @@ when the CLI records the call. In 8 Codex trials that had both, the session's p5
 higher. Claude Code was compared on 1 trial, and Grok Build and Antigravity on none. A board can hold
 both kinds, and nothing on it says which trial used which. Every other CLI stays blank without the
 gateway.
+
+### Extractor upgrades
+
+[STA-1538](https://linear.app/standard-environments/issue/STA-1538) keeps compatible trace
+figures during a reread on every lane. Scores, authorized snapshots and direct viewer reads
+opt into earlier versions in `current_projection`. The source revision must match and the
+document must pass the size and map checks before and after schema validation.
+
+An older version must be at least `OLDEST_COMPATIBLE_EXTRACTOR` (10) and below
+`EXTRACTOR_VERSION` (11). It must pass strict `TraceProjectionRead` validation, be
+`available`, include `trace_steps`, `step_metrics` and every map in `_COUNT_MAPS`, and
+have non-null `steps` and `tool_calls` values with covered equal to eligible.
+Raise the floor when a change invalidates earlier readings.
+
+Version 10 supplies no session times. A trial without gateway timings can therefore
+keep its tool counts while it waits for version 11 to measure first-token delays.

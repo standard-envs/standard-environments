@@ -90,6 +90,9 @@ logger = logging.getLogger(__name__)
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
 EXTRACTOR_VERSION = 11
+#: Version 11 added session times to version 10's measures. Raise this floor when
+#: a change invalidates earlier figures or makes their format incompatible.
+OLDEST_COMPATIBLE_EXTRACTOR = 10
 #: Incident 2026-11-22 (#2155): 300 KB of x/n/n grew to 100,000 steps and 22.4 MB heap.
 MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
@@ -125,24 +128,23 @@ Unsaved = Callable[[UUID, str], None]
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 _PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
+_COUNT_MAPS = (
+    "tools",
+    "inner_tools",
+    "commands",
+    "shell_classes",
+    "skills",
+    "mcp_servers",
+    "stop_reasons",
+    "models",
+)
 
 
 def check_projection_limits(document: dict[str, Any]) -> None:
     """Reject oversized maps and projections without returning partial totals."""
     if not isinstance(document, dict):
         raise TraceProjectionLimitExceeded("projection_limit")
-    for field in (
-        "tools",
-        "inner_tools",
-        "commands",
-        "shell_classes",
-        "step_metrics",
-        "metrics",
-        "skills",
-        "mcp_servers",
-        "stop_reasons",
-        "models",
-    ):
+    for field in (*_COUNT_MAPS, "step_metrics", "metrics"):
         values = document.get(field)
         if isinstance(values, dict):
             if len(values) > MAX_TOOL_MAP_ENTRIES:
@@ -181,25 +183,43 @@ def revision_of(
     ).hexdigest()
 
 
+def _complete_trace(trace: TraceProjectionRead) -> bool:
+    """Require counts and turns so absent maps cannot read as zeros."""
+    required = {*_COUNT_MAPS, "trace_steps", "step_metrics"}
+    if trace.trace_status != "available" or not required <= trace.model_fields_set:
+        return False
+    for key in ("steps", "tool_calls"):
+        count = trace.metrics.get(key)
+        if count is None or count.value is None or count.covered != count.eligible:
+            return False
+    return True
+
+
 def current_projection(
-    cached: TrialMetricProjection | None, revision: str
+    cached: TrialMetricProjection | None, revision: str, *, allow_prior: bool = False
 ) -> dict[str, Any] | None:
-    """Accept a projection only for the current source and extractor version."""
-    if (
-        cached
-        and cached.source_revision == revision
-        and cached.extractor_version == EXTRACTOR_VERSION
+    """Read the same evidence. Scores and viewers may use a complete older projection
+    while the saver still requires the current extractor."""
+    if cached is None or cached.source_revision != revision:
+        return None
+    prior = cached.extractor_version != EXTRACTOR_VERSION
+    if prior and not (
+        allow_prior
+        and OLDEST_COMPATIBLE_EXTRACTOR <= cached.extractor_version < EXTRACTOR_VERSION
     ):
-        try:
-            check_projection_limits(cached.document)
-            document = TraceProjectionRead.model_validate(cached.document).model_dump(
-                exclude_unset=True
-            )
-            check_projection_limits(document)
-            return document
-        except (ValidationError, TraceProjectionLimitExceeded):
+        return None
+    try:
+        check_projection_limits(cached.document)
+        trace = TraceProjectionRead.model_validate(
+            cached.document, strict=True if prior else None
+        )
+        if prior and not _complete_trace(trace):
             return None
-    return None
+        document = trace.model_dump(exclude_unset=True)
+        check_projection_limits(document)
+        return document
+    except (ValidationError, TraceProjectionLimitExceeded):
+        return None
 
 
 def measurement(
@@ -384,16 +404,7 @@ def compact_trajectory(
         for name, rows in groups.items()
     }
     if covered != eligible:
-        for field in (
-            "tools",
-            "inner_tools",
-            "commands",
-            "shell_classes",
-            "skills",
-            "mcp_servers",
-            "stop_reasons",
-            "models",
-        ):
+        for field in _COUNT_MAPS:
             result[field] = {}
         result["metrics"] = {
             key: value
@@ -941,7 +952,7 @@ async def _project_metrics(
         and trial.finished_at is not None
     ):
         return {**_PROJECTION_LIMIT_REFUSAL, "revision": revision}
-    projection = current_projection(cached, revision)
+    projection = current_projection(cached, revision, allow_prior=not saving)
     if projection is not None and ("skill_reads" in projection or not saving):
         return {"state": "available", "revision": revision, "projection": projection}
     # Release DB connections during artifact I/O; reauthorize after extraction.

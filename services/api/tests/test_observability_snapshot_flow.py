@@ -29,7 +29,11 @@ from ge_api.schemas import JudgeSelectorsRead, RunGroupAttemptExecutionRead
 from ge_api.services import observability
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.run_groups import RunGroupNotFound
-from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
+from ge_api.services.trace_metrics import (
+    EXTRACTOR_VERSION,
+    compact_trajectory,
+    source_revision,
+)
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -559,6 +563,27 @@ def _projection(
             **fields,
         }
     )
+
+
+async def test_snapshot_keeps_an_older_trace_only_while_readable() -> None:
+    """A later snapshot must recheck access even while the same trace awaits refresh."""
+    job = _job()
+    trial = Trial(trial_id=uuid4(), job_id=job.job_id, finished_at=FINISHED)
+    document = compact_trajectory({"steps": [{"source": "agent"}]})
+    del document["skill_reads"]
+    saved = _projection(trial, job, extractor_version=10, document=document)
+    session = _session()
+    session.scalars.side_effect = [[trial.trial_id], [saved], [], []]
+
+    async def snapshot() -> dict[str, Any]:
+        """Read the same trial through the snapshot's visibility and projection path."""
+        return await observability._cached_projections(
+            session, OWNER, [trial], {job.job_id: job}
+        )
+
+    assert await snapshot() == {str(trial.trial_id): document}
+    assert await snapshot() == {}
+    assert str(trial.trial_id) not in _sql(session.scalars.await_args.args[0])
 
 
 async def test_only_readable_unpurged_current_projections_are_returned(

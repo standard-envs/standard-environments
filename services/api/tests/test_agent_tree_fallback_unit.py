@@ -3,7 +3,7 @@
 import json
 import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -316,3 +316,90 @@ async def test_a_trace_whose_files_are_gone_is_not_reread_at_every_start(
     saved = [call.args[3] for call in store.await_args_list]
     assert saved == ([{**stored, "skill_reads": False}] if settled else [])
     assert bool(unsaved) is not settled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", ["saved", "missing", "changed", "denied", "next_version"]
+)
+async def test_a_page_reuses_an_old_trace_but_the_saver_still_upgrades_it(
+    tmp_path, monkeypatch, outcome
+):
+    """A viewer reuses compatible counts while the saver checks for new ones."""
+    from ge_api.db.tables import TrialMetricProjection
+    from ge_api.services import trace_metrics
+
+    trial_id = uuid4()
+    old = trace_metrics.compact_trajectory({"steps": [{"source": "agent"}]})
+    version = 10
+    if outcome == "next_version":
+        version = 11
+        monkeypatch.setattr(trace_metrics, "EXTRACTOR_VERSION", 12)
+        for key in trace_metrics.TTFT_METRIC_KEYS:
+            old["metrics"][key] = trace_metrics.measurement(
+                400, "the CLI's saved session"
+            )
+    else:
+        del old["skill_reads"]
+    cached = TrialMetricProjection(
+        trial_id=trial_id, source_revision="r", extractor_version=version, document=old
+    )
+    trial = SimpleNamespace(harbor_payload={}, finished_at="2026-12-24")
+    job = SimpleNamespace(job_id=uuid4(), output_dir=str(tmp_path))
+    authorized = AsyncMock(return_value=None if outcome == "denied" else (trial, job))
+    monkeypatch.setattr(trace_metrics, "authorized_trial", authorized)
+    monkeypatch.setattr(trace_metrics, "source_revision", lambda *_: "r")
+    resolve = AsyncMock(return_value=None)
+    monkeypatch.setattr(trace_metrics, "resolve_trial_artifacts", resolve)
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=cached),
+        close=AsyncMock(),
+        commit=AsyncMock(),
+        info={},
+    )
+    page = await trace_metrics.read_metrics(session, None, trial_id, None, None, None)
+    resolve.assert_not_awaited()
+    session.commit.assert_not_awaited()
+    if outcome == "denied":
+        assert page is None
+        session.scalar.assert_not_awaited()
+        return
+    assert page == {"state": "available", "revision": "r", "projection": old}
+    assert cached.extractor_version == version
+
+    fresh = trace_metrics.compact_trajectory({"steps": []})
+    monkeypatch.setattr(
+        trace_metrics, "finished_trial", AsyncMock(return_value=(trial, job))
+    )
+    monkeypatch.setattr(
+        trace_metrics,
+        "locate_trial_artifacts",
+        AsyncMock(return_value=_tree(tmp_path, transcript=True)),
+    )
+    extract = AsyncMock(
+        return_value=trace_metrics.MetricsExtraction(
+            None if outcome == "missing" else fresh
+        )
+    )
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+    store = AsyncMock()
+    monkeypatch.setattr(trace_metrics, "store_metrics", store)
+    if outcome == "changed":
+        monkeypatch.setattr(
+            trace_metrics, "source_revision", Mock(side_effect=["r", "moved", "moved"])
+        )
+    result = await trace_metrics.save_trial_metrics(session, trial_id)
+    extract.assert_awaited_once()
+    if outcome in ("saved", "next_version"):
+        store.assert_awaited_once_with(session, trial_id, "r", fresh)
+        session.commit.assert_awaited_once()
+        cached.extractor_version = trace_metrics.EXTRACTOR_VERSION
+        cached.document = fresh
+        assert (await trace_metrics.save_trial_metrics(session, trial_id))[
+            "projection"
+        ] == fresh
+        extract.assert_awaited_once()
+    else:
+        assert result["state"] == ("pending" if outcome == "changed" else "unavailable")
+        store.assert_not_awaited()
+        session.commit.assert_not_awaited()

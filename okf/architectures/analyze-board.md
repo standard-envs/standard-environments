@@ -1235,6 +1235,12 @@ upright chart labels use milliseconds below 1,000 ms and seconds from 1,000 ms. 
 covering the trial after its call records are deleted, on the owner's request or at expiry, stores
 the session's pair, or none when the session has none. Without either, both rows are hidden for the
 trial on every lane.
+
+During an extractor upgrade, rescoring a job lineage or task family keeps
+[compatible trace figures](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#extractor-upgrades)
+on every lane. When the worker replaces a projection, the score drain recomputes the affected
+measures and marks the boards that may count them (STA-1538).
+
 A grader's reward dimension (`reward:<dimension>`, `metric_registry.REWARD_PREFIX`) is stored
 only when some run group has it on two or more tasks, or on every task the board covers. A key
 graded on a single case, such as each of APEX's `reward:ver_*` rubric items, compares no run

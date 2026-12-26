@@ -679,7 +679,7 @@ async def _cached_projections(
     trials: list[Trial],
     jobs: dict[UUID, JobSubmission],
 ) -> dict[str, Any]:
-    """Return current compact metrics only for visible, unpurged traces."""
+    """Return compatible compact metrics only for visible, unpurged traces."""
     trial_ids = [trial.trial_id for trial in trials]
     readable = set(
         await session.scalars(
@@ -700,7 +700,9 @@ async def _cached_projections(
         trial = by_id[cached.trial_id]
         job = jobs.get(trial.job_id) if trial.job_id else None
         if job and job.purged_at is None:
-            projection = current_projection(cached, source_revision(trial, job))
+            projection = current_projection(
+                cached, source_revision(trial, job), allow_prior=True
+            )
             if projection is not None:
                 projections[str(trial.trial_id)] = projection
     return projections
