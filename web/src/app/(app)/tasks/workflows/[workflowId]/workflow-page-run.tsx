@@ -138,17 +138,16 @@ function RunStatus({ record, round, laneOff }: { record: RefinementRun; round?: 
   return <Chip>{laneOff ? "Lane off" : LANE_CHIPS.waiting[0]}</Chip>;
 }
 
-/** A run's graded events in one line, opening to a table by seat; nothing where there is none. */
+/** A run's graded events in one line, opening to a table by seat (including an all-zero read). */
 function Grades({ outcomes }: { outcomes: RefinementOutcomes }) {
   const counts = GRADES.flatMap(([op, one, many]) => {
     const count = outcomes.counts[op];
     return count ? [`${count} ${count === 1 ? one : many}`] : [];
   });
-  if (counts.length === 0) return null;
   const [merged, ...others] = GRADES;
   return (
     <details className="text-[11px]">
-      <summary className="cursor-pointer text-muted">{counts.join(" · ")}</summary>
+      <summary className="cursor-pointer text-muted">{counts.length > 0 ? counts.join(" · ") : counted(0, "graded event")}</summary>
       <div className="overflow-x-auto">
         <table className="mt-1 whitespace-nowrap text-left [&_td]:pr-3 [&_th]:pr-3 [&_th]:font-medium">
           <thead>

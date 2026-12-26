@@ -563,7 +563,7 @@ it.each([
   expect(chip).toHaveClass(tone);
 });
 
-it("shows why a round failed, folds earlier rounds, renders board errors, and omits empty grade summaries", async () => {
+it("shows why a round failed, folds earlier rounds, renders board errors, shows all-zero grade tables, and hides absent reads", async () => {
   service(doc({
     runs: [
       record("nightly", {
@@ -578,13 +578,17 @@ it("shows why a round failed, folds earlier rounds, renders board errors, and om
         round: "r2",
       }),
       record("quiet", { outcomes: { counts: tally(), seats: [] } }),
+      record("ungraded", { outcomes: null, board: null }),
     ],
     rounds: [
       round("r1", { status: "plan_failed", created_at: ago(90), failure: { code: "plan_failed", summary: "Planning failed." } }),
       round("r2", { status: "build_failed", retry_of: "r1", failure: { code: "build_failed", summary: "The build failed." } }),
     ],
   }));
-  setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "quiet")] });
+  setup({
+    setUp: true,
+    runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "quiet"), makeLaneRun("r-3", "ungraded")],
+  });
 
   const nightly = await screen.findByRole("listitem", { name: "nightly" });
   expect(await within(nightly).findByText("The build failed.")).toBeInTheDocument();
@@ -597,9 +601,94 @@ it("shows why a round failed, folds earlier rounds, renders board errors, and om
   const earlier = within(nightly).getByText("1 earlier round").closest("details") as HTMLElement;
   expect(earlier).not.toHaveAttribute("open");
   expect(within(earlier).getByText("Planning failed.")).toBeInTheDocument();
+
   const quiet = screen.getByRole("listitem", { name: "quiet" });
-  expect(within(quiet).queryByRole("table")).not.toBeInTheDocument();
-  expect(within(quiet).queryByRole("group")).not.toBeInTheDocument();
+  const quietSummary = within(quiet).getByText("0 graded events");
+  const quietDetails = quietSummary.closest("details") as HTMLElement;
+  expect(quietDetails).not.toHaveAttribute("open");
+  await userEvent.click(quietSummary);
+  expect(quietDetails).toHaveAttribute("open");
+  const quietTable = within(quiet).getByRole("table");
+  expect(within(quietTable).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+    "Seat", "Model", "PRs merged", "Rounds on them", "Review rounds", "Findings", "Reopens", "Regressions", "Mistakes", "Calls struck",
+  ]);
+  expect(within(quietTable).getAllByRole("row")).toHaveLength(1);
+
+  const ungraded = screen.getByRole("listitem", { name: "ungraded" });
+  expect(within(ungraded).queryByText(/graded event/)).not.toBeInTheDocument();
+  expect(within(ungraded).queryByRole("table")).not.toBeInTheDocument();
+  expect(within(ungraded).queryByRole("group")).not.toBeInTheDocument();
+});
+
+it("shows the safe unread board message until a later read recovers to redacted counts", async () => {
+  const unreadSummary = "Its board could not be read, or the database has no rows of this run.";
+  const made = service(doc({
+    runs: [record("nightly", { board: { code: "unread", summary: unreadSummary }, outcomes: null })],
+  }));
+  setup({ setUp: true });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText(unreadSummary)).toBeInTheDocument();
+  expect(within(nightly).queryByText(/graded event/)).not.toBeInTheDocument();
+  expect(within(nightly).queryByRole("table")).not.toBeInTheDocument();
+
+  made.answer = doc({
+    runs: [
+      record("nightly", {
+        board: null,
+        outcomes: {
+          counts: tally({ outcome: 1, finding: 2 }),
+          seats: [{ seat: "other", models: [], pr_rounds: 1, ...tally({ outcome: 1, finding: 2 }) }],
+        },
+      }),
+    ],
+  });
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+
+  expect(await within(nightly).findByText("1 PR merged · 2 findings")).toBeInTheDocument();
+  expect(within(nightly).queryByText(unreadSummary)).not.toBeInTheDocument();
+  await userEvent.click(within(nightly).getByText("1 PR merged · 2 findings"));
+  const row = within(nightly).getByRole("row", { name: /other/ });
+  expect(within(row).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(
+    ["other", "—", "1", "1", "0", "2", "0", "0", "0", "0"],
+  );
+  expect(within(nightly).queryByText(/Board copy of/)).not.toBeInTheDocument();
+});
+
+it("keeps each lane's own grades when two lanes share a run folder and lets shared readers view them", async () => {
+  service(doc({
+    lanes: [laneRecord("control-plane"), laneRecord("ios")],
+    runs: [
+      record("nightly", { outcomes: { counts: tally(), seats: [] } }),
+      record("nightly", {
+        lane: "ios",
+        outcomes: {
+          counts: tally({ outcome: 3 }),
+          seats: [{ seat: "builder", models: ["made-up-model"], pr_rounds: 2, ...tally({ outcome: 3 }) }],
+        },
+      }),
+      record("counted", {
+        outcomes: {
+          counts: tally({ finding: 1 }),
+          seats: [{ seat: "agent1", models: [], pr_rounds: 0, ...tally({ finding: 1 }) }],
+        },
+      }),
+    ],
+  }));
+  setup({
+    setUp: true,
+    owner: "someone-else",
+    lane: "control-plane",
+    runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "counted")],
+  });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText("0 graded events")).toBeInTheDocument();
+  expect(within(nightly).queryByText(/3 PRs merged/)).not.toBeInTheDocument();
+  const countedRow = screen.getByRole("listitem", { name: "counted" });
+  expect(within(countedRow).getByText("1 finding")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
 
 it("gives a run its own lane's record when two lanes share its name", async () => {
