@@ -74,3 +74,9 @@
   status: pass
   method: "Re-read at 75307102a after the by-name lookup change: the sentences on what a first page reads against list_artifacts, _output_catalog, _run_serves and _run_file_read. The rest of the note was not re-read."
   details: "A first page also reads the head of each loose output over the member cap."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:49:44.977601Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the change to web/src/components/run-folder.tsx is the NotServed docstring. Searched the note for run-folder, run folder, NotServed, not served, no download, 32 MiB, large text, previewable and downloadable and read the matched passages: none depends on that docstring. The note was not otherwise re-read."
