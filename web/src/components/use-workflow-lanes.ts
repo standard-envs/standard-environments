@@ -14,7 +14,7 @@ export function useWorkflowLanes(workflowId: string, userId: string) {
   });
   // Review, shown invalid: "send a folder notice per batch". Lists re-read on a run's start,
   // end or reopening; the runs list gets a running run's counts from its row's `trace_run`.
-  // No `gateway_calls`: it wakes on each stored batch of calls, but a row changes on start and end.
+  // No `gateway_calls`: it wakes on each stored batch of calls; STA-1610 asks for start and end only.
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   return lanes;
 }

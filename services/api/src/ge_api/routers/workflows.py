@@ -496,7 +496,7 @@ async def list_workflow_runs(
 async def list_workflow_lanes(
     workflow_id: UUID, principal: CurrentUser, session: DbSession
 ) -> WorkflowLanesRead:
-    """Every lane with a run, of a workflow the caller owns or has a share on."""
+    """Every lane with a run, with the runs list's access rule and 404."""
     try:
         lanes = await trace_reads.list_workflow_lanes(session, principal, workflow_id)
     except TraceNotFound as exc:

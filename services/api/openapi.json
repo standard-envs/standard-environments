@@ -70081,7 +70081,7 @@
     },
     "/workflows/{workflow_id}/lanes": {
       "get": {
-        "description": "Every lane with a run, of a workflow the caller owns or has a share on.",
+        "description": "Every lane with a run, with the runs list's access rule and 404.",
         "operationId": "listWorkflowLanes",
         "parameters": [
           {
