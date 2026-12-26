@@ -356,18 +356,18 @@ async def load_trial_detail(
             Literal["complete", "incomplete", "withheld", "errored"],
             trial.grade_status,
         )
-    if trial.agent_name == TEAM_HARNESS:
-        team_rows = await session.scalars(
-            sa.select(TrialTeamMember)
-            .where(TrialTeamMember.trial_id == trial_id)
-            .order_by(TrialTeamMember.seat_name)
-        )
-        members = [TrialTeamMemberRead.model_validate(row) for row in team_rows]
-        if detail.redacted:
-            members = [
-                member.model_copy(update={"startup_error": None}) for member in members
-            ]
-        detail.team_members = members
+    team_rows = await session.scalars(
+        sa.select(TrialTeamMember)
+        .where(TrialTeamMember.trial_id == trial_id)
+        .order_by(TrialTeamMember.seat_name)
+    )
+    members = [TrialTeamMemberRead.model_validate(row) for row in team_rows]
+    if detail.redacted:
+        members = [
+            member.model_copy(update={"startup_error": None}) for member in members
+        ]
+    detail.team_members = members
+    if trial.agent_name == TEAM_HARNESS or members:
         levels = team_levels(
             (
                 [getattr(member, column.key) for column in SEAT_COLUMNS]

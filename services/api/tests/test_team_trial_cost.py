@@ -1159,7 +1159,9 @@ async def test_a_replay_leaves_every_other_stored_summary_alone(
     first = await _ingest_row(candidate)
     stored = first["harbor_payload"]
     if not team:
-        cast(dict[str, Any], candidate.result)["agent_info"]["name"] = "codex"
+        result = cast(dict[str, Any], candidate.result)
+        result["agent_info"]["name"] = "codex"
+        result["agent_result"].pop("metadata", None)
         stored = {
             RETAINED_METRICS_KEY: {**MISSING_INVENTORY, "known_cost_usd": _CLAUDE}
         }
@@ -1219,7 +1221,7 @@ async def test_the_cost_backfill_never_totals_a_team_missing_a_seat(
         retained_metrics=None,
     )
     session = SimpleNamespace(
-        scalars=AsyncMock(return_value=[trial]),
+        scalars=AsyncMock(side_effect=[[trial], []]),
         get=AsyncMock(return_value=None),
         add=lambda _row: None,
     )

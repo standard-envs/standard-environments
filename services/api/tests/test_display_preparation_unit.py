@@ -131,7 +131,7 @@ async def test_record_failure_publishes_failed_when_only_stale_version_row_exist
         AsyncMock(return_value=(fake_trial, fake_job)),
     )
     monkeypatch.setattr(
-        display_preparation, "source_revision", lambda *_args: "src-rev"
+        display_preparation, "source_revision", lambda *_args, **_kwargs: "src-rev"
     )
 
     conn = sqlite3.connect(":memory:")
@@ -205,6 +205,7 @@ async def test_record_failure_publishes_failed_when_only_stale_version_row_exist
     added: list[object] = []
     session = SimpleNamespace(
         scalars=AsyncMock(side_effect=exec_scalars),
+        scalar=AsyncMock(return_value=False),
         execute=AsyncMock(),
         add=MagicMock(side_effect=added.append),
     )

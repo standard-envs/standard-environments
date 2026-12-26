@@ -397,7 +397,7 @@ async def test_the_cost_backfill_leaves_a_teams_tokens_as_ingested(
         **dict.fromkeys(_FIELDS),
     )
     session = SimpleNamespace(
-        scalars=AsyncMock(return_value=[trial]),
+        scalars=AsyncMock(side_effect=[[trial], []]),
         get=AsyncMock(return_value=None),
         add=lambda _row: None,
     )

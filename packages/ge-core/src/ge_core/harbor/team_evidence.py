@@ -16,7 +16,7 @@ from ge_cli_core.harbor.safe_read import (
     open_confined_bytes,
 )
 from ge_cli_core.task_layout import STEPS_DIR, is_step_name
-from ge_cli_core.team import SEAT_PATH, used_reasoning, workflow
+from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS, used_reasoning, workflow
 from ge_core.harbor.harness_releases import bare_version
 from ge_core.harbor.trajectory_metrics import metric_number, trajectory_metrics
 from ge_core.task_tree import ManifestPath, TaskPath
@@ -310,16 +310,41 @@ def _classify(
     return "unknown"
 
 
+#: Raw launcher exit strings meaning a seat never started a model process.
+UNSTARTED_EXITS: tuple[str, ...] = ("not_started", "not_installed")
+
+
+def is_unstarted_exit(value: object) -> bool:
+    """Whether *value* is an unstarted launcher exit string (safe on unhashables)."""
+    return isinstance(value, str) and value in UNSTARTED_EXITS
+
+
+def seat_may_have_worked(
+    *,
+    cli: str | None,
+    status: str,
+    assigned: object = None,
+    raw_exit: object = None,
+) -> bool:
+    """Whether a seat may have called a model (not script, unstarted, unassigned)."""
+    return (
+        cli != "script"
+        and status not in NEVER_WORKED
+        and not is_unstarted_exit(raw_exit)
+        and assigned is not False
+    )
+
+
 def _worked(
     life: Mapping[str, Any], res: Mapping[str, Any], status: LifecycleStatus
 ) -> bool:
     """Whether a seat may have called a model, by its record alone: a script, a seat
     never started or assigned, and a failed start did not."""
-    return (
-        _text(life.get("cli"), res.get("cli")) != "script"
-        and status not in NEVER_WORKED
-        and life.get("exit", res.get("exit")) not in ("not_started", "not_installed")
-        and life.get("assigned", res.get("assigned")) is not False
+    return seat_may_have_worked(
+        cli=_text(life.get("cli"), res.get("cli")),
+        status=status,
+        assigned=life.get("assigned", res.get("assigned")),
+        raw_exit=life.get("exit", res.get("exit")),
     )
 
 
@@ -430,6 +455,23 @@ def step_records(payload: object) -> dict[str, Mapping[str, Any]]:
         and isinstance(name := step.get("step_name"), str)
         and is_step_name(name)
     }
+
+
+def has_explicit_team_metadata(payload: object) -> bool:
+    """Whether *payload* or any valid step declares explicit `team.seats` records."""
+    return bool(result_team_seats(payload)) or any(
+        result_team_seats(step) for step in step_records(payload).values()
+    )
+
+
+def is_team_trial_payload(payload: object, *, agent_name: str | None = None) -> bool:
+    """True when *payload* or *agent_name* is `team-harness` or declares seats."""
+    if agent_name == TEAM_HARNESS:
+        return True
+    info = payload.get("agent_info") if isinstance(payload, Mapping) else None
+    if isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS:
+        return True
+    return has_explicit_team_metadata(payload)
 
 
 def _first_launch(step: TaskPath, root: TaskPath) -> str:
@@ -559,6 +601,65 @@ def parse_team_evidence(
         trial_dir, "agent", result_payload, planned_seats, None, logged or {}
     )
     return whole
+
+
+@dataclass(frozen=True, slots=True)
+class TeamInventorySignals:
+    """Raw seat exit values and whether hub or result metadata named any seat."""
+
+    raw_exits: Mapping[str, tuple[object, ...]]
+    has_explicit_roster: bool
+
+
+def team_inventory_signals(
+    trial_dir: TaskPath | None, result_payload: Mapping[str, Any] | None = None
+) -> TeamInventorySignals:
+    """Read raw seat exits and explicit roster presence without bare traces."""
+    exits: dict[str, list[object]] = {}
+    has_roster = False
+
+    def record(seats: Mapping[str, Mapping[str, Any]]) -> None:
+        """Collect explicit seat-roster presence and every raw exit value per seat."""
+        nonlocal has_roster
+        if seats:
+            has_roster = True
+        for name, entry in seats.items():
+            if "exit" in entry and entry["exit"] is not None:
+                exits.setdefault(name, []).append(entry["exit"])
+
+    def scan_agent_hub(folder: str) -> None:
+        """Read confined hub lifecycle and usage seat maps for one agent folder."""
+        nonlocal has_roster
+        if trial_dir is None or _is_linked(trial_dir, trial_dir):
+            return
+        hub = trial_dir / folder / "hub"
+        ld = _read_json(hub / "lifecycle.json", trial_dir)
+        if ld and isinstance(ld[0], Mapping):
+            record(_seat_map(ld[0].get("seats")))
+        ud = _read_json(hub / "usage.json", trial_dir)
+        if ud and isinstance(ud[0], Mapping) and _seat_map(ud[0].get("agents")):
+            has_roster = True
+
+    def scan_payload(payload: Mapping[str, Any] | None) -> None:
+        """Scan top-level and stepped `team.seats` on a result mapping."""
+        if not isinstance(payload, Mapping):
+            return
+        record(result_team_seats(payload))
+        for step_rec in step_records(payload).values():
+            record(result_team_seats(step_rec))
+
+    scan_payload(result_payload)
+    if trial_dir is not None and not _is_linked(trial_dir, trial_dir):
+        disk_res = _read_json(trial_dir / "result.json", trial_dir)
+        if disk_res and isinstance(disk_res[0], Mapping):
+            scan_payload(disk_res[0])
+        scan_agent_hub("agent")
+        for step_dir in _folders(trial_dir / STEPS_DIR, trial_dir):
+            scan_agent_hub(f"{STEPS_DIR}/{step_dir.name}/agent")
+    return TeamInventorySignals(
+        raw_exits={name: tuple(vals) for name, vals in exits.items()},
+        has_explicit_roster=has_roster,
+    )
 
 
 def _parse_agent_folder(

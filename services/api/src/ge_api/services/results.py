@@ -323,6 +323,7 @@ from ge_core.harbor.team_evidence import (
     PlannedSeatSpec,
     TeamMemberEvidence,
     TeamUsageSummary,
+    is_team_trial_payload,
     merge_team_member_evidence,
     parse_team_evidence,
     planned_roster,
@@ -1136,15 +1137,25 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
 
 
 def _is_team_payload(payload: Mapping[str, Any] | None) -> bool:
-    """Return True when *payload*'s `agent_info.name` is `team-harness`."""
-    info = payload.get("agent_info") if isinstance(payload, Mapping) else None
-    return isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS
+    """Return True for `team-harness` or explicit `team.seats` on result or steps."""
+    return is_team_trial_payload(payload)
 
 
 def _any_team_trial(candidates: Sequence[_TrialCandidate]) -> bool:
     """Whether a readable trial is a team's, whose Harbor sum may miss seats."""
     return any(
-        isinstance(candidate.result, dict) and _is_team_payload(candidate.result)
+        (isinstance(candidate.result, dict) and _is_team_payload(candidate.result))
+        or _is_team_payload(candidate.evidence.agent_record)
+        for candidate in candidates
+    )
+
+
+def _any_team_harness_trial(candidates: Sequence[_TrialCandidate]) -> bool:
+    """Whether a readable trial uses `team-harness`, which owns frozen job seats."""
+    return any(
+        isinstance(candidate.result, dict)
+        and isinstance(info := candidate.result.get("agent_info"), Mapping)
+        and info.get("name") == TEAM_HARNESS
         for candidate in candidates
     )
 
@@ -1633,7 +1644,7 @@ async def ingest_job_result(
     # Read before the lock below, which no storage read may hold.
     job_roster = (
         await _job_roster(session, job_id, task_storage)
-        if task_storage is not None and _any_team_trial(trial_candidates)
+        if task_storage is not None and _any_team_harness_trial(trial_candidates)
         else _roster
     )
 
@@ -1919,9 +1930,9 @@ async def ingest_job_result(
             job_id,
             len(trial_candidates),
         )
-    has_team_candidate = _any_team_trial(trial_candidates)
+    has_team_harness_candidate = _any_team_harness_trial(trial_candidates)
     job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET
-    if has_team_candidate and (
+    if has_team_harness_candidate and (
         locked_job.source_agent_job_id is not None
         or locked_job.retry_of_trial_id is None
     ):
@@ -2431,6 +2442,9 @@ async def ingest_trial_result(
         agent_info = {}
     agent_name = agent_info.get("name") or "unknown"
     harness = agent_name if isinstance(agent_name, str) else ""
+    is_team = _is_team_payload(scrubbed_trial) or _is_team_payload(
+        evidence.agent_record
+    )
     model_info = agent_info.get("model_info") or {}
     if not isinstance(model_info, dict):
         model_info = {}
@@ -2700,11 +2714,7 @@ async def ingest_trial_result(
         and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
     ):
         cost, cost_source = None, None
-    hub_usage = (
-        evidence.team_usage
-        if harness == TEAM_HARNESS and team_sidecars_allowed
-        else None
-    )
+    hub_usage = evidence.team_usage if is_team and team_sidecars_allowed else None
     trial_gateway = _per_trial_gateway_usage(
         _agent_gateway_usage(
             _gateway_usage, evidence.agent_record, grading_only=grading_only
@@ -2715,14 +2725,14 @@ async def ingest_trial_result(
         n_input, n_output, cost, cost_source, trial_gateway
     )
     hub = hub_usage or TeamUsageSummary()
-    if harness == TEAM_HARNESS and hub_usage is None:
+    if is_team and hub_usage is None:
         # `result.json` names a seat that left no trace, even with the files withheld.
         seats = evidence.team_usage
         if evidence.retained_metrics is None:
             seats = parse_team_evidence(None, usage_record).usage
         hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
     team_known: float | None = None
-    if harness == TEAM_HARNESS:
+    if is_team:
         # Harbor adds up only the seats that report it a cost, and the hub skips calls
         # it has no price for, so a total needs every trace or every call priced.
         traces = atif_number(evidence.atif_final_metrics or {}, "total_cost_usd")
@@ -3221,7 +3231,7 @@ async def ingest_trial_result(
         retained is not None
         and cost == 0
         and cost_source is CostMeasurementSource.HARBOR_CONTEXT
-        and harness != TEAM_HARNESS
+        and not is_team
         and not retained.get("cost_usd_covered_trajectories")
     ):
         cost, cost_source = None, None
@@ -3275,7 +3285,7 @@ async def ingest_trial_result(
         # Review finding shown invalid: a replay with only `result.json` cannot tell
         # a whole stored total from one that missed seats, so it reads partial.
         copied_previous_partial = (copied_previous_harbor and previous_placeholder) or (
-            harness == TEAM_HARNESS
+            is_team
             and (
                 previous_trial_source == CostMeasurementSource.HARBOR_CONTEXT
                 or (
@@ -3320,7 +3330,7 @@ async def ingest_trial_result(
         if preserve_previous_cost:
             cost, cost_source = previous_trial_cost, previous_trial_source
     if (
-        harness == TEAM_HARNESS
+        is_team
         and previous_trial is not None
         and not (self_hosted or copied_previous_estimate)
     ):
@@ -3332,7 +3342,7 @@ async def ingest_trial_result(
         )
         cost, cost_source = (team_known, cost_source) if whole else (None, None)
     known_tokens: tuple[int | None, ...] = (None, None, None)
-    if harness == TEAM_HARNESS:
+    if is_team:
         earlier = {k: getattr(previous_trial, k, None) for k in _KNOWN_AMOUNTS}
         (n_input, n_cache, n_output), known_tokens = _team_tokens(
             [(n_input, n_cache, n_output), _known_tokens(evidence.retained_metrics)],
@@ -3344,7 +3354,7 @@ async def ingest_trial_result(
     if (
         retained is not None
         and retained.get("total_trajectories", 0) > 1
-        and harness != TEAM_HARNESS
+        and not is_team
     ):
         harbor_totals = _token_cost_totals(usage_record)
         for index, field in enumerate(
@@ -3375,6 +3385,7 @@ async def ingest_trial_result(
         provider=model_info.get("provider"),
         catalogs=context.catalogs,
         catalog_cache=context.catalog_cache,
+        is_team=is_team,
     )
     if retained is not None:
         harbor_payload[RETAINED_METRICS_KEY] = retained
@@ -3568,7 +3579,7 @@ async def ingest_trial_result(
             scrub=scrub,
         )
 
-    if harness == TEAM_HARNESS:
+    if is_team:
         raw_usage_record = (
             evidence.agent_record if evidence.agent_record is not None else trial_result
         )
@@ -3977,6 +3988,7 @@ async def _usage_summary(
     provider: str | None,
     catalogs: ModelCatalogService | None = None,
     catalog_cache: dict[str, Any] | None = None,
+    is_team: bool | None = None,
 ) -> dict[str, Any] | None:
     """The usage summary a trial stores: *retained* with its totals and known amounts,
     or a new one when it had none; None when nothing is known either."""
@@ -3991,7 +4003,7 @@ async def _usage_summary(
         retained["total_trajectories"] += hub.untraced_seats
     if cost is not None:
         retained = with_measured_trial_cost(retained, cost)
-    if harness == TEAM_HARNESS:
+    if harness == TEAM_HARNESS if is_team is None else is_team:
         retained = with_known_trial_tokens(retained, known_tokens)
     for (_, kind), value in zip(METRIC_FIELDS[:3], tokens, strict=True):
         if value is not None:
@@ -4036,6 +4048,7 @@ async def reread_team_tokens(
         harness=trial.agent_name,
         model=trial.model_name,
         provider=trial.model_provider,
+        is_team=True,
     )
     return tokens, summary
 

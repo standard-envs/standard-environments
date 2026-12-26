@@ -1158,6 +1158,8 @@ def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
 ) -> None:
     """Team traces are discovered cleanly; missing or linked traces stay incomplete."""
     trial_dir = tmp_path / "team__1"
+    trial_dir.mkdir(parents=True)
+    (trial_dir / "result.json").write_text(json.dumps(_team_payload()))
     for seat, prompt, comp, cost in (
         ("orchestrator", 1000, 100, 0.05),
         ("agent1", 2000, 200, 0.10),
@@ -1462,7 +1464,7 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
     assert stranger_detail.team_members[0].lifecycle_status == "startup_failed"
     assert stranger_detail.team_members[0].startup_error is None
 
-    # Non-team trial issues NO TrialTeamMember query (only 3 scalars calls, not 4!).
+    # Non-team trial with no persisted TrialTeamMember rows returns empty members.
     plain_trial = Trial(
         trial_id=uuid4(),
         job_id=job_id,
@@ -1480,7 +1482,7 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
         AsyncSession,
         SimpleNamespace(
             scalar=AsyncMock(side_effect=[plain_trial, None]),
-            scalars=AsyncMock(side_effect=[[], [], []]),
+            scalars=AsyncMock(side_effect=[[], [], [], []]),
             execute=AsyncMock(return_value=SimpleNamespace(one_or_none=lambda: None)),
             get=AsyncMock(return_value=job),
         ),
@@ -1493,7 +1495,7 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
         grading_actions=False,
     )
     assert plain_detail.team_members == []
-    assert plain_session.scalars.await_count == 3
+    assert plain_session.scalars.await_count == 4
 
     # Shared list & detail grade-status summary suppresses withheld/errored/incomplete.
     for status in ("withheld", "errored", "incomplete"):
@@ -2999,3 +3001,290 @@ async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_
         )
     )
     assert results._read_lock_metadata(bad_lock) == (None, None, None)
+
+
+def test_absent_result_json_does_not_infer_team_from_agent_subfolders(
+    tmp_path: Path,
+) -> None:
+    """Missing `result.json` must never infer a team solely from `agent/<name>` dirs."""
+    trial_dir = tmp_path / "no_result__1"
+    trace = trial_dir / "agent" / "scratch_pad" / "trajectory.json"
+    trace.parent.mkdir(parents=True)
+    trace.write_text(
+        json.dumps(
+            {
+                "agent": {"name": "codex", "version": "0.1.0", "model_name": "m"},
+                "steps": [{"step_id": 1, "source": "agent", "message": "hi"}],
+                "final_metrics": {
+                    "total_prompt_tokens": 500,
+                    "total_completion_tokens": 50,
+                },
+            }
+        )
+    )
+    assert retained_agent_metadata._agent_directories(trial_dir) == [
+        trial_dir / "agent"
+    ]
+    summary = retained_agent_metadata.collect_retained_agent_metrics(trial_dir)
+    assert summary is not None
+    assert summary["observed_trajectories"] == 0
+    assert [t["name"] for t in summary["trajectories"]] == ["no_result__1"]
+
+
+async def test_custom_launcher_team_ingest_preserves_identity_and_rejects_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Explicit team seats collect members/traces without inferring folders."""
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+    job_id = uuid4()
+    trial_id = uuid4()
+    job_dir = tmp_path / "custom_team_job"
+    tdir = job_dir / "t_custom"
+    for step, seat, ptok, ctok, cost in (
+        ("plan", "alpha", 1000, 100, 0.04),
+        ("plan", "beta", 500, 50, 0.02),
+        ("build", "alpha", 2000, 200, 0.08),
+        ("build", "gamma", 400, 40, 0.02),
+    ):
+        tp = tdir / "steps" / step / "agent" / seat / "trajectory.json"
+        tp.parent.mkdir(parents=True)
+        tp.write_text(
+            json.dumps(
+                {
+                    "schema_version": "ATIF-v1.2",
+                    "agent": {
+                        "name": "codex",
+                        "version": "0.174.0",
+                        "model_name": "gpt-6.3-astra",
+                    },
+                    "steps": [
+                        {"step_id": 1, "source": "agent", "message": f"{step}:{seat}"}
+                    ],
+                    "final_metrics": {
+                        "total_prompt_tokens": ptok,
+                        "total_cached_tokens": 0,
+                        "total_completion_tokens": ctok,
+                        "total_cost_usd": cost,
+                    },
+                }
+            )
+        )
+    payload = {
+        "id": str(trial_id),
+        "task_name": "acme/multi",
+        "trial_name": "t_custom",
+        "agent_info": {"name": "custom-swarm", "version": "2.3.4"},
+        "agent_result": None,
+        "step_results": [
+            {
+                "step_name": "plan",
+                "agent_result": {
+                    "metadata": {
+                        "team": {
+                            "seats": {
+                                "alpha": {
+                                    "cli": "codex",
+                                    "trajectory": "alpha/trajectory.json",
+                                },
+                                "beta": {
+                                    "cli": "codex",
+                                    "trajectory": "beta/trajectory.json",
+                                },
+                            }
+                        }
+                    }
+                },
+            },
+            {
+                "step_name": "build",
+                "agent_result": {
+                    "metadata": {
+                        "team": {
+                            "seats": {
+                                "alpha": {
+                                    "cli": "codex",
+                                    "trajectory": "alpha/trajectory.json",
+                                },
+                                "gamma": {
+                                    "cli": "codex",
+                                    "trajectory": "gamma/trajectory.json",
+                                },
+                            }
+                        }
+                    }
+                },
+            },
+        ],
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    (tdir / "result.json").write_text(json.dumps(payload))
+
+    [cand] = results._read_trial_results(job_dir).candidates
+    assert cand.evidence.retained_metrics is not None
+    assert cand.evidence.retained_metrics["observed_trajectories"] == 4
+    assert [m.seat_name for m in cand.evidence.team_members] == [
+        "alpha",
+        "beta",
+        "gamma",
+    ]
+
+    session = _MockIngestSession()
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], cand.result),
+        job_id=job_id,
+        _evidence=cand.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[trial_id]["agent_name"] == "custom-swarm"
+    assert session.trials[trial_id]["agent_version"] == "2.3.4"
+    assert session.trials[trial_id]["grade_status"] == "complete"
+    assert session.rewards[trial_id] == [
+        {
+            "trial_id": trial_id,
+            "dimension": "reward",
+            "value": 0.0,
+            "status": "scored",
+            "error": None,
+            "attempts": None,
+            "kind": None,
+        }
+    ]
+    by_seat = {r["seat_name"]: r for r in session.team_members[trial_id]}
+    assert sorted(by_seat) == ["alpha", "beta", "gamma"]
+    assert by_seat["alpha"]["n_input_tokens"] == 3000
+    assert by_seat["alpha"]["n_output_tokens"] == 300
+    assert (
+        by_seat["alpha"]["trajectory_path"] == "steps/build/agent/alpha/trajectory.json"
+    )
+
+    # Non-team custom launcher with folder-only decoy must not infer a team.
+    decoy_dir = tmp_path / "decoy_job"
+    dt = decoy_dir / "t_decoy"
+    (dt / "agent" / "scratch_pad").mkdir(parents=True)
+    (dt / "agent" / "scratch_pad" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {"name": "codex"},
+                "steps": [],
+                "final_metrics": {"total_prompt_tokens": 500},
+            }
+        )
+    )
+    (dt / "result.json").write_text(
+        json.dumps(
+            {
+                "id": str(uuid4()),
+                "task_name": "acme/plain",
+                "trial_name": "t_decoy",
+                "agent_info": {"name": "custom-swarm", "version": "2.3.4"},
+                "agent_result": {"n_input_tokens": 100, "n_output_tokens": 20},
+                "verifier_result": {"rewards": {"reward": 0.5}},
+            }
+        )
+    )
+    [decoy_cand] = results._read_trial_results(decoy_dir).candidates
+    assert decoy_cand.evidence.team_members == ()
+    assert decoy_cand.evidence.retained_metrics is not None
+    assert [
+        t["name"] for t in decoy_cand.evidence.retained_metrics["trajectories"]
+    ] == ["t_decoy"]
+
+
+async def test_custom_launcher_untrusted_sidecars_and_regrade_without_grader_seats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Distrusted sidecars store zero members; regrades inherit `agent_record` seats."""
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    # 1. Sidecar distrust (`absent` and `invalid`): raw seats persist 0 members.
+    for authority, reason in (
+        ("absent", "trial_cancelled"),
+        ("invalid", "batch_handle_missing"),
+    ):
+        untrusted_tid = uuid4()
+        untrusted_payload = {
+            "id": str(untrusted_tid),
+            "task_name": "acme/team",
+            "trial_name": f"t_{authority}",
+            "agent_info": {"name": "custom-swarm", "version": "1.0.0"},
+            "agent_result": {
+                "metadata": {
+                    "team": {
+                        "seats": {
+                            "alpha": {
+                                "cli": "codex",
+                                "trajectory": "alpha/trajectory.json",
+                            }
+                        }
+                    }
+                }
+            },
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        }
+        session = _MockIngestSession()
+        await results.ingest_trial_result(
+            cast(AsyncSession, session),
+            untrusted_payload,
+            job_id=uuid4(),
+            _evidence=results._TrialEvidence(authority=authority, reason=reason),
+            **_direct_ingest_kwargs(),
+        )
+        assert session.team_members.get(untrusted_tid, []) == []
+
+    # 2. Regrade omits `agent_result`, while `agent_record` carries seats.
+    regrade_tid = uuid4()
+    agent_record = {
+        "id": str(uuid4()),
+        "task_name": "acme/team",
+        "trial_name": "t_src",
+        "agent_info": {"name": "custom-swarm", "version": "1.0.0"},
+        "agent_result": {
+            "metadata": {
+                "team": {
+                    "seats": {
+                        "alpha": {
+                            "cli": "codex",
+                            "model": "gpt-6.3-astra",
+                            "status": "completed",
+                        }
+                    }
+                }
+            }
+        },
+    }
+    grader_payload = {
+        "id": str(regrade_tid),
+        "task_name": "acme/team",
+        "trial_name": "t_regrade",
+        "agent_info": {"name": "custom-swarm", "version": "1.0.0"},
+        "agent_result": None,
+        "config": {"source_trial": {"path": "jobs/src/t_src"}},
+        "verifier_result": {"rewards": {"reward": 0.0}},
+    }
+    src_evidence = results._TrialEvidence(
+        authority="batch_attested",
+        agent_record=agent_record,
+        team_members=results.parse_team_evidence(None, agent_record).members,
+        team_evidence_authoritative=False,
+    )
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        grader_payload,
+        job_id=uuid4(),
+        _evidence=src_evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[regrade_tid]["agent_name"] == "custom-swarm"
+    assert [r["seat_name"] for r in session.team_members[regrade_tid]] == ["alpha"]
+    assert session.rewards[regrade_tid][0]["value"] == 0.0

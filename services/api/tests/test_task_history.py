@@ -997,6 +997,50 @@ async def test_a_repeated_import_gains_the_seats_a_first_one_stores(
     ]
 
 
+async def test_custom_launcher_reimport_does_not_merge_task_toml_roster(
+    monkeypatch,
+):
+    """Only `team-harness` merges `task.toml` planned roster on import/re-import."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_history as history
+    from ge_core.harbor.team_evidence import PlannedSeatSpec
+
+    roster = {
+        "orchestrator": PlannedSeatSpec("lead", "claude", "m", "high"),
+        "idle": PlannedSeatSpec(None, "codex", "gpt-6"),
+    }
+    custom_result = {
+        "agent_info": {"name": "custom-swarm", "version": "1.0.0"},
+        "agent_result": {
+            "metadata": {
+                "team": {
+                    "seats": {
+                        "alpha": {
+                            "cli": "codex",
+                            "model": "gpt-6",
+                            "status": "completed",
+                            "assigned": True,
+                        }
+                    }
+                }
+            }
+        },
+    }
+    run = await _stored_run(monkeypatch, {"result.json": custom_result}, None)
+    run.submission.imported_history |= {"version": 1, "exact": True}
+    run.submission.task_id = "ran"
+    run.versions["ran"] = SimpleNamespace(archive_digest="sha256:ran")
+    read = AsyncMock(return_value=roster)
+    monkeypatch.setattr(history, "stored_roster", read)
+    assert await run.push_again() == "reused"
+    read.assert_not_awaited()
+    added = [c.args[0] for c in run.session.add.call_args_list]
+    assert [s.seat_name for s in added] == ["alpha"]
+    assert added[0].planned_cli is None
+
+
 @pytest.mark.parametrize(
     "unpriced, total",
     [(0, 0.5), (7, None)],

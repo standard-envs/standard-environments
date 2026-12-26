@@ -163,13 +163,22 @@ def _session(
     scalar: tuple[Any, ...] = (),
     get: tuple[Any, ...] = (),
     scalars: tuple[Any, ...] = (),
+    has_team_members: bool = False,
 ) -> Any:
     """A session: the viewer's authorized row, then queued scalar, get and scalars."""
+    queued = iter(scalar)
+
+    async def route_scalar(query: Any) -> Any:
+        """Answer `trial_team_members` EXISTS checks without consuming queued reads."""
+        if "FROM trial_team_members" in str(query):
+            return has_team_members
+        return next(queued)
+
     return cast(
         AsyncSession,
         SimpleNamespace(
             execute=AsyncMock(return_value=_First(loaded)),
-            scalar=AsyncMock(side_effect=list(scalar)),
+            scalar=AsyncMock(side_effect=route_scalar),
             get=AsyncMock(side_effect=list(get)),
             scalars=AsyncMock(side_effect=list(scalars)),
         ),
@@ -323,6 +332,15 @@ async def test_a_viewer_who_may_not_see_the_trial_reads_nothing_of_its_display()
     session.scalar.assert_not_awaited()
 
 
+def _display_scalar_count(session: Any) -> int:
+    """Count `session.scalar` reads excluding `trial_team_members` EXISTS probes."""
+    return sum(
+        1
+        for call in session.scalar.await_args_list
+        if "FROM trial_team_members" not in str(call.args[0])
+    )
+
+
 async def test_a_current_display_is_returned_as_saved_without_queueing_anything() -> (
     None
 ):
@@ -334,7 +352,7 @@ async def test_a_current_display_is_returned_as_saved_without_queueing_anything(
         session, VIEWER, loaded[0].trial_id, row.artifact_path
     )
     assert shown == READY
-    assert session.scalar.await_count == 1
+    assert _display_scalar_count(session) == 1
 
 
 async def test_a_saved_ready_display_for_an_old_source_is_still_returned() -> None:
@@ -346,7 +364,7 @@ async def test_a_saved_ready_display_for_an_old_source_is_still_returned() -> No
         session, VIEWER, loaded[0].trial_id, row.artifact_path
     )
     assert shown is not None and shown["state"] == "ready"
-    assert session.scalar.await_count == 1
+    assert _display_scalar_count(session) == 1
     session.get.assert_not_awaited()
 
 
@@ -369,7 +387,7 @@ async def test_a_step_still_being_prepared_fails_only_after_its_attempts_are_spe
     shown = await display.read_display(session, VIEWER, loaded[0].trial_id, "steps/a")
     assert shown is not None
     assert (shown["state"], shown["reason"]) == (state, reason)
-    assert session.scalar.await_count == 2
+    assert _display_scalar_count(session) == 2
 
 
 async def test_a_step_nobody_is_preparing_is_unavailable_while_its_root_is_kept() -> (
@@ -406,7 +424,7 @@ async def test_with_no_row_or_root_preparation_is_queued_and_reads_pending() -> 
         session, VIEWER, loaded[0].trial_id, display.DEFAULT_ARTIFACT
     )
     assert shown == PENDING
-    assert session.scalar.await_count == 2
+    assert _display_scalar_count(session) == 2
 
 
 async def test_a_row_on_old_rules_is_requeued_and_reads_pending() -> None:
@@ -418,7 +436,7 @@ async def test_a_row_on_old_rules_is_requeued_and_reads_pending() -> None:
         session, VIEWER, loaded[0].trial_id, old.artifact_path
     )
     assert shown == PENDING
-    assert session.scalar.await_count == 2
+    assert _display_scalar_count(session) == 2
 
 
 async def test_a_page_for_a_viewer_who_may_not_see_the_trial_is_empty() -> None:
@@ -513,7 +531,7 @@ async def test_a_retry_of_a_current_ready_display_returns_it_and_queues_nothing(
         session, VIEWER, loaded[0].trial_id, row.artifact_path
     )
     assert shown == READY
-    session.scalar.assert_not_awaited()
+    assert _display_scalar_count(session) == 0
 
 
 async def test_a_retry_that_queued_nothing_answers_what_is_saved_if_it_is_current() -> (
@@ -617,7 +635,7 @@ async def test_a_trial_whose_files_are_gone_keeps_its_current_saved_display(
     job = loaded[1]
     session = _session(loaded, scalar=(1, loaded[0].trial_id), get=(job, job))
     await display.save_trial_display(session, loaded[0].trial_id, cast(Any, None))
-    assert session.scalar.await_count == 2
+    assert _display_scalar_count(session) == 2
     assert session.execute.await_count == 1
 
 
@@ -909,3 +927,101 @@ async def test_only_a_team_with_steps_is_prepared_again():
     assert shown == PENDING
     queued = view.scalar.await_args_list[-1].args[0]
     assert queued.table.name == "display_projection_jobs"
+
+
+async def test_custom_launcher_playback_follows_persisted_members_not_raw_payload(
+    tmp_path: Path,
+) -> None:
+    """Playback enables seat traces only when `TrialTeamMember` rows exist."""
+    import json
+
+    trial, job = _loaded()
+    trial.agent_name = "custom-swarm"
+    # Sidecar distrust: raw payload has team seats, 0 persisted rows.
+    trial.harbor_payload = {
+        "agent_result": {"metadata": {"team": {"seats": {"alpha": {"cli": "codex"}}}}}
+    }
+    plain_rev = display.source_revision(trial, job, is_team=False)
+    root_plain = _row((trial, job), source_revision=plain_rev, state="ready")
+    distrusted_view = _session(
+        (trial, job),
+        scalar=(None, None),
+        get=(root_plain,),
+        has_team_members=False,
+    )
+    distrusted = await display.read_display(
+        distrusted_view, VIEWER, trial.trial_id, "agent/alpha/trajectory.json"
+    )
+    assert distrusted is not None and distrusted["reason"] == "artifact_absent"
+
+    # Regrade without explicit payload, but persisted TrialTeamMember rows exist.
+    trial.harbor_payload = {"config": {"source_trial": {"path": "jobs/src/t0"}}}
+    regrade_view = _session(
+        (trial, job),
+        scalar=(None, None),
+        get=(root_plain,),
+        has_team_members=True,
+    )
+    assert (
+        await display.read_display(
+            regrade_view, VIEWER, trial.trial_id, "agent/alpha/trajectory.json"
+        )
+        == PENDING
+    )
+    queued = regrade_view.scalar.await_args_list[-1].args[0]
+    assert queued.table.name == "display_projection_jobs"
+
+    # Same agent across multiple steps keeps each step's playback distinct.
+    directory = tmp_path / "trial"
+    for step in ("plan", "build"):
+        folder = directory / "steps" / step / "agent" / "alpha"
+        folder.mkdir(parents=True)
+        (folder / "trajectory.json").write_text(
+            json.dumps(
+                {"agent": {"name": "codex"}, "steps": [{"message": f"step-{step}"}]}
+            )
+        )
+    resolved_on = trial_artifacts.ResolvedTrialArtifacts(
+        uuid4(), directory, tmp_path, "custom-swarm", team_members_enabled=True
+    )
+    resolved_off = trial_artifacts.ResolvedTrialArtifacts(
+        uuid4(), directory, tmp_path, "custom-swarm", team_members_enabled=False
+    )
+    plan_pb = display.extract_playback(
+        resolved_on, "steps/plan/agent/alpha/trajectory.json", _scrub
+    )
+    build_pb = display.extract_playback(
+        resolved_on, "steps/build/agent/alpha/trajectory.json", _scrub
+    )
+    assert plan_pb is not None and [c["content"] for c in plan_pb[1]] == [
+        '{"message":"step-plan"}'
+    ]
+    assert build_pb is not None and [c["content"] for c in build_pb[1]] == [
+        '{"message":"step-build"}'
+    ]
+    assert (
+        display.extract_playback(
+            resolved_off, "steps/plan/agent/alpha/trajectory.json", _scrub
+        )
+        is None
+    )
+
+    # Display backfill batches TrialTeamMember lookup for non-team-harness trials.
+    from ge_api.services import display_preparation
+
+    plain_trial, plain_job = _loaded()
+    custom_trial, custom_job = _loaded()
+    custom_trial.agent_name = "custom-swarm"
+    plain_cached = _row((plain_trial, plain_job))
+    custom_stale = _row((custom_trial, custom_job))
+    page = _session(
+        scalar=(uuid4(),),
+        get=(plain_job, plain_cached, custom_job, custom_stale),
+        scalars=([plain_trial, custom_trial], [custom_trial.trial_id]),
+    )
+    count, last = await display_preparation.backfill_display_jobs(page, kind="trial")
+    assert (count, last) == (2, custom_trial.trial_id)
+    assert page.scalars.await_count == 2
+    assert page.scalar.await_count == 1
+    enqueued = page.scalar.await_args_list[0].args[0].compile().params
+    assert enqueued["trial_id"] == custom_trial.trial_id

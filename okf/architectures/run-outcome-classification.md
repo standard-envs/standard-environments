@@ -3107,10 +3107,13 @@ calls it had no price for; that number is null beside a trace's cost. `usage.jso
 sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when all requests are
 unpriced on 64-bit counts and `usd` is 0/null; and 32-bit bounds for `sa.Integer` fields.
 `retained_agent_metadata._team_seat_directories` reads `result.json` bounded to
-`MAX_INGEST_JSON_BYTES` (`_team_result_seats`), keeping expected seats declaring `trajectory` in
-`result.json` plus present/symlinked `agent/<seat>` traces so missing or linked traces never present
-partial coverage as complete, and `retained_job_metrics.harbor_inventory_matches` counts declared
-traced seats (or `1` on trace-less runs).
+`MAX_INGEST_JSON_BYTES` (`_team_result_seats`), gating seat-directory scanning on
+`is_team_trial_payload` (`team-harness` or non-empty `result_team_seats` on the trial or a valid
+step) so folders alone never infer a team when `result.json` is absent or non-team, keeping
+expected seats declaring `trajectory` in `result.json` plus present/symlinked `agent/<seat>`
+traces so missing or linked traces never present partial coverage as complete, and
+`retained_job_metrics.harbor_inventory_matches` counts declared traced seats (or `1` on trace-less
+runs) whenever `is_team_trial_payload(record)` holds.
 
 In a task with steps, Harbor moves `agent/` into `steps/<step>/agent/` when each step ends and
 leaves the trial's own `agent_result` null. `parse_team_evidence` reads each step's folder with
@@ -3122,8 +3125,15 @@ the seat worked in lacks it (`_total`). The hub keeps its board between steps, s
 `messages.json` repeats the earlier ones, and only messages numbered above them count. CLI, model,
 version, trace path and digest come from the last step that left a trace, else the last that names
 them. The effort lists each level that any step names, in step order (STA-1591). `retained_agent_metadata._agent_directories` counts every step's seat traces for the trial's
-totals, only when `result.json` names `team-harness`, and `harbor_inventory_matches` counts the
-declared traced seats of each step that started an agent (or `1` where a step declares none).
+totals whenever `result.json` satisfies `is_team_trial_payload` (`team-harness` or valid explicit
+`agent_result.metadata.team.seats` on the trial or a step via `has_explicit_team_metadata`), and
+`harbor_inventory_matches` counts the declared traced seats of each step that started an agent (or
+`1` where a step declares none). In `results.py`, `_is_team_payload` delegates to
+`is_team_trial_payload` and `ingest_trial_result` uses `_is_team_payload(scrubbed_trial) or
+_is_team_payload(evidence.agent_record)` for team usage, cost settlement, and `TrialTeamMember`
+persistence (still honoring `team_sidecars_allowed` and preserving original `agent_name`,
+`agent_version`, and rewards), while `JobTeamSeat` / `_job_roster` / `task_history._roster` / `evaluation_config` and
+`storable_criterion_rows` repeated-name rules stay gated on `agent_name == "team-harness"` (`task_history.read_attempt` keeps `_is_team_payload` for observed team evidence).
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
@@ -3136,8 +3146,10 @@ for non-withheld trials lacking rewards and a retry parent, while genuine `rewar
 `score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.
 
 `TrialDetail` exposes `grader_task_digest`, `rubric_revision`, `grade_status`, and `team_members`
-(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness` and masks
-`startup_error` when `detail.redacted` is true). `trial_policy.grade_status_unscored` and
+(`trial_projection.load_trial_detail` queries `TrialTeamMember` by `trial_id`, masks
+`startup_error` when `detail.redacted` is true, and computes team reasoning-effort labels when
+`trial.agent_name == "team-harness"` or persisted `TrialTeamMember` rows exist, while
+`display_solved` vs `TrialOutcome.solved` stays gated on `trial.agent_name == "team-harness"`). `trial_policy.grade_status_unscored` and
 `trial_projection.apply_trial_grade_summary` suppress reward and solved values for `"withheld"`,
 `"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
 (`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
@@ -3227,7 +3239,18 @@ above 0 are left out, because that source counted nothing; a 0 beside a count of
 expected at most (`with_known_trial_tokens`), because leaderboards and public run labels read full
 coverage as a total. `_project_team_run` stores the sum of the trials'
 totals on the job when it read every trial and each has one, and no total otherwise.
-`backfill_cost_metrics` leaves a team trial's tokens as ingest stored them.
+`backfill_cost_metrics` loads persisted `TrialTeamMember` rows for every trial in the batch
+(`trial_artifacts.team_member_inventory` via one `uuid_array` `ANY` bind), treats a trial as a team
+when `trial.agent_name == "team-harness"` or persisted member rows exist, collects seat traces with
+`collect_team_trace_coverage(..., team=True)`, and requires whole-trial trace coverage before
+settling cost (`_team_traces_cover_trial`): every collected trace must come from a seat directory
+(never root `agent/` fallback), `usage.untraced_seats` must be 0, every expected persisted seat
+(traced, positive usage, or observed non-script seat passing `seat_may_have_worked` with raw
+`not_started`/`not_installed` exits from `team_inventory_signals`) and persisted `trajectory_path`
+must be covered by priced seat traces on disk, every named step/seat entry and count in
+`_ge_retained_metrics` (`trajectories`, `total_trajectories`) must match priced seat trace origins,
+and a `missing_trajectory_inventory` summary is accepted only when persisted members or an explicit
+hub/result seat roster recover the inventory. Team trials keep their tokens as ingest stored them.
 Importing an uploaded run's same files again applies this rule to its stored trial, run and cost record
 (`reread_team_tokens`, called by `task_history._fill_team_totals`, STA-1592). The trial keeps its cost.
 Three limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the
