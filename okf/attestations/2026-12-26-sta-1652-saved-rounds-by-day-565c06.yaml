@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1652"
+  at: "2026-12-26T22:09:21.627829Z"
+  kind: reread
+  status: pass
+  method: "Read the added ADR and trace-data sections against workflow-page.tsx, workflow-tracker.tsx, workflow-refinement.tsx, refinement-client.ts, workflow-addresses.ts and workflow-run.tsx:181\u2013203. Unchanged sections were outside the reread."
+  details: "Documented signed tracker rows, local date groups, retained master controls, independent lane reads and shared detail refusal masking."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1652"
+  at: "2026-12-26T22:09:21.627829Z"
+  kind: reread
+  status: pass
+  method: "Read the added ADR and trace-data sections against workflow-page.tsx, workflow-tracker.tsx, workflow-refinement.tsx, refinement-client.ts, workflow-addresses.ts and workflow-run.tsx:181\u2013203. Unchanged sections were outside the reread."
+  details: "Documented signed tracker rows, local date groups, retained master controls, independent lane reads and shared detail refusal masking."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1652"
+  at: "2026-12-26T22:09:24.459297Z"
+  kind: reread
+  status: pass
+  method: "Read the new Saved rounds mapping against the two new guide paragraphs and the tracker and refinement notices. Unchanged guide sections were outside the reread."
+  details: "Tasks guide section covers date groups, matched saved-run times, links, shared access, empty selections and refresh failures."
