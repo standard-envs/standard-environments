@@ -231,7 +231,7 @@ the commit (see "Marks and the rebuild"). The writers:
   it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, passing the
   families of its family-wide rows so a task change's carried tiles follow too (2026-11-24).
   A campaign failure leaves the scores and marks written, and its `campaign_follow_asks` row
-  repairs the tile ([campaigns](campaigns.md)); a job in no campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
+  repairs the tile ([campaigns](campaigns.md)). `follow_comparisons` runs next and writes a settled comparison's
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
   failed one leaves a `comparison_asks` row that the worker measures by id, and a job in no
   comparison pays one read. That read
@@ -326,8 +326,8 @@ the commit (see "Marks and the rebuild"). The writers:
   dataset group and a personal setup as their creator (`_dataset_builder`,
   `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
   the same rule over every job the run executed (`run_ends.run_jobs`), in `drain` and
-  in `ask_after_retry_decisions`, which a cancel that ends the run also calls at its commit
-  (`run_groups.request_group_cancel`); a pause that leaves nothing launched still going
+  in `ask_after_retry_decisions`. A cancellation can trigger the latter through
+  `run_groups.request_groups_cancel`. A pause that leaves nothing launched still going
   marks only the boards a score mark holds ("A pause ends a run for its boards" below). The mark and its reason reach every reader through Zero
   and the stored page's `scores_updating`, so before this another account's owner-only or
   private-task run showed on a public board, or on someone else's benchmark board, when it
@@ -2706,12 +2706,13 @@ for the owner still reads a held board, so a score mark that outlived its run is
 whole by the owner's next pass. The run's end replaces it with a data mark, which the whole
 build clears. A run whose last job fails, is cancelled or times out ends the same way. So
 does a cancel that settles a run whose last open job was a failed one awaiting its
-automatic retry: the cancel changes no status, so `request_group_cancel` records the run's
-jobs (`db.session.ask_at_commit`) and a `before_commit` listener asks through
-`ask_after_retry_decisions` (2026-11-17). The ask waits for the commit because a campaign's
-end and a benchmark's deletion cancel group after group: asking inside the loop would hold a
-board's mark while it locked the next group's jobs, the reverse of a job's own drain, which
-locks its job row and then the mark. What a held board
+automatic retry. The cancel changes no status. After the caller locks the groups,
+`request_groups_cancel` locks their current jobs in job ID order. With jobs present it
+checks which groups are unsettled before stamping the cancellations and records the
+current jobs of those groups together (`db.session.ask_at_commit`). The projection before
+campaign locks or the outer commit calls `ask_settled_now` to flush the stamps and ask
+through `ask_after_retry_decisions`. This keeps job locks ahead of board marks.
+What a held board
 does not show until then: a run group whose first trial lands mid-run is on the leaderboard
 page and in the statistics at the run's end (until 2026-11-17 the page took it at the next
 pass), and the row's `trial_ids` and `run_group_ids` wait with the document they describe,
@@ -2770,8 +2771,8 @@ workflow. A resume asks nothing and makes the run going again: its
 next score is held, and its end, or the next pause once nothing it launched is still
 going, builds it. A cancel of a paused run
 takes its locks in the same order and asks as any cancel does. The
-rerun refusal, `_lock_for_run_end`'s check for an open job and `measure_comparison` still count a paused run as unsettled
-(`unsettled`'s default), since each asks whether work is left that a resume would run. On
+rerun refusal, cancellation's `unsettled_group_ids` and `measure_comparison` still
+count queued work on a paused run as unsettled, since a resume could run it. On
 every lane alike (the pause belongs to the run group, whichever lane runs its jobs), a
 paused run's scores so far now enter the board's statistics and the public listing's
 `analysis` and `measures` parts at the pause, or at the end of the last job it launched;

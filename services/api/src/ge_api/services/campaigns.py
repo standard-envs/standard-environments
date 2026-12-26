@@ -3,7 +3,7 @@ with a server-set `campaign_id`, so every launch rule comes along unchanged."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, get_args
@@ -94,7 +94,7 @@ from ge_api.services.run_groups import (
     RunGroupForbidden,
     RunGroupRefused,
     execution_snapshot,
-    request_group_cancel,
+    request_groups_cancel,
 )
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.visibility import (
@@ -1556,9 +1556,41 @@ async def follow_score_candidates(
     jobs: Any,
     families: Collection[tuple[str, str]],
     *,
+    include_outside: bool = True,
     unfenced_return: sa.ColumnElement[bool] | None = None,
 ) -> FollowScoreCandidates:
-    """Read follow keys and affected comparison ids in one statement."""
+    """Read follow keys and affected comparison IDs from one candidate snapshot."""
+    ordinary_tiles = sa.select(
+        touched.c.campaign_id, touched.c.task_id.label("tile_id")
+    )
+    comparisons = comparison_campaign_targets(
+        JobSubmission.job_id == sa.any_(jobs), families
+    ).add_columns(sa.cast(sa.null(), sa.Uuid))
+
+    def targets(*padding: sa.ColumnElement[Any]) -> tuple[sa.Select[Any], ...]:
+        """Supply the same non-score arms with or without outside score columns."""
+        return (
+            ordinary_tiles.add_columns(*padding, sa.literal("ordinary").label("kind")),
+            setup_carries.add_columns(*padding, sa.literal("setup")),
+            comparisons.add_columns(*padding, sa.literal("comparison")),
+        )
+
+    if not include_outside and unfenced_return is None:
+        # At READ COMMITTED a campaign can open after the probe. Check even when
+        # there are no targets and discard the reduced result if a live row appears.
+        live = (
+            sa.select(Campaign.campaign_id, sa.null(), sa.literal("live"))
+            .where(Campaign.status.in_(LIVE_STATUSES))
+            .limit(1)
+        )
+        reduced = sa.union_all(*targets(), live).subquery()
+        short_query = sa.select(
+            Campaign.campaign_id, reduced.c.tile_id, reduced.c.kind
+        ).join(reduced, reduced.c.campaign_id == Campaign.campaign_id)
+        keys = (await session.execute(short_query)).tuples().all()
+        if not any(kind == "live" for _, _, kind in keys):
+            return _follow_targets(keys, {})
+
     score_rows = sa.union_all(
         *_outside_score_reads(_event_score_tiles(jobs, families))
     ).subquery()
@@ -1580,16 +1612,7 @@ async def follow_score_candidates(
             *detail,
             sa.literal("outside").label("kind"),
         ),
-        sa.select(
-            touched.c.campaign_id,
-            touched.c.task_id,
-            *no_score,
-            sa.literal("ordinary"),
-        ),
-        setup_carries.add_columns(*no_score, sa.literal("setup")),
-        comparison_campaign_targets(
-            JobSubmission.job_id == sa.any_(jobs), families
-        ).add_columns(sa.cast(sa.null(), sa.Uuid), *no_score, sa.literal("comparison")),
+        *targets(*no_score),
     ]
     merged = sa.union_all(*arms).subquery()
     fields: tuple[sa.ColumnElement[Any] | type[Campaign], ...] = (
@@ -1623,13 +1646,6 @@ async def follow_score_candidates(
         raise RuntimeError(
             "a fork returned while the campaign follow planned its locks"
         )
-    ordinary = {
-        (row[0].campaign_id, row.tile_id) for row in rows if row.kind == "ordinary"
-    }
-    setup_campaigns = {row[0].campaign_id for row in rows if row.kind == "setup"}
-    comparison_campaigns = {
-        row[0].campaign_id for row in rows if row.kind == "comparison"
-    }
     scores = [row for row in rows if row.kind == "outside"]
     ordinals = {(row[0].campaign_id, row.tile_id): row.tile_ordinal for row in scores}
     winners = _pick_outside_scores([row[: 2 + len(detail)] for row in scores])
@@ -1638,6 +1654,27 @@ async def follow_score_candidates(
         for campaign_id, (_, picked) in winners.items()
         for tile_id in picked
     }
+    return _follow_targets(
+        ((row[0].campaign_id, row.tile_id, row.kind) for row in rows if row.kind),
+        outside,
+    )
+
+
+def _follow_targets(
+    keys: Iterable[tuple[UUID, UUID | None, str]],
+    outside: dict[tuple[UUID, UUID], int | None],
+) -> FollowScoreCandidates:
+    """Collect ordinary tiles, setup changes and comparisons with outside scores."""
+    ordinary: set[tuple[UUID, UUID]] = set()
+    setup_campaigns: set[UUID] = set()
+    comparison_campaigns: set[UUID] = set()
+    for campaign_id, tile_id, kind in keys:
+        if kind == "ordinary" and tile_id is not None:
+            ordinary.add((campaign_id, tile_id))
+        elif kind == "setup":
+            setup_campaigns.add(campaign_id)
+        elif kind == "comparison":
+            comparison_campaigns.add(campaign_id)
     return FollowScoreCandidates(
         ordinary, outside, setup_campaigns, comparison_campaigns
     )
@@ -2172,8 +2209,7 @@ async def _end(
             .with_for_update()
         )
     )
-    for group in groups:
-        await request_group_cancel(session, group)
+    await request_groups_cancel(session, groups)
     # Imported here because the projection reaches this module through the boards.
     from ge_api.services.score_projection import project_before_locks
 

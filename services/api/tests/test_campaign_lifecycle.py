@@ -121,8 +121,11 @@ async def test_an_end_cancels_each_group_then_locks_and_ends_the_still_live_camp
 
     assert ended == [first]
     ids = [first.campaign_id, second.campaign_id]
-    cancels = [("cancel", g.group_id) for g in groups]
-    assert session.log == [*cancels, "project", ("lock", ids, True)]
+    assert session.log == [
+        ("cancel", [g.group_id for g in groups]),
+        "project",
+        ("lock", ids, True),
+    ]
     assert (first.status, first.starter_may_end) == ("ended", False)
     assert first.ended_at is not None and first.ended_at == first.updated_at
     assert second.ended_at is None
@@ -169,8 +172,9 @@ async def test_closing_a_benchmark_ends_its_live_campaigns_and_follows_its_carri
     await campaigns.end_benchmark_campaigns(session, benchmark)
 
     ids = [here.campaign_id] if live else []
+    cancels: list[tuple[str, list[UUID]]] = [("cancel", [])] if live else []
     locks = [("lock", ids, True)] if live else []
-    assert session.log == [("follow", benchmark, ids), *locks]
+    assert session.log == [*cancels, ("follow", benchmark, ids), *locks]
     assert here.status == ("ended" if live else "open")
     params = bound(session.asked[LIVE][0])
     assert benchmark in params and list(LIVE_STATUSES) in params

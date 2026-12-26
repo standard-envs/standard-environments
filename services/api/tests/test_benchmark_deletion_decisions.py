@@ -474,7 +474,7 @@ def deletion_case(
         ),
         "store_benchmark_board_keys": AsyncMock(),
         "lock_benchmark_reviews": AsyncMock(),
-        "request_group_cancel": AsyncMock(),
+        "request_groups_cancel": AsyncMock(),
         "lock_owners": AsyncMock(),
     }
     if not purge:
@@ -591,17 +591,14 @@ async def test_published_deletion_closes_keys_campaigns_then_archives_remaining_
         "_deletable",
         "scalars",
         "lock_benchmark_writes",
-        "request_group_cancel",
-        "request_group_cancel",
+        "request_groups_cancel",
         "queue_benchmark_families",
         "scalars",
         "commit",
     ]
     case.trace.end_benchmark_campaigns.assert_awaited_once_with(case.session, bid)
     case.trace.publication_changed.assert_awaited_once_with(case.session)
-    case.trace.request_group_cancel.assert_has_awaits(
-        [call(case.session, group) for group in case.groups]
-    )
+    case.trace.request_groups_cancel.assert_awaited_once_with(case.session, case.groups)
     case.trace.lock_benchmark_writes.assert_has_awaits(
         [call(case.session, bid), call(case.session, bid)]
     )
@@ -638,7 +635,7 @@ async def test_deletion_rechecks_and_keeps_or_reports_concurrent_removal(
         "get",
     ]
     case.trace.get.assert_awaited_once_with(CustomBenchmark, case.row.benchmark_id)
-    case.trace.request_group_cancel.assert_not_awaited()
+    case.trace.request_groups_cancel.assert_not_awaited()
     case.trace.delete.assert_not_awaited()
     assert case.row.archived_at is None
 

@@ -3,7 +3,7 @@ service but the leaf `trial_policy`, so any service can import it without a cycl
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -133,11 +133,10 @@ def parked_batch_trial() -> sa.ColumnElement[bool]:
     )
 
 
-def _unsettled(
-    of: sa.ColumnElement[bool], *, paused: bool = True
-) -> sa.Select[tuple[bool]]:
-    """One row when a current execution of the run groups *of* names is still going,
-    or failed with its automatic retry undecided; *paused* False skips paused queues."""
+def _unsettled_query(
+    of: sa.ColumnElement[bool], *, paused: bool
+) -> sa.Select[tuple[UUID]]:
+    """Select groups with current work still going or awaiting a retry decision."""
     current = RunGroupAttemptCurrentExecution
     # The status alone: the runner's terminal status lands before results are ingested.
     going: sa.ColumnElement[bool] = JobSubmission.status.not_in(_FINAL)
@@ -149,7 +148,7 @@ def _unsettled(
     # Reviewed: a trial's standalone regrade in flight is not awaited. It regrades one
     # trial and runs no agent, so a rerun neither repeats its work nor replaces it.
     return (
-        sa.select(sa.literal(True))
+        sa.select(RunGroupAttemptSlot.group_id)
         .select_from(RunGroupAttemptSlot)
         .join(current, current.slot_id == RunGroupAttemptSlot.slot_id)
         .join(
@@ -173,9 +172,25 @@ def _unsettled(
                 ),
             ),
         )
-        # One row answers it, so a wide group is never read whole.
-        .limit(1)
     )
+
+
+def _unsettled(
+    of: sa.ColumnElement[bool], *, paused: bool = True
+) -> sa.Select[tuple[bool]]:
+    """Return one row if a selected group is unsettled.
+    Set *paused* to False to skip paused queues."""
+    return (
+        _unsettled_query(of, paused=paused).with_only_columns(sa.literal(True)).limit(1)
+    )
+
+
+async def unsettled_group_ids(
+    session: AsyncSession, group_ids: Collection[UUID], *, paused: bool = True
+) -> set[UUID]:
+    """Return the requested groups with at least one unsettled current execution."""
+    named = RunGroupAttemptSlot.group_id == sa.any_(uuid_array(group_ids))
+    return set(await session.scalars(_unsettled_query(named, paused=paused).distinct()))
 
 
 async def unsettled(

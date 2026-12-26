@@ -1827,6 +1827,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   finish. Once it proves a grader stopped, it copies the request time to the job's
   cancellation stamp so the stopped slot remains eligible for Retry. Campaign end,
   giving back campaign work, and benchmark deletion let started trials finish grading.
+  Campaign end and benchmark deletion cancel their locked groups together. The job
+  lock takes current jobs in job ID order. If it finds any, `unsettled_group_ids`
+  checks their groups before cancellation, including queued work on paused runs.
   While the group stays cancelled the scheduler retries nothing and lineage reports no
   pending automatic retry. Retrying a cancelled group (principal, 2026-11-03) is the
   one way back: `_operator_retry_candidates`

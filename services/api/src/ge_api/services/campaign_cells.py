@@ -822,7 +822,19 @@ async def read_follow_candidates(
 ) -> FollowScoreCandidates:
     """Read tile work and comparison targets in a single snapshot."""
     # campaigns uses this module for recount and the returned-tile precedence read.
-    from ge_api.services.campaigns import follow_score_candidates
+    from ge_api.services.campaigns import FollowScoreCandidates, follow_score_candidates
+
+    include_outside = True
+    if unfenced_return is None:
+        probe = sa.select(
+            sa.select(Campaign.campaign_id).exists().label("has_any_campaign"),
+            sa.exists()
+            .where(Campaign.status.in_(LIVE_STATUSES))
+            .label("has_live_campaign"),
+        )
+        has_campaign, include_outside = (await session.execute(probe)).one()
+        if not has_campaign:
+            return FollowScoreCandidates(set(), {}, set(), set())
 
     jobs = uuid_array(job_ids)
     # A carry whose own job or family changed without a new grade stops counting here.
@@ -887,7 +899,6 @@ async def read_follow_candidates(
         .join(TrialOutcome, TrialOutcome.root_trial_id == Trial.trial_id)
         .where(TrialOutcome.job_id == sa.any_(jobs)),
     ).subquery()
-    # Every commit pays for this step, so non-campaign jobs stop after one read.
     touched = sa.union(
         sa.select(CampaignTask.campaign_id, CampaignTask.task_id).join(
             executed,
@@ -929,6 +940,7 @@ async def read_follow_candidates(
         setup_carries,
         jobs,
         families,
+        include_outside=include_outside,
         unfenced_return=unfenced_return,
     )
 
