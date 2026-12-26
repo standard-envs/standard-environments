@@ -32,6 +32,8 @@ sources:
   - resource: "infra/main-vm/startup.sh"
   - resource: "infra/main-vm/ge-release.sh"
   - resource: "infra/main-vm/set-release.sh"
+  - resource: "scripts/release_report_wait.py"
+  - resource: "infra/control-plane/dev/release_events.tf"
   - resource: "infra/beast/release.sh"
   - resource: "packages/ge-core/tests/test_beast_release_decisions.py"
   - resource: "infra/beast/ge-dataset-orchestrator.service"
@@ -96,7 +98,7 @@ is commented out; a pilot reports on when explicitly enabled with a usable signi
 The static report also applies the token route's signing-key gate and reports its
 refusal when the key is absent or too short; it does not prove replica health.
 
-`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Production runs the pilot. `infra/control-plane/dev/dev.auto.tfvars` sets `zero_enabled = true` and the repository variable `NEXT_PUBLIC_GE_ZERO_URL` is set (both 2026-10-19, #1086). Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by each merge's Build images; a release's Deploy writes `zero.json` to the release bucket, which the Zero VM polls (`infra/zero/ge-zero-release.sh`, read-only on that one object). On a forward release Deploy waits for the Zero VM to report the new image running before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. The poller swaps between `zero-blue` (`14848`) and `zero-green` (`24848`), switches host traffic on `4848` atomically via `nftables`, reports `running` before retiring the old container and its working directory, and runs `docker image prune -af` before each pull and after retiring the old container, so the VM holds the running image and the one it is swapping to; a failed prune is logged and never fails the swap. On 2026-11-16 it had removed none: 362 images filled the 20 GiB boot disk, the pull of Zero 1.11.5 ended `no space left on device`, and Deploy 43978726847 stopped at its Zero step. A standby whose health wait fails writes its container log to the journal and waits once more (STA-162, 2026-12-01) before leaving the active slot and `4848` redirect untouched. A `startup.sh`, poller, Compose, or `start.sh` change reaches `ge-dev-zero` through the release's `terraform` job with no hand step (2026-12-02, STA-197): `zero.tf` hashes the boot-read metadata into `ge-startup-hash`, and `scripts/sync_vm_startup.sh` compares it with guest attribute `ge/startup-hash` and reruns `sudo google_metadata_script_runner startup` over IAP SSH before `apply` starts; a matching hash skips SSH, and `startup.sh` stamps `ge/startup-hash` only after installing the files atomically and restarting the poller ([pilot operations](../../infra/zero/README.md)).
+`zero_enabled` defaults off and declares a separate `ge-dev-zero` VM; the main VM remains the API/web/worker host. Production runs the pilot. `infra/control-plane/dev/dev.auto.tfvars` sets `zero_enabled = true` and the repository variable `NEXT_PUBLIC_GE_ZERO_URL` is set (both 2026-10-19, #1086). Its reviewed tunnel route may send only Zero's `/sync/*` traffic to the pilot's private address on port 4848. The pilot's Node launcher owns its Cloud SQL connector and protected Unix-socket driver adapter; the API and worker retain their existing connector setup. See [Zero display sync](../architectures/zero-display-sync.md) and [pilot operations](../../infra/zero/README.md) before enabling that route or changing Cloud SQL logical decoding. The API runtime requires `GE_API_ZERO_ENABLED=true` and a separate signing secret of at least 32 bytes. The web image builder forwards `NEXT_PUBLIC_GE_ZERO_URL` only when set; its build context includes shared Zero schema/query sources plus the handler and body reader imported by the API route test, with dependencies resolved from the web package. An absent URL leaves browser sync off. The Zero image is built by each merge's Build images; a release's Deploy writes `zero.json` to the release bucket, whose notification wakes the Zero VM's release agent (`infra/zero/ge-zero-release.sh`, read-only on that one object; a pass that did not finish, or a failed pull, is tried again after 30 s). Since 2026-12-18 `set-zero-release.sh` stops that agent over IAP SSH under its swap lock before the write and restarts it after, so its start pass reads `zero.json` even when a container took the wake. On a forward release Deploy waits for the Zero VM to publish that it runs the new image (`ge-dev-zero-release-reports`, a topic only the Zero VM may publish to) before it releases the main VM, and a failed Zero rollout fails the release; a rollback releases the main VM first and Zero after it, which only warns. The agent swaps between `zero-blue` (`14848`) and `zero-green` (`24848`), switches host traffic on `4848` atomically via `nftables`, reports `running` before retiring the old container and its working directory, and runs `docker image prune -af` before each pull and after retiring the old container, so the VM holds the running image and the one it is swapping to; a failed prune is logged and never fails the swap. On 2026-11-16 it had removed none: 362 images filled the 20 GiB boot disk, the pull of Zero 1.11.5 ended `no space left on device`, and Deploy 43978726847 stopped at its Zero step. A standby whose readiness wait fails writes its container log to the journal and waits once more (STA-162, 2026-12-01) before leaving the active slot and `4848` redirect untouched. A `startup.sh`, release agent, Compose, or `start.sh` change reaches `ge-dev-zero` through the release's `terraform` job with no hand step (2026-12-02, STA-197): `zero.tf` hashes the boot-read metadata into `ge-startup-hash`, and `scripts/sync_vm_startup.sh` compares it with guest attribute `ge/startup-hash` and reruns `sudo google_metadata_script_runner startup` over IAP SSH before `apply` starts; a matching hash skips SSH, and `startup.sh` stamps `ge/startup-hash` only after installing the files atomically and restarting the release agent ([pilot operations](../../infra/zero/README.md)).
 
 The web build stages `services/zero/src` whole, as the Zero image does, so a shared
 file the web starts importing needs no list edit; Next builds
@@ -160,7 +162,7 @@ file alone does not reproduce the production worker.
 | Piece | Where |
 |---|---|
 | `startup.sh` | every boot: Docker (its release key checked against the pinned SHA-256 before apt trusts it), jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
-| `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that polls `gs://<project>-main-vm-release/release.json` every 30 s and applies each new generation |
+| `ge-release.sh` | `/usr/local/bin/ge-release`, a systemd service that reads `gs://<project>-main-vm-release/release.json` when it starts and each time the bucket's notification wakes it (a Pub/Sub pull on `ge-dev-main-release-changes`, `release_events.tf`), applies each new generation, and publishes its report to `ge-dev-main-release-reports`, a topic only the main VM may publish to; a pass runs again after 30 s unless its read finished (200 applied, 304 or 404) and no report is kept, and so does a failed pull. A report Pub/Sub refuses stays in `/opt/ge/release.owed` until a pass, or the agent after a restart, sends it; a newer generation's report is added beside it rather than over it, and each send publishes every kept report in one call, so the Deploy waiting on each generation still gets its own (2026-12-22, PR 4210). One it cannot write there (a full disk) is published once without being kept, and a line such a failed write cut short is skipped. Each `curl` request a pass makes under `/run/ge-release.lock` ends within 30 s (`--max-time`), so none can hold `set-release.sh`'s stop without end. A healthy apply records its generation with the `release.conf` and `compose.yaml` it ran with in `/opt/ge/release.healthy`, and a restart with both unchanged resumes from it (reads 304) instead of applying the running release again; `startup.sh` removes the record, so a boot re-applies |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
 | `ge-web-egress.service` | an nftables table ordered before `docker.service`. The `web` container (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), blocking access to the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
@@ -185,8 +187,8 @@ If the Docker key check fails after a rotation, run `curl -fsSL https://download
 Terraform delivers the three files as instance metadata. A change to any of them reaches the
 VM only after a Terraform apply, and then at the next boot or through the VM step that kind of
 change needs ("After a merge that changes the VM's config" under step 3). Releases never go through metadata: the deployer can
-write the release bucket and read the VM's guest attributes, nothing else, so it cannot
-change `startup-script`. The VM's own account only reads the bucket.
+write the release bucket, read the VM's metadata and receive its release reports. Its VM
+role cannot change `startup-script`. The VM's own account only reads the bucket.
 
 The control-plane digest can repeat across releases when Build reuses unchanged image
 content. `ge-release.sh` still attempts the explicit `api` and `web` swaps on each
@@ -199,7 +201,22 @@ handlers once per HTTP server at `listen` time so idle, 0-byte, partial-header, 
 sockets are destroyed at once and each socket's active (including pipelined) responses drain
 before closing via `destroySoon()`. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
-`ss` shows a second listener on the port, then stops and removes the old one. The compose
+it logs a line its server writes only once the socket listens (`Uvicorn running on` from the API,
+Next's `Ready in` from the web's listening handler), read once through `docker logs --follow`, which
+ends if the container exits. It then checks, in one `ss -Hltnp` read, that one of the new container's
+processes (`docker top`) listens on the port, and only then stops and removes the old one. Plain
+uvicorn, which a rollback image runs, writes that line only after it binds and exits first when the
+old api holds the port; `ge_api.serve` binds its shared socket itself, so uvicorn skips the line,
+and `_GracefulServer.startup` writes it once the socket listens (2026-12-22, PR 4210). An image
+built between 2026-11-02 and that change runs a `ge_api.serve` that never writes the line, so a
+rollback to one waits out `GE_HEALTH_TIMEOUT_SECONDS` (120 s), removes the new api, and the plain
+`compose up` recreates it, with an API gap as before the swap existed. Until 2026-12-17 it polled
+`ss` for a second listener. The
+health check first reads each HTTP service's check once (`/health/ready` for the API, `/health`
+for the web) when the service runs one container: no other container of the service shares the
+port, so an `ok` answer is that container's, however much of its log Docker has rotated. A service
+that does not answer yet, or runs two containers after a swap cut short, is read from its log
+(2026-12-19). The compose
 file gives `api` (`uvicorn`) the workers' `stop_grace_period: 150s` for open requests (2026-12-16
 23:52:39 UTC, `ge-api-1714`). Web keeps Docker's 10 s default: `reuse-port.cjs` closes idle,
 0-byte, partial-header, upgraded, and post-response keep-alive sockets on `SIGTERM` (after `ge-web-1722`
@@ -216,8 +233,8 @@ partial-header sockets drops mid-send
 requests whose headers have not finished and requests taking over 10 s still hit Docker's stop timeout.
 Docker sets that grace when it creates the container, so it takes effect from the release
 after the one that ships it. Each release raises
-the container number (`ge-api-2`, then `ge-api-3`). If the new container does not listen within
-`GE_HEALTH_TIMEOUT_SECONDS`, the release removes it and the plain `compose up` recreates the
+the container number (`ge-api-2`, then `ge-api-3`). If the new container does not log that line
+within `GE_HEALTH_TIMEOUT_SECONDS`, the release removes it and the plain `compose up` recreates the
 service as before. That fallback also runs once, the first time the old container predates port
 sharing. Compose does not travel with the image, so the `api` command checks for
 `ge_api.serve` and starts plain `uvicorn ge_api.main:app` on an image built before it (a
@@ -558,17 +575,18 @@ logged nothing.
 
    | What changed | VM step | What restarts |
    |---|---|---|
-   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata on a forward release; rollback dispatch skips it | If either file changed, `ge-release` restarts (resetting `generation=0`) and containers whose compose entry changed are recreated. If both match, an active `ge-release` stays running (started only if inactive) |
-   | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`). The API is down until its new container serves. `web` and the tunnel stay up |
-   | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
+   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata on a forward release; rollback dispatch skips it | The installer restarts `ge-release` if either file changed. If both match, it leaves an active agent running and starts an inactive one |
+   | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | The agent reapplies the release, including the API and web swaps. Compose recreates workers whose configuration changed |
+   | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | The agent reapplies the release, including the API and web swaps |
    | `startup.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
 
    The API and worker read Temporal client pairs only when they start, so rotating the pairs
    ends in a VM restart (temporal-server runbook), not in either step here.
    The installer removes `runtime.previous` after a successful restart; it exists only to
-   restore both files if an install fails, and the previous script remains in git. When both
-   files already match, `install_main_vm_runtime.py` leaves an active `ge-release` running
-   without restarting it, so it does not reset `generation=0` and re-apply the previous release.
+   restore both files if an install fails, and the previous script remains in git.
+   On restart, `ge-release` resumes from its saved healthy generation if it is numeric
+   and both `release.conf` and `compose.yaml` match the saved copies. Otherwise it starts
+   from generation zero. A boot removes the saved record.
 
 Copy the compose file, show its diff, and let `ge-release` apply it:
 
@@ -580,16 +598,22 @@ mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml
 systemctl restart --no-block ge-release"'
 ```
 
-Rewrite the control-plane env file from the secret's latest version:
+Rewrite the control-plane env file from the secret's latest version. For the web,
+replace `control-plane` with `web` throughout the command. Hold the release lock
+while replacing the file, clearing the saved generation and requesting the restart.
+The saved record does not track either env file.
 
 ```
 gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --command 'sudo bash -c "set -e; umask 077
+exec 9>/run/ge-release.lock
+flock 9
 gcloud secrets versions access latest --secret=ge-main-control-plane-env >/etc/ge/control-plane.env.new
 mv /etc/ge/control-plane.env.new /etc/ge/control-plane.env
+rm -f /opt/ge/release.healthy/generation
 systemctl restart --no-block ge-release"'
 ```
 
-A restarted `ge-release` re-reads the current release, attempts the API and web swaps
+After an env rotation or a change to Compose, `ge-release` reads the current release, attempts the API and web swaps
 described above, and runs `docker compose up -d`. Compose recreates workers only when
 their resolved config changed, and an env file is part of the config of every service
 that loads it. Check the new containers with
@@ -802,8 +826,9 @@ changes code the job runs also points the job at the matching image, as Deploy d
 `gcloud beta run jobs update <job> --region <region> --image <plugin_run@sha256>
 --sandbox-launcher`, with the job and region from the VM's metadata. A hand release that
 moves forward runs `mise run zero:release` first, with the same `GE_RELEASE` (which then
-needs its `zero` digest): it waits until the Zero VM reports that image running, because
-zero-cache refuses a client newer than itself. A hand rollback runs it after the VM, and
+needs its `zero` digest), and waits for the Zero VM's journal to say `ge-zero-release: running
+<image> attempt <id>` for the attempt it printed (`sudo journalctl -u ge-zero-release` over the same
+IAP SSH), because zero-cache refuses a client newer than itself and the task waits on no report. A hand rollback runs it after the VM, and
 skips it when the release names no Zero image: the task then stops with an error and the
 Zero VM keeps its image, as Deploy's own rollback leaves it.
 
@@ -823,12 +848,38 @@ through the API. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/releas
 `set-release.sh` keeps its response and token files in a private folder under
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
 so a Mac release and a merge's never overwrite each other (the loser exits with
-"another release was written"). It waits up to `GE_RELEASE_TIMEOUT_SECONDS` (default 900 s,
-raised from 600 s after STA-1345 on 2026-12-22) until the guest attribute
-`ge/release-generation` names the generation it wrote, then prints `ge/release`:
+"another release was written").
+
+`GE_RELEASE_TIMEOUT_SECONDS` defaults to 900 s, raised from 600 s after STA-1345
+on 2026-12-22. The VM shell parses it in the SSH command, so the script exits 2
+before making any calls if the value is not a positive whole number of seconds.
+Deploy (`GE_RELEASE_READER=deployer`) looks up the `ge-release-reports` subscription
+in instance metadata before stopping the agent or writing the object.
+
+The script uses IAP SSH as the caller (beast's login in Deploy) to run
+`sudo flock -w <deadline> -E 75 /run/ge-release.lock systemctl stop ge-release`.
+Each SSH call sets a 30 s connect timeout and allows four unanswered keepalives
+at 15 s intervals. If a pass holds the lock until the deadline, flock exits 75.
+The script warns, writes anyway and skips the restart. Other stop errors also
+warn and allow the write, but the script still tries to restart the agent.
+
+Each storage request has a 30 s deadline. After a successful write the script tries
+to restart the agent unless the stop timed out on the lock. If the write or restart
+fails with a restart pending, the exit trap tries the restart once. The start
+pass reads `release.json` even if a container sharing the VM account took the
+bucket notification. Each lock wait and the report wait has its own deadline,
+so a run can take several times the configured timeout.
+
+A hand release prints the generation it wrote and leaves the report for Deploy,
+the subscriber. Check the outcome with `gcloud compute ssh ge-dev-main --zone
+us-east1-b --tunnel-through-iap --command 'sudo journalctl -u ge-release -n 50'`.
+Deploy runs `scripts/release_report_wait.py` and prints the report whose
+`generation` attribute matches the write. A broken stream ends the wait at once
+with its error. The agent can report the following outcomes.
 
 - `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
-  web's `/health` answered `"status":"ok"`. Every Compose service was running on both
+  web's `/health` answered `"status":"ok"`; a service running more than one container, as during a
+  swap, or a lone one that did not answer at once, first logged that each of its containers serves. Every Compose service was running on both
   sides of the 30 s settle window. The container names, restart counts and states matched
   the snapshot taken after `compose up`. The watcher then prunes unused images from the
   20 GB boot disk. A rollback pulls by digest.
@@ -863,7 +914,7 @@ tick that finds nothing new opens no Deployment.
 | Build images | CI's successful `merged` marker for the current commit on `main`, or a no-input dispatch on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds or reuses each image by its own inputs and labels the digest with `sha-<commit>` when the release has deployable changes. It also builds and pushes the immutable `harbor-egress-sidecar:sha-<commit>` from the pinned Harbor. Paired builds also attempt `sandbox-gateway` into its own `sandbox-gateway` registry and record optional `sandbox_gateway` in `hosted-image-build.json`; a failure only warns so the app's images proceed. A Zero build failure emits a warning |
 | Release | a published GitHub release | names the tag's commit in its run title (`Release <tag> <sha>`) and nothing else |
 | Migrate database | every hour on a schedule (`23 * * * *` UTC), after Release succeeds, or `gh workflow run migrate-database.yml` | A release requires a commit on `main` with a successful build, or a skipped build when no new images are needed; a tick takes the newest commit since the last release that has one. A dispatch skips preflight. `DEPLOY_PAUSED` skips a tick or release while a dispatch runs through to the paused Deploy. The job runs when migrations are pending, no migration has succeeded, or the newest attempt did not succeed. It waits for no approval. |
-| Deploy | after Migrate database, or dispatched with `-f release=<run-id>-<attempt>` (legacy public releases take a full SHA) | on `beast`, installs the main VM's `ge-release` watcher from the applied metadata before releasing, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's and runtime facade's Cloud Run services, their mounted secret versions, and the direct database URL secret with its gateway access grant when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30; the facade since 2026-12-01), then turns red on what a fresh plan of that root still shows. Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, after `terraform_roots.py check-plan` finds no secret version its saved plan loses, turns red on what a fresh plan still shows ("After a merge that changes the VM's config"), and then runs `scripts/sync_vm_startup.sh` to rerun `ge-dev-zero`'s startup script over IAP SSH whenever `ge-startup-hash` metadata differs from guest attribute `ge/startup-hash`, checking `ge/startup-hash` once afterwards (2026-12-02, STA-197; the main VM keeps its manual rerun step); the release job starts only after it ends, whatever its result, since the release reads main VM metadata such as `ge-zero-instance` that the apply writes. As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests, and every `<registry>/<package>@sha256:` digest an eval bundle names, for any package. The step passes one `--keep-bundle` for each `packages/plugins/*/evals/generator/bundle.toml` it globs, so a new plugin's bundle needs no workflow edit (STA-327). On 2026-12-02 and 2026-12-03 the prune deleted the `plugin-run` build alert-triage's bundle pinned, which was older than the two newest builds, and no trial could pull its `FROM`. The hold lasts only while a bundle names the digest; alert-triage has had no bundle since its eval was deleted on 2026-12-06. Deploy records the release commit's `harbor-egress-sidecar` digest in `release.json`; `ge-release.sh` writes `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` into `deploy.env`, and the API/worker read that digest. Payloads without the key keep the configured `:main` tag. Each Deploy reads the bundles in the checkout its workflow starts from, so a re-pin lets the next prune delete the old digest. A bundle the prune cannot read, or one that names a registry reference without a full `sha256` digest, stops the pass before any registry call, as a bad payload does. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
+| Deploy | after Migrate database, or dispatched with `-f release=<run-id>-<attempt>` (legacy public releases take a full SHA) | on `beast`, installs the main VM's `ge-release` watcher from the applied metadata before releasing, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket (each set script uses IAP SSH as beast's login to stop the VM's agent before its write and restart it afterwards), points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's and runtime facade's Cloud Run services, their mounted secret versions, and the direct database URL secret with its gateway access grant when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30; the facade since 2026-12-01), then turns red on what a fresh plan of that root still shows. Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, after `terraform_roots.py check-plan` finds no secret version its saved plan loses, turns red on what a fresh plan still shows ("After a merge that changes the VM's config"), and then runs `scripts/sync_vm_startup.sh` to rerun `ge-dev-zero`'s startup script over IAP SSH whenever `ge-startup-hash` metadata differs from guest attribute `ge/startup-hash`, checking `ge/startup-hash` once afterwards (2026-12-02, STA-197; the main VM keeps its manual rerun step); the release job starts only after it ends, whatever its result, since the release reads main VM metadata such as `ge-zero-instance` that the apply writes. As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests, and every `<registry>/<package>@sha256:` digest an eval bundle names, for any package. The step passes one `--keep-bundle` for each `packages/plugins/*/evals/generator/bundle.toml` it globs, so a new plugin's bundle needs no workflow edit (STA-327). On 2026-12-02 and 2026-12-03 the prune deleted the `plugin-run` build alert-triage's bundle pinned, which was older than the two newest builds, and no trial could pull its `FROM`. The hold lasts only while a bundle names the digest; alert-triage has had no bundle since its eval was deleted on 2026-12-06. Deploy records the release commit's `harbor-egress-sidecar` digest in `release.json`; `ge-release.sh` writes `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` into `deploy.env`, and the API/worker read that digest. Payloads without the key keep the configured `:main` tag. Each Deploy reads the bundles in the checkout its workflow starts from, so a re-pin lets the next prune delete the old digest. A bundle the prune cannot read, or one that names a registry reference without a full `sha256` digest, stops the pass before any registry call, as a bad payload does. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
 
 A private-repository merge wakes Build with a no-input dispatch (ADR-0028 decision 9),
 sent by the owner or by the release-trigger App, whose actor id the owner stores in the
@@ -1358,7 +1409,7 @@ undo what was done, newest first:
   `%Y` leaves the year unpadded. Cloud Logging keeps what a
   deploy's container replacement drops from `docker logs`.
 - Shell: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap`.
-- Release state: `gcloud compute instances get-guest-attributes ge-dev-main --zone us-east1-b --query-path=ge/`.
+- Release state: `gcloud storage cat gs://<project>-main-vm-release/release.json` for what is set, and `journalctl -u ge-release` in the shell above for what the VM did with it (reports are Pub/Sub messages, not stored state).
 
 ## Task QA runtime callbacks
 

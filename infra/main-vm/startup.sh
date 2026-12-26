@@ -87,12 +87,13 @@ install_runner_trust() {
   rm -f "${public}.previous"
 }
 
-# Failed provisioning leaves releases stopped and current containers up; repair and retry boot.
-# Success restarts ge-release at generation=0 to overwrite deploy.env.new and repeat Compose pull/up.
+# Failed provisioning leaves releases stopped and current containers up; repair and retry boot. Success restarts ge-release at
+# generation=0 to overwrite deploy.env.new and repeat Compose pull/up; its healthy record goes, as it omits the env files below.
 rm -f /run/ge-startup-ready
 if systemctl cat ge-release.service >/dev/null 2>&1; then
   systemctl stop ge-release.service
 fi
+rm -rf /opt/ge/release.healthy
 
 if ! command -v docker >/dev/null || ! command -v jq >/dev/null || ! command -v nft >/dev/null; then
   install -m 0755 -d "$DOCKER_KEYRING_DIR"

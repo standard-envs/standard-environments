@@ -66,7 +66,7 @@ chown 1000:1000 /var/lib/ge-zero
 # Capture the target hash before reading files so a mid-run metadata update still triggers a rerun.
 startup_hash="$(metadata ge-startup-hash 2>/dev/null || true)"
 trap 'rm -f /etc/ge-zero/compose.yaml.new /usr/local/bin/ge-zero-release.new /usr/local/bin/ge-zero-start.new' EXIT
-# Hold the swap lock across file installs and poller restart whenever ge-zero or its poller is active.
+# Hold the swap lock across file installs and release agent restart whenever ge-zero or its agent is active.
 ge_zero_active=0
 systemctl is-active --quiet ge-zero.service && ge_zero_active=1
 swap_locked=0
@@ -110,7 +110,7 @@ WantedBy=multi-user.target
 UNIT
 cat >/etc/systemd/system/ge-zero-release.service <<'UNIT'
 [Unit]
-Description=GE Zero image release poller
+Description=GE Zero image release agent
 After=ge-zero.service network-online.target
 [Service]
 ExecStart=/usr/local/bin/ge-zero-release

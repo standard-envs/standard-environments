@@ -62,9 +62,9 @@ held="$other"; [ -z "$legacy" ] || held=legacy
 held_rc=0; "$release_bin" --hold-restart "$held" || held_rc=$?
 # 2 means the held slot may still run at unless-stopped (probe or hold failed); systemd retries the start.
 [ "$held_rc" -ne 2 ] || exit 1
-if ! GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"; then
-  # A failed health wait can leave the slot running; restarting the held slot beside it is STA-477 again.
+if ! { GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" up --detach "zero-$slot" && "$release_bin" --wait-ready "$slot"; }; then
+  # A failed readiness wait can leave the slot running; restarting the held slot beside it is STA-477 again.
   if [ "$held_rc" -eq 0 ] && GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
     docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1; then
     "$release_bin" --restore-restart "$held" || true

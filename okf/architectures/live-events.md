@@ -103,6 +103,8 @@ covers:
   - "infra/main-vm/set-release.sh"
   - "infra/zero/ge-zero-release.sh"
   - "infra/zero/set-zero-release.sh"
+  - "infra/control-plane/dev/release_events.tf"
+  - "scripts/release_report_wait.py"
   - ".github/workflows/deploy.yml"
   - "scripts/release_healer.py"
   - "infra/beast/ge-release-healer.service"
@@ -1823,13 +1825,22 @@ authorization and durable evidence rules.
   the read is pending, and rows, a new read id or an unmount clear it. When it passes, REST answers once, and the replica's rows replace REST's
   when they arrive. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
-- `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
-  `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The
-  Zero release agent reads `zero.json` every 30 s, and
-  `infra/zero/set-zero-release.sh` reads the attempt-bound guest report every 10 s.
-  Deploy's bounded health and listener probes remain tied to the release deadline;
-  replacing the waits must keep report generation and attempt
-  matching.
+- Since 2026-12-17 (STA-1058), bucket notifications wake the main and Zero release agents.
+  Each agent reads at startup and after a batch arrives on its filtered Pub/Sub subscription.
+  An empty pull or its 120 s timeout starts another held pull without rereading the bucket.
+  Other pull failures and unfinished passes retry after 30 s. Deploy waits for a matching
+  generation or attempt on the VM's report subscription. Hand releases skip that wait.
+  [ADR-0011 decision 7](../adrs/adr-0011-main-vm-hosting.md) covers restart, lock and report
+  recovery. See [Zero operations](../../infra/zero/README.md) for the retry conditions.
+  During a main VM swap, `infra/main-vm/ge-release.sh` follows the new container's log
+  and checks its listener once with `ss` before stopping the old container. The subsequent
+  health check accepts a lone container's OK response directly. Otherwise it waits for
+  each container's ready line and retries a failed HTTP check after 2 s until the health
+  deadline (`GE_HEALTH_TIMEOUT_SECONDS`, 120 s).
+  `infra/zero/ge-zero-release.sh` waits for Docker's start event if the slot is down.
+  If the first `/keepalive` fails, it follows the log from the slot's start and requires
+  a successful second read after `zero-dispatcher listening`. The event and log waits
+  share `GE_ZERO_READY_SECONDS` (600 s). Each HTTP read has its own 5 s deadline.
 - `infra/temporal/config.yaml` sets Temporal's `dynamicConfigClient.pollInterval` to
   60 s, and `infra/temporal/provision.sh` installs that configuration. The provisioner
   also retries port and cluster-health checks every 2 s during one startup. Harbor's

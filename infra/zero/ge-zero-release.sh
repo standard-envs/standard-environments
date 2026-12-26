@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Polls GCS zero.json and atomically swaps Zero blue/green slots on port 4848 via nftables.
+# Applies zero.json at start and on each write the release bucket announces, swapping blue/green slots on port 4848.
 # Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --retire-legacy | --redirect <slot> | --lock-fd
-#   | --hold-restart <slot> | --restore-restart <slot> | --slot-up <slot>]
+#   | --hold-restart <slot> | --restore-restart <slot> | --slot-up <slot> | --wait-ready <slot>]
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   set -uo pipefail
   umask 077
@@ -10,13 +10,20 @@ config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
 data_dir="${GE_ZERO_DATA_DIR:-/var/lib/ge-zero}"
 md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
 storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
-poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
+pubsub="${GE_PUBSUB_URL:-https://pubsub.googleapis.com}"
+# Seconds before a pass that did not finish, or a failed pull, is tried again (the interval the agent once polled at).
+retry="${GE_ZERO_RELEASE_RETRY_SECONDS:-30}"
+# One-shot deadline for a slot to start and listen (slot_ready): the start_period its healthcheck gave it.
+ready_seconds="${GE_ZERO_READY_SECONDS:-600}"
+# One-shot deadlines for each request, and for a held pull, meant to outlast the server's own hold (unmeasured).
+request_seconds=30 pull_seconds=120
 nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
 lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
 stale_marker="$(dirname "$lock_file")/ge-zero-stale-standby"
 stale_marker_checked=0
+retry_pass=0
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  readonly config_dir data_dir md storage poll nft_bin lock_file stale_marker
+  readonly config_dir data_dir md storage pubsub retry ready_seconds request_seconds pull_seconds nft_bin lock_file stale_marker
 fi
 
 # Acquire an exclusive advisory lock on open file descriptor 9.
@@ -28,14 +35,49 @@ acquire_lock() {
   fi
 }
 
-# Read one instance attribute from the GCE metadata service.
-attribute() { curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
+# Every curl the agent makes, ending at the one-shot deadline $1 (Code 11), so no request waits without end.
+request() { local seconds="$1"; shift; curl --max-time "$seconds" "$@"; }
 
-# Publish rollout status as a guest attribute; log if the metadata write fails.
+# Read one instance attribute from the GCE metadata service.
+attribute() { request "$request_seconds" -fsS -H 'Metadata-Flavor: Google' "$md/instance/attributes/$1"; }
+
+# Print this VM account's access token from the metadata server.
+access_token() { request "$request_seconds" -fsS -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token; }
+
+# The token as a header line for curl's -H @<(...), so it stays out of the process list.
+bearer() { printf 'Authorization: Bearer %s\n' "$1"; }
+
+# Publish rollout status where Deploy waits for it (release_events.tf); one that did not go out arms the retry pass,
+# which reports a running image again but skips a failed digest silently, as Deploy waits only for `running`.
 report() {
+  local topic="" token message
   echo "ge-zero-release: $1"
-  curl -fsS --max-time 30 -X PUT -H 'Metadata-Flavor: Google' --data "$1" "$md/instance/guest-attributes/ge/zero-release" >/dev/null 2>&1 \
-    || echo "ge-zero-release: could not write guest attribute ge/zero-release" >&2
+  message="$(jq -cn --arg data "$(printf '%s' "$1" | base64 -w0)" '{messages: [{data: $data, attributes: {vm: "zero"}}]}')"
+  topic="$(attribute ge-release-report-topic)" && [ -n "$topic" ] && token="$(access_token)" \
+    && request "$request_seconds" -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' --data "$message" \
+      "$pubsub/v1/$topic:publish" >/dev/null 2>&1 \
+    || { echo "ge-zero-release: could not publish the report to ${topic:-ge-release-report-topic}" >&2; retry_pass=1; }
+}
+
+# Block on this VM's release subscription until zero.json is written, and ack what came; 1 when a call failed.
+wait_for_change() {
+  local subscription="" token body ids rc
+  subscription="$(attribute ge-release-changes)" && [ -n "$subscription" ] \
+    || { echo "ge-zero-release: metadata names no ge-release-changes subscription" >&2; return 1; }
+  # The server holds each pull until a message arrives or its own bound passes, then this asks again (ADR-0011).
+  # maxMessages is Pub/Sub's own ceiling for one pull, not a limit of ours.
+  # Review note (local review, 2026-12-18), shown invalid: asking again at once after an empty answer
+  # is the server-held wait batch_events.py makes in production (live-events.md), not a timer.
+  while :; do
+    token="$(access_token)" || return 1
+    body="$(request "$pull_seconds" -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
+      --data '{"maxMessages":1000}' "$pubsub/v1/$subscription:pull")" || { rc=$?; [ "$rc" = 28 ] && continue; return 1; }
+    ids="$(jq -c '[.receivedMessages[]?.ackId]' <<<"$body")" || return 1
+    [ "$ids" = '[]' ] || break
+  done
+  request "$request_seconds" -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' \
+    --data "$(jq -cn --argjson ids "$ids" '{ackIds: $ids}')" "$pubsub/v1/$subscription:acknowledge" >/dev/null \
+    || echo "ge-zero-release: could not ack $subscription; the wake comes again" >&2
 }
 
 # Run docker compose inside the Zero configuration directory.
@@ -305,10 +347,61 @@ compose_with_images() {
   GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" compose "$@"
 }
 
-# Wait for standby healthcheck; capture container logs before teardown on failure.
+# A new fifo in its own temp folder; a follower streams into it, as macOS bash 3.2 sets no $! for <(...).
+new_fifo() {
+  local dir parent
+  parent="$(dirname "$lock_file")" || return 1
+  dir="$(mktemp -d "$parent/ge-zero-release.XXXXXX")" || return 1
+  mkfifo "$dir/stream" && echo "$dir/stream" || { rm -rf "$dir"; return 1; }
+}
+
+# Stop follower $1 and remove its fifo $2 with the fifo's folder.
+stop_follower() {
+  kill "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+  rm -rf "${2%/*}"
+}
+
+# Wait until a slot's zero-cache answers, else logs since its start that it listens and answers once more (its stream ends
+# if the container exits, moby monitor.go Reset); a slot not running first waits for Docker's next start, in one ready_seconds.
+slot_ready() {
+  local name since started rc=1 end left fifo pid
+  name="$(slot_container "$1")"
+  # Review note (PR 4210, 2026-12-22), shown invalid: end is set before the start-event wait, so the log wait
+  # below gets only what that wait left (the 600/100 harness test); the event wait is the first, so it has it all.
+  since="$(date +%s.%N)" end=$(($(date +%s) + ready_seconds))
+  if [ "$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" != running ]; then
+    fifo="$(new_fifo)" || return 1
+    timeout "$ready_seconds" docker events --since "$since" --filter "container=$name" --filter event=start >"$fifo" &
+    pid=$!
+    read -r _ <"$fifo" || rc=2
+    stop_follower "$pid" "$fifo"
+    [ "$rc" -ne 2 ] || return 1
+  fi
+  # The slot's own port answers only once it listens, which its log, rotated since, may no longer say.
+  # Review note (local review, 2026-12-19), shown invalid: the 5 s read is a one-shot deadline (CLAUDE.md
+  # Code 11), not a cap; it bounds one read under the swap lock, as serves and REQUEST_SECONDS do in ge-release.sh.
+  request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
+  # What the start and that read left of the deadline, at least 1 s, since timeout 0 never ends.
+  left=$((end - $(date +%s))); [ "$left" -gt 0 ] || left=1
+  # Followed from the container's own start, so a line logged before that read still counts once a read answers.
+  started="$(docker inspect -f '{{.State.StartedAt}}' "$name")" && fifo="$(new_fifo)" || return 1
+  # Review note (PR 4210, 2026-12-21), shown invalid: the pinned @rocicorp/zero 1.12.0 logs this line,
+  # `${this.id} listening at` (http-service.js:52) with id `zero-dispatcher` (zero-dispatcher.js:11).
+  timeout "$left" docker logs --follow --since "$started" "$name" >"$fifo" 2>&1 &
+  pid=$!
+  grep -qF 'zero-dispatcher listening' <"$fifo" && rc=0
+  stop_follower "$pid" "$fifo"
+  # A line logged before or during that read may come from a listener that drained since (SelfDrain answers
+  # /keepalive 503, http-service.js:44, run-worker.js:55), so it counts only if one more read answers.
+  [ "$rc" -ne 0 ] || request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null || rc=1
+  return "$rc"
+}
+
+# Start a slot and wait until it listens; capture container logs before teardown on failure.
 wait_healthy() {
   local slot="$1" image="$2" other_image="$3"
-  compose_with_images "$slot" "$image" "$other_image" up --detach --wait "zero-$slot" && return 0
+  compose_with_images "$slot" "$image" "$other_image" up --detach "zero-$slot" && slot_ready "$slot" && return 0
   echo "ge-zero-release: $image is not healthy; log of zero-$slot, which runs $(compose_with_images "$slot" "$image" "$other_image" ps --all --format '{{.Image}}' "zero-$slot"):" >&2
   compose_with_images "$slot" "$image" "$other_image" logs --no-color "zero-$slot" >&2
   return 1
@@ -460,9 +553,9 @@ swap_to_standby() {
   live_port="$(redirected_port)" || return 2
   prev_lineage="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   if [ "$live_port" = "$standby_port" ]; then
-    running_standby="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --status running --format '{{.Image}}|{{.Health}}' "zero-$standby" 2>/dev/null || true)"
-    if [ "${running_standby%%|*}" = "$new_image" ]; then
-      if [ "${running_standby#*|}" != healthy ]; then
+    running_standby="$(compose_with_images "$standby" "$new_image" "$keep_image" ps --status running --format '{{.Image}}' "zero-$standby" 2>/dev/null || true)"
+    if [ "$running_standby" = "$new_image" ]; then
+      if ! slot_ready "$standby"; then
         if ! wait_healthy "$standby" "$new_image" "$keep_image"; then
           if rollback_redirect "$active"; then
             abandon_standby "$standby" "$new_image" "$keep_image" "$active" || mark_stale_standby "$standby"
@@ -518,7 +611,7 @@ swap_to_standby() {
   fi
   # Nothing serves 4848 from the takeover until the standby is healthy; restarting the old slot here is STA-477 itself.
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
-  # A failed abandon keeps the stale marker, so the next poll's cleanup gives the active slot back.
+  # A failed abandon keeps the stale marker, so the retry pass's cleanup gives the active slot back.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
     abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
     rm -f "$stale_marker" 2>/dev/null || true
@@ -568,11 +661,11 @@ cleanup_stale_standby() {
   [ -s "$stale_marker" ] && [ ! -L "$stale_marker" ] || return 0
   recorded="$(cat "$stale_marker" 2>/dev/null || true)"
   if [ "$recorded" = "$target_standby" ] && ! abandon_standby "$target_standby" "$current" "$current" "$active"; then
-    # The active slot may still be down at restart=no, so the next poll tries again (STA-477).
-    # Review note: no timer is added; this rides the poller's existing pass and stops on the first
-    # success, a failure-only retry under CLAUDE.md Code rule 11. A bound would leave Zero down.
+    # The active slot may still be down at restart=no, so the retry pass tries again (STA-477).
+    # Review note: no new timer; the marker asks apply_once for the failure-only retry pass (CLAUDE.md
+    # Code rule 11), which stops on the first success. A bound would leave Zero down.
     stale_marker_checked=0
-    echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
+    echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying in ${retry}s" >&2
     return 0
   fi
   if ! rm -f "$stale_marker" 2>/dev/null || [ -e "$stale_marker" ]; then
@@ -623,8 +716,9 @@ reconcile_active_slot() {
       fi
     fi
   fi
-  [ "$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/guest-attributes/ge/zero-release" 2>/dev/null)" = "$running" ] \
-    || report "$running"
+  # Every pass answers its write: a new attempt at the running image, a rerun, or the start pass.
+  retry_pass=0
+  report "$running"
 }
 
 # Apply a parsed zero.json release while holding the exclusive swap lock.
@@ -651,7 +745,8 @@ apply_locked() {
   fi
   if [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ]; then
     live_port="$(redirected_port)" || return 0
-    [ "$live_port" = "$(slot_port "$standby")" ] || return 0
+    # A digest that already failed is skipped until a new release or attempt; traffic left on the standby is retried.
+    [ "$live_port" = "$(slot_port "$standby")" ] || { retry_pass=0; return 0; }
   fi
   printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "$registry" >/dev/null 2>&1 \
     || { report "registry login failed; keeping $current"; return 0; }
@@ -661,6 +756,7 @@ apply_locked() {
   swap_to_standby "$active_slot" "$standby" "$image" "$current" || swap_rc=$?
   if [ "$swap_rc" -eq 0 ]; then
     # Redirect now points at the standby slot; report before draining the old slot and pruning.
+    retry_pass=0
     report "$running"
     if retire_active_slot "$active_slot" "$current" "$image"; then
       rm -f "$config_dir/pending-retire"
@@ -670,8 +766,9 @@ apply_locked() {
   elif [ "$swap_rc" -eq 2 ]; then
     echo "ge-zero-release: transient nftables probe failure; will retry $image" >&2
   else
+    # The recorded digest waits for a new release or attempt; traffic still on the standby is left to the retry.
     if live_port="$(redirected_port)" && [ "$live_port" != "$(slot_port "$standby")" ]; then
-      printf '%s\n' "$release" >"$config_dir/failed-image"
+      printf '%s\n' "$release" >"$config_dir/failed-image" && retry_pass=0
     fi
     if [ -n "$current" ]; then
       report "could not start $image; keeping $current"
@@ -681,8 +778,11 @@ apply_locked() {
   fi
 }
 
-# Apply zero.json once; returns 0 whatever happens so the poller keeps polling.
+# Apply zero.json once; returns 0 whatever happens. The pass runs again unless it reached a finished
+# outcome, which clears retry_pass before its last report.
 apply_once() {
+  retry_pass=1
+  # ge-zero.service writes zero.env on its first good start and announces nothing, so the retry pass looks again.
   [ -s "$config_dir/zero.env" ] || return 0
   # Read zero.json under the lock, so a pass that waited applies the release named now, not before.
   exec 9>"$lock_file"
@@ -690,22 +790,29 @@ apply_once() {
     apply_read
   fi
   exec 9>&-
+  # A teardown or restore the marker records, or a failed retirement pending-retire records, is still owed
+  # (STA-477); the retry pass's reconcile tries that retirement once more and drops the record.
+  [ ! -s "$stale_marker" ] && [ ! -s "$config_dir/pending-retire" ] || retry_pass=1
   return 0
 }
 
 # Read and parse zero.json, then apply it; the caller holds the swap lock.
 apply_read() {
-  local bucket registry project token body image attempt release running parsed commit
+  local bucket registry project token body status image attempt release running parsed commit
   bucket="$(attribute ge-zero-release-bucket)" || return 0
   registry="$(attribute ge-zero-registry)" || return 0
-  project="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
-  token="$(curl -fsS --max-time 30 -H 'Metadata-Flavor: Google' "$md/instance/service-accounts/default/token" | jq -er .access_token)" || return 0
-  body="$(curl -fsS --max-time 30 -H "Authorization: Bearer $token" "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
+  project="$(request "$request_seconds" -fsS -H 'Metadata-Flavor: Google' "$md/project/project-id")" || return 0
+  token="$(access_token)" || return 0
+  body="$(request "$request_seconds" -sS -w '%{http_code}' -H @<(bearer "$token") "$storage/storage/v1/b/$bucket/o/zero.json?alt=media")" || return 0
+  status="${body: -3}" body="${body%???}"
+  # 404: nothing is released yet, and the first write wakes this agent.
+  [ "$status" = 404 ] && { retry_pass=0; return 0; }
+  [ "$status" = 200 ] || { echo "ge-zero-release: gs://$bucket/zero.json answered HTTP $status" >&2; return 0; }
   parsed="$(jq -er --arg p "$registry/$project/ge/zero@sha256:" '
     (.image | select(type == "string" and startswith($p) and (.[($p | length):] | test("\\A[0-9a-f]{64}\\z")))) as $img |
     ($img + "|" + ((.attempt | select(type == "string" and test("\\A[0-9A-Za-z.-]{1,64}\\z"))) // "") + "|"
       + ((.commit | select(type == "string" and test("\\A[0-9a-f]{40}\\z"))) // ""))
-  ' <<<"$body")" || { report "zero.json names no zero digest; keeping the running image"; return 0; }
+  ' <<<"$body")" || { retry_pass=0; report "zero.json names no zero digest; keeping the running image"; return 0; }
   IFS='|' read -r image attempt commit <<<"$parsed"
   release="$image $commit $attempt"
   running="running $image${attempt:+ attempt $attempt}"
@@ -713,7 +820,7 @@ apply_read() {
 }
 
 # startup.sh:86-91 installs this file; ge-zero-release.service ExecStart is line 116.
-# The poller runs only when this file is executed. Sourcing defines the functions.
+# The agent runs only when this file is executed. Sourcing defines the functions.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 case "${1:-}" in
   --lock-fd) acquire_lock 9<&9; exit $? ;;
@@ -724,7 +831,23 @@ case "${1:-}" in
   --slot-up) state="$(slot_state "${2:?slot required}")" || exit 2; [ -n "$state" ]; exit $? ;;
   --clear-redirect) rollback_redirect legacy; exit $? ;;
   --redirect) with_swap_lock apply_redirect "$(slot_port "${2:?slot required}")"; exit $? ;;
+  # start.sh's readiness wait: a slot that fails it leaves its log in the journal, as wait_healthy does.
+  --wait-ready) slot_ready "${2:?slot required}" && exit 0
+    echo "ge-zero-release: zero-$2 is not ready; log of $(slot_container "$2"):" >&2
+    docker logs "$(slot_container "$2")" >&2; exit 1 ;;
   --once) apply_once; exit 0 ;;
 esac
-while :; do apply_once; sleep "$poll"; done
+# Read the current release at startup and after each batch of notifications.
+apply_once
+while :; do
+  if [ "$retry_pass" = 1 ]; then
+    # polling-allowed: retry <shell> failure-only wait before a pass that did not finish runs again
+    sleep "$retry"
+  elif ! wait_for_change; then
+    # polling-allowed: retry <shell> failure-only wait before a pull that failed is asked again
+    sleep "$retry"
+    continue
+  fi
+  apply_once
+done
 fi
