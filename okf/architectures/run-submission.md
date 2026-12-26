@@ -3738,7 +3738,10 @@ populates them for each finished harbor-run trial at the end of `finish`, the jo
 workflow's last step, reading the trial's trajectory from its shipped output as the API does
 (`save_trial_metrics`). When the worker serving `finish` starts, `refresh_stale_metrics` re-reads saved projections
 whose source revision or `EXTRACTOR_VERSION` changed, or that lack `skill_reads` (STA-1515). `ge-ingest trace-metrics-backfill`
-can run the same refresh by hand. When an empty local read confirms the job's output
+can run the same refresh by hand. A viewer can use a
+[compatible earlier reading](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#extractor-upgrades)
+without opening the trace or changing its saved version (STA-1538).
+When an empty local read confirms the job's output
 path is absent and no stored tree is named, the shared metrics reader can mark a stale
 projection `files_not_on_host` at the current revision and extractor version. The
 marker skips further refreshes until either value changes or a shipped phase tree is

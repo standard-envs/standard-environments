@@ -2076,9 +2076,10 @@ The same pass writes `trial_metric_values` (2026-10-20, one row per trial and me
 key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.
 Statement triggers on `trial_metric_projections` and `trial_criterion_results` join the
 sources above, so a trace projection or a criterion regrade landing after the projector
-ran re-queues its family. A trace counts only while its `source_revision` and
-`EXTRACTOR_VERSION` are current, as the snapshot read decides; a metric a trial did not
-record has no row, never a 0. `score-projection-check` compares these rows too, and
+ran re-queues its family. Scores, snapshots and direct viewer reads use the same
+[trace compatibility rule](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#extractor-upgrades).
+The saver still requires the current extractor. A metric a trial did not record has no row.
+`score-projection-check` compares these rows too, and
 prints `unknown_tool harness=… name=… trials=N` for every tool name in a stored trace that
 `TOOL_CLASSES` (`trace_tool_metrics.py`) has no row for. Such a tool counts as `other`;
 the listing is a data gap and does not change the exit code. The worker that serves `finish` also
@@ -2222,11 +2223,10 @@ to drop. Each one's source is a data row, so the next harness is a row:
   Antigravity) and stores `ttft_p50_ms` and `ttft_p90_ms` with the calls timed and made. The pass
   that follows the deploy therefore reads more: about 56 GB of sessions beside about 33 GB of traces
   for the 14,975 projections stored on 2026-12-23, scaled up from the file sizes of 96 trials. Its
-  length is not measured. A board keeps a trial's older trace values until something projects the
-  trial's job again: on 2026-12-24 one board rebuilt after the deploy still showed turns for 164 of
-  its 166 tasks with none of its 184 trials re-read. A projection drops the trace values of each trial
-  it covers that is not yet re-read: a saved trace's covers its job's lineage, a task change's the
-  whole family. A store outage while a session is read fails that trial's read, so the next start tries again;
+  length is not measured. On 2026-12-24 one board rebuilt after the deploy still showed turns for
+  164 of its 166 tasks with none of its 184 trials re-read. Before STA-1538, rescoring a lineage
+  or task family dropped the older trace values of trials it covered until their next successful read.
+  A store outage while a session is read fails that trial's read, so the next start tries again;
   a corrupt or missing file, or one over 64 MB, stores the projection without the two measures.
   The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and sealed keys. A
   native transcript GE folds into steps (`universal_projection._metrics`) records a usage

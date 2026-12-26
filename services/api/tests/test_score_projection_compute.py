@@ -25,7 +25,8 @@ from score_projection_support import (
 )
 from session_reads_support import Rows
 
-from ge_api.services import score_projection
+from ge_api.db.tables import TrialMetricProjection
+from ge_api.services import score_projection, trace_metrics
 from ge_api.services.metric_registry import AGENT_FAILURE
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_core.harbor.attempt_outcome import (
@@ -108,7 +109,9 @@ def _metering(
     monkeypatch.setattr(
         score_projection,
         "current_projection",
-        lambda row, revision: ("current", row.trial_id, revision),
+        lambda row, revision, *, allow_prior: (
+            ("current", row.trial_id, revision) if allow_prior else None
+        ),
     )
     return SimpleNamespace(
         execute=AsyncMock(return_value=Rows(counts)),
@@ -188,6 +191,52 @@ async def test_ttft_percentiles_are_stored_without_projecting_them_again(
     assert values[(A, "ttft_p50_ms")]["value"] == 410.0
     assert values[(A, "ttft_p90_ms")]["value"] == 980.0
     assert (B, "ttft_p50_ms") not in values and (B, "ttft_p90_ms") not in values
+
+
+async def test_rescoring_keeps_compatible_trace_values_until_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pending upgrades keep counts and leave first-token times to the gateway."""
+    monkeypatch.setattr(
+        score_projection, "trial_ttft", AsyncMock(return_value={B: (410.0, 980.0)})
+    )
+    trials = [_trial(key, agent_name="codex") for key in (A, B, C, D)]
+    old = trace_metrics.compact_trajectory(
+        {"steps": [{"source": "agent", "tool_calls": [{"function_name": "exec"}]}]}
+    )
+    del old["skill_reads"]
+    fresh = trace_metrics.compact_trajectory({"steps": []})
+
+    async def stream(_statement: Any) -> AsyncIterator[TrialMetricProjection]:
+        """Two waiting trials, one already refreshed, and one with changed evidence."""
+        for trial in trials:
+            yield TrialMetricProjection(
+                trial_id=trial.trial_id,
+                source_revision="old"
+                if trial.trial_id == D
+                else trace_metrics.revision_of("digest", "out", NOON, {"p": 1}),
+                extractor_version=trace_metrics.EXTRACTOR_VERSION
+                if trial.trial_id == C
+                else 10,
+                document=fresh if trial.trial_id == C else old,
+            )
+
+    session: Any = SimpleNamespace(
+        execute=AsyncMock(return_value=Rows([])),
+        stream_scalars=AsyncMock(side_effect=stream),
+    )
+    values = await score_projection._metric_values(
+        session, trials, {t.trial_id: [] for t in trials}
+    )
+    for key in ("tool_calls", "turns"):
+        assert {
+            trial_id: (row["value"], row["complete"])
+            for (trial_id, metric), row in values.items()
+            if metric == key
+        } == {A: (1, True), B: (1, True), C: (0, True)}
+    assert (A, "ttft_p50_ms") not in values and (A, "ttft_p90_ms") not in values
+    assert values[(B, "ttft_p50_ms")]["value"] == 410
+    assert values[(B, "ttft_p90_ms")]["value"] == 980
 
 
 async def test_missing_ttft_marks_one_scope_for_placed_trials(

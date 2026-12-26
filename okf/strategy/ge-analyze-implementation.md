@@ -1334,7 +1334,7 @@ on 2026-10-27; a public dataset's runs and rounds are picked on SE Analyze, whic
 cap, and on a custom benchmark SE Analyze rows have no selection at all.
 The public round picker and the custom SE Analyze rows show four rows and scroll the rest under a pinned header.
 `/observability/{kind}/{id}`, with kind `run_group` or `round`, returns authorized indexed trials, task names, job settings,
-lineage and current compact trace projections together. Public round readers receive
+lineage and compatible compact trace projections together. Public round readers receive
 the same public-safe quantization, sampling and parallelism as the run surface;
 private load arguments become fingerprints for nonowners. Both observability routes use
 private, no-store responses with principal variation headers. Metrics no longer reads it.
@@ -1350,6 +1350,9 @@ or the owner's leaderboard completion event. Model groups Metrics draws from Zer
 On the SE Analyze tab (2026-10-18) each model row launches and shows its own analyses with no
 selection: a row that is a whole run targets that `run_group`, any other row the `jobs` its evidence names narrowed to its evidence `trial_ids`.
 The narrowed set is stored in `analysis_trials`, staged with only those trials (job bodies unredacted), and matched exactly.
+Snapshots and the direct trace endpoint can return a
+[compatible saved reading](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#extractor-upgrades)
+while the worker rereads the trace (STA-1538). Both still check trace visibility and exclude purged jobs.
 Cold traces use `/observability/trials/{id}/trace-metrics`; charts and CSV no longer
 fetch full trajectory bodies. Both responses share a typed compact projection contract,
 preserve null measurements, and reject malformed cached rows before serialization. Cold reads cache finished complete traces after rechecking source revision and access.

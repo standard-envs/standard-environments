@@ -513,7 +513,7 @@ async def _metric_values(
     values: dict[tuple[UUID, str], dict[str, Any]] = {}
 
     def record(trial: Any, trace: Any) -> None:
-        """Store what the registry extracts for one trial and its current trace."""
+        """Store what the registry extracts for one trial and its saved trace."""
         runtime = trial.runtime_seconds
         source = TrialMetricInput(
             agent_name=trial.agent_name,
@@ -555,7 +555,7 @@ async def _metric_values(
             trial.finished_at,
             trial.harbor_payload,
         )
-        record(trial, current_projection(cached, revision))
+        record(trial, current_projection(cached, revision, allow_prior=True))
         traced.add(cached.trial_id)
     for trial in trials:
         if trial.trial_id not in traced:

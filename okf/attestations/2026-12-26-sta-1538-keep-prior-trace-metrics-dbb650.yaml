@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1538"
+  at: "2026-12-26T05:55:19.828829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for analyze-board, trace projection, trace metric, trace figure, extractor, skill_reads, analyze.json and trace update. Read lines 10\u201314 and 61\u201365. The board reference covers converting a round. The rest was not read."
