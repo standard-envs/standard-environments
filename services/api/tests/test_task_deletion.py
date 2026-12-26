@@ -211,8 +211,11 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
 
     held = uuid4()
     session = AsyncMock()
-    session.scalars.side_effect = [[], ["benchmark:held:deployment:local"], [held]]
-    session.execute.return_value = Mock(all=Mock(return_value=[]))
+    empty = Mock(all=Mock(return_value=[]))
+    held_scope = Mock(all=Mock(return_value=[(uuid4(), "owner-1", False, "local")]))
+    answers = iter([empty, held_scope])
+    session.execute = AsyncMock(side_effect=lambda *_a, **_k: next(answers, empty))
+    session.scalars.side_effect = [[], [held]]
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
     task = Task(task_id=uuid4(), org="acme", name="report", version=2)
@@ -238,7 +241,7 @@ async def test_version_removal_skips_the_reset_when_no_scope_held_it(monkeypatch
     from ge_api.services import task_deletion
 
     session = AsyncMock()
-    session.scalars.side_effect = [[], []]
+    session.scalars.return_value = []
     session.execute.return_value = Mock(all=Mock(return_value=[]))
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
@@ -259,12 +262,11 @@ async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch
     from ge_api.services import task_deletion
 
     session = AsyncMock()
-    session.scalars.side_effect = [
-        [],
-        ["benchmark:held:deployment:local"],
-        [uuid4()],
-    ]
-    session.execute.return_value = Mock(all=Mock(return_value=[]))
+    empty = Mock(all=Mock(return_value=[]))
+    held_scope = Mock(all=Mock(return_value=[(uuid4(), "owner-1", False, "local")]))
+    answers = iter([empty, held_scope])
+    session.execute = AsyncMock(side_effect=lambda *_a, **_k: next(answers, empty))
+    session.scalars.side_effect = [[], [uuid4()]]
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
     task = Task(task_id=uuid4(), org="acme", name="report", version=1)
@@ -302,6 +304,8 @@ async def _removal(monkeypatch, unhidden: set[tuple[str, str]]) -> list[object]:
         if sql.startswith("SELECT DISTINCT tasks.org"):
             seen.append("runs read")
             return SimpleNamespace(all=lambda: sorted(unhidden))
+        if "review_snapshot IS NOT NULL" in sql:
+            return SimpleNamespace(all=lambda: [])
         return AsyncMock()
 
     async def project(_session, mark, _owners, *, recounts):

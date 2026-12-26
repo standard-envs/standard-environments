@@ -29,13 +29,14 @@ from ge_api.db.tables import (
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.analyze_stats import mark_member_boards
+from ge_api.services.benchmark_access import private_group
 from ge_api.services.bundles import lock_task_identities
 from ge_api.services.fork_run_returns import undo_return
 from ge_api.services.human_review_access import (
     lock_review_families,
-    scope_key,
     task_versions,
 )
+from ge_api.services.job_deployment import launch_deployment
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
@@ -414,6 +415,28 @@ async def delete_task(
     return {"task_id": task_id, "deleted_job_ids": deleted}
 
 
+def _same_scope(
+    benchmark_id: UUID | None, owner: str | None, private: bool, deployment: str
+) -> sa.ColumnElement[bool]:
+    """The groups in one review scope, matched on indexed columns."""
+    same_deployment = launch_deployment() == deployment
+    if benchmark_id is None:
+        return sa.and_(
+            RunGroup.custom_benchmark_id.is_(None),
+            RunGroup.submitted_by == owner,
+            same_deployment,
+        )
+    on_benchmark = RunGroup.custom_benchmark_id == benchmark_id
+    if private:
+        return sa.and_(
+            on_benchmark,
+            RunGroup.submitted_by == owner,
+            private_group(),
+            same_deployment,
+        )
+    return sa.and_(on_benchmark, ~private_group(), same_deployment)
+
+
 async def remove_version(
     session: AsyncSession, task: Task, removed: list[Removed] | None = None
 ) -> None:
@@ -448,9 +471,14 @@ async def remove_version(
     )
     # Read before anything removes a pin: a group holding only this version is
     # deleted below, and a draft revision that made one private cascades with it.
-    affected_scopes = list(
-        await session.scalars(
-            sa.select(scope_key())
+    affected = (
+        await session.execute(
+            sa.select(
+                RunGroup.custom_benchmark_id,
+                RunGroup.submitted_by,
+                private_group().label("private"),
+                launch_deployment().label("deployment"),
+            )
             .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
             .where(
                 RunGroupTask.task_id == task_id,
@@ -458,16 +486,30 @@ async def remove_version(
             )
             .distinct()
         )
-    )
+    ).all()
+    # A group the deleted version made private joins the benchmark's shared
+    # scope once its draft revision cascades away, so those groups count too.
     affected_groups = (
         list(
             await session.scalars(
                 sa.select(RunGroup.group_id)
-                .where(scope_key().in_(affected_scopes))
+                .where(
+                    sa.or_(
+                        *(
+                            _same_scope(benchmark_id, owner, private, deployment)
+                            for benchmark_id, owner, private, deployment in affected
+                        ),
+                        *(
+                            _same_scope(benchmark_id, None, False, deployment)
+                            for benchmark_id, _, private, deployment in affected
+                            if private and benchmark_id is not None
+                        ),
+                    )
+                )
                 .distinct()
             )
         )
-        if affected_scopes
+        if affected
         else []
     )
     await _shrink_run_groups(session, task_id)
