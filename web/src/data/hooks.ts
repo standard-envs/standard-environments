@@ -1972,7 +1972,7 @@ export function useWorkspace(
   });
   // A task that names a log streams it: its tab reads that stream while open (ADR-0097), so the page waits for the task.
   const streamsTranscript = !taskId || Boolean(taskData && !taskData.liveLog);
-  const { liveTranscript, kept } = useKeptStream(trialId, devUserId, streamsTranscript,
+  const { liveTranscript, kept, followedRef } = useKeptStream(trialId, devUserId, streamsTranscript,
     liveReference || recordedDetail.isSuccess && !recordedDetail.data?.finished_at, context?.jobId, recordedDetail);
   // Once the run has ended only a kept stream's steps are used: its loading and error states are dropped.
   const streaming = kept ? undefined : liveTranscript;
@@ -2185,7 +2185,7 @@ export function useWorkspace(
           ? { instruction: workspaceTask.instruction }
           : undefined,
         criteria: authoringMode ? authoring.data?.criteria : criteriaData,
-        transcript: withTranscriptContext(kept && rows ? { ...rows, continues: kept } : rows, context),
+        transcript: withTranscriptContext(followedRef && rows ? { ...rows, continues: followedRef } : rows, context),
         grade: grade.data ?? undefined,
       };
     },
@@ -2197,7 +2197,7 @@ export function useWorkspace(
       recordedTranscript,
       streaming?.transcript,
       keptSteps,
-      kept,
+      followedRef,
       transcript.data,
       grade.data,
       context,
@@ -2336,7 +2336,7 @@ function rowMayBeStreamed(ref: string, jobId: string | null | undefined, row: St
 }
 
 /**
- * The live transcript of *trialId*; *kept* names the stream still read past the run's end while this page *streams*.
+ * The live transcript of *trialId*: *followedRef* names the stream this page follows, *kept* that one past the run's end.
  * Another job's trial never matches; a refused row or another viewer forgets the stream.
  */
 function useKeptStream(
@@ -2346,7 +2346,7 @@ function useKeptStream(
   unfinished: boolean,
   jobId: string | null | undefined,
   row: { readonly data?: StoredTrial; readonly error: unknown },
-): { liveTranscript: LiveTranscriptResult; kept?: string } {
+): { liveTranscript: LiveTranscriptResult; kept?: string; followedRef?: string } {
   const [followed, setFollowed] = useState<FollowedStream>();
   const refused = accessFailure(row.error);
   let stream = followed && (refused || followed.user !== devUserId) ? undefined : followed;
@@ -2360,7 +2360,7 @@ function useKeptStream(
   const named = source === stream?.id ? liveTranscript.recordedTrialId : undefined;
   if (stream && named && stream.trial !== named) stream = { ...stream, trial: named };
   if (stream !== followed) setFollowed(stream);
-  return { liveTranscript, kept };
+  return { liveTranscript, kept, followedRef: wanted ? trialId : kept };
 }
 
 /** A kept stream's steps under the stored row; cost, failure and `finalAnswer` are never the stream's. */

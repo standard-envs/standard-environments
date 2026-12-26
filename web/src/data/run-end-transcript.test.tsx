@@ -137,6 +137,18 @@ describe("a run ending while the page follows its stream", () => {
     expect(stream).toHaveBeenCalledTimes(1);
   });
 
+  it("names the run the same from its first step to its stored trial, though the last frame gives the stored id", async () => {
+    storeRow();
+    const { end, show, transcript } = await followed();
+    expect(transcript()?.continues).toBe(REF);
+    await end(completed(3));
+    // The stream can finish before the job notice moves the page off its reference.
+    await waitFor(() => expect(transcript()?.trialId).toBe(TRIAL));
+    expect(transcript()?.continues).toBe(REF);
+    show({ trialId: TRIAL });
+    expect(transcript()?.continues).toBe(REF);
+  });
+
   it("keeps following a stream that says the run ended only after the page moved", async () => {
     answer = pagedSteps;
     storeRow();
