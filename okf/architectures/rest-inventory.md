@@ -69,6 +69,8 @@ STA-1417 (2026-12-24) adds `GET /workflows/{workflow_id}/archive` (`file-or-stre
 
 STA-1398 (2026-12-23) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/workflows/{workflow_id}/rounds/{round_id}` (`page-read`) and `POST /refinement/workflows/{workflow_id}/rounds/{round_id}/comments` (`write`).
 
+The round GET describes the optional historical `round_repository` property in OpenAPI (STA-1641). [Trace data model](trace-data.md#routes-and-access)
+
 STA-1394 (2026-12-23) adds three operations tagged `refinement`, all called from `web/src/data/refinement-client.ts`: `GET /refinement/evals` and `GET /refinement/evals/{eval_id}` (both `page-read`) and `POST /refinement/evals/{eval_id}/cancel` (`write`).
 
 STA-1422 (2026-12-23) adds four `write` operations tagged `refinement`, called from the same file: `POST /refinement/workflows/{workflow_id}/rounds/{round_id}/revise`, `.../plan`, `.../approve` and `.../send`.

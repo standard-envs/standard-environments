@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import (
     BaseModel,
@@ -20,6 +21,7 @@ from pydantic import (
     StringConstraints,
 )
 
+from ge_api.db.tables import RefinementRound
 from ge_api.deps import (
     CoreServices,
     CurrentUser,
@@ -194,9 +196,74 @@ def _round_id(round_id: str) -> str:
     return round_id
 
 
+class RoundRepository(BaseModel):
+    """The repository, folder and commit saved when this round began."""
+
+    full_name: str
+    folder: str
+    commit: str
+
+
+class RoundDocument(BaseModel):
+    """Hosted round records with the app's historical repository when available."""
+
+    model_config = ConfigDict(extra="allow")
+
+    round_repository: RoundRepository | None = None
+
+
+async def _round_repository(
+    session: DbSession,
+    workflow_id: UUID,
+    owner_id: str,
+    round_id: str,
+    document: dict[str, Any],
+) -> RoundRepository | None:
+    """Read the repository pin matching the selected round of the signed response."""
+    # Review note: the hosted round GET emits one detail for the requested round.
+    # The shared records schema also covers workflow archives with multiple details.
+    match document:
+        case {
+            "rounds": [
+                {"id": selected, "workflow": workflow, "kind": kind, "lane": lane}
+            ],
+            "details": [{"round": detailed, "app_round_id": str(app_round_id)}],
+        } if selected == detailed == round_id and workflow == str(workflow_id):
+            pass
+        case _:
+            return None
+
+    match (kind, lane):
+        case ("master", None):
+            lane = ""
+        case ("lane" | "custom", str(lane)) if lane:
+            pass
+        case _:
+            return None
+    try:
+        stored_id = UUID(app_round_id)
+    except ValueError:
+        return None
+
+    row = RefinementRound
+    result = await session.execute(
+        sa.select(row.full_name, row.folder, row.commit_sha).where(
+            row.round_id == stored_id,
+            row.workflow_id == workflow_id,
+            row.user_id == owner_id,
+            row.lane == lane,
+        )
+    )
+    if location := result.one_or_none():
+        name, folder, commit = location
+        return RoundRepository(full_name=name, folder=folder, commit=commit)
+    return None
+
+
 @router.get(
     "/workflows/{workflow_id}/rounds/{round_id}",
-    response_model=dict[str, Any],
+    response_model=RoundDocument,
+    response_model_exclude_unset=True,
     summary="One refinement round with its plan and comments",
 )
 async def get_refinement_round(
@@ -212,6 +279,11 @@ async def get_refinement_round(
     document = await refinement.read(
         principal.user_id, workflow, f"/v1/rounds/{round_id}", missing=NO_SUCH_PLAN
     )
+    document.pop("round_repository", None)
+    if repository := await _round_repository(
+        session, workflow_id, workflow.owner_id, round_id, document
+    ):
+        document["round_repository"] = repository
     return await _with_run_names(session, workflow_id, document)
 
 
