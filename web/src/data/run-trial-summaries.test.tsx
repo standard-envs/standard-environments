@@ -9,10 +9,12 @@ import { useRunTrialSummaries } from "./runs-hooks";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 /** Exercise the real query cache without automatic retries. */
-function setup(ids: string[], userId = "viewer") {
+function setup(ids: string[], userId = "viewer", priorityIds?: string[]) {
+  type Props = { requested: string[]; viewer: string; priority?: string[] };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
-  return renderHook(({ requested, viewer }) => useRunTrialSummaries(viewer, requested), {
-    initialProps: { requested: ids, viewer: userId },
+  const initialProps: Props = { requested: ids, viewer: userId, priority: priorityIds };
+  return renderHook(({ requested, viewer, priority }: Props) => useRunTrialSummaries(viewer, requested, priority), {
+    initialProps,
     wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
 }
@@ -152,6 +154,34 @@ it("loads serial chunks of 100, retains completed details on failure and retries
   await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
   expect(load.mock.calls[3][0]).toEqual(ids.slice(200));
   await act(async () => pending[3].resolve({}));
+  await waitFor(() => expect(Object.keys(view.result.current.summaries)).toHaveLength(205));
+});
+
+/** Priority rows show first while later serial chunks fail and retry without re-reading them. */
+it("keeps priority details while remaining 100-ID chunks fail and retries only missing IDs", async () => {
+  const ids = Array.from({ length: 205 }, (_, index) => `trial-${index}`);
+  const pending: { resolve: (value: Readonly<Record<string, api.RunTrialSummary>>) => void; reject: (error: Error) => void }[] = [];
+  const load = vi.spyOn(api, "fetchRunTrialSummaries").mockImplementation(() => new Promise((resolve, reject) => pending.push({ resolve, reject })));
+  const view = setup(ids, "viewer", ids.slice(0, 4));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  expect(load.mock.calls[0][0]).toEqual(ids.slice(0, 4));
+  await act(async () => pending[0].resolve({}));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  expect(Object.keys(view.result.current.summaries)).toHaveLength(4);
+  expect(load.mock.calls[1][0]).toEqual(ids.slice(4, 104));
+  await act(async () => pending[1].reject(new Error("Remaining failure")));
+  await waitFor(() => expect(view.result.current.error?.message).toBe("Remaining failure"));
+  expect(Object.keys(view.result.current.summaries)).toHaveLength(4);
+  act(() => { void view.result.current.retry(); });
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  expect(load.mock.calls[2][0]).toEqual(ids.slice(4, 104));
+  await act(async () => pending[2].resolve({}));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
+  expect(load.mock.calls[3][0]).toEqual(ids.slice(104, 204));
+  await act(async () => pending[3].resolve({}));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(5));
+  expect(load.mock.calls[4][0]).toEqual(ids.slice(204));
+  await act(async () => pending[4].resolve({}));
   await waitFor(() => expect(Object.keys(view.result.current.summaries)).toHaveLength(205));
 });
 

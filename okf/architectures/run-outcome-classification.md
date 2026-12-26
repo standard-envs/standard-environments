@@ -1812,8 +1812,10 @@ action is synthesized.
 Ordinary run reads retain the trial IDs and set `trial_summaries_deferred` without
 hydrating individual details. Displaying the best trial or expanding a group requests
 lightweight retained evidence from `POST /runs/trial-summaries`, at most 100 IDs per
-request, serially across tables sharing the query cache. Queued reads batch only
-within one viewer; cancelling one caller leaves other subscribers active.
+request, serially across tables sharing the query cache. A table reads summaries for its
+first four group rows (their best trials and any expanded trials) before the remaining
+deferred summaries. Queued reads batch only within one viewer; cancelling one caller
+leaves other subscribers active.
 Within each table, best-trial IDs precede expansion-only IDs.
 The endpoint applies job visibility and authoritative-trial visibility on every lane.
 It omits trials of purged jobs for every caller, including admins and operators

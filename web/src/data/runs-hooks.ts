@@ -113,8 +113,8 @@ export function useLiveTaskRuns(task: { id: string; org: string; name: string },
   useLiveSubjects(rows || answer === ZERO_PENDING ? [] : [liveSubject.userRuns(devUserId)], queryKeys.taskRuns(task.id, devUserId));
 }
 
-/** Cache completed details by viewer and share serial bounded reads across mounted tables. */
-export function useRunTrialSummaries(userId: string, trialIds: readonly string[]) {
+/** Cache completed details by viewer and share bounded reads across mounted tables; priority IDs read first. */
+export function useRunTrialSummaries(userId: string, trialIds: readonly string[], priorityTrialIds: readonly string[] = trialIds) {
   const client = useQueryClient();
   let load = trialSummaryLoaders.get(client);
   if (!load) {
@@ -136,16 +136,22 @@ export function useRunTrialSummaries(userId: string, trialIds: readonly string[]
     queryFn: async ({ signal }) => {
       const summaries = cached();
       const missing = trialIds.filter((id) => !(id in summaries));
-      for (let offset = 0; offset < missing.length; offset += 100) {
-        signal.throwIfAborted();
-        const chunk = missing.slice(offset, offset + 100);
-        const response = await load(userId, chunk, signal);
-        for (const id of chunk) {
-          summaries[id] = response[id] ?? null;
-          client.setQueryData(runKeys.trialSummary(userId, id), summaries[id]);
+      const priority = new Set(priorityTrialIds);
+      /** Read chunks in order, publishing each chunk before asking for the next. */
+      const read = async (ids: readonly string[]) => {
+        for (let offset = 0; offset < ids.length; offset += 100) {
+          signal.throwIfAborted();
+          const chunk = ids.slice(offset, offset + 100);
+          const response = await load(userId, chunk, signal);
+          for (const id of chunk) {
+            summaries[id] = response[id] ?? null;
+            client.setQueryData(runKeys.trialSummary(userId, id), summaries[id]);
+          }
+          client.setQueryData(queryKey, { ...summaries });
         }
-        client.setQueryData(queryKey, { ...summaries });
-      }
+      };
+      await read(missing.filter((id) => priority.has(id)));
+      await read(missing.filter((id) => !priority.has(id)));
       return summaries;
     },
   });
