@@ -1,6 +1,18 @@
-- note: "okf/adrs/adr-0100-workflows-and-refinements-pages-are-the-local-dashboards.md"
-  by: "claude/sta-1611-workflow-lanes"
-  at: "2026-12-26T00:51:08.587176Z"
+- note: "okf/adrs/adr-0101-workflow-lane-reads.md"
+  by: "codex/sta-1611-workflow-lanes"
+  at: "2026-12-26T04:54:10.947412Z"
   kind: reread
   status: pass
-  method: "Written from STA-1610 (read whole), the approved plan's recommendation and questions 1 to 5, and the principal's rulings of 2026-12-25 that the logic is shared and not copied into TypeScript, that keys, sign-ins and proxies are picked in Settings, Plugins, and that the live view loads only when a run is opened; reread whole after the last change. Read whole: ADR-0088 and ADR-0093; of ADR-0086, decision 8; of ADR-0099, decisions 4 and 5 as STA-1615 left them on main, with the Refinements section it added, which shows no card yet. The decisions say what is to be built and were not checked against code. Checked about today: the lanes route exists, this repository is public, no workflow route shows one lane's runs, a lane's settings show the workflow's repository without letting it be changed, and the dashboard's own source opens its settings card while no target is set and re-reads on a timer. The other missing or different settings come from another session's comparison and were not re-checked."
+  method: "Read the new ADR in full against the STA-1610 and STA-1611 snapshots, the runs and lanes handlers and shared projection, the trace run notice senders and the browser hook. Checked the PostgreSQL fixture for the first-page comparison and grouped results."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1611-workflow-lanes"
+  at: "2026-12-26T04:54:12.839053Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Live workflow runs paragraphs against the workflow routes, opens_workflow, readable_trace_folders, list_workflow_lanes, _run_reads, trace_ingest notice senders, workflow lane hook and the gateway call trigger. Other trace-data sections were outside this reread."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1611-workflow-lanes"
+  at: "2026-12-26T04:54:14.879270Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-1611 inventory entry and classification rule against the lanes router, web fetch and generated inventory row. Other inventory entries were outside this reread."

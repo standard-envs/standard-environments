@@ -1327,11 +1327,12 @@ counts the lane's runs. `newest` is its first run by the list's `(started_at DES
 running or ended, as the list returns it, with its session sums and, for the owner, its gateway cost.
 Lanes are ordered by the later of their newest run's `last_event_at` and `ended_at`, latest first,
 then by name. A workflow the caller may not open gets the list's 404.
-`web/src/components/use-workflow-lanes.ts` reads it again on `trace_folder:<workflow_id>` alone, not on
-`gateway_calls`, which wakes each time a batch of the owner's calls is stored. A batch for a run
-already going sends no `trace_folder` notice, and neither does a stored call, so neither re-reads
-the lanes: until something else does, a running `newest` keeps the counts and place of the last read,
-and every `newest` keeps its gateway cost. No page calls the hook yet.
+`web/src/components/use-workflow-lanes.ts` subscribes to `trace_folder:<workflow_id>`.
+A new run, the end of a run, or a reopen sends this notice. A regular batch for an
+existing run wakes its run subject. Stored gateway calls wake the owner's
+`gateway_calls` subject. Between lane reads, the counts, ordering and gateway cost
+shown for the newest run reflect the last lane response. STA-1612 owns the workflow
+page integration.
 
 **Cancelled replies (STA-1462).** A session reader sets `extra.stop_reason` to `aborted` on
 a step its log or hook says the user cancelled, the value Harbor writes for a saved Pi run. Claude
