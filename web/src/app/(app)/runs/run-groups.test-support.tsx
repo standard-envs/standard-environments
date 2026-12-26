@@ -82,9 +82,10 @@ export function pageOf(
   groups: readonly ReturnType<typeof groupWire>[],
   total = groups.length,
   offset = 0,
+  limit = 50,
 ) {
   return new Response(
-    JSON.stringify({ items: groups, total, limit: 50, offset }),
+    JSON.stringify({ items: groups, total, limit, offset }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
 }

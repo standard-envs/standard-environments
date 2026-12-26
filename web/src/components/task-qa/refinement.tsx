@@ -16,6 +16,7 @@ import { usePluginCards } from "@/data/plugin-cards-hooks";
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
+import { MAX_EVAL_TASKS } from "./eval-task-limits";
 import { Experiment } from "./experiment";
 import { PromptsDraftReview } from "./prompts-draft-review";
 import { useRefinementEvalMembers } from "./refinement-eval-members";
@@ -799,12 +800,12 @@ function RevisionCard({
               <input
                 type="checkbox"
                 checked={tasks.includes(task.id)}
-                disabled={!tasks.includes(task.id) && tasks.length >= 200}
+                disabled={!tasks.includes(task.id) && tasks.length >= MAX_EVAL_TASKS}
                 onChange={() =>
                   setTasks((current) =>
                     current.includes(task.id)
                       ? current.filter((id) => id !== task.id)
-                      : current.length < 200 ? [...current, task.id] : current,
+                      : current.length < MAX_EVAL_TASKS ? [...current, task.id] : current,
                   )
                 }
               />
@@ -817,7 +818,7 @@ function RevisionCard({
                 onClick={evalMembers.previous}>
                 Previous tasks
               </button>
-              <span>{tasks.length} / 200 selected · Page {evalMembers.page}</span>
+              <span>{tasks.length} / {MAX_EVAL_TASKS} selected · Page {evalMembers.page}</span>
               <button className="button-secondary"
                 disabled={members.isFetching || !evalMembers.hasNext}
                 onClick={evalMembers.next}>

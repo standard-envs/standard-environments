@@ -17,6 +17,9 @@ vi.mock("next/navigation", () => ({
   usePathname: () => window.location.pathname,
 }));
 
+// A test about the cap lowers it, so only the rows it asks about render.
+const lowered = vi.hoisted(() => ({ cap: undefined as number | undefined }));
+
 /* Stubs the real launcher with one that renders its exact props, so ticket
    172's mode/count contract can be asserted without driving a full launch. */
 vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
@@ -24,6 +27,8 @@ vi.mock("../../runs/benchmark-run-launcher", async (importOriginal) => {
     await importOriginal<typeof import("../../runs/benchmark-run-launcher")>();
   return {
     ...actual,
+    /** The real cap, unless the running test lowered it. */
+    get MAX_SUBSET_TASKS() { return lowered.cap ?? actual.MAX_SUBSET_TASKS; },
     BenchmarkRunLauncher: (props: {
       taskSelection?: { mode: "all" } | { mode: "subset"; taskIds: readonly string[] };
       selectedTaskCount?: number;
@@ -120,6 +125,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  lowered.cap = undefined;
 });
 
 describe("BenchmarkDetail readiness", () => {
@@ -331,36 +337,36 @@ describe("BenchmarkDetail readiness", () => {
   });
 
 
-  it("frees a subset slot when a picked task at the 500-task cap turns unrunnable", async () => {
+  it("frees a subset slot when a picked task at the subset cap turns unrunnable", async () => {
+    lowered.cap = 5;
     const blockedNow = {
       ...task(1),
       runReadiness: { runnable: false, admission: "needs_trust", reason: "Needs a trust receipt." },
     };
-    let first = manyTasksPage(0, 500, 600, 500);
+    let first = manyTasksPage(0, 5, 60);
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue({
-      items: [], total: 600, derived: false, truncated: false,
+      items: [], total: 60, derived: false, truncated: false,
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) =>
-      (query?.offset ?? 0) === 0 ? first : manyTasksPage(500, 100, 600, 500),
+      (query?.offset ?? 0) === 0 ? first : manyTasksPage(5, 2, 60),
     );
     const user = userEvent.setup();
     const { client } = renderDetail(APEX_AGENTS_ID);
-    await user.selectOptions(await screen.findByLabelText("per page"), "500");
     await user.click(await screen.findByRole("checkbox", { name: "Select all tasks on this page" }));
-    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("5 of 60 tasks selected")).toBeVisible();
     first = { ...first, items: [blockedNow, ...first.items.slice(1)] };
     await act(() => client.invalidateQueries());
     expect(await screen.findByText("not runnable: Needs a trust receipt.")).toBeVisible();
     await user.click(corpusPageButton("Next page"));
 
-    const freed = await screen.findByRole("checkbox", { name: "Select Task 501" });
+    const freed = await screen.findByRole("checkbox", { name: "Select Task 6" });
     expect(freed).toBeEnabled();
-    expect(screen.getByText("499 of 600 tasks selected")).toBeVisible();
+    expect(screen.getByText("4 of 60 tasks selected")).toBeVisible();
     expect(screen.queryByText(/subset limit is reached/)).toBeNull();
     await user.click(freed);
     expect(freed).toBeChecked();
-    expect(screen.getByText("500 of 600 tasks selected")).toBeVisible();
-  }, 60000);
+    expect(screen.getByText("5 of 60 tasks selected")).toBeVisible();
+  });
 
 });

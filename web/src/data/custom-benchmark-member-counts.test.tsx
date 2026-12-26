@@ -67,6 +67,17 @@ vi.mock("@/lib/zero-reads", /** Mock Zero custom member hooks for counts tests. 
   };
 });
 
+// The test about later pages lowers the page size, so only the rows it asks about render.
+const paging = vi.hoisted(/** Hold the lowered page size. */ () => ({ size: undefined as number | undefined }));
+vi.mock("@/lib/zero-custom-members", /** Let a test lower the default page size. */ async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-custom-members")>();
+  return {
+    ...actual,
+    /** The real default page size, unless the running test lowered it. */
+    get DEFAULT_MEMBER_PAGE_SIZE() { return paging.size ?? actual.DEFAULT_MEMBER_PAGE_SIZE; },
+  };
+});
+
 const BENCH_ID = "11111111-1111-4111-8111-111111111111";
 const TASK_A = "22222222-2222-4222-8222-222222222221";
 const TASK_B = "22222222-2222-4222-8222-222222222222";
@@ -144,6 +155,7 @@ function renderWithQuery(
 
 beforeEach(/** Reset mocks before each counts cache test. */ () => {
   vi.restoreAllMocks();
+  paging.size = undefined;
   zeroMocks.memberList.mockReset();
   zeroMocks.benchmark.mockReturnValue(undefined);
   zeroMocks.community.mockReturnValue(undefined);
@@ -183,20 +195,21 @@ it("uses complete Zero facts without requesting counts", /** Complete facts need
 });
 
 it("selects only runnable stored members beyond the visible page", /** An off-page blocked member never enters select-all. */ async () => {
-  const members = Array.from({ length: 105 }, /** Build one stored row per member. */ (_, i) => ({
+  paging.size = 3;
+  const members = Array.from({ length: 5 }, /** Build one stored row per member. */ (_, i) => ({
     ...zeroMember(i, `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, `task-${i}`, `Task ${i}`),
-    runReadiness: { runnable: i !== 102, admission: i === 102 ? "no_bundle" : "accepted", reason: i === 102 ? "no bundle" : null },
+    runReadiness: { runnable: i !== 4, admission: i === 4 ? "no_bundle" : "accepted", reason: i === 4 ? "no bundle" : null },
   }));
   const counts = vi.spyOn(globalThis, "fetch");
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(benchmarkHeader(105));
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(benchmarkHeader(5));
   zeroMocks.memberList.mockReturnValue({ items: members, partial: false });
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
   await waitFor(/** Wait for complete member facts. */ () => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
   fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
   const launch = JSON.parse(screen.getByTestId("launch").textContent ?? "{}") as { selection: { mode: string; taskIds?: string[] }; count: string };
-  expect(launch.count).toBe("104/105");
+  expect(launch.count).toBe("4/5");
   expect(launch.selection.mode).toBe("subset");
-  expect(launch.selection.taskIds).not.toContain(members[102].taskId);
+  expect(launch.selection.taskIds).not.toContain(members[4].taskId);
   expect(counts.mock.calls.filter(/** Count only removed endpoint calls. */ ([url]) => String(url).includes("/tasks/counts"))).toHaveLength(0);
 });
 

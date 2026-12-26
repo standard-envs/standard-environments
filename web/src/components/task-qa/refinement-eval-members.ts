@@ -8,7 +8,7 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberPage } from "@/lib/zero-reads";
 import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
-const EVAL_TASK_PAGE_SIZE = 100;
+import { EVAL_TASK_PAGE_SIZE } from "./eval-task-limits";
 
 /** Resolve the evaluation task picker page from Zero, pending state, or REST fallback. */
 function resolveEvalMembers(

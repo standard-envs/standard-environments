@@ -24,8 +24,8 @@ function SummaryProbe({ id }: { id: string }) {
 }
 
 /** Show all shares a bounded transport across independently mounted tables. */
-it("coalesces 500 table queries into serial requests of at most 100 IDs", async () => {
-  const ids = Array.from({ length: 500 }, (_, index) => `trial-${index}`);
+it("coalesces 201 table queries into serial requests of at most 100 IDs", async () => {
+  const ids = Array.from({ length: 201 }, (_, index) => `trial-${index}`);
   const pending: (() => void)[] = [];
   let inFlight = 0;
   let maximumInFlight = 0;
@@ -35,14 +35,20 @@ it("coalesces 500 table queries into serial requests of at most 100 IDs", async 
     return new Promise((resolve) => pending.push(() => { inFlight -= 1; resolve({}); }));
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}>{ids.map((id) => <SummaryProbe key={id} id={id} />)}</QueryClientProvider>);
+  /** Draw one probe a table for the first *count* tables. */
+  const tables = (count: number) => (
+    <QueryClientProvider client={client}>{ids.slice(0, count).map((id) => <SummaryProbe key={id} id={id} />)}</QueryClientProvider>
+  );
+  const view = render(tables(200));
   await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
-  for (let index = 0; index < 5; index += 1) {
+  // The last table opens while the first request is out, and still waits its turn.
+  view.rerender(tables(201));
+  for (const [index, size] of [100, 100, 1].entries()) {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(index + 1));
-    expect(load.mock.calls[index][0]).toHaveLength(100);
+    expect(load.mock.calls[index][0]).toHaveLength(size);
     await act(async () => pending[index]());
   }
-  await waitFor(() => expect(screen.getAllByText("loaded")).toHaveLength(500));
+  await waitFor(() => expect(screen.getAllByText("loaded")).toHaveLength(201));
   expect(load.mock.calls.flatMap(([requested]) => requested)).toEqual(ids);
   expect(maximumInFlight).toBe(1);
 });

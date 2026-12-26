@@ -1,0 +1,19 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/web-tests-timeout"
+  at: "2026-12-26T04:02:07.802621Z"
+  kind: reread
+  status: pass
+  method: "Read lines 440-491 and checked the new idle-callback paragraph (464-468) against web/vitest.setup.ts, web/src/components/lazy-tabs.tsx useTabCode and ON_USE, web/src/lib/benchmark-views.ts, web/src/lib/page-reads.ts afterContent and markContent, and the useTabCode and useMarkContent calls and the lazy test of each benchmark detail page. The other paragraphs in that range were not checked against the code, and the rest of the note was not re-read."
+  details: "The web test setup gives jsdom an idle callback that never runs, so a benchmark page loads no other tab's code inside a test."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/web-tests-timeout"
+  at: "2026-12-26T04:02:09.691073Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The evaluation picker's page size (100) and task limit (200) moved, unchanged, from refinement-eval-members.ts and refinement.tsx to eval-task-limits.ts. Searched task-qa.md for refinement.tsx, picker, 100 and 200, and read lines 1572-1584 (the picker's 100 a page and 200 at most still hold). Searched zero-display-sync.md for refinement-eval-members, refinement.tsx, picker and evaluation tasks, and read lines 548, 550 and 579, which state neither number for the picker. The rest of each note was not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/web-tests-timeout"
+  at: "2026-12-26T04:02:09.691073Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: The evaluation picker's page size (100) and task limit (200) moved, unchanged, from refinement-eval-members.ts and refinement.tsx to eval-task-limits.ts. Searched task-qa.md for refinement.tsx, picker, 100 and 200, and read lines 1572-1584 (the picker's 100 a page and 200 at most still hold). Searched zero-display-sync.md for refinement-eval-members, refinement.tsx, picker and evaluation tasks, and read lines 548, 550 and 579, which state neither number for the picker. The rest of each note was not read."

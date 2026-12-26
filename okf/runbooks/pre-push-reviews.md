@@ -461,6 +461,12 @@ Since 2026-12-23 (STA-1523) `web/vitest.setup.ts` gives Testing Library's `findB
 `waitFor` 3 s by default in place of 1 s, and a wait that names its own `timeout` keeps it. The first
 mount in `benchmark-analyze.test.tsx` needed 0.9 to 2.6 s on a core shared with two busy loops.
 
+Since 2026-12-26 that setup file also gives jsdom a `requestIdleCallback` that never runs. Once its
+content shows, a benchmark page loads its Analyze tab's code when the browser is idle, or after 200 ms
+where there is no idle callback; a custom benchmark's page loads its Task QA tab's too
+(`web/src/components/lazy-tabs.tsx`). A test that drew such a page paid for that load part-way
+through. A test about the load sets its own `requestIdleCallback`.
+
 Since 2026-11-28 a push that changes `web/` runs one `vitest related --run` in place of the full web
 suite. It is given the changed modules (every changed file under `web/src`, Markdown included, that
 is not a test, and changed script, JSON and CSS files outside `web/`, because web code imports

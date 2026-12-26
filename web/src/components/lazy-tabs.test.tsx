@@ -4,6 +4,8 @@ import { Component, type ComponentProps, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 
 import { CATALOG_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
+import { useMarkContent } from "@/lib/page-reads";
+import { visitFresh } from "@/test/beacons";
 
 import { BenchmarkAnalyze, TaskQa, useTabCode } from "./lazy-tabs";
 
@@ -37,6 +39,16 @@ it("asks for a linked view's code at once, before any content is drawn", async (
   renderHook(() => useTabCode("analyze", CATALOG_BENCHMARK_VIEWS));
   await vi.dynamicImportSettled();
   expect(asked).toEqual(["analyze"]);
+});
+
+// Break: a test that opens no tab still loads every tab's code, 200 ms after its page draws.
+it("asks for no other tab's code in a test that sets no idle callback", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  visitFresh("/benchmarks/idle");
+  renderHook(() => { useTabCode("tasks", CATALOG_BENCHMARK_VIEWS); useMarkContent(true); });
+  const waiting = vi.getTimerCount();
+  vi.useRealTimers();
+  expect(waiting).toBe(0);
 });
 
 // Break: a missing file reaching the page's error screen, or a Reload that reloads nothing.

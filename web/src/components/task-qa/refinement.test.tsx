@@ -1,11 +1,12 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { qaRequest } from "@/data/task-qa-client";
 import { forkedCopy } from "@/data/test-support";
 import { PRESETS, setIdentity } from "@/lib/identity-store";
 import { fetchCustomBenchmark, fetchCustomBenchmarks, fetchCustomBenchmarkMembers, type CustomBenchmark } from "@/data/custom-benchmarks-client";
+import { EVAL_TASK_PAGE_SIZE, MAX_EVAL_TASKS } from "./eval-task-limits";
 import { Refinement } from "./refinement";
 import { mount, preparedRevision, RefinementComposer, row } from "./refinement-test-helpers";
 
@@ -22,6 +23,17 @@ vi.mock("@/data/custom-benchmarks-client", () => ({
     .fn()
     .mockResolvedValue({ items: [], total: 0 }),
 }));
+// The test about the picker's limits lowers them, so it ticks a few tasks instead of 200.
+const picker = vi.hoisted(() => ({ page: undefined as number | undefined, max: undefined as number | undefined }));
+vi.mock("./eval-task-limits", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./eval-task-limits")>();
+  return {
+    /** The real page size, unless the running test lowered it. */
+    get EVAL_TASK_PAGE_SIZE() { return picker.page ?? actual.EVAL_TASK_PAGE_SIZE; },
+    /** The real limit, unless the running test lowered it. */
+    get MAX_EVAL_TASKS() { return picker.max ?? actual.MAX_EVAL_TASKS; },
+  };
+});
 vi.mock("./experiment", () => ({
   Experiment: () => <p>Comparison launcher</p>,
 }));
@@ -505,16 +517,19 @@ it("offers no archived target benchmark", async () => {
 
 
 it("pages evaluation tasks and retains at most 200 selections across pages", async () => {
+  expect([EVAL_TASK_PAGE_SIZE, MAX_EVAL_TASKS]).toEqual([100, 200]);
+  Object.assign(picker, { page: 2, max: 4 });
+  onTestFinished(() => { Object.assign(picker, { page: undefined, max: undefined }); });
   vi.mocked(fetchCustomBenchmarks).mockResolvedValue([
     { benchmarkId: "benchmark", name: "Target cases", visibility: "private" },
   ] as CustomBenchmark[]);
   vi.mocked(fetchCustomBenchmarkMembers).mockClear();
   vi.mocked(fetchCustomBenchmarkMembers).mockImplementation(async (_id, options) => ({
-    items: Array.from({ length: Math.min(options?.limit ?? 100, 201 - (options?.offset ?? 0)) }, (_, index) => ({
+    items: Array.from({ length: Math.min(options?.limit ?? 100, 5 - (options?.offset ?? 0)) }, (_, index) => ({
       ordinal: index + (options?.offset ?? 0), runCount: 0,
       task: { ...forkedCopy(`task-${index + (options?.offset ?? 0)}`),
         name: `Case ${index + (options?.offset ?? 0)}` },
-    })), total: 201, limit: options?.limit ?? 100, offset: options?.offset ?? 0,
+    })), total: 5, limit: options?.limit ?? 100, offset: options?.offset ?? 0,
   }));
   vi.mocked(qaRequest).mockImplementation(async (path) => {
     if (path.endsWith("refinement-targets")) return [];
@@ -525,18 +540,18 @@ it("pages evaluation tasks and retains at most 200 selections across pages", asy
   await userEvent.click(screen.getByText("Refine a skill"));
   await screen.findByLabelText("Case 0");
   expect(fetchCustomBenchmarkMembers).toHaveBeenCalledTimes(1);
-  expect(screen.getAllByRole("checkbox", { name: /^Case / })).toHaveLength(100);
-  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) fireEvent.click(checkbox);
+  expect(screen.getAllByRole("checkbox", { name: /^Case / })).toHaveLength(2);
+  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) await userEvent.click(checkbox);
   await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
-  await screen.findByLabelText("Case 100");
-  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) fireEvent.click(checkbox);
+  await screen.findByLabelText("Case 2");
+  for (const checkbox of screen.getAllByRole("checkbox", { name: /^Case / })) await userEvent.click(checkbox);
   await userEvent.click(screen.getByRole("button", { name: "Next tasks" }));
-  expect(await screen.findByLabelText("Case 200")).toBeDisabled();
+  expect(await screen.findByLabelText("Case 4")).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Previous tasks" }));
-  expect(await screen.findByLabelText("Case 100")).toBeChecked();
+  expect(await screen.findByLabelText("Case 2")).toBeChecked();
   await userEvent.click(screen.getByRole("button", { name: "Configure baseline / candidate comparison" }));
   expect(qaRequest).toHaveBeenCalledWith("/sessions/session/refinements/eval/experiment", "POST", {
-    benchmark_id: "benchmark", task_ids: Array.from({ length: 200 }, (_, i) => `task-${i}`),
+    benchmark_id: "benchmark", task_ids: Array.from({ length: 4 }, (_, i) => `task-${i}`),
   });
 });
 
