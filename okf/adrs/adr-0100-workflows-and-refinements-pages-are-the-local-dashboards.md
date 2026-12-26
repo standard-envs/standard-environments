@@ -47,7 +47,9 @@ Workflows and Refinements, match dev one to one in logic and behavior.
 4. **Four levels.** Workflows shows the list of workflows, a workflow's lanes, a lane's runs
    by time, and one run's sessions and traces. The fourth level is the app's own live page,
    which dev does not have, and only its way back to the levels above changes. Settings are a
-   card on levels 2 and 3.
+   card on levels 2 and 3. The fourth level loads only when somebody opens a run, and levels 1
+   to 3 read a running run again only at its start and end
+   ([STA-1610](https://linear.app/standard-environments/issue/STA-1610)).
 5. **Before the service is on, and without one.** The levels show real runs from the app's own
    rows, with refinement's controls off. The settings card shows every setting with dev's
    defaults, open, as dev opens it while no target is set. Its lists open and show each choice,
@@ -66,7 +68,7 @@ Workflows and Refinements, match dev one to one in logic and behavior.
    | -- | -- |
    | a folder path as the target | a linked repository and folder, for a lane too |
    | a database variable | the workflow's Database form |
-   | the CLI proxy switch | on: saved proxies and API keys; off: saved sign-ins |
+   | the CLI proxy switch | no switch: a line that names what the reader picked in Settings, Plugins (Workflow refinement), with the way there |
    | files on the disk | the round's own files, kept in the bucket |
 
 ## Alternatives
@@ -84,7 +86,5 @@ Workflows and Refinements, match dev one to one in logic and behavior.
   - [ADR-0088](adr-0088-workflow-repository-link.md): one link per workflow (its decision 1;
     decision 8 here), and nothing about repositories without the service (its decision 5;
     decision 5 here).
-  - [ADR-0092](adr-0092-refinement-job-admission.md): which credential a job uses (its
-    decision 16; the switch of decision 8 here).
   - [ADR-0093](adr-0093-workflow-run-ended-event.md): End run stays a plain end (its
     decision 1; decision 6 here).
