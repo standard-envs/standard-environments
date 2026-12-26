@@ -6,6 +6,7 @@ import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import { RowLink } from "@/components/ui/row-link";
+import { FOUR_ROW_SCROLL_DEFAULT_ROWS } from "@/components/four-row-scroll";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { taskPageHref } from "@/lib/task-links";
@@ -35,8 +36,6 @@ import { DEFAULT_EFFORT_LABEL, NO_OWN_EFFORT, PROVIDER_DEFAULT } from "@/lib/eff
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
 const PASS_RATE_COLUMNS = 10;
-/** FourRowScroll's default visible row count; its group rows read usage before the rest. */
-const FIRST_VISIBLE_GROUPS = 4;
 
 function targetLabel(
   configurations: readonly EvaluationConfiguration[],
@@ -287,7 +286,7 @@ export function CompletedRunsTable({
   const bestTrialIds = groups.flatMap(([key]) => bestTrialIdsByGroup.get(key) ?? []);
   const expandedTrialIds = groups.flatMap(([key]) => expandedTrialIdsByGroup.get(key) ?? []);
   const requestedTrialIds = [...new Set([...bestTrialIds, ...expandedTrialIds])];
-  const priorityTrialIds = groups.slice(0, FIRST_VISIBLE_GROUPS)
+  const priorityTrialIds = groups.slice(0, FOUR_ROW_SCROLL_DEFAULT_ROWS)
     .flatMap(([key]) => [...(bestTrialIdsByGroup.get(key) ?? []), ...(expandedTrialIdsByGroup.get(key) ?? [])]);
   const details = useRunTrialSummaries(identity.userId, active ? requestedTrialIds : [], active ? priorityTrialIds : []);
   const ladder = [...new Set([...totalByGroup.values()].flatMap((total) => Object.keys(total?.passAtK ?? {}).map(Number)))]
