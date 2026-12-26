@@ -370,7 +370,7 @@ from ge_core.harbor.regrade_policy import (
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
 from ge_core.harbor.task_env import required_host_vars
-from ge_core.harbor.team_contract import effective_contract
+from ge_core.harbor.team_contract import OWN_CONTAINER, effective_contract
 from ge_core.harbor.team_environment import is_team_job_config
 from ge_core.harbor.trajectory_metrics import checked_cache_writes
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
@@ -2054,7 +2054,12 @@ class JobService:
             if not picked[name] and seat.binding["route"] == "byok":
                 # The task's command must ask the gateway for the name its key serves.
                 served[name] = {"model": seat.binding["model"]}
-        members = [{**m, **served.get(m["name"], {})} for m in roster["members"]]
+        # A member's own container has no effect on the run (ADR-0095).
+        members = [
+            {k: v for k, v in m.items() if k not in OWN_CONTAINER}
+            | served.get(m["name"], {})
+            for m in roster["members"]
+        ]
         return TeamRolePayload(
             schema_version=1,
             job_id=job.job_id,

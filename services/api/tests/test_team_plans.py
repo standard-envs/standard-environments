@@ -18,7 +18,7 @@ from test_team_run_groups import (
 
 from ge_api.deps import get_current_user, get_harness_registry
 from ge_api.routers import team_plans
-from ge_api.schemas import RunGroupLaunchRequest
+from ge_api.schemas import JobSubmitRequest, RunGroupLaunchRequest
 from ge_api.services import credentials, harness_releases, task_tree, team_submission
 from ge_api.services import jobs as jobs_service
 from ge_api.services.authoring import MAX_FILE_BYTES
@@ -283,6 +283,47 @@ async def test_submit_plans_what_the_preview_showed(bundle_storage, choices, exp
         str(len(plan.targets) * run.n_attempts),
     )
     assert run.n_attempts == 3 and run.max_concurrency == 2
+
+
+@pytest.mark.parametrize("field", ["image", "dockerfile"])
+def test_preview_and_launch_take_a_member_with_its_own_container(field):
+    """The older form's own container stops neither the preview nor the launch."""
+    raw = TEAM.replace(b'name="lead"\n', f'name="lead"\n{field}="own"\n'.encode())
+    run = JobSubmitRequest.model_validate({"task_id": uuid4(), "team_lineup": {}})
+    shown = team_plans.plan_version(raw, team_plans.SeatChoices(), 1, 1)
+    targets, [team] = team_submission.plan_lineups(raw, run, {})
+    assert (shown.lineups, len(targets)) == ("1", 1)
+    assert team["members"][0][field] == "own"
+
+
+@pytest.mark.parametrize(
+    ("declaration", "place"),
+    [
+        (b'[metadata.team]\nterminal=["PRIVATE"]\n' + TEAM, "terminal"),
+        (TEAM + b'mystery="PRIVATE"\n', "members.2.mystery"),
+    ],
+    ids=["team", "member"],
+)
+async def test_the_preview_refuses_a_field_in_the_launch_words(
+    monkeypatch, bundle_storage, declaration, place
+):
+    """A field a hosted team cannot use is refused by both, with one message."""
+    task = uuid4()
+    digest = await stored(bundle_storage, declaration)
+    read = AsyncMock(return_value={task: digest})
+    monkeypatch.setattr(team_plans, "read_visible_task_digests", read)
+    plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(task): {}}})
+    session = AsyncMock()
+    session.get.return_value = SimpleNamespace(org="acme", name="team")
+    run = JobSubmitRequest.model_validate({"task_id": task, "team_lineup": {}})
+    with pytest.raises(team_submission.RunGroupRefused) as refused:
+        await team_submission._read_lineups(
+            bundle_storage, "acme/team", digest, run, {}
+        )
+    with pytest.raises(HTTPException) as shown:
+        await plan_tasks_without_prices(plan, ALICE, session, bundle_storage)
+    assert str(refused.value) == f"task acme/team: a hosted team cannot use {place}"
+    assert (shown.value.status_code, shown.value.detail) == (409, str(refused.value))
 
 
 def test_authored_download_includes_the_trial_settings():

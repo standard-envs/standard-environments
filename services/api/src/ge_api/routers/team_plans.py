@@ -14,9 +14,9 @@ from uuid import UUID
 import tomlkit
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, Field, PositiveInt, field_validator
+from pydantic import BaseModel, Field, PositiveInt, ValidationError, field_validator
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import Task, UserCredential
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -61,6 +61,7 @@ from ge_api.services.team_submission import (
     _freeze_seats,
     _seat_binding,
     plan_lineups,
+    unusable_team_fields,
 )
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
@@ -106,6 +107,7 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.provider_support import seat_harnesses
+from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -308,6 +310,11 @@ def plan_version(
     team = workflow(raw)
     if not team:
         return None
+    # The launch's own field check, so the preview plans only what a launch takes.
+    try:
+        team = authored_workflow(team)
+    except ValidationError as exc:
+        raise RunGroupRefused(unusable_team_fields(exc)) from exc
     plan = Experiment(
         **choices.model_dump(), rounds=rounds, concurrency=concurrency, judge=judge
     )
@@ -842,6 +849,13 @@ async def plan_tasks(
                             compose=compose,
                             batch=services.settings.gcpbatch,
                         )
+                    except RunGroupRefused as exc:
+                        refused = await session.get(Task, task_id)
+                        assert refused is not None
+                        # The launch's own status and words for this task.
+                        raise HTTPException(
+                            409, detail=f"task {refused.org}/{refused.name}: {exc}"
+                        ) from exc
                     except (ValueError, TypeError) as exc:
                         raise HTTPException(
                             422,

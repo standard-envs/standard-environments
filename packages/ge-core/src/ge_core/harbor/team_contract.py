@@ -36,6 +36,8 @@ from ge_core.ports.runner import (
 PLAIN_TEAM_CLASS = "team_harness.harbor:PlainTeam"
 TEAM_SEATS_ENV = "TEAM_SEATS_FILE"
 TEAM_SEATS_FILE = "team-seats.json"
+#: A member's own container in the older team form, which no hosted run uses.
+OWN_CONTAINER = ("image", "dockerfile")
 
 
 class _Frozen(BaseModel):
@@ -70,6 +72,9 @@ class _Member(FrozenSeat):
     """The workflow lists members before the planner keys them by name."""
 
     name: str = Field(min_length=1)
+    #: Kept in the roster so a start.sh swap can still drop them (ADR-0095).
+    image: str | None = None
+    dockerfile: str | None = None
 
 
 class _Plugin(_Frozen):
@@ -211,7 +216,9 @@ def effective_contract(
     # written after 2026-12-23, a day before the field. Others use `_plain_team`.
     workflow = _Workflow.model_validate(effective)
     seats = {
-        member.name: FrozenSeat.model_validate(member.model_dump(exclude={"name"}))
+        member.name: FrozenSeat.model_validate(
+            member.model_dump(exclude={"name", *OWN_CONTAINER})
+        )
         for member in workflow.members
     }
     if len(seats) != len(workflow.members):

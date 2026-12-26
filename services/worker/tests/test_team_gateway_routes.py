@@ -1571,6 +1571,22 @@ async def test_a_team_without_its_stored_launch_runs_no_agent(
     assert attempt.service._nack.await_args.kwargs["failure_retryable"] is False
 
 
+async def test_a_members_own_container_never_reaches_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The older form's image and Dockerfile stay in the stored roster alone."""
+    attempt = Launch(monkeypatch)
+    team = attempt.lineup.effective_team
+    team["members"][0] |= {"image": "own", "dockerfile": "own"}
+    before = dict(team["members"][0])
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    roles = attempt.runner.submit.await_args.args[0].plain_team
+    lead = roles.roster["members"][0]
+    assert lead.keys() == before.keys() - {"image", "dockerfile"}
+    assert team["members"][0] == before
+
+
 async def test_a_team_with_no_operator_record_launches_as_an_ordinary_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

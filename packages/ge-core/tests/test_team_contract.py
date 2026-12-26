@@ -206,9 +206,15 @@ def test_a_terminal_for_the_agents_is_refused_by_name() -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["host_hooks", "launcher", "import_path", "image", "dockerfile", "mounts"]
+    ("field", "member"),
+    [
+        (field, member)
+        for field in ("host_hooks", "launcher", "import_path", "mounts")
+        for member in (True, False)
+    ]
+    # A member may still name its own container (ADR-0095); the team never could.
+    + [("image", False), ("dockerfile", False)],
 )
-@pytest.mark.parametrize("member", [True, False])
 def test_reject_host_or_container_overrides(field: str, member: bool) -> None:
     """An override cannot hide behind a catalog choice that strips runtime keys."""
     team = _team()
@@ -216,6 +222,16 @@ def test_reject_host_or_container_overrides(field: str, member: bool) -> None:
     target[field] = "override"
     with pytest.raises(ValueError):
         _contracts(team, seats={"lead": {"harness": "alternate"}})
+
+
+@pytest.mark.parametrize("field", ["image", "dockerfile"])
+def test_a_members_own_container_stays_in_the_roster_alone(field: str) -> None:
+    """The older form's field passes the check, and no frozen seat takes it."""
+    team = _team()
+    team["members"][0][field] = "own"
+    assert authored_workflow(team)["members"][0][field] == "own"
+    (contract,) = _contracts(team)
+    assert field not in contract.seats["lead"].model_dump()
 
 
 @pytest.mark.parametrize(
