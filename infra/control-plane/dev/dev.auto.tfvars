@@ -14,3 +14,4 @@ github_migration_approver_id = "130847618"
 main_vm_enabled              = true
 zero_enabled                 = true
 zero_image                   = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/zero@sha256:92aea27e06024513d61a7fe1f4fbe84bd640b10b95f03d59b7e807a079b22d2f"
+sandbox_settings_enabled     = true

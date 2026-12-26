@@ -1,0 +1,14 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T03:32:43.328451Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the edits at this head: gcp-control-plane.md 431-447 and main-vm.md 1907-1916. Predicates checked: main_vm.tf 33-34 and 39-41 (prod subscription lookups; count on sandbox_settings_enabled); variables.tf 147-151 (default false); terraform-roots.toml (control-plane/dev listed before sandboxes); compose.yaml 57-69 (13 sandbox keys) and the api and worker anchor lines 78 and 111; startup.sh 275-276; sandboxes events.tf 59 and build_events.tf 47 (subscriber on the launcher member); accounts.tf 12-16 and 21 (token creator; launcher_member); no serviceUsageConsumer grant under infra/sandboxes. Uncut git grep: no code outside infra and okf reads GE_SANDBOX_* or the two subscription outputs. Not read: the worker source, which is not in this tree, so the 403 log sentence is unverified; the linked Google quota page."
+  details: "Adds the two sandbox subscriptions and sandbox_settings_enabled = true (dev.auto.tfvars). Architecture note: events and build-log paragraphs say the main VM api and worker get the prod names and no code in this repository reads them yet. Runbook: step 1 is now Deploy applies infra/sandboxes; the launcher-read sentence says no code in this repository reads them yet; the 403 sentence is new in this PR and kept."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T03:32:43.328451Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the edits at this head: gcp-control-plane.md 431-447 and main-vm.md 1907-1916. Predicates checked: main_vm.tf 33-34 and 39-41 (prod subscription lookups; count on sandbox_settings_enabled); variables.tf 147-151 (default false); terraform-roots.toml (control-plane/dev listed before sandboxes); compose.yaml 57-69 (13 sandbox keys) and the api and worker anchor lines 78 and 111; startup.sh 275-276; sandboxes events.tf 59 and build_events.tf 47 (subscriber on the launcher member); accounts.tf 12-16 and 21 (token creator; launcher_member); no serviceUsageConsumer grant under infra/sandboxes. Uncut git grep: no code outside infra and okf reads GE_SANDBOX_* or the two subscription outputs. Not read: the worker source, which is not in this tree, so the 403 log sentence is unverified; the linked Google quota page."
+  details: "Adds the two sandbox subscriptions and sandbox_settings_enabled = true (dev.auto.tfvars). Architecture note: events and build-log paragraphs say the main VM api and worker get the prod names and no code in this repository reads them yet. Runbook: step 1 is now Deploy applies infra/sandboxes; the launcher-read sentence says no code in this repository reads them yet; the 403 sentence is new in this PR and kept."

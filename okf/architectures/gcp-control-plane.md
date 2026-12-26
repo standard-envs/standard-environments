@@ -431,14 +431,14 @@ consumer that stopped.
 A topic for sandbox machines, `se-sandbox-events`, is declared in
 [`infra/sandboxes/events.tf`](../../infra/sandboxes/events.tf) (STA-1161, 2026-12-22) and exists once a
 release applies it. It is in the sandbox project, and the sandbox launcher account reads its
-per-deployment subscriptions. The production worker reads its own once `sandbox_settings_enabled`
-is on (below), and the metric and alert above do not cover it.
+per-deployment subscriptions. The main VM's `api` and `worker` get the `prod` one's name (below);
+no code in this repository reads it yet, so the metric and alert above do not cover it.
 
 A second one, `se-sandbox-build-logs`, is declared in
 [`infra/sandboxes/build_events.tf`](../../infra/sandboxes/build_events.tf) (STA-1189) for what a
 sandbox image build prints. A log sink passes it the serial port 1 lines of `se-sbx-build-` VMs that
 start with `se-build:`, and the launcher account may read its per-deployment subscriptions. The main
-VM gets the `prod` one's name (below) for the hosted reader that STA-1189 adds.
+VM's `api` and `worker` get the `prod` one's name (below); no code in this repository reads it yet.
 
 Thirteen `infra/sandboxes` settings reach the main VM's `api` and `worker` containers through
 `data.terraform_remote_state.sandboxes`, main VM metadata (`ge-sandbox-*`), `/etc/ge/release.conf`,
