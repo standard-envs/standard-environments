@@ -997,7 +997,7 @@ export function JudgeControls({
   judgeLocked?: boolean;
   /** The task has a judge and a login of its own, which run until another is picked. */
   taskDefault?: boolean;
-  /** Override for the unset judge option when leaving judge blank falls back to the task's own judge while picking one still requires a credential. */
+  /** Override for the unset judge label when blank falls back to script grading while picks require a login. */
   judgeTaskDefault?: boolean;
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);

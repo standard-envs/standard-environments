@@ -180,3 +180,31 @@
   status: pass
   method: "Read start.sh workbench bullet against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and resolvedSiteGrades/StartShAlone/Planner (team-planner.tsx). Rest of note not re-read."
   details: "Documents truthful Task default vs unscored unset label, incomplete routed-judge handling, and required credential on pick."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:38.583497Z"
+  kind: reread
+  status: pass
+  method: "Read updated start.sh judge fallback and secret-promotion paragraphs against startShUnsetTaskDefault (start-sh-picks.ts), GcpBatchHandle.grader_secret_version (handle.py), resolve_secret_version/promote_secret (client.py), and _advance_to_grader/_secret_version (gcp_batch_runner.py). Rest of ADR not re-read."
+  details: "Clarifies unset script fallback without assuming a script default judge, concrete grader_secret_version pinning across retries, and pre-split worker latest-alias caveat."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:40.241014Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh Grading bullet against GcpBatchHandle.grader_secret_version (handle.py), resolve_secret_version/promote_secret (client.py), and _advance_to_grader/_secret_version (gcp_batch_runner.py). Rest of note not re-read."
+  details: "Documents concrete grader_secret_version pinning across retries, missing-held recovery via resolve_secret_version, and pre-split worker latest-alias caveat."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:41.854273Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh unset judge fallback sentence against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and start_sh_grading (start_env.py). Rest of notes not re-read."
+  details: "Clarifies unset fallback runs the package script without assuming a default judge exists in the script."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:41.854273Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh unset judge fallback sentence against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and start_sh_grading (start_env.py). Rest of notes not re-read."
+  details: "Clarifies unset fallback runs the package script without assuming a default judge exists in the script."

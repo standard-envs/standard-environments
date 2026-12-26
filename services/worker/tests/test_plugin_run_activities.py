@@ -956,3 +956,23 @@ async def test_a_cancel_raised_by_the_stop_is_a_user_cancel_only_if_asked(
         f"database down; cancellation failed: {reason}",
     )
     assert Launched.model_validate(raised.details[0]).execution == EXECUTION
+
+
+async def test_publish_rotation_handles_google_secret_client_not_found() -> None:
+    """`_publish_rotation` treats `GoogleSecretClient`'s missing-version error as
+    `NotFound` so an already-deleted secret never escapes before filing results."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from google.api_core.exceptions import NotFound
+
+    from ge_core.gcp_batch.client import GoogleSecretClient, SecretVersionMissing
+    from ge_worker import plugin_runs
+
+    assert issubclass(SecretVersionMissing, NotFound)
+    adapter = GoogleSecretClient.__new__(GoogleSecretClient)
+    adapter._client = Mock(access_secret_version=Mock(side_effect=NotFound("missing")))
+    deps = SimpleNamespace(secrets=adapter)
+    launched = SimpleNamespace(secret_version="projects/p/secrets/s/versions/1")
+
+    await plugin_runs._publish_rotation(deps, "analysis-1", launched)  # type: ignore[arg-type]

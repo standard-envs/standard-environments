@@ -2982,9 +2982,8 @@ async def test_google_secret_held_for_the_worker_opens_on_a_later_call() -> None
 async def test_google_secret_promote_checks_prior_reuses_exact_never_recreates() -> (
     None
 ):
-    """`promote_secret` transitions only from exact `expected_prior`, reuses equal
-    latest on retry (including after transient 503), refuses unrelated payloads, and
-    never recreates a deleted secret."""
+    """`promote_secret` checks `expected_prior`, reuses equal latest after 503,
+    refuses conflicts, and never recreates missing secrets."""
     from google.api_core.exceptions import NotFound, ServiceUnavailable
 
     from ge_core.gcp_batch.client import SecretVersionMissing
@@ -2993,7 +2992,10 @@ async def test_google_secret_promote_checks_prior_reuses_exact_never_recreates()
     promoted = b'{"judge_credential":{"env":{"OPENAI_API_KEY":"k"}}}'
 
     class RawSecrets:
+        """Minimal fake `SecretManagerServiceClient` for `promote_secret`."""
+
         def __init__(self) -> None:
+            """Start with v1 (`ungraded`) and zero write calls."""
             self.versions: list[bytes] | None = [ungraded]
             self.create_calls = 0
             self.policy_writes = 0
@@ -3001,14 +3003,17 @@ async def test_google_secret_promote_checks_prior_reuses_exact_never_recreates()
             self.fail_after_add = False
 
         def create_secret(self, **_kwargs: object) -> None:
+            """Refuse unexpected secret creation during promotion."""
             self.create_calls += 1
             raise AssertionError("promote_secret must never create a secret")
 
         def set_iam_policy(self, **_kwargs: object) -> None:
+            """Refuse unexpected IAM edits during promotion."""
             self.policy_writes += 1
             raise AssertionError("promote_secret must never edit IAM policy")
 
         def access_secret_version(self, *, request: dict[str, str]) -> SimpleNamespace:
+            """Return latest version or raise `NotFound` when deleted."""
             if not self.versions:
                 raise NotFound("missing secret")
             return SimpleNamespace(
@@ -3017,6 +3022,7 @@ async def test_google_secret_promote_checks_prior_reuses_exact_never_recreates()
             )
 
         def add_secret_version(self, *, parent: str, payload: Any) -> SimpleNamespace:
+            """Append one version and optionally inject one 503 after write."""
             self.add_calls += 1
             assert self.versions is not None
             self.versions.append(payload.data)
@@ -3044,6 +3050,10 @@ async def test_google_secret_promote_checks_prior_reuses_exact_never_recreates()
         == version
     )
     assert raw.add_calls == 1
+    resolved_name, resolved_bytes = await client.resolve_secret_version(
+        f"projects/{PROJECT}/secrets/ge-job-1/versions/latest"
+    )
+    assert (resolved_name, resolved_bytes) == (version, promoted)
 
     # Unrelated latest payload conflicts without writing a version.
     raw.versions = [b'{"other":"value"}']

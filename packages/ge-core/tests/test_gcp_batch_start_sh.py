@@ -688,17 +688,19 @@ async def test_the_judges_login_is_closed_to_the_launchers_machine_until_it_ende
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
     handle = await h.runner.status(handle)
     grader = h.batch.requests[1]
-    assert grader.plain_env["GE_BATCH_SECRET_VERSION"].split("/")[3] == first
-    # The held secret is promoted onto `ge-job-<uuid>` (v2) and deleted immediately;
-    # the runner account was never granted access to `ge-job-<uuid>-grader`.
+    grader_ver = grader.plain_env["GE_BATCH_SECRET_VERSION"]
+    assert grader_ver.split("/")[3] == first
+    assert not grader_ver.endswith("/versions/latest")
+    # Held `-grader` is promoted onto `ge-job-<uuid>` and deleted; runner never reads.
     assert held not in h.secrets.payloads
     assert held in h.secrets.deleted
     assert h.secrets.accessors[held] is None
     assert h.secrets.accessors[first] == runner
-    assert b"made-up-judge" in h.secrets.payloads[first]
+    assert b"made-up-judge" in await h.secrets.read_secret_version(grader_ver)
     typed = await h.runner.read_typed_handle(spec.job_id)
     assert typed is not None
     assert typed.grader_secret_id is None
+    assert typed.grader_secret_version == grader_ver
 
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.GRADER)
@@ -767,9 +769,8 @@ def _old_worker_reconcile(
 async def test_old_worker_rollback_cleanup_across_promotion_states(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Old workers ignore `grader_secret_id`: before promotion `-grader` stays
-    worker-only; after promotion (interrupted or durable) `ge-job-<uuid>` holds v2
-    so old workers grade with it and clean it up cleanly."""
+    """Verify old-worker cleanup before promotion, during interrupted advance,
+    and after durable GRADER transition."""
     # 1. Before promotion (during AGENT): `-grader` is strictly worker-only; an old
     #    worker deletes only `ge-job-<uuid>` and never gets runner access to `-grader`.
     h1 = Harness(tmp_path / "before")
@@ -783,9 +784,8 @@ async def test_old_worker_rollback_cleanup_across_promotion_states(
     assert set(h1.secrets.payloads) == {held1}
     assert h1.secrets.accessors[held1] is None
 
-    # 2. Interrupted advance AFTER promoting v2 onto `ge-job-<uuid>`, BEFORE deleting
-    #    `-grader`: retry reuses v2 without adding v3 and deletes `-grader`;
-    #    meanwhile `-grader` was never runner-readable.
+    # 2. Interrupted after promoting v2 before deleting `-grader`: retry reuses v2
+    #    without adding v3 and deletes `-grader`; runner never reads `-grader`.
     h2 = Harness(tmp_path / "interrupted_delete")
     s2 = _judged(h2, "key")
     handle2 = await h2.launch(s2)
@@ -796,6 +796,7 @@ async def test_old_worker_rollback_cleanup_across_promotion_states(
     failed_once = False
 
     async def fail_first_delete(secret_id: str) -> None:
+        """Fail the first delete of `-grader` to simulate an interrupted advance."""
         nonlocal failed_once
         if secret_id == held2 and not failed_once:
             failed_once = True
@@ -826,9 +827,8 @@ async def test_old_worker_rollback_cleanup_across_promotion_states(
         batch_job_id(s2.job_id, BatchPhase.GRADER),
     ]
 
-    # 3. Interrupted advance AFTER deleting `-grader`, BEFORE writing the GRADER handle:
-    #    old worker has zero orphans and reads v2; new worker retry finishes cleanly
-    #    without recreating `-grader` or restarting AGENT.
+    # 3. Interrupted after deleting `-grader` before saving GRADER handle: retry
+    #    finishes with concrete version and old worker leaves zero orphans.
     h3 = Harness(tmp_path / "interrupted_handle")
     s3 = _judged(h3, "key")
     handle3 = await h3.launch(s3)
@@ -839,6 +839,7 @@ async def test_old_worker_rollback_cleanup_across_promotion_states(
     wrote_failed = False
 
     async def fail_grader_handle_write(typed: object) -> None:
+        """Fail the first GRADER handle write after `-grader` was deleted."""
         nonlocal wrote_failed
         if getattr(typed, "phase", None) is BatchPhase.GRADER and not wrote_failed:
             wrote_failed = True
@@ -861,10 +862,92 @@ async def test_old_worker_rollback_cleanup_across_promotion_states(
     #    and cleans up `ge-job-<uuid>` leaving zero orphans.
     typed3 = await h3.runner.read_typed_handle(s3.job_id)
     assert typed3 is not None and typed3.grader_secret_id is None
+    assert typed3.grader_secret_version is not None
+    assert not typed3.grader_secret_version.endswith("/versions/latest")
     assert _old_worker_reconcile(
         h3.secrets.payloads, active=set(), known={str(s3.job_id)}
     ) == [first3]
     assert h3.secrets.payloads == {}
+
+
+async def test_grader_pins_exact_promoted_version_across_alias_lag_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grader requests carry the exact promoted version across durable retries and
+    missing-held recovery even when `/versions/latest` lags behind promotion."""
+    h = Harness(tmp_path / "lag")
+    spec = _judged(h, "key")
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    selected = h.batch.requests[1].plain_env["GE_BATCH_SECRET_VERSION"]
+    secret_key = selected.split("/")[3]
+    assert not selected.endswith("/versions/latest")
+
+    async def lagging_read(name: str) -> bytes:
+        """Simulate transient alias lag where `/versions/latest` still reads v1."""
+        return await h.secrets.read_secret_version(
+            name.replace("/versions/latest", "/versions/1")
+        )
+
+    assert await lagging_read(selected) == h.secrets.versions[secret_key][-1]
+    assert b"made-up-judge" in await lagging_read(selected)
+
+    # Durable retry: a fresh runner reading the persisted GRADER handle re-places with
+    # the exact same pinned version rather than `/versions/latest`.
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.grader_secret_version == selected
+    assert await h.runner._secret_version(typed) == selected
+    reloaded = typed.model_copy(
+        update={
+            "grader": typed.grader.model_copy(update={"job_name": None, "attempt": 1})  # type: ignore[union-attr]
+        }
+    )
+    await h.runner._write_handle(reloaded)
+    await h.runner.status(handle)
+    assert h.batch.requests[2].plain_env["GE_BATCH_SECRET_VERSION"] == selected
+
+    # Missing-held recovery under alias lag refuses unpromoted v1 instead of advancing.
+    h2 = Harness(tmp_path / "lag_recovery")
+    s2 = _judged(h2, "key")
+    handle2 = await h2.launch(s2)
+    held2 = f"ge-job-{s2.job_id}-grader"
+    h2.batch.set_state(h2.job_name(s2.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h2.ship_done(s2.job_id, BatchPhase.AGENT)
+    real_write = h2.runner._write_handle
+    wrote_once = False
+
+    async def fail_handle_once(item: object) -> None:
+        """Abort right after deleting `-grader` before saving the GRADER handle."""
+        nonlocal wrote_once
+        if getattr(item, "phase", None) is BatchPhase.GRADER and not wrote_once:
+            wrote_once = True
+            raise RuntimeError("interrupted before handle write")
+        await real_write(item)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(h2.runner, "_write_handle", fail_handle_once)
+    with pytest.raises(RuntimeError, match="interrupted before handle write"):
+        await h2.runner.status(handle2)
+    assert held2 not in h2.secrets.payloads
+    real_resolve = h2.secrets.resolve_secret_version
+
+    async def stale_alias(name: str) -> tuple[str, bytes]:
+        """Return v1 for `/versions/latest` to simulate stale alias during recovery."""
+        return await real_resolve(name.replace("/versions/latest", "/versions/1"))
+
+    monkeypatch.setattr(h2.secrets, "resolve_secret_version", stale_alias)
+    with pytest.raises(SecretVersionMissing):
+        await h2.runner.status(handle2)
+    assert len(h2.batch.requests) == 1
+
+    # Once the alias catches up, recovery pins the exact concrete version and advances.
+    monkeypatch.setattr(h2.secrets, "resolve_secret_version", real_resolve)
+    await h2.runner.status(handle2)
+    recovered_ver = h2.batch.requests[1].plain_env["GE_BATCH_SECRET_VERSION"]
+    assert not recovered_ver.endswith("/versions/latest")
+    typed2 = await h2.runner.read_typed_handle(s2.job_id)
+    assert typed2 is not None and typed2.grader_secret_version == recovered_ver
 
 
 async def test_promotion_refuses_unrelated_payload_and_never_recreates_cancelled_secret(
