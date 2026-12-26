@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import getpass
 import json
-import os
 import re
 import stat
 import subprocess
@@ -521,9 +520,14 @@ def _open_carry_in(path: Path | None) -> Iterator[IO[bytes] | None]:
     if path is None:
         yield None
         return
+    # A FIFO with no writer blocks `open` forever, so the kind is checked first.
+    try:
+        info = path.stat()
+    except OSError:
+        info = None
+    if info is None or not stat.S_ISREG(info.st_mode):
+        raise _push.PushRefused(f"{path} is not a regular file")
     with path.open("rb") as handle:
-        if stat.S_ISDIR(os.fstat(handle.fileno()).st_mode):
-            raise _push.PushRefused(f"{path} is a directory")
         yield handle
 
 

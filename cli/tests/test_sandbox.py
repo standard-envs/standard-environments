@@ -3898,6 +3898,21 @@ def test_run_path_creates_then_opens_the_shell_unless_detached(
     assert "--detach" in res.stderr
 
 
+def test_carry_in_fifo_is_refused_before_any_call(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FIFO is refused at once, so an empty one cannot hang the launch."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    target = tmp_path / "carry.fifo"
+    os.mkfifo(target)
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(target)]
+    )
+    assert res.exit_code == 2, res.output
+    assert "not a regular file" in res.stderr
+    assert server.paths == []
+
+
 @pytest.mark.parametrize("kind", ["missing", "directory", "unreadable"])
 def test_carry_in_bad_file_exits_2_before_any_call(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, kind: str
@@ -3920,6 +3935,8 @@ def test_carry_in_bad_file_exits_2_before_any_call(
             assert res.exit_code == 2, res.output
             assert "error:" in res.stderr
             assert str(target) in res.stderr
+            if kind == "directory":
+                assert "not a regular file" in res.stderr
             assert server.paths == []
     finally:
         if kind == "unreadable":
