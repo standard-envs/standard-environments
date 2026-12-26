@@ -96,8 +96,9 @@ ge-dev-temporal-deny-ingress   IN   0.0.0.0/0        deny all
 ```
 
 The rules of `se-sandboxes` are the table in [`infra/sandboxes/firewall.tf`](../../infra/sandboxes/firewall.tf),
-which is what Terraform declares and not a live read. One of them denies TCP port 25 out of
-every machine on that network, sandboxes and gateway alike.
+which is what Terraform declares and not a live read. Its `sandbox-to-gateway` rule opens
+TCP ports `8443` and `8444` (the web proxy) from the sandbox range. One rule denies TCP
+port 25 out of every machine on that network, sandboxes and gateway alike.
 
 ## The tailnet
 

@@ -162,6 +162,13 @@ whose process number was never recorded may stay running without keys rather tha
 searched for by process list. If two logins share one `ssh` folder at the same moment,
 one setup may fail and the next try succeeds.
 
+### Web proxy
+
+The gateway serves sandboxes' web proxy on TCP port 8444. Its service account reads the
+one certificate-authority secret in the app project, so a compromise of the
+internet-facing gateway can read the CA private key and mint certificates every sandbox
+trusts. That grant covers the one secret only, and the gateway keeps the key in memory.
+
 ### Sidebar
 
 A server may add sections below the core Evaluations sections in

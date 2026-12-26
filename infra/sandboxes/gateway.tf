@@ -4,6 +4,7 @@ locals {
   gateway_toggle       = var.gateway_enabled ? toset(["enabled"]) : toset([])
   gateway_outside_port = 8080
   gateway_inside_port  = 8443
+  gateway_proxy_port   = 8444
 }
 
 resource "google_compute_instance_template" "gateway" {
@@ -41,12 +42,14 @@ resource "google_compute_instance_template" "gateway" {
   }
 
   metadata = {
-    enable-oslogin          = "TRUE"
-    block-project-ssh-keys  = "TRUE"
-    se-gateway-audience     = var.gateway_audience
-    se-gateway-outside-port = tostring(local.gateway_outside_port)
-    se-gateway-inside-port  = tostring(local.gateway_inside_port)
-    startup-script          = file("${path.module}/gateway-startup.sh")
+    enable-oslogin             = "TRUE"
+    block-project-ssh-keys     = "TRUE"
+    se-gateway-audience        = var.gateway_audience
+    se-gateway-outside-port    = tostring(local.gateway_outside_port)
+    se-gateway-inside-port     = tostring(local.gateway_inside_port)
+    se-gateway-proxy-port      = tostring(local.gateway_proxy_port)
+    se-gateway-proxy-ca-secret = google_secret_manager_secret.proxy_ca.id
+    startup-script             = file("${path.module}/gateway-startup.sh")
   }
 
   lifecycle {

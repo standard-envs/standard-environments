@@ -10,7 +10,7 @@ Google identity.
 | Variable | Holds |
 | --- | --- |
 | `sandbox_project_id` | The network, the firewall, both service accounts and the topics; later the VMs, disks and images |
-| `project_id` | The app's project. The signing key, the output bucket, the sandbox secret bucket and the gateway's image repository stay here, so they outlive a suspended sandbox project. This root's state is here too, in `<project_id>-tfstate` under `sandboxes` |
+| `project_id` | The app's project. The signing key, the proxy CA secret, the output bucket, the sandbox secret bucket and the gateway's image repository stay here, so they outlive a suspended sandbox project. This root's state is here too, in `<project_id>-tfstate` under `sandboxes` |
 
 Both may name one project.
 
@@ -68,6 +68,47 @@ zone and project. So a builder's output passes only if its VM has serial port lo
 writes each line to the serial port with that marker first. Each deployment's subscription gets
 every builder's lines.
 
+## Proxy certificate authority
+
+The gateway's `:8444` web proxy reads its certificate authority from the Secret Manager
+secret `ge-sandbox-proxy-ca` in the app project. The `proxy_ca_secret` output names that
+secret without a version; the gateway appends `/versions/latest` itself. The gateway
+template passes the name in `GE_SANDBOX_PROXY_CA_SECRET`, and Terraform stores no version.
+The gateway's service account reads this one secret, so code on the internet-facing
+gateway can read the CA private key and mint certificates sandboxes trust; the grant
+covers that one secret only. The gateway refuses to start while the secret has no
+readable version, so the version comes before the gateway:
+
+1. Apply this root with `gateway_enabled = false`; the secret then exists with no version.
+2. Run the subshell below once with `<project_id>` replaced by the app project. It keeps
+   the key in a private temporary directory, sends the key and certificate to Secret
+   Manager, prints nothing, and deletes the directory when the subshell exits. Run it
+   once: running it again adds another version and rotates the CA, so sandboxes that
+   already booted keep the old certificate and stop trusting the proxy.
+3. Set `gateway_enabled = true` and let Deploy apply. The first gateway machine's metadata
+   names the secret, and its container starts with the proxy on port 8444.
+
+If a deployment already has `gateway_enabled = true` when this change is applied, the
+apply creates the secret and replaces the template; add version 1 before the next
+gateway rollout rolls a VM from that template, or the gateway refuses to start.
+
+```sh
+(
+  set -euo pipefail
+  umask 077
+  mkdir -p "${HOME}/.cache"
+  tmp="$(mktemp -d "${HOME}/.cache/ge-sandbox-proxy-ca.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/ca.key"
+  openssl req -x509 -new -key "$tmp/ca.key" -out "$tmp/ca.crt" -days 3650 \
+    -subj "/CN=ge-sandbox-proxy-ca" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign"
+  cat "$tmp/ca.key" "$tmp/ca.crt" |
+    gcloud secrets versions add ge-sandbox-proxy-ca --project <project_id> --data-file=- >/dev/null
+)
+```
+
 ## An alarm on what a sandbox VM sends
 
 [`alarms.tf`](alarms.tf) emails the address the app's own alerts go to when one `se-sbx-` VM, a
@@ -94,6 +135,7 @@ it outside the VM. The alarm stops nothing.
 | `network`, `vms_subnetwork`, `gateway_subnetwork` | Full resource names, `projects/<project>/...` |
 | `launcher_account`, `gateway_account` | The two accounts' emails |
 | `gateway_repository` | Where the gateway's image is pushed |
+| `proxy_ca_secret` | The Secret Manager resource holding the gateway's proxy CA |
 | `ssh_ca_key_version` | The key version that signs SSH certificates |
 | `outputs_bucket` | The bucket for saved files |
 | `sandbox_secrets_bucket` | The bucket for app keys a sandbox may use |

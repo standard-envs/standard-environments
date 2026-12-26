@@ -10,7 +10,7 @@ locals {
   apis = merge(
     { for service in concat(["compute", "iam", "iamcredentials", "logging", "monitoring", "pubsub"], local.gateway_services) :
     "${var.sandbox_project_id}/${service}" => { project = var.sandbox_project_id, service = "${service}.googleapis.com" } },
-    { for service in ["artifactregistry", "cloudkms", "iamcredentials", "storage"] :
+    { for service in ["artifactregistry", "cloudkms", "iamcredentials", "secretmanager", "storage"] :
     "${var.project_id}/${service}" => { project = var.project_id, service = "${service}.googleapis.com" } },
   )
 }
