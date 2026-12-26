@@ -48,6 +48,8 @@ BATCH_SECONDS = 1
 logger = logging.getLogger(__name__)
 LANE_READINESS_SUBJECT = "lane_readiness"
 RETIRE_PREFIX = "__live_retire__:"
+REFINEMENT_MODELS_SUBJECT = "refinement_models"
+REFINEMENT_MODEL_NOTICE_PREFIX = f"__live_{REFINEMENT_MODELS_SUBJECT}__:"
 
 
 async def notify_stream_retirement(
@@ -92,6 +94,7 @@ LIVE_KINDS: dict[
     "trace_run": "rest",
     "refinement": "guarded",
     "refinement_evals": "self",
+    REFINEMENT_MODELS_SUBJECT: "self",
     "user": "self",
     "user_runs": "self",
     "gateway_call_deletion": "self",
@@ -384,13 +387,19 @@ async def notify_refinement(
     *,
     rounds: Iterable[str] = (),
     evals_of: str | None = None,
+    models_of: str | None = None,
 ) -> None:
-    """Queue `refinement:<workflow>`, `refinement:<workflow>:<round>` for each of its
-    *rounds* and `refinement_evals:<user>` for *evals_of*; they go out on commit."""
+    """Queue workflow, round, eval or model notices for delivery on commit.
+    A model notice travels with the workflow's notice so the settings re-read once."""
     subjects = [f"refinement_evals:{evals_of}"] if evals_of is not None else []
     if workflow_id is not None:
         about = f"refinement:{workflow_id}"
         subjects += [about, *(f"{about}:{name}" for name in rounds)]
+    if models_of is not None:
+        subjects.append(f"{REFINEMENT_MODELS_SUBJECT}:{models_of}")
+        payload = REFINEMENT_MODEL_NOTICE_PREFIX + json.dumps(subjects)
+        await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload)))
+        return
     changed = sa.func.unnest(text_array(subjects)).column_valued("subject")
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changed)))
 
@@ -579,14 +588,18 @@ def guarded_subjects(subjects: Iterable[str]) -> frozenset[str]:
 
 
 def held_with_guarded(changed: Iterable[str]) -> frozenset[str]:
-    """The guarded changes, and the viewer's own notice of the same owner id, which wait
-    for one check together so that one save reaches a page as one re-read."""
-    ids = {subject.split(":")[1] for subject in guarded_subjects(changed)}
+    """Hold guarded changes and companion notices for one access check and frame."""
+    guarded = guarded_subjects(changed)
+    ids = {subject.split(":")[1] for subject in guarded}
+    has_refinement = any(subject.startswith("refinement:") for subject in guarded)
     return frozenset(
         subject
         for subject in changed
-        if LIVE_KINDS.get(subject.partition(":")[0]) in {"guarded", "comparison"}
-        and subject.split(":")[1] in ids
+        if (
+            LIVE_KINDS.get(subject.partition(":")[0]) in {"guarded", "comparison"}
+            and subject.split(":")[1] in ids
+        )
+        or (has_refinement and subject.startswith(f"{REFINEMENT_MODELS_SUBJECT}:"))
     )
 
 
@@ -729,6 +742,15 @@ class LiveWakes:
             if stream is not None:
                 stream.retiring = True
                 stream.wake.set()
+            return
+        if payload.startswith(REFINEMENT_MODEL_NOTICE_PREFIX):
+            try:
+                subjects = json.loads(payload[len(REFINEMENT_MODEL_NOTICE_PREFIX) :])
+            except ValueError:
+                return
+            if isinstance(subjects, list) and all(isinstance(s, str) for s in subjects):
+                for subject in subjects:
+                    self.notify(subject)
             return
         self.notify(payload)
 

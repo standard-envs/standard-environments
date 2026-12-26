@@ -260,6 +260,7 @@
     {"method":"GET","path":"/refinement/workflows/{workflow_id}/events","tag":"refinement","summary":"One workflow's run-ended events and what came of each, newest first","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/mark","tag":"refinement","summary":"Mark a run refined, or put it back in line","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/master","tag":"refinement","summary":"Plan a group's master from what is in it now","kind":"write","files":["src/data/refinement-client.ts"]},
+    {"method":"POST","path":"/refinement/workflows/{workflow_id}/models","tag":"refinement","summary":"Add or remove a model in the workflow owner's list","kind":"write","files":[]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/refine","tag":"refinement","summary":"Start a refinement round from a run","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/workflows/{workflow_id}/refinements","tag":"refinement","summary":"The refinements a person asked for in a workflow","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/refinements","tag":"refinement","summary":"Start a refinement from a run, by what a person typed","kind":"write","files":["src/data/refinement-client.ts"]},

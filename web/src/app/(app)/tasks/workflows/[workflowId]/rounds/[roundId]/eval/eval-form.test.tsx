@@ -364,14 +364,14 @@ it("holds Start over while a start is answered, and renews only the id that pres
   expect(made.sent[2].id).toBe(made.sent[1].id);
 });
 
-it("takes the workflow's agent again when the settings change elsewhere", async () => {
+it.each([`refinement:${WF}`, `refinement_models:${USER}`])("takes the workflow's agent again on %s", async (notice) => {
   const made = app(formDoc(), [AGENT]);
   renderForm();
   await startButton();
   expect(part("Builder").getByLabelText("Harness")).toHaveValue("claude-code");
   act(() => markReady());
   made.settings = [{ ...AGENT, value: { cli: "codex", model: "made-up-codex", effort: "low" } }];
-  act(() => emitChange([`refinement:${WF}`]));
+  act(() => emitChange([notice]));
   await waitFor(() => expect(part("Builder").getByLabelText("Harness")).toHaveValue("codex"));
 });
 

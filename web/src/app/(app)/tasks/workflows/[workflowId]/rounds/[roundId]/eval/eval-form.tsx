@@ -139,7 +139,7 @@ function EvalLoad(place: Place) {
   });
   const credentials = useRefinementCredentials(userId, workflowId, lane || undefined, Boolean(round.data));
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], formKey);
-  useLiveSubjects([liveSubject.refinement(workflowId)], refinementKeys.settings(userId, workflowId));
+  useLiveSubjects([liveSubject.refinement(workflowId), liveSubject.refinementModels(userId)], refinementKeys.settings(userId, workflowId));
 
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
   if (status === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;

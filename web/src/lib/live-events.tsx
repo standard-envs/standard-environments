@@ -700,6 +700,8 @@ export const liveSubject = {
     workflowId && round ? `refinement:${workflowId}:${round}` : null,
   /** One of the viewer's own evals changed; which one is not said. */
   refinementEvals: (id: string | null | undefined) => (id ? `refinement_evals:${id}` : null),
+  /** The model list an owner shares across their workflows. */
+  refinementModels: (id: string | null | undefined) => (id ? `refinement_models:${id}` : null),
   /** Fires when a benchmark's or dataset's leaderboard page is stored, or a held score mark is
    *  written on a dataset's rounds header mid-run; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),

@@ -2,9 +2,10 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { refinementKeys, type RefinementSettings } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { WorkflowSettingsView } from "./workflow-settings";
 
@@ -78,10 +79,10 @@ function service(settings: ReturnType<typeof setting>[], texts: unknown[] = []) 
 
 /** The app's own read of the workflow. */
 function app({ owner = USER, setUp = true } = {}) {
-  return vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
-    folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z", groups: [],
+  return vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (folderId) => ({
+    folder_id: folderId, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z", groups: [],
     refinement: setUp ? { repository: null } : null,
-  });
+  }));
 }
 
 /** Mount the page inside the tab's live stream. */
@@ -308,6 +309,51 @@ it("keeps what is being typed when a notice brings a change from elsewhere", asy
   expect(box).toHaveValue("7");
 });
 
+it("refreshes two owned model catalogs once each after an add or remove", async () => {
+  const sibling = "f0000000-0000-4000-8000-000000000002";
+  const modelSubject = `refinement_models:${USER}`;
+  const privateModel = "team-model";
+  const reads = [SAVE, `/refinement/workflows/${sibling}/settings`];
+  app();
+  const made = service([agent()]);
+  const { client, Wrapper } = liveWrapper();
+  render(
+    <><WorkflowSettingsView workflowId={WF} /><WorkflowSettingsView workflowId={sibling} /></>,
+    { wrapper: Wrapper },
+  );
+
+  /** Read the first CLI's model choices through the query each page renders. */
+  const catalog = (workflowId: string) => client.getQueryData<RefinementSettings>(
+    [...refinementKeys.settings(USER, workflowId), ""],
+  )?.workflow[0]?.choices[0]?.models?.map(({ value }) => value);
+
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${sibling}`));
+  expect(streamSubjects()).toContain(modelSubject);
+  await act(async () => markReady());
+  await waitFor(() => expect([catalog(WF), catalog(sibling)]).toEqual([
+    ["model-a1", "model-a2"], ["model-a1", "model-a2"],
+  ]));
+  made.reads.length = 0;
+  made.settings = [agent({
+    choices: [{ value: "cli-a", label: "CLI A", models: [
+      { value: "model-a1", efforts: ["high"] }, { value: privateModel, efforts: ["high"] },
+    ] }],
+  })];
+  await act(async () => emitChange([`refinement:${WF}`, modelSubject]));
+  await waitFor(() => expect([catalog(WF), catalog(sibling)]).toEqual([
+    ["model-a1", privateModel], ["model-a1", privateModel],
+  ]));
+  expect([...made.reads].sort()).toEqual(reads);
+
+  made.reads.length = 0;
+  made.settings = [agent()];
+  await act(async () => emitChange([`refinement:${sibling}`, modelSubject]));
+  await waitFor(() => expect([catalog(WF), catalog(sibling)]).toEqual([
+    ["model-a1", "model-a2"], ["model-a1", "model-a2"],
+  ]));
+  expect([...made.reads].sort()).toEqual(reads);
+});
+
 it("shows a text that is not sent as set, and saves nothing until Save", async () => {
   const user = userEvent.setup();
   app();
@@ -454,6 +500,8 @@ it("gives someone it is shared with the values and no control", async () => {
   expect((await field("helpers")).getByText("2")).toBeInTheDocument();
   expect((await field("notes")).getByText("Mind the retry.")).toBeInTheDocument();
   expect((await field("rules")).getByText("Not set")).toBeInTheDocument();
+  expect(streamSubjects()).not.toContain("refinement_models:someone-else");
+  expect(streamSubjects()).not.toContain(`refinement_models:${USER}`);
   expect([screen.queryAllByRole("textbox"), screen.queryAllByRole("combobox")]).toEqual([[], []]);
   // The only buttons left open a field's help.
   expect(screen.queryAllByRole("button").filter((button) => !button.textContent?.includes("About "))).toEqual([]);

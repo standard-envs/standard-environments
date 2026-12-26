@@ -40,8 +40,11 @@ from ge_core.ports.identity import Principal
 
 ONE = f"/refinement/workflows/{WORKFLOW}"
 ABOUT = f"refinement:{WORKFLOW}"
+MODEL_SUBJECT = f"refinement_models:{OWNER.user_id}"
+MODEL_NOTICE = f"notify __live_refinement_models__:{json.dumps([ABOUT, MODEL_SUBJECT])}"
 SWITCH = (f"{ONE}/switch", {"lane": "mac", "on": False})
 GROUP = (f"{ONE}/settings/group", {"lane": "mac", "value": "off"})
+MODELS = (f"{ONE}/models", {"cli": "codex", "model": "team-model"})
 NIGHTLY = {"lane": "mac", "run": "f-nightly"}
 REFINE = (f"{ONE}/refine", {**NIGHTLY, "seen": None})
 MARK = (f"{ONE}/mark", {**NIGHTLY, "refined": True})
@@ -58,6 +61,7 @@ REPLAN = (f"{ONE}/replan", {"n": 3, "rounds": [ROUND, "run-fedcba9876543210"]})
 PRESSES = {
     "switch": SWITCH,
     "setting": GROUP,
+    "models": MODELS,
     "refine": REFINE,
     "mark": MARK,
     "retry": RETRY,
@@ -108,14 +112,19 @@ class Rows(Store):
         compiled = statement.compile(dialect=postgresql.dialect())
         if "pg_notify" not in str(compiled):
             return Selected(await super().execute(statement))
-        (subjects,) = [v for v in compiled.params.values() if isinstance(v, list)]
-        self.log.append(f"notify {' '.join(subjects)}")
+        (payload,) = [v for v in compiled.params.values() if v != "ge_live_changes"]
+        notice = " ".join(payload) if isinstance(payload, list) else payload
+        self.log.append(f"notify {notice}")
         return None
 
 
 def _document(request: httpx.Request) -> httpx.Response:
     """The service's answer to a press: a document, and what the press changed."""
-    changed = f"{WORKFLOW}, run-1, run-2"
+    changed = (
+        str(WORKFLOW)
+        if request.url.path.endswith("/models")
+        else f"{WORKFLOW}, run-1, run-2"
+    )
     return httpx.Response(
         200, json={"format": 1, "lanes": []}, headers={"X-Refinement-Changed": changed}
     )
@@ -226,6 +235,80 @@ async def test_a_setting_goes_to_its_own_address_as_sent(world: Presses) -> None
     assert json.loads(call.content) == {"value": "on"}
 
 
+async def test_owner_adds_a_model_with_service_defaults(world: Presses) -> None:
+    """Break: no owner press, changed wire defaults, or no workflow notice."""
+    document = {
+        "format": 1,
+        "settings": [],
+        "setting_texts": [],
+        "setting_defaults": [],
+    }
+    world.answer = lambda _request: httpx.Response(
+        200, json=document, headers={"X-Refinement-Changed": str(WORKFLOW)}
+    )
+    answer = await world.press(OWNER, *MODELS)
+    assert (answer.status_code, answer.json()) == (200, document)
+
+    (call,) = world.calls
+    assert (call.method, str(call.url)) == (
+        "POST",
+        f"{SERVICE_URL}/v1/workflows/{WORKFLOW}/models",
+    )
+    assert json.loads(call.content) == {
+        "cli": "codex",
+        "model": "team-model",
+        "efforts": [],
+        "remove": False,
+    }
+    claim = _claim(call)
+    assert (claim["sub"], claim["owner"], claim["may_act"], claim["workflows"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        True,
+        [str(WORKFLOW)],
+    )
+    assert world.store.log == ["read", "commit", "call", MODEL_NOTICE, "commit"]
+
+
+@pytest.mark.parametrize(
+    ("options", "efforts", "remove"),
+    [
+        ({"efforts": ["high", "xhigh"]}, ["high", "xhigh"], False),
+        ({"remove": True}, [], True),
+    ],
+    ids=["add with efforts", "remove"],
+)
+async def test_model_options_reach_the_service(
+    world: Presses, options: dict[str, Any], efforts: list[str], remove: bool
+) -> None:
+    """Break: explicit efforts or a removal replaced with defaults."""
+    path, model = MODELS
+    answer = await world.press(OWNER, path, {**model, **options})
+    assert answer.status_code == 200
+    (call,) = world.calls
+    assert json.loads(call.content) == {
+        "cli": "codex",
+        "model": "team-model",
+        "efforts": efforts,
+        "remove": remove,
+    }
+    assert world.store.log[-2:] == [MODEL_NOTICE, "commit"]
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [{"cli": 7}, {"model": "a\0b"}, {"efforts": [7]}, {"remove": 1}, {"lane": "mac"}],
+    ids=["cli type", "model NUL", "effort type", "remove type", "extra lane"],
+)
+async def test_model_shape_is_checked_before_forwarding(
+    world: Presses, wrong: dict[str, Any]
+) -> None:
+    """Break: a malformed body coerced or forwarded as an owner press."""
+    path, model = MODELS
+    answer = await world.press(OWNER, path, {**model, **wrong})
+    assert (answer.status_code, world.calls, world.store.log) == (422, [], [])
+
+
 @pytest.mark.parametrize("press", PRESSES.values(), ids=PRESSES)
 @pytest.mark.parametrize(
     "viewer", [SHAREE, STRANGER, ADMIN], ids=["sharee", "stranger", "admin"]
@@ -290,16 +373,22 @@ async def test_a_name_that_is_no_setting_builds_no_address(
     assert world.calls == []
 
 
+@pytest.mark.parametrize("press", [SWITCH, MODELS], ids=["switch", "models"])
 @pytest.mark.parametrize("status", [409, 422])
 async def test_a_refusal_carries_the_services_sentence(
-    world: Presses, status: int
+    world: Presses, press: tuple[str, Any], status: int
 ) -> None:
     """Break: a refusal shown as an outage, so the reason is lost."""
     said = "automatic refinement isn't available yet"
     world.answer = lambda _r: httpx.Response(
-        status, json={"error": "not_available_yet", "summary": said}
+        status,
+        json={
+            "error": "not_available_yet",
+            "summary": said,
+            "diagnostic": "local only",
+        },
     )
-    answer = await world.press(OWNER, *SWITCH)
+    answer = await world.press(OWNER, *press)
     assert (answer.status_code, answer.json()) == (status, {"detail": said})
     assert world.store.log == ["read", "commit", "call"]
 
@@ -309,6 +398,7 @@ async def test_a_refusal_carries_the_services_sentence(
     [
         "switch",
         "settings/{name}",
+        "models",
         "refine",
         "mark",
         "rounds/{round_id}/build/retry",
@@ -376,14 +466,16 @@ def _refuse_connection(request: httpx.Request) -> httpx.Response:
     ],
     ids=["no connection", "no database", "a fault", "not found", "owner only"],
 )
+@pytest.mark.parametrize("press", [SWITCH, MODELS], ids=["switch", "models"])
 async def test_a_press_without_an_answer_tells_the_pages_to_read_again(
-    world: Presses, answer: Any, told: bool
+    world: Presses, answer: Any, told: bool, press: tuple[str, Any]
 ) -> None:
     """Break: a press that may have been done leaves open pages on the old state."""
     world.answer = answer
-    got = await world.press(OWNER, *SWITCH)
+    got = await world.press(OWNER, *press)
     assert (got.status_code, got.json()) == (503, {"detail": UNAVAILABLE})
-    notice = [f"notify {ABOUT}", "commit"] if told else []
+    subject = MODEL_NOTICE if press == MODELS else f"notify {ABOUT}"
+    notice = [subject, "commit"] if told else []
     assert world.store.log == ["read", "commit", "call", *notice]
 
 
