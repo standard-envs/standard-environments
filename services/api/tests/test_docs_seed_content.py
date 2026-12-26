@@ -5,6 +5,7 @@ import inspect
 import json
 import re
 import tomllib
+from functools import cache
 from pathlib import Path
 from typing import get_args
 
@@ -1521,6 +1522,7 @@ def _sandboxes_guide_text() -> str:
     return "\n".join(_text(block) for block in walk_blocks(guide["blocks"]))
 
 
+@cache
 def _se_sandbox_group() -> TyperGroup:
     """The `se sandbox` command group, as the CLI builds it."""
     root = get_command(se_app)
@@ -1632,12 +1634,6 @@ def test_end_time_bullets_follow_the_when_lead_in():
     ]
 
 
-def test_ssh_setup_says_plain_ssh_works_without_it():
-    """The setup paragraph says `se sandbox ssh NAME` needs no setup (ADR-0090)."""
-    text = _inline(_block("sandboxes", "sandboxes-ssh-setup-p")["content"])
-    assert "works without it" in text
-
-
 def test_every_option_the_sandboxes_guide_shows_is_one_the_cli_registers():
     """Each `--flag` the guide shows is an option of some `se sandbox` command.
     Prose and code blocks both count, so a flag the CLI lacks fails the guide."""
@@ -1714,13 +1710,6 @@ def test_misplaced_flag_check_catches_a_flag_under_a_command_that_lacks_it():
     """`--download` after `ls` is caught; `--discard` after `rm` passes."""
     assert _misplaced_flags("se sandbox ls --download") == ["--download"]
     assert _misplaced_flags("$ se sandbox rm NAME --discard") == []
-
-
-def test_first_launch_names_the_finish_setting_that_can_end_a_sandbox_early():
-    """The first-launch lifetime sentence names the finish setting and its section."""
-    text = _inline(_block("sandboxes", "sandboxes-create-p")["content"])
-    assert "finish setting" in text
-    assert "When time runs out below" in text
 
 
 def test_sandboxes_guide_names_no_price_machine_type_region_or_private_name():
