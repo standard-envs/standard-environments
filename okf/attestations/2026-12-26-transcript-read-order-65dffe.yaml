@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:04:46.576418Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against trial_projection.load_trial_detail's grading_actions block, the get_trial route, fetchApiTrial, fetchRecordedTrajectory and the two callers of trialRegradeQuery. The rest of the note was not re-read."
+  details: "GET /trials/{id} takes grading_actions and the web app's own trial read sends false."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:04:54.707640Z"
+  kind: reread
+  status: pass
+  method: "Read the grading-retry control paragraph and the regraded-trial bullet against workbench.tsx's runHasError, listFirst, retryWaits and the control's condition, and trial_projection.py's gated block. The rest of the note was not re-read."
+  details: "Retry grading is drawn after the trial read and, on a finished team run that did not fail, after the agent list."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:02.124641Z"
+  kind: reread
+  status: pass
+  method: "Read the team transcripts bullet's sentences on when the list is read against workbench.tsx's listFirst and teamList and teamTracesQuery in team-transcripts.tsx. The rest of the bullet and note was not re-read."
+  details: "The task page asks a finished team run's list itself, as the buttons' own query, to hold the Retry grading read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:07.956071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. No hits. Not re-read."
+  details: "Only which reads work out Retry grading eligibility changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:07.956071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. No hits. Not re-read."
+  details: "Only which reads work out Retry grading eligibility changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:07.956071Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. No hits. Not re-read."
+  details: "Only which reads work out Retry grading eligibility changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:13.400728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. The hits are prepare_grading_retry's wrapper and tree, which this diff leaves alone. Not re-read."
+  details: "Only which reads work out Retry grading eligibility changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:21.280594Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for client.ts and run-submission.md. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. The hits describe the shared trial projection, the QA read's rerun_offer=False and a retry refusal, which this diff leaves alone. Not re-read."
+  details: "QA tools call the loader, not the route, so the new query parameter does not reach them."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:25.784648Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for client.ts. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. No hits. Not re-read."
+  details: "client.ts changes only the address fetchApiTrial asks."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:34.669905Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for routers/trials.py. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. The hits are admin redaction on detail and files routes, the grading-retry wrapper and file routes, none of which this diff changes. Not re-read."
+  details: "GET /trials/{id} gains grading_actions, default true."
+- note: "okf/architectures/live-events.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:42.538450Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for routers/trials.py. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. The hit is the re-read of a trial detail on Open task, which this diff leaves alone. Not re-read."
+  details: "GET /trials/{id} gains grading_actions, default true."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/transcript-read-order"
+  at: "2026-12-26T01:05:49.364658Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for routers/trials.py. Searched the body, without the frontmatter, for: trial detail, GET /trials/{, get_trial, fetchApiTrial, grading_retry, grading_actions, retry grading, regrade_task_choices, load_trial_detail. The hits are the detail's task navigation target, set in the route after the loader whatever grading_actions says, and the artifacts route. Not re-read."
+  details: "GET /trials/{id} gains grading_actions, default true."
