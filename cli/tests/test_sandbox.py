@@ -4067,6 +4067,23 @@ def test_carry_in_ctrl_c_during_upload_names_id_wait_and_rm(
     assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
 
 
+def test_carry_in_402_exits_3(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A carry-in upload refused for credit exits 3, like every other 402."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    carry.write_bytes(b"data")
+    server.carry_in = httpx.Response(402, json={"detail": "no credit"})
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 3, res.output
+    assert "no credit" in res.stderr
+    assert "may not have arrived" in res.stderr
+    assert f"se sandbox rm {SANDBOX}" in res.stderr
+
+
 def test_carry_in_503_after_reading_body_covers_both_outcomes(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
