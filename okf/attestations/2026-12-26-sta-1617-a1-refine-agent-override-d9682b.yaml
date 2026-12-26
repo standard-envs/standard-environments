@@ -1,0 +1,63 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:00:50.678590Z"
+  kind: reread
+  status: unknown
+  method: "Read edited passage lines 767-774 against services/api/src/ge_api/routers/refinement.py (Typed, RefineAgent, Refine, refine_run) and trace-to-skill service/actions.py and service/setting.py. Rest of note not re-read."
+  details: "STA-1617-A1: document optional agent override on POST /refinement/workflows/{id}/refine.\nRetraction: Retracted: recorded before post-edit read of trace-data.md lines 767-774 and refinement.py.\nReplaced by post-edit reread attestation."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:00:52.977245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged via services/api/openapi.json diff (adds Refine.agent and RefineAgent). Searched all six for RefineAgent, /refine, routers/refinement.py and Refine; only rest-inventory.md:92 matched (route path/kind/caller unchanged, rest-inventory.mjs --check passed). None re-read in full."
+  details: "Indirect OpenAPI schema change from STA-1617-A1."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:00:52.977245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged via services/api/openapi.json diff (adds Refine.agent and RefineAgent). Searched all six for RefineAgent, /refine, routers/refinement.py and Refine; only rest-inventory.md:92 matched (route path/kind/caller unchanged, rest-inventory.mjs --check passed). None re-read in full."
+  details: "Indirect OpenAPI schema change from STA-1617-A1."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:00:52.977245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged via services/api/openapi.json diff (adds Refine.agent and RefineAgent). Searched all six for RefineAgent, /refine, routers/refinement.py and Refine; only rest-inventory.md:92 matched (route path/kind/caller unchanged, rest-inventory.mjs --check passed). None re-read in full."
+  details: "Indirect OpenAPI schema change from STA-1617-A1."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:00:52.977245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged via services/api/openapi.json diff (adds Refine.agent and RefineAgent). Searched all six for RefineAgent, /refine, routers/refinement.py and Refine; only rest-inventory.md:92 matched (route path/kind/caller unchanged, rest-inventory.mjs --check passed). None re-read in full."
+  details: "Indirect OpenAPI schema change from STA-1617-A1."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:00:52.977245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged via services/api/openapi.json diff (adds Refine.agent and RefineAgent). Searched all six for RefineAgent, /refine, routers/refinement.py and Refine; only rest-inventory.md:92 matched (route path/kind/caller unchanged, rest-inventory.mjs --check passed). None re-read in full."
+  details: "Indirect OpenAPI schema change from STA-1617-A1."
+- note: "okf/schemas/agent-roster.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:00:52.977245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: flagged via services/api/openapi.json diff (adds Refine.agent and RefineAgent). Searched all six for RefineAgent, /refine, routers/refinement.py and Refine; only rest-inventory.md:92 matched (route path/kind/caller unchanged, rest-inventory.mjs --check passed). None re-read in full."
+  details: "Indirect OpenAPI schema change from STA-1617-A1."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:03:53.191292Z"
+  kind: reread
+  status: unknown
+  method: "After edits, read okf/architectures/trace-data.md:765-780 (edited passage lines 767-773) and services/api/src/ge_api/routers/refinement.py:330-365,505-535 (RunPressed, Typed, RefineAgent, Refine, refine_run) in this session, plus trace-to-skill (afe39d42) service/actions.py:1-471 and service/setting.py:1-104 (unchanged). Rest of note not re-read."
+  details: "STA-1617-A1: document optional agent override on POST /refinement/workflows/{id}/refine.\nRetraction: Retracted: trace-data.md line 771-772 and RefineAgent docstring tightened after that reread.\nReplaced by reread after wording tightening."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1617-a1-refine-agent-override"
+  at: "2026-12-26T05:20:19.165249Z"
+  kind: reread
+  status: pass
+  method: "After tightening edits, read okf/architectures/trace-data.md:765-780 (edited passage lines 767-773), services/api/src/ge_api/routers/refinement.py:330-365,515-535 (RunPressed, Typed, RefineAgent, Refine, refine_run), and services/api/openapi.json:23878-23955 (Refine, RefineAgent) in this session, plus trace-to-skill (afe39d42) service/actions.py:1-471, service/setting.py:1-104, and outside/hosted/admission.py:425-520 (unchanged). Rest of note not re-read."
+  details: "STA-1617-A1: tighten RefineAgent and trace-data.md wording (service validates pick and owns defaults)."

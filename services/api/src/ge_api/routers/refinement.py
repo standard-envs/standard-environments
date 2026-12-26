@@ -336,10 +336,25 @@ class RunPressed(BaseModel):
     run: Text
 
 
+#: A typed text, which may be empty; the service says which of them it needs.
+Typed = Annotated[str, Field(pattern=r"^[^\x00]*$")]
+
+
+class RefineAgent(BaseModel):
+    """CLI, model and effort for one round; the service validates and owns defaults."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    cli: Typed
+    model: Typed
+    effort: Typed
+
+
 class Refine(RunPressed):
-    """`seen` is the newest round of the run that the page showed, or null."""
+    """`seen` is the newest round shown, or null; `agent` overrides one round."""
 
     seen: StrictStr | None
+    agent: RefineAgent | None = None
 
 
 class Mark(RunPressed):
@@ -510,13 +525,9 @@ async def refine_run(
     the app's own, so a run whose end the service has not heard of can be refined."""
     return await press(
         "refine",
-        sent.model_dump(),
+        sent.model_dump(exclude_unset=True),
         read=lambda: _run_facts(session, workflow_id, sent),
     )
-
-
-#: A typed text, which may be empty; the service says which of them it needs.
-Typed = Annotated[str, Field(pattern=r"^[^\x00]*$")]
 
 
 class CustomRefinement(RunPressed):

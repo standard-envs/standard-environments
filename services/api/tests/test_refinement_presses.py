@@ -440,6 +440,135 @@ async def test_a_run_still_going_is_sent_with_no_end(world: Presses) -> None:
     assert json.loads(call.content)["ended_at"] is None
 
 
+@pytest.mark.parametrize(
+    ("seen", "agent"),
+    [
+        (None, {"cli": "claude", "model": "claude-opus-5-5", "effort": "high"}),
+        (ROUND, {"cli": "claude", "model": "", "effort": "high"}),
+        (None, {"cli": "agy", "model": "gemini-4-neon", "effort": ""}),
+        (ROUND, {"cli": "agy", "model": "", "effort": ""}),
+        (None, None),
+    ],
+    ids=["full", "default model", "default effort", "both empty", "explicit null"],
+)
+async def test_a_refine_forwards_an_optional_agent_override(
+    world: Presses, seen: str | None, agent: dict[str, str] | None
+) -> None:
+    """Break: `agent` dropped, defaulted, or overwriting `seen` or run facts."""
+    body = {**NIGHTLY, "seen": seen, "agent": agent}
+    answer = await world.press(OWNER, f"{ONE}/refine", body)
+
+    assert answer.status_code == 200
+    (call,) = world.calls
+    assert json.loads(call.content) == {
+        **NIGHTLY,
+        "seen": seen,
+        "agent": agent,
+        "run_id": str(RUN),
+        "started_at": "2026-12-22T10:00:00+00:00",
+        "ended_at": "2026-12-22T11:00:00+00:00",
+    }
+
+
+async def test_a_refine_forwards_an_empty_cli_and_maps_the_services_refusal(
+    world: Presses,
+) -> None:
+    """Break: empty `cli` refused locally instead of using the service's own wording."""
+    said = "a round runs on claude, codex, agy"
+    world.answer = lambda request: httpx.Response(
+        422, json={"error": "bad_value", "summary": said}
+    )
+    agent = {"cli": "", "model": "", "effort": ""}
+    answer = await world.press(
+        OWNER, f"{ONE}/refine", {**NIGHTLY, "seen": None, "agent": agent}
+    )
+
+    assert (answer.status_code, answer.json()) == (422, {"detail": said})
+    (call,) = world.calls
+    assert json.loads(call.content)["agent"] == agent
+    assert world.store.log == ["read", "read", "commit", "call"]
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        {"model": "", "effort": ""},
+        {"cli": "claude", "effort": ""},
+        {"cli": "claude", "model": ""},
+        {"cli": "claude", "model": "", "effort": "", "extra": "x"},
+        {"cli": 1, "model": "", "effort": ""},
+        {"cli": "claude", "model": True, "effort": ""},
+        {"cli": "claude", "model": "", "effort": None},
+        {"cli": "cl\x00aude", "model": "", "effort": ""},
+        {"cli": "claude", "model": "m\x00", "effort": ""},
+        {"cli": "claude", "model": "", "effort": "e\x00"},
+        "claude",
+        {},
+    ],
+    ids=[
+        "no cli",
+        "no model",
+        "no effort",
+        "extra key",
+        "int cli",
+        "bool model",
+        "null effort",
+        "nul cli",
+        "nul model",
+        "nul effort",
+        "not object",
+        "empty object",
+    ],
+)
+async def test_a_malformed_refine_agent_is_not_sent_on(
+    world: Presses, agent: Any
+) -> None:
+    """Break: a partial, extra-key, non-string or NUL agent reaching the service."""
+    body = {**NIGHTLY, "seen": None, "agent": agent}
+    answer = await world.press(OWNER, f"{ONE}/refine", body)
+    assert (answer.status_code, world.calls) == (422, [])
+
+
+@pytest.mark.parametrize(
+    ("viewer", "headers", "expected"),
+    [
+        (SHAREE, {}, 404),
+        (STRANGER, {}, 404),
+        (ADMIN, {}, 404),
+        (OWNER, {"Authorization": "Bearer se_workflow.key"}, 403),
+    ],
+    ids=["sharee", "stranger", "admin", "api key"],
+)
+async def test_only_the_owners_session_may_refine_with_an_agent(
+    world: Presses, viewer: Principal, headers: dict[str, str], expected: int
+) -> None:
+    """Break: sending `agent` bypassing owner or browser-session authorization."""
+    agent = {"cli": "claude", "model": "claude-opus-5-5", "effort": "high"}
+    body = {**NIGHTLY, "seen": None, "agent": agent}
+    answer = await world.press(viewer, f"{ONE}/refine", body, **headers)
+    assert (answer.status_code, world.calls) == (expected, [])
+
+
+def test_refine_openapi_documents_optional_agent_override() -> None:
+    """Break: OpenAPI contract requiring `agent` or dropping `RefineAgent` bounds."""
+    app = FastAPI()
+    app.include_router(refinement.router)
+    schemas = app.openapi()["components"]["schemas"]
+    refine = schemas["Refine"]
+    agent = schemas["RefineAgent"]
+    assert "agent" in refine["properties"]
+    assert "agent" not in refine["required"]
+    assert "seen" in refine["required"]
+    assert refine["properties"]["agent"]["anyOf"] == [
+        {"$ref": "#/components/schemas/RefineAgent"},
+        {"type": "null"},
+    ]
+    assert agent["additionalProperties"] is False
+    assert agent["required"] == ["cli", "model", "effort"]
+    for field in ("cli", "model", "effort"):
+        assert agent["properties"][field]["pattern"] == r"^[^\x00]*$"
+
+
 @pytest.mark.parametrize("folder", ["f-theirs", "nightly"], ids=["another", "a name"])
 async def test_a_run_the_workflow_has_not_is_not_found(
     world: Presses, folder: str
