@@ -77,7 +77,7 @@ The selected round's app read also returns its historical repository when the ho
 round and detail identify that round, and its saved admission matches the app round ID,
 workflow, owner and lane. The app supplies the saved name, folder and commit. A master
 with an explicit null lane matches the empty stored lane. The workflow permission
-check precedes the service read.
+check precedes the service read. The plan page displays the saved target as text.
 
 [STA-1651](https://linear.app/standard-environments/issue/STA-1651) renders the signed
 list in Evaluations → Refinements. The service selects the groups, text, round order

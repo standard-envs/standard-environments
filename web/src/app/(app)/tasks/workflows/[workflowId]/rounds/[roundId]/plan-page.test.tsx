@@ -19,6 +19,11 @@ const WF = "f0000000-0000-4000-8000-000000000001";
 const ROUND = "shop-web-1";
 const AT = "2026-12-23T10:00:00Z";
 const NOTICE = `refinement:${WF}:${ROUND}`;
+const ORIGINAL = { full_name: "acme/original", folder: "evals/shop", commit: "1234abc" + "d".repeat(33) };
+const LOCATION = {
+  details: [{ round: ROUND, app_round_id: "4576d795-72b3-5c29-ad66-320a4b334f38", plan_versions: 1 }],
+  round_repository: ORIGINAL,
+};
 
 /** A plan as a planner writes one; R2's text and what follows it differ by version. */
 function planText(r2 = "Text of R2.", more = "") {
@@ -408,6 +413,74 @@ it("cuts the text where the record says, not where headings are", async () => {
   expect(screen.queryByRole("region", { name: "Not" })).not.toBeInTheDocument();
 });
 
+it("shows the saved repository after relinking and keeps it through comment save and removal", async () => {
+  const user = userEvent.setup();
+  vi.mocked(tracesApi.fetchTraceFolder).mockResolvedValue({
+    folder_id: WF, owner_id: USER, name: "shop", created_at: AT, groups: [],
+    refinement: {
+      repository: null,
+      lane_repositories: new Map([["web", {
+        full_name: "acme/relinked", folder: "other", linked_at: AT, source_id: "ae7e613e-c2a3-44ee-83cd-87c1659c84d4",
+      }]]),
+    },
+  });
+  const made = app({ body: { ...roundDoc(), ...LOCATION } });
+  renderPlan();
+  const facts = within(await point("Round details"));
+  expect(facts.getByText("Saved repository").nextElementSibling).toHaveTextContent("acme/original");
+  expect(facts.getByText("Folder").nextElementSibling).toHaveTextContent("evals/shop");
+  expect(facts.getByText("Commit").nextElementSibling).toHaveTextContent(/^1234abc$/);
+  expect(facts.queryByRole("link")).toBeNull();
+  expect(screen.queryByText(/relinked|ae7e613e/)).toBeNull();
+  const reads = made.reads;
+  const typing = await openBox(user, "R1");
+  await user.type(typing, "Check{Control>}{Enter}{/Control}");
+  await screen.findByText("Saved, not sent");
+  expect(screen.getByText("acme/original")).toBeVisible();
+  await user.clear(typing);
+  await user.click(document.body);
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+  expect(made.saves).toEqual([{ item: "R1", text: "Check" }, { item: "R1", text: "" }]);
+  expect(screen.getByText("acme/original")).toBeVisible();
+  expect(made.reads).toBe(reads);
+  made.read = { body: roundDoc({ problem: "Revision failed." }) };
+  await notice(made);
+  await screen.findByText("Revision failed.");
+  expect(screen.queryByText(/Saved repository|acme\/original|evals\/shop|1234abc/)).toBeNull();
+});
+
+it("does not restore the saved repository when a comment lands after a read without it", async () => {
+  const user = userEvent.setup();
+  const made = app({ body: { ...roundDoc(), ...LOCATION } });
+  const reply = Promise.withResolvers<Answer>();
+  made.onSave = () => reply.promise;
+  renderPlan();
+  await user.type(await openBox(user, "R1"), "Check{Control>}{Enter}{/Control}");
+  await waitFor(() => expect(made.saves).toHaveLength(1));
+  expect(screen.getByText("acme/original")).toBeVisible();
+  made.read = { body: roundDoc({ problem: "Revision failed." }) };
+  await notice(made);
+  await screen.findByText("Revision failed.");
+  expect(screen.queryByText("Saved repository")).toBeNull();
+  reply.resolve({ body: {
+    ...roundDoc({ comments: [{ id: "C1", state: "draft", item: "R1", text: "Check" }] }),
+    round_repository: { ...ORIGINAL, full_name: "acme/hosted" },
+  } });
+  await screen.findByText("Saved, not sent");
+  expect(screen.queryByText(/Saved repository|acme\//)).toBeNull();
+});
+
+it("drops the saved repository when a new viewer reads an older document", async () => {
+  const made = app({ body: { ...roundDoc(), ...LOCATION } });
+  renderPlan();
+  await point("R1");
+  expect(screen.getByText("acme/original")).toBeVisible();
+  made.read = { body: roundDoc({ actions: [], texts: [planText("Shared version.")] }) };
+  act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+  await screen.findByText("Shared version.");
+  expect(screen.queryByText(/Saved repository|acme\/original/)).toBeNull();
+});
+
 it("shows saved round facts and the report index on the latest visible version", async () => {
   const user = userEvent.setup();
   const body = roundDoc({ texts: [planText(), planText("Revised text.")] });
@@ -554,12 +627,13 @@ it.each([401, 403, 404])("keeps a refused round hidden through a 503 until a suc
 
 it("does not let a late comment reply restore a revoked plan", async () => {
   const user = userEvent.setup();
-  const made = app();
+  const made = app({ body: { ...roundDoc(), ...LOCATION } });
   const reply = Promise.withResolvers<Answer>();
   made.onSave = () => reply.promise;
   const { client, Wrapper } = liveWrapper();
   render(<PlanPageView workflowId={WF} roundId={ROUND} />, { wrapper: Wrapper });
   await user.type(await openBox(user, "R1"), "late{Control>}{Enter}{/Control}");
+  expect(screen.getByText("acme/original")).toBeVisible();
   await waitFor(() => expect(made.saves).toHaveLength(1));
   made.read = { status: 404, body: { detail: "Plan not found" } };
   await notice(made);
@@ -568,10 +642,11 @@ it("does not let a late comment reply restore a revoked plan", async () => {
   reply.resolve(answer);
   await waitFor(() => expect(client.isMutating()).toBe(0));
   expect(screen.getByText("This plan was not found.")).toBeVisible();
-  expect(screen.queryByText(/Old goal|Text of R1/)).toBeNull();
+  expect(screen.queryByText(/Old goal|Text of R1|acme\/original/)).toBeNull();
   made.read = answer;
   await notice(made);
   expect(await screen.findByText("Old goal")).toBeVisible();
+  expect(screen.queryByText("Saved repository")).toBeNull();
 });
 
 it("rejects a round with an unreadable timestamp before rendering it", async () => {
@@ -683,13 +758,14 @@ it.each([
 
 // Break: a later failed read blanking a plan that was on screen.
 it("keeps the plan on screen when a later read fails", async () => {
-  const made = app();
+  const made = app({ body: { ...roundDoc(), ...LOCATION } });
   renderPlan();
   await point("R1");
   made.read = { status: 503, body: { detail: "no" } };
   await notice(made);
   expect(await screen.findByText("Could not refresh this plan.")).toBeInTheDocument();
   expect(screen.getByText("Text of R1.")).toBeInTheDocument();
+  expect(screen.getByText("acme/original")).toBeVisible();
 });
 
 // Break: the whole workflow's notices re-reading a document of hundreds of kilobytes.
@@ -789,16 +865,19 @@ it("heads the plan with the run's name, not the folder the service knows it by",
   expect(screen.getByRole("heading", { name: "web · nightly" })).toBeInTheDocument();
 });
 
-it("heads a master's plan with its group and links each plan it drew from", async () => {
-  folder();
-  const body = roundDoc();
+it.each([USER, "other"])("heads a master's plan with its group and links each plan it drew from (owner %s)", async (owner) => {
+  folder({ owner });
+  const body = roundDoc(owner === USER ? {} : { actions: [] });
   Object.assign(body.rounds[0], {
     kind: "master", lane: null, run: null, group: 2,
     sources: [{ lane: "web", run: "f-web", run_name: "nightly", round: "web-1" }, { lane: null, run: null, round: "m1" }],
   });
-  app({ body });
+  app({ body: { ...body, ...LOCATION, round_repository: { ...ORIGINAL, folder: "" } } });
   renderPlan();
   expect(await screen.findByRole("heading", { name: "Master plan of group 2" })).toBeInTheDocument();
+  expect(screen.getByText("acme/original")).toBeVisible();
+  expect(screen.getByText("1234abc")).toBeVisible();
+  expect(screen.queryByText("Folder")).toBeNull();
   expect(screen.getByText(/Drawn from/)).toHaveTextContent("Drawn from web (nightly) · An earlier master plan");
   expect(screen.getByRole("link", { name: "web (nightly)" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/web-1`);
   expect(screen.getByRole("link", { name: "An earlier master plan" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/m1`);

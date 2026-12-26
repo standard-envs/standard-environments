@@ -984,6 +984,12 @@ the empty lane. Missing identity fields or a missing match leave the property ab
 Changing or disconnecting a link leaves the saved target readable to authorized
 viewers while the matching round and workflow records exist.
 
+For lane, custom and master rounds, the plan page shows the saved repository,
+nonempty folder and short commit as text. A comment save or removal keeps the
+repository from the latest read for that viewer, workflow and round. A successful
+read without `round_repository` clears it. [Access refusals and failed refreshes](live-events.md)
+apply to the whole plan.
+
 The plan page's other presses are the owner's too (STA-1422): `POST .../rounds/{round}/revise`
 with no body, `.../plan` with `{plan, version}`, `.../approve` with `{version}`, and `plan`
 when the text was edited there, and `.../send` with an edited `plan` and its `version`, or

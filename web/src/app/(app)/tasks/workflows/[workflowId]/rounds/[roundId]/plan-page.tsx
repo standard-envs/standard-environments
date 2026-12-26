@@ -123,6 +123,9 @@ function RoundView({
 function RoundDetails({ data }: { data: RoundPlan }) {
   const facts = [
     ["Plan ID", data.id],
+    ["Saved repository", data.repository?.full_name],
+    ["Folder", data.repository?.folder],
+    ["Commit", data.repository?.commit.slice(0, 7)],
     ["Work run", data.workRun],
     ["Session tree", data.tree],
     ["Input run", data.inputRun],

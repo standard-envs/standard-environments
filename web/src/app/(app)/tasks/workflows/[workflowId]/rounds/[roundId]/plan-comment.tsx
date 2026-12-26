@@ -5,7 +5,7 @@ import { type FocusEvent, type KeyboardEvent, type MouseEvent, useEffect, useRef
 
 import { refusalOf } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
-import { type PlanComment, refinementKeys, savePlanComment } from "@/data/refinement-client";
+import { type PlanComment, refinementKeys, type RoundPlan, savePlanComment } from "@/data/refinement-client";
 import type { TypedComments } from "@/lib/plan-draft";
 import { WHOLE_PLAN } from "@/lib/plan-text";
 
@@ -70,7 +70,11 @@ export function PointComments({
     // outlasts the typing and saving of the second; both texts are saved, and a reload shows them.
     onSuccess: (plan, text) => {
       typed.saved(item, text);
-      client.setQueryData(refinementKeys.round(userId, workflowId, roundId), plan);
+      client.setQueryData<RoundPlan>(
+        refinementKeys.round(userId, workflowId, roundId),
+        /** Keep the repository from the latest read, which may have changed during the save. */
+        (current) => ({ ...plan, repository: current?.repository }),
+      );
     },
     // A round that is gone is the page's to say, so it reads again and finds none.
     onError: (error) => {
