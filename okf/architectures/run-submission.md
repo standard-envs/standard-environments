@@ -3614,13 +3614,16 @@ partial evidence. Only identified versions with complete non-control
 grades can enter comparisons. Regrades link to their original trial.
 History does not start a worker lane or issue a payment.
 
-For `team-harness` the same trial tree can hold `agent/<member>/trajectory.json`
-for every member. The artifact catalog lists each member separately for playback
-and download, with the usual permission and masking rules. The records reader
-keeps hub diagnostics and uses fallback logs per member when its trajectory is
-absent or unreadable. No parallel trace joins the sequential step timeline.
-The worker refreshes older team copies with extractor version 4. Version 3
-remains current for other agents, whose file selection has not changed.
+For `team-harness` trials, or trials with persisted `TrialTeamMember` rows (`trial_is_team`,
+never raw payload alone when sidecars were rejected), the same trial tree can hold
+`agent/<member>/trajectory.json` (or `steps/<step>/agent/<member>/trajectory.json`) for every
+member. The artifact catalog lists each member separately for playback and download, with the
+usual permission and masking rules. The records reader keeps hub diagnostics and uses fallback
+logs per member when its trajectory is absent or unreadable. No parallel trace joins the
+sequential step timeline. One shared SQL predicate (`trial_records._extractor_version_sql`:
+`agent_name == "team-harness"` or correlated `EXISTS` on `trial_team_members.trial_id`) governs
+`trials_missing_records`, `_record_at`, and `save_trial_records`: team copies use extractor
+version 4 and other trials remain current on version 3.
 
 
 A run's stored tree leaves out installed dependencies (2026-10-31, every lane, from the Harbor pin

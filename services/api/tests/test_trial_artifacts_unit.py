@@ -1394,7 +1394,7 @@ async def test_locate_job_trial_falls_back_when_retained_original_raises_outage(
     fallback = ta.ResolvedTrialArtifacts(
         uuid4(), PurePosixPath("t"), PurePosixPath("."), "codex"
     )
-    session = SimpleNamespace(close=AsyncMock())
+    session = SimpleNamespace(close=AsyncMock(), scalar=AsyncMock(return_value=False))
     trial = SimpleNamespace(
         trial_id=fallback.trial_id, trial_name="t", agent_name="codex"
     )
@@ -1424,3 +1424,115 @@ async def test_locate_job_trial_falls_back_when_retained_original_raises_outage(
         phase=None,
     )
     assert result is fallback
+
+
+@pytest.mark.asyncio
+async def test_locate_job_trial_team_members_follows_persisted_rows_not_raw_payload(
+    tmp_path: Path,
+) -> None:
+    """Persisted `TrialTeamMember` rows enable traces; rejected payload does not."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    trial_dir = tmp_path / "t_custom"
+    for step in ("plan", "build"):
+        p = trial_dir / "steps" / step / "agent" / "alpha" / "trajectory.json"
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps({"steps": [{"step_id": 1, "message": step}]}))
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        output_dir=str(tmp_path),
+        harbor_job_config={},
+        environment="docker",
+        purged_at=None,
+    )
+    # Distrusted sidecars: raw payload has team seats, persisted rows are absent.
+    distrusted_trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name="t_custom",
+        agent_name="custom-swarm",
+        harbor_payload={
+            "agent_result": {
+                "metadata": {"team": {"seats": {"alpha": {"cli": "codex"}}}}
+            }
+        },
+    )
+    no_members_session = SimpleNamespace(
+        scalar=AsyncMock(return_value=False), close=AsyncMock()
+    )
+    denied = await ta._locate_job_trial(
+        no_members_session,  # type: ignore[arg-type]
+        distrusted_trial,  # type: ignore[arg-type]
+        job,  # type: ignore[arg-type]
+        storage=None,
+        original_storage=None,
+        lane_output_storage=None,
+        phase=None,
+    )
+    assert denied is not None and denied.team_members_enabled is False
+    assert ta.trajectory_paths(denied) == []
+    assert (
+        ta.read_trajectory_metrics_source(
+            denied, member_path="steps/plan/agent/alpha/trajectory.json"
+        )
+        is None
+    )
+
+    # Regrade without explicit payload, but persisted TrialTeamMember row exists.
+    regrade_trial = SimpleNamespace(
+        trial_id=uuid4(),
+        job_id=job.job_id,
+        trial_name="t_custom",
+        agent_name="custom-swarm",
+        harbor_payload={"config": {"source_trial": {"path": "jobs/src/t_custom"}}},
+    )
+    has_members_session = SimpleNamespace(
+        scalar=AsyncMock(return_value=True), close=AsyncMock()
+    )
+    allowed = await ta._locate_job_trial(
+        has_members_session,  # type: ignore[arg-type]
+        regrade_trial,  # type: ignore[arg-type]
+        job,  # type: ignore[arg-type]
+        storage=None,
+        original_storage=None,
+        lane_output_storage=None,
+        phase=None,
+    )
+    assert allowed is not None and allowed.team_members_enabled is True
+    assert sorted(ta.trajectory_paths(allowed)) == [
+        "steps/build/agent/alpha/trajectory.json",
+        "steps/plan/agent/alpha/trajectory.json",
+    ]
+    plan_doc = ta.read_trajectory_metrics_source(
+        allowed, member_path="steps/plan/agent/alpha/trajectory.json"
+    )
+    build_doc = ta.read_trajectory_metrics_source(
+        allowed, member_path="steps/build/agent/alpha/trajectory.json"
+    )
+    assert plan_doc is not None and plan_doc.document is not None
+    assert build_doc is not None and build_doc.document is not None
+    assert plan_doc.document["steps"][0]["message"] == "plan"
+    assert build_doc.document["steps"][0]["message"] == "build"
+
+    # StoredTree parity for custom launcher with team_members_enabled=True vs False.
+    files = {
+        "j/t/steps/plan/agent/alpha/trajectory.json": (
+            b'{"steps":[{"message":"plan"}]}'
+        ),
+        "j/t/steps/build/agent/alpha/trajectory.json": (
+            b'{"steps":[{"message":"build"}]}'
+        ),
+    }
+    stored_plain, _ = _stored_resolved("j/t", files)
+    from dataclasses import replace
+
+    stored_custom_off = replace(stored_plain, agent_name="custom-swarm")
+    assert ta.trajectory_paths(stored_custom_off) == []
+    stored_custom_on = replace(
+        stored_plain, agent_name="custom-swarm", team_members_enabled=True
+    )
+    assert sorted(ta.trajectory_paths(stored_custom_on)) == [
+        "steps/build/agent/alpha/trajectory.json",
+        "steps/plan/agent/alpha/trajectory.json",
+    ]

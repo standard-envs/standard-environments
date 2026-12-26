@@ -21,10 +21,14 @@ from ge_cli_core.harbor.safe_read import (
 )
 from ge_cli_core.models.model_providers import effort_log_field
 from ge_cli_core.scrubber import scrub as shape_scrub
-from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
+from ge_cli_core.team import SEAT_PATH
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.harbor.step_agents import agent_skipped
-from ge_core.harbor.team_evidence import result_team_seats, step_records
+from ge_core.harbor.team_evidence import (
+    is_team_trial_payload,
+    result_team_seats,
+    step_records,
+)
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     metric_number,
@@ -138,7 +142,7 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
 
 
 def _team_result(trial_dir: TaskPath) -> Mapping[str, Any] | None:
-    """Read bounded `result.json` once; None unless `team-harness` ran the trial."""
+    """Read bounded `result.json` once; None unless `team-harness` or explicit seats."""
     path = trial_dir / "result.json"
     if isinstance(path, ManifestPath) and not path.is_file():
         return None
@@ -147,11 +151,9 @@ def _team_result(trial_dir: TaskPath) -> Mapping[str, Any] | None:
         doc = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError, RecursionError, LookupError):
         return None
-    if not isinstance(doc, Mapping) or not isinstance(
-        info := doc.get("agent_info"), Mapping
-    ):
+    if not isinstance(doc, Mapping):
         return None
-    return doc if info.get("name") == TEAM_HARNESS else None
+    return doc if is_team_trial_payload(doc) else None
 
 
 def _traced_seats(record: Mapping[str, Any] | None) -> set[str]:
@@ -164,7 +166,7 @@ def _traced_seats(record: Mapping[str, Any] | None) -> set[str]:
 
 
 def _team_result_seats(trial_dir: TaskPath) -> tuple[bool, set[str]]:
-    """Detect `team-harness` and the seats its result says left a trace."""
+    """Detect a team trial and the seats its result says left a trace."""
     result = _team_result(trial_dir)
     return result is not None, _traced_seats(result)
 
@@ -180,13 +182,15 @@ def _team_seat_directories(
     is_team, names = (
         _team_result_seats(trial_dir) if step_seats is None else (True, step_seats)
     )
+    if not is_team:
+        return []
     for count, entry in enumerate(_session_children(root)):
         if count >= _MAX_RETAINED_STEP_ENTRIES:
             return []
         if not SEAT_PATH.fullmatch(f"agent/{entry.name}/trajectory.json"):
             continue
         if isinstance(entry, Path) and entry.is_symlink():
-            if is_team and entry.name not in {"hub", "sessions"}:
+            if entry.name not in {"hub", "sessions"}:
                 names.add(entry.name)
         elif entry.is_dir():
             tr = entry / "trajectory.json"

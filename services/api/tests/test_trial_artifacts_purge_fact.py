@@ -55,7 +55,11 @@ def _locate(job: Any, **overrides: Any):
     trial = SimpleNamespace(
         trial_id=uuid4(), job_id=job.job_id, trial_name="trial-1", agent_name="codex"
     )
-    session = SimpleNamespace(get=AsyncMock(return_value=job), close=AsyncMock())
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=job),
+        scalar=AsyncMock(return_value=False),
+        close=AsyncMock(),
+    )
     return locate_trial_artifacts(session, trial, **overrides)  # type: ignore[arg-type]
 
 
@@ -185,8 +189,10 @@ class _JobSession:
         self.loads.append("slim" if slim else "full")
         return _row(self.columns, slim=slim)
 
-    async def scalar(self, _query: Any) -> Any:
-        """The authorized trial."""
+    async def scalar(self, query: Any) -> Any:
+        """The authorized trial, or False for persisted `trial_team_members` checks."""
+        if "trial_team_members" in str(query):
+            return False
         return self.trial
 
     async def execute(self, _query: Any) -> Any:
@@ -375,7 +381,14 @@ async def test_resolve_trial_artifacts_reuses_trial_and_queries_agent_phases_onc
     (root / "jobs" / str(job_id) / "trial-0" / "result.json").write_text("{}")
     digest = (await put_run_tree(storage, root)).digest
     session = _JobSession(columns, phases=[("agent", digest)], trial=trial)
-    session.scalar = AsyncMock(side_effect=AssertionError("Trial re-queried"))  # type: ignore[assignment]
+
+    async def no_trial_requery(query: Any) -> Any:
+        """Refuse any re-query of `trials` while answering team-member checks False."""
+        if "trial_team_members" in str(query):
+            return False
+        raise AssertionError("Trial re-queried")
+
+    session.scalar = AsyncMock(side_effect=no_trial_requery)  # type: ignore[assignment]
     phase_queries = 0
     orig_execute = session.execute
 

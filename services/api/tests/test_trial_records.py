@@ -1007,8 +1007,10 @@ async def test_a_backfill_asks_for_trials_not_current_on_this_version(monkeypatc
     )
     predicate = str(kwargs["current"].compile(compile_kwargs={"literal_binds": True}))
     assert ".complete AND " in predicate
-    assert ".extractor_version = CASE " in predicate
-    assert ".agent_name WHEN 'team-harness' THEN 4 ELSE 3 END" in predicate
+    assert ".extractor_version = CASE WHEN (" in predicate
+    assert ".agent_name = 'team-harness'" in predicate
+    assert "trial_team_members.trial_id = trials.trial_id" in predicate
+    assert "THEN 4 ELSE 3 END" in predicate
     assert (kwargs["task_ids"], kwargs["limit"], kwargs["stored_only"]) == (
         [task],
         7,
@@ -1089,10 +1091,18 @@ def _writes(**reads: Any) -> Any:
     return session
 
 
-def _saves(current: UUID | None = None) -> Any:
+def _saves(current: UUID | None = None, *, has_team_members: bool = False) -> Any:
     """A session for a save: its first read finds *current*, later reads a held copy."""
     answers = itertools.chain([current], itertools.repeat(uuid4()))
-    return _writes(scalar=AsyncMock(side_effect=answers))
+
+    async def route_scalar(query: Any) -> Any:
+        """Answer standalone `trial_team_members` EXISTS checks first."""
+        sql = str(query)
+        if "FROM trial_team_members" in sql and "FROM trial_records" not in sql:
+            return has_team_members
+        return next(answers)
+
+    return _writes(scalar=AsyncMock(side_effect=route_scalar))
 
 
 def _finished(monkeypatch, *found: Any) -> AsyncMock:
@@ -1648,5 +1658,111 @@ async def test_team_copy_replaces_version_three_without_recopying_other_agents(
         )
         marker = session.add.call_args.args[0]
         assert marker.extractor_version == expected
-        query = session.scalar.await_args_list[0].args[0].compile()
-        assert query.params["extractor_version_1"] == expected
+        query = str(
+            session.scalar.await_args_list[0]
+            .args[0]
+            .compile(compile_kwargs={"literal_binds": True})
+        )
+        if agent == "team-harness":
+            assert "trial_records.extractor_version = 4" in query
+        else:
+            assert "trial_records.extractor_version = CASE WHEN (EXISTS (" in query
+            assert "FROM trial_team_members" in query
+            assert "THEN 4 ELSE 3 END" in query
+
+
+async def test_record_version_sql_and_reader_agree_on_persisted_members(
+    monkeypatch,
+):
+    """SQL backfill, `_record_at`, and `save_trial_records` share one rule."""
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services import trace_metrics
+
+    captured_sql: list[str] = []
+
+    class _CaptureStream:
+        """Capture the enclosing stale-trial SQL and yield zero rows."""
+
+        async def __aiter__(self):
+            if False:
+                yield None
+
+    async def capture_stream(query):
+        captured_sql.append(
+            str(
+                query.compile(
+                    dialect=postgresql.dialect(),
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+        )
+        return _CaptureStream()
+
+    await trials_missing_records(
+        _session(stream=capture_stream),
+        task_ids=[uuid4()],
+        limit=5,
+        stored_only=True,
+    )
+    assert len(captured_sql) == 1
+    enclosing = captured_sql[0]
+    assert "EXISTS (SELECT" in enclosing
+    assert "FROM trial_team_members" in enclosing
+    assert "trial_team_members.trial_id = trials.trial_id" in enclosing
+    # Explicit correlation: the inner EXISTS FROM clause must not re-list `trials`.
+    exists_clause = enclosing[enclosing.index("EXISTS (SELECT") :]
+    inner = exists_clause[: exists_clause.index(")") + 1]
+    assert "FROM trial_team_members, trials" not in inner
+    assert "FROM trials, trial_team_members" not in inner
+    assert trace_metrics is not None
+
+    # Pure mirror & save_trial_records / _record_at agreement across all 7 matrix cases.
+    cases = [
+        ("team-harness", False, 4),
+        ("team-harness", True, 4),
+        ("custom-swarm", True, 4),
+        ("custom-swarm", False, 3),
+        ("codex", False, 3),
+        (None, True, 4),
+        (None, False, 3),
+    ]
+    for agent_name, has_members, expected_version in cases:
+        assert (
+            trial_records._extractor_version(agent_name, has_team_members=has_members)
+            == expected_version
+        )
+        trial, job = _trial_and_job()
+        trial.agent_name = agent_name or "unknown"
+        trial.harbor_payload = (
+            {
+                "agent_result": {
+                    "metadata": {"team": {"seats": {"alpha": {"cli": "codex"}}}}
+                }
+            }
+            if not has_members
+            else {}
+        )
+        _finished(monkeypatch, (trial, job), (trial, job))
+        _located(monkeypatch, scrubber=None, resolved=None)
+        session = _saves(has_team_members=has_members)
+        await save_trial_records(
+            session, trial.trial_id, secrets=cast(SecretStore, None)
+        )
+        marker = session.add.call_args.args[0]
+        assert marker.extractor_version == expected_version
+
+    # Multi-step same-agent trace recording for custom launcher teams.
+    multi_paths = [
+        f"{TRIAL}/steps/plan/agent/alpha/trajectory.json",
+        f"{TRIAL}/steps/build/agent/alpha/trajectory.json",
+        f"{TRIAL}/steps/build/agent/beta/session.jsonl",
+    ]
+    assert recorded(multi_paths, TRIAL, "custom-swarm", team=True) == {
+        multi_paths[0]: "trajectory",
+        multi_paths[1]: "trajectory",
+        multi_paths[2]: "log",
+    }
+    assert multi_paths[0] not in recorded(
+        multi_paths, TRIAL, "custom-swarm", team=False
+    )

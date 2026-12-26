@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:55.281493Z"
+  kind: reread
+  status: pass
+  method: "Read updated team-evidence, display-reads, trial-records, and docs-authoring paragraphs against team_evidence.py, retained_agent_metadata.py, retained_job_metrics.py, results.py, trial_artifacts.py, trial_records.py, trial_display.py, display_preparation.py, trial_projection.py, and read-a-trial.json at this branch head; unrelated sections of those notes were not re-read."
+  details: "STA-1673: collect team members, traces, records, and playback for launchers declaring explicit team seats while gating persisted readers on team-harness or persisted TrialTeamMember rows."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:55.281493Z"
+  kind: reread
+  status: pass
+  method: "Read updated team-evidence, display-reads, trial-records, and docs-authoring paragraphs against team_evidence.py, retained_agent_metadata.py, retained_job_metrics.py, results.py, trial_artifacts.py, trial_records.py, trial_display.py, display_preparation.py, trial_projection.py, and read-a-trial.json at this branch head; unrelated sections of those notes were not re-read."
+  details: "STA-1673: collect team members, traces, records, and playback for launchers declaring explicit team seats while gating persisted readers on team-harness or persisted TrialTeamMember rows."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:55.281493Z"
+  kind: reread
+  status: pass
+  method: "Read updated team-evidence, display-reads, trial-records, and docs-authoring paragraphs against team_evidence.py, retained_agent_metadata.py, retained_job_metrics.py, results.py, trial_artifacts.py, trial_records.py, trial_display.py, display_preparation.py, trial_projection.py, and read-a-trial.json at this branch head; unrelated sections of those notes were not re-read."
+  details: "STA-1673: collect team members, traces, records, and playback for launchers declaring explicit team seats while gating persisted readers on team-harness or persisted TrialTeamMember rows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:55.281493Z"
+  kind: reread
+  status: pass
+  method: "Read updated team-evidence, display-reads, trial-records, and docs-authoring paragraphs against team_evidence.py, retained_agent_metadata.py, retained_job_metrics.py, results.py, trial_artifacts.py, trial_records.py, trial_display.py, display_preparation.py, trial_projection.py, and read-a-trial.json at this branch head; unrelated sections of those notes were not re-read."
+  details: "STA-1673: collect team members, traces, records, and playback for launchers declaring explicit team seats while gating persisted readers on team-harness or persisted TrialTeamMember rows."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:56.876030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for team-harness, TrialTeamMember, trial_team_members, extractor_version, team-members-v, and read-a-trial; none changed contract semantics (scoring, live events, dataset loading, Task QA, and team-harness evaluation config remain unchanged); full text of those five notes was not re-read."
+  details: "Dependency-only attestation for STA-1673."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:56.876030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for team-harness, TrialTeamMember, trial_team_members, extractor_version, team-members-v, and read-a-trial; none changed contract semantics (scoring, live events, dataset loading, Task QA, and team-harness evaluation config remain unchanged); full text of those five notes was not re-read."
+  details: "Dependency-only attestation for STA-1673."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:56.876030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for team-harness, TrialTeamMember, trial_team_members, extractor_version, team-members-v, and read-a-trial; none changed contract semantics (scoring, live events, dataset loading, Task QA, and team-harness evaluation config remain unchanged); full text of those five notes was not re-read."
+  details: "Dependency-only attestation for STA-1673."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:56.876030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for team-harness, TrialTeamMember, trial_team_members, extractor_version, team-members-v, and read-a-trial; none changed contract semantics (scoring, live events, dataset loading, Task QA, and team-harness evaluation config remain unchanged); full text of those five notes was not re-read."
+  details: "Dependency-only attestation for STA-1673."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T17:20:56.876030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all five notes with rg for team-harness, TrialTeamMember, trial_team_members, extractor_version, team-members-v, and read-a-trial; none changed contract semantics (scoring, live events, dataset loading, Task QA, and team-harness evaluation config remain unchanged); full text of those five notes was not re-read."
+  details: "Dependency-only attestation for STA-1673."
