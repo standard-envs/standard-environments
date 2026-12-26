@@ -30,6 +30,13 @@
   by: "grok/sta-1135-dataset-followup-event"
   at: "2026-12-26T00:59:59.762705Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read live-events.md lines 1730-1737 after the edit. A publication that reaches cleanup starts DatasetCliRunFollowupWorkflow detached. The child id is fixed, so a publication that finishes while one is open starts nothing and does not wait. The activity finds the script through the worker checkout and runs only on the dataset host's checkout. A failed start or run leaves the publication succeeded."
-  details: "Corrected the second-publication claim and named the checkout host."
+  details: "Corrected the second-publication claim and named the checkout host.\nRetraction: Retracted: the note now says an open follow-up is signaled for another pass and a closed one is started again."
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T01:11:49.084184Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1730-1738 after the edit. A publication that reaches cleanup starts DatasetCliRunFollowupWorkflow detached, one attempt per pass. The child id is fixed and reusable: a publication that finishes while one is open signals another pass, and one that finishes after it closed starts it again. The activity finds the script through the worker checkout and runs only on the dataset host's checkout. A failed start or run leaves the publication succeeded."
+  details: "Replaced the skip claim with the ask signal and a reusable child id."

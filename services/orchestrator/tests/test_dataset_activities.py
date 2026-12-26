@@ -3516,3 +3516,29 @@ async def test_followup_activity_runs_the_script_and_reports_its_exit(
     monkeypatch.setenv("FOLLOWUP_EXIT", "1")
     with pytest.raises(ApplicationError, match="exited 1"):
         await environment.run(activities.cli_run_followup, "run-1")
+
+
+async def test_a_cancelled_followup_kills_the_script_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the activity kills the script and the child it spawned."""
+    child = tmp_path / "child"
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(f"#!/bin/sh\n( sleep 30 & echo $! > {child} )\nsleep 30\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    environment = ActivityEnvironment()
+    task = asyncio.create_task(
+        environment.run(DatasetActivities(ApiSettings()).cli_run_followup, "run-1")
+    )
+    while not child.exists():
+        await asyncio.sleep(0.01)
+    environment.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    pid = int(child.read_text().strip())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

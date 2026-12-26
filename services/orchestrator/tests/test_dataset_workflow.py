@@ -37,6 +37,7 @@ from ge_orchestrator.dataset_workflow import (
     ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
+    DatasetCliRunFollowupWorkflow,
     DatasetFailureInput,
     DatasetPublishWorkflow,
     DatasetWorkflowInput,
@@ -1126,3 +1127,78 @@ async def test_a_failed_publication_starts_no_followup() -> None:
             )
     assert followups == []
     assert activities.calls[-1].startswith("mark_failed:")
+
+
+class _FollowupPasses:
+    """Records each follow-up pass, and holds the first one when told to."""
+
+    def __init__(self, *, hold_first: bool = False) -> None:
+        self.calls: list[str] = []
+        self.hold_first = hold_first
+        self.release = asyncio.Event()
+
+    @activity.defn(name="dataset_cli_run_followup")
+    async def cli_run_followup(self, run_id: str) -> None:
+        """Record the pass, waiting out the first one until released."""
+        self.calls.append(run_id)
+        if self.hold_first and len(self.calls) == 1:
+            await self.release.wait()
+
+
+async def _publish(client: Any, queue: str, activities: SuccessfulActivities) -> str:
+    """Run one publication and return its id."""
+    request = _workflow_input()
+    await client.execute_workflow(
+        DatasetPublishWorkflow.run,
+        request,
+        id=f"dataset-publish-{uuid4()}",
+        task_queue=queue,
+    )
+    return request.run_id
+
+
+async def test_a_second_publication_starts_its_own_followup() -> None:
+    """A publication after the first follow-up closed starts the import again."""
+    activities = SuccessfulActivities()
+    passes = _FollowupPasses()
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-again-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, DatasetCliRunFollowupWorkflow],
+            activities=[*activities.all(), passes.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            first = await _publish(env.client, queue, activities)
+            await env.client.get_workflow_handle("dataset-cli-run-followup").result()
+            second = await _publish(env.client, queue, activities)
+            await env.client.get_workflow_handle("dataset-cli-run-followup").result()
+    assert passes.calls == [first, second]
+
+
+async def test_an_overlapping_publication_asks_for_another_pass() -> None:
+    """A publication while the follow-up is open runs the import a second time."""
+    activities = SuccessfulActivities()
+    passes = _FollowupPasses(hold_first=True)
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-overlap-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, DatasetCliRunFollowupWorkflow],
+            activities=[*activities.all(), passes.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            first = await _publish(env.client, queue, activities)
+            await _publish(env.client, queue, activities)
+            passes.release.set()
+            await env.client.get_workflow_handle("dataset-cli-run-followup").result()
+    # The ask signal carries no run id, so the second pass repeats the first's.
+    assert passes.calls == [first, first]
