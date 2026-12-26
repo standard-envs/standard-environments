@@ -1399,6 +1399,9 @@ since in production they were mostly quotas that reset hours later.
   images: it keeps every valid digest the source froze, whether or not
   the stored index names it, and resolves the rest through the version's own bindings
   (`jobs.replacement_images`, 2026-10-30), so a later inspector fix reaches it. A regrade against another version or lane takes its admission's images.
+  So does every regrade of a package's `start.sh` run, on its own version too, since that launch froze none
+  (STA-1597). `retry_grading_job` reads `start_sh` from the job whose output it grades, because a regrade's own
+  config no longer has it. A task that admission refuses is a 409 on the press, before a grader machine starts.
   A run-group slot's regrade names its `task_id` (`_trial_regrade_job`): in a custom
   benchmark's group the newest benchmark member of the root task's `org/name` the run's
   owner may run, when that is newer than the root's version; otherwise, and in a Library
@@ -6102,7 +6105,7 @@ not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
 preempted SPOT task and the launcher would start the whole team again. A request that names
 no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes the task
 declares already take more (`_start_sh_machine`), and one that names no `disk_gb` stores
-100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher. Such a
+100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips it too. A regrade drops the key and the agent name, so it never starts the launcher, and admits the task as a fresh ordinary run would be, which gives the grader its images. Such a
 job has no lineup row, so `runs_team` does not count it as a team run; its trials name
 `team-harness` and read as a team's. The task page offers this launch to the person who
 added the version and names no machine, so it takes the defaults above; no other page

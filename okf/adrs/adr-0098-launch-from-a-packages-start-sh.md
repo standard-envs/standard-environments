@@ -110,7 +110,10 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
 - It gets a STANDARD machine unless the launch names SPOT, whatever the deployment's
   default: Batch reruns a preempted SPOT task, which would pay for the whole team twice.
 - `done.json` records no Harbor commit, because the launcher brings its own Harbor.
-- A regrade runs our Harbor on the recorded trial and never the launcher.
+- A regrade runs our Harbor on the recorded trial and never the launcher. Since the launch
+  froze no images, the regrade admits the task as an ordinary run would be and takes the
+  images from that ([STA-1597](https://linear.app/standard-environments/issue/STA-1597)).
+  A task whose images cannot be approved is refused there, by name.
 - The judge picked at launch is read from the run's `.env` picks. A regrade by the run's
   submitter that names no other uses it, and the one saved login its `JUDGE_ENV_*`
   names picked.

@@ -803,6 +803,8 @@ async def test_individual_regrade_uses_its_submitters_organization(
         principal=SimpleNamespace(user_id=submitter),
         storage=MagicMock(),
         env={"REWARDKIT_JUDGE": "judge"},
+        # The trials route passes it, and a start.sh run's regrade needs it.
+        admit_version=AsyncMock(return_value=({}, {})),
         may_spend_owner_keys=False,
         purpose=jobs.ADDITIONAL_GRADING,
         **given,

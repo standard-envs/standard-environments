@@ -9,8 +9,8 @@ from uuid import UUID
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import JobEnv, JobSubmission
-from ge_api.schemas import StartShLaunchRequest
+from ge_api.db.tables import JobEnv, JobSandboxImage, JobSubmission
+from ge_api.schemas import SandboxSelection, StartShLaunchRequest
 from ge_api.services import jobs
 from ge_core.models.credential import (
     CredentialKind,
@@ -25,6 +25,17 @@ JUDGE = {
     "CLAUDE_CODE_MODEL_EFFORT": {"value": "medium"},
 }
 JUDGE_LOGIN = {"JUDGE_ENV_ANTHROPIC_API_KEY": {"credential": str(LOGIN)}}
+BASE, PINNED = "python:3.13-slim", "registry.example/python@sha256:" + "a" * 64
+KEPT = "registry.example/kept@sha256:" + "b" * 64
+#: What `resolve_sandbox` returns for the task on the machine its launcher ran on.
+ADMITTED = {
+    "project_id": "estate",
+    "region": "us-central1",
+    "machine_type": "e2-custom-8-16384",
+    "provisioning_model": "STANDARD",
+    "disk_gb": 100,
+    "images": {BASE: PINNED},
+}
 
 
 def _launch(env: dict) -> dict:
@@ -44,12 +55,10 @@ def _session(*rows: tuple) -> MagicMock:
     return MagicMock(execute=AsyncMock(return_value=list(rows)))
 
 
-@pytest.mark.parametrize("submitter", ["alice", "bob"])
-async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submitter):
-    """With no pick, its owner's regrade takes the run's judge and that judge's login;
-    another person naming a judge never gets the owner's login."""
-    source = MagicMock(
-        job_id=JOB,
+def _job(job_id: UUID, config: dict, **changes: object) -> MagicMock:
+    """alice's finished job on *config*, on the machine a launcher gets."""
+    job = MagicMock(
+        job_id=job_id,
         submitted_by="alice",
         purged_at=None,
         source_agent_job_id=None,
@@ -57,27 +66,45 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
         env=[],
         gateway_route=None,
         environment="gcpbatch",
+        sandbox_project_id=ADMITTED["project_id"],
+        sandbox_region=ADMITTED["region"],
+        sandbox_machine_type=ADMITTED["machine_type"],
+        sandbox_provisioning_model=ADMITTED["provisioning_model"],
+        sandbox_disk_gib=ADMITTED["disk_gb"],
         sandbox_gpus=[],
         retained_output_ref=f"cas:sha256:abc:{JOB}",
-        harbor_job_config={
-            "start_sh": _launch(JUDGE | JUDGE_LOGIN),
-            "agents": [{"name": "team-harness"}],
-        },
+        harbor_job_config=config,
     )
-    source.credential_for.return_value = None
-    trial = SimpleNamespace(
-        trial_id=UUID(int=3),
-        job_id=JOB,
+    job.credential_for.return_value = None
+    job.configure_mock(**changes)
+    return job
+
+
+def _trial(number: int, job_id: UUID) -> SimpleNamespace:
+    """alice's trial of the one task, recorded by *job_id*."""
+    return SimpleNamespace(
+        trial_id=UUID(int=number),
+        job_id=job_id,
         task_id=UUID(int=4),
         trial_name="task__1",
         submitted_by="alice",
         harbor_payload={},
     )
-    task = SimpleNamespace(task_id=trial.task_id, archive_digest="digest")
+
+
+def _regrade(
+    monkeypatch, source: MagicMock, regraded: MagicMock | None = None
+) -> SimpleNamespace:
+    """The press of Retry grading on *source*'s trial, or on that of its earlier
+    regrade *regraded*, with what it queues, admits and selects."""
+    root = _trial(3, source.job_id)
+    trial = root if regraded is None else _trial(5, regraded.job_id)
+    task = SimpleNamespace(task_id=root.task_id, archive_digest="digest")
     session = MagicMock()
-    session.get = AsyncMock(side_effect=[trial, source, source])
-    session.scalars = AsyncMock(return_value=[source])
-    session.scalar = AsyncMock(side_effect=[trial, None])
+    session.get = AsyncMock(side_effect=[trial, regraded or source, source])
+    session.scalars = AsyncMock(return_value=[job for job in (source, regraded) if job])
+    walked = [] if trial is root else [root]
+    session.scalar = AsyncMock(side_effect=[trial, *walked, None])
     session.flush = AsyncMock()
     constructor = MagicMock(return_value=object())
 
@@ -86,7 +113,7 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
         monkeypatch.setattr(jobs, "JobSubmission", constructor)
 
     resolution = SimpleNamespace(
-        cyclic=False, trial=trial, source_failure=None, trial_count=1
+        cyclic=False, trial=root, source_failure=None, trial_count=1
     )
     login = SimpleNamespace(
         credential_id=LOGIN,
@@ -95,6 +122,7 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
     )
     select = AsyncMock(return_value={CredentialRole.JUDGE: login})
     choice = SimpleNamespace(task=task, refusal=None)
+    kept = [JobSandboxImage(reference=BASE, registry_reference=KEPT)]
     for name, value in {
         "may_grade": AsyncMock(return_value=True),
         "resolve_regrade_roots": AsyncMock(return_value={trial.trial_id: resolution}),
@@ -110,7 +138,7 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
         "launch_lane_refusal": lambda *_: None,
         "regrade_lane_refusal": lambda *_: None,
         "task_reference": lambda *_: "cas:task",
-        "replacement_images": AsyncMock(return_value=([], {})),
+        "replacement_images": AsyncMock(return_value=(kept, {})),
         "replacement_hold": lambda *_: {},
         "select_credentials_for_job": select,
         "raw_judge_credential_refusal": lambda *_, **__: None,
@@ -125,36 +153,98 @@ async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submit
         "source_agent_provenance": AsyncMock(return_value=None),
     }.items():
         monkeypatch.setattr(jobs, name, value)
-    own = submitter == "alice"
+    admit = AsyncMock(return_value=(ADMITTED, {"wait_reason": "image_publish"}))
 
-    async def regrade():
-        """Press Retry grading as *submitter*; only another person must name a judge."""
-        return await jobs.retry_grading_job(
+    async def press(submitter: str = "alice") -> None:
+        """Press it as *submitter*; only another person must name a judge."""
+        own = submitter == "alice"
+        await jobs.retry_grading_job(
             session,
             trial.trial_id,
             meter=MagicMock(),
             principal=MagicMock(user_id=submitter),
             storage=MagicMock(),
             env=None if own else {"REWARDKIT_JUDGE": "claude-code"},
+            admit_version=admit,
             may_spend_owner_keys=False,
             purpose=jobs.REPLACE_GRADING if own else jobs.ADDITIONAL_GRADING,
         )
 
-    if not own:
-        with pytest.raises(jobs.JobSubmissionRefused, match="needs a judge credential"):
-            await regrade()
-        select.assert_not_awaited()
-        return
-    await regrade()
+    return SimpleNamespace(
+        press=press, queued=constructor, admit=admit, select=select, task=task
+    )
 
-    queued = constructor.call_args.kwargs
+
+def _start_sh_job() -> MagicMock:
+    """A finished start.sh run that picked a judge and its login."""
+    return _job(
+        JOB,
+        {
+            "start_sh": _launch(JUDGE | JUDGE_LOGIN),
+            "agents": [{"name": "team-harness"}],
+        },
+    )
+
+
+@pytest.mark.parametrize("submitter", ["alice", "bob"])
+async def test_a_regrade_grades_with_the_start_sh_runs_judge(monkeypatch, submitter):
+    """With no pick, its owner's regrade takes the run's judge and that judge's login;
+    another person naming a judge never gets the owner's login."""
+    regrade = _regrade(monkeypatch, _start_sh_job())
+
+    if submitter != "alice":
+        with pytest.raises(jobs.JobSubmissionRefused, match="needs a judge credential"):
+            await regrade.press(submitter)
+        regrade.select.assert_not_awaited()
+        return
+    await regrade.press()
+
+    queued = regrade.queued.call_args.kwargs
     assert {row.name: row.value for row in queued["env"]} == {
         name: entry["value"] for name, entry in JUDGE.items()
     }
     assert [(c.role, c.credential_id) for c in queued["credentials"]] == [
         (CredentialRole.JUDGE, LOGIN)
     ]
-    assert select.await_args_list[-1].kwargs["judge_credential_id"] == LOGIN
+    selected = regrade.select.await_args_list[-1].kwargs
+    assert selected["judge_credential_id"] == LOGIN
+
+
+@pytest.mark.parametrize("again", [False, True])
+async def test_a_regrade_of_a_start_sh_run_gets_the_graders_images(monkeypatch, again):
+    """The launch froze no image, so its task is admitted, on a second press too, whose
+    last grading no longer says start.sh; no agent is queued."""
+    earlier = {"tasks": [], "source_jobs": [{"action": "regrade"}]}
+    regraded = _job(UUID(int=6), earlier, source_agent_job_id=JOB) if again else None
+    regrade = _regrade(monkeypatch, _start_sh_job(), regraded)
+
+    await regrade.press()
+
+    [(task, selection)] = [call.args for call in regrade.admit.await_args_list]
+    assert task is regrade.task
+    # The route validates the selection before it admits the task.
+    assert SandboxSelection.model_validate(selection).kwargs() == {
+        name: value for name, value in ADMITTED.items() if name != "images"
+    }
+    queued = regrade.queued.call_args.kwargs
+    assert [
+        (image.reference, image.registry_reference)
+        for image in queued["sandbox_images"]
+    ] == [(BASE, PINNED)]
+    assert not queued["harbor_job_config"].keys() & {"start_sh", "agents"}
+    # The wait its admission asked for stays.
+    assert queued["wait_reason"] == "image_publish"
+
+
+async def test_a_regrade_of_an_ordinary_run_keeps_the_images_it_ran_on(monkeypatch):
+    """On its own version and lane an ordinary run is not admitted again."""
+    regrade = _regrade(monkeypatch, _job(JOB, {"agents": [{"name": "codex"}]}))
+
+    await regrade.press()
+
+    regrade.admit.assert_not_awaited()
+    [image] = regrade.queued.call_args.kwargs["sandbox_images"]
+    assert image.registry_reference == KEPT
 
 
 @pytest.mark.parametrize(
