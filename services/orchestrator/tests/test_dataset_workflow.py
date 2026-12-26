@@ -800,7 +800,7 @@ async def test_long_stages_carry_a_heartbeat_timeout_and_short_ones_do_not() -> 
         async with Worker(
             env.client,
             task_queue=queue,
-            workflows=[DatasetPublishWorkflow],
+            workflows=[DatasetPublishWorkflow, DatasetCliRunFollowupWorkflow],
             activities=activities.all(),
         ):
             handle = await env.client.start_workflow(
@@ -820,7 +820,8 @@ async def test_long_stages_carry_a_heartbeat_timeout_and_short_ones_do_not() -> 
             history, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
         )
     }
-    assert set(scheduled) >= PULSED_ACTIVITIES
+    # The follow-up runs in its own child, so the parent's history has the rest.
+    assert set(scheduled) >= PULSED_ACTIVITIES - {"dataset_cli_run_followup"}
     for name, attributes in scheduled.items():
         heartbeat = attributes.heartbeat_timeout.ToTimedelta()
         assert heartbeat == (
