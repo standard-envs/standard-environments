@@ -128,7 +128,8 @@ judge in `env` and `judge_credential_id`, for a package with no team too. When
 `verifier_required_names` is non-empty (such as `REWARDKIT_JUDGE`), the picker stays usable to
 choose an ordinary judge (including a file sign-in or gateway-only judge), and the unset judge
 option reads **Task default** (`startShUnsetTaskDefault`) because leaving it unset falls back
-to script grading (`start_sh_grading`); picking a judge switches to site grading, fills in the
+to running the package's script for grading (`start_sh_grading`, without assuming the script
+provides a default judge); picking a judge switches to site grading, fills in the
 default login, and holds Start while the picked judge has none, and clearing restores the unset
 **Task default** state without sending hidden judge or login entries. Self-hosted judges are
 left out, as they take no login. Otherwise the script grades: the page offers what a script can
@@ -175,9 +176,14 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
   succeeded (`done.json` written, so the agent phase cannot resume), `_advance_to_grader`
   promotes that payload onto `ge-job-<uuid>` as the next version (`promote_secret`, checking
   exact match against the prior ungraded payload, reusing an equal latest version on retry, and
-  never recreating a missing secret) and deletes `ge-job-<uuid>-grader` immediately, clearing
-  `grader_secret_id` on the grader handle (STA-1597). After promotion, a rolled-back worker
-  reads `ge-job-<uuid>/versions/latest` and cleans it up normally; before promotion, drain
+  never recreating a missing secret), deletes `ge-job-<uuid>-grader` immediately, clears
+  `grader_secret_id`, and persists the exact returned version resource name in
+  `GcpBatchHandle.grader_secret_version` (recovering the concrete version via
+  `resolve_secret_version` if interrupted after deleting `-grader`, STA-1597). The grader phase
+  requests that exact version across retries rather than `/versions/latest`. After promotion, a
+  rolled-back pre-split worker ignores `grader_secret_version`, falls back to reading
+  `ge-job-<uuid>/versions/latest` (subject to any Secret Manager `latest` alias lag on
+  pre-split workers), and cleans up `ge-job-<uuid>` normally; before promotion, drain
   in-flight separated `start.sh` agent phases before rolling back to a pre-split worker (same
   drain rule as ADR-0036), as any leftover `-grader` secret stays worker-only until a newer
   worker reconciles. Another run's launcher could still read `ge-job-<uuid>` while the grader

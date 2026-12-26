@@ -113,7 +113,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   judge satisfies `verifier_required_names`; STA-1597, 2026-12-25), the judge picker is the
   ordinary one: `"none — judge-graded runs finish unscored"` when `verifier_required_names` is
   empty, or `"Task default"` when `verifier_required_names` is non-empty
-  (`startShUnsetTaskDefault` / `judgeTaskDefault`, matching server script fallback when unset),
+  (`startShUnsetTaskDefault` / `judgeTaskDefault`, matching server fallback to running the
+  package's script when unset, without assuming the script defines a default judge),
   with the default login filled in, a sign-in that is a file offered, incomplete routed-judge
   picks kept in the ordinary picker while choosing a model, and Run held while a picked judge
   has no login (`"choose a judge credential…"`). The judge then goes in the request's

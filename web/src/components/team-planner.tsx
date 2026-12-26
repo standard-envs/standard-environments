@@ -93,8 +93,7 @@ function judgePanel(judge: Judge, startSh: StartShMode): Panel {
   } };
 }
 
-/** The judge picker under its heading. *taskDefault*: the task's own judge and login run when none is picked;
- *  *judgeTaskDefault*: leaving the judge unset falls back to the task's own judge even when a picked judge requires a login. */
+/** Judge picker under its heading (`taskDefault`: script grades; `judgeTaskDefault`: unset falls back to script). */
 function Grading({ judge, refusal, taskDefault, judgeTaskDefault }: {
   judge: Judge; refusal: string | null; taskDefault: boolean; judgeTaskDefault?: boolean;
 }) {

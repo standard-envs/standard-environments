@@ -6166,7 +6166,8 @@ no filled `.env` name outside the picked judge triggers `verifier_in_place_names
 (`startShSiteGrades`), and in `start_sh.env` otherwise. When `verifier_required_names` is
 non-empty (such as `REWARDKIT_JUDGE`), the picker stays usable to choose an ordinary judge
 while `startShUnsetTaskDefault` labels the unset judge option `Task default` to match server
-script fallback on no pick or after clearing; picking a judge still requires a login and routes
+fallback to running the package's script on no pick or after clearing (without assuming the
+script provides a default judge); picking a judge still requires a login and routes
 to site grading.
 `resolve_sandbox` also stores `STANDARD` when the request names no
 `sandbox.provisioning_model`, whatever the deployment's default, since Batch reruns a

@@ -3262,11 +3262,10 @@ class GcpBatchRunner:
             manifest.model_dump_json().encode(),
         )
         assert typed.secret_id is not None
+        promoted_version = typed.grader_secret_version
         if typed.grader_secret_id is not None:
-            # The agent phase's Batch job has ended (SUCCEEDED + done.json), so its
-            # machine cannot resume. Promote the held worker-only grader payload as v2
-            # on `secret_id` (enforcing exact prior ungraded payload) and delete
-            # `grader_secret_id` immediately so the runner SA never gets access to it.
+            # Agent job succeeded with done.json; promote held payload onto `secret_id`
+            # and delete `-grader` so the runner SA never receives access to `-grader`.
             held_name = self._latest_version(typed, typed.grader_secret_id)
             try:
                 raw_grader = await self._provider_read(
@@ -3277,12 +3276,11 @@ class GcpBatchRunner:
                 # Interrupted after deleting `grader_secret_id` before handle write:
                 # continue only if `secret_id` already holds a promoted payload.
                 main_name = self._latest_version(typed, typed.secret_id)
-                current = SecretPayload.from_stored(
-                    await self._provider_read(
-                        "secrets.read",
-                        lambda clients: clients.secrets.read_secret_version(main_name),
-                    )
+                promoted_version, raw_main = await self._provider_read(
+                    "secrets.resolve",
+                    lambda clients: clients.secrets.resolve_secret_version(main_name),
                 )
+                current = SecretPayload.from_stored(raw_main)
                 if (
                     current.judge_credential is None
                     and current.judge_gateway_runtime is None
@@ -3295,7 +3293,7 @@ class GcpBatchRunner:
                         update={"judge_credential": None, "judge_gateway_runtime": None}
                     ).stored
                 )
-                await self._promote_secret(
+                promoted_version = await self._promote_secret(
                     typed.secret_id, raw_grader, expected_prior=expected_prior
                 )
                 await self._delete_secret_id(typed.grader_secret_id)
@@ -3309,6 +3307,7 @@ class GcpBatchRunner:
             update={
                 "phase": BatchPhase.GRADER,
                 "grader_secret_id": None,
+                "grader_secret_version": promoted_version,
                 "grader": grader,
                 "grader_boot_disk_gb": await self._grader_disk(typed),
                 "advance_pending": None,
@@ -3317,8 +3316,9 @@ class GcpBatchRunner:
         )
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
-        """The trusted VM resolves `latest` to v1 (ungraded during AGENT, or shared)
-        or v2 (promoted grader payload during GRADER)."""
+        """Exact promoted version for GRADER when recorded, else `latest`."""
+        if typed.phase is BatchPhase.GRADER and typed.grader_secret_version:
+            return typed.grader_secret_version
         return self._latest_version(typed, typed.secret_id)
 
     @staticmethod

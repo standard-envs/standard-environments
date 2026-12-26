@@ -332,19 +332,31 @@ class FakeSecrets:
             raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
         return f"projects/{PROJECT}/secrets/{secret_id}/versions/1"
 
-    async def read_secret_version(self, name: str) -> bytes:
-        """Return the payload a version's resource name points at."""
+    async def resolve_secret_version(self, name: str) -> tuple[str, bytes]:
+        """Return `(concrete_version_name, payload)` for *name*."""
         parts = name.split("/")
         secret_id, ver = parts[3], parts[5]
         if secret_id not in self.payloads:
             raise SecretVersionMissing(name)
-        if ver == "latest":
-            return self.payloads[secret_id]
         versions = self.versions.get(secret_id, [self.payloads[secret_id]])
+        if ver == "latest":
+            ver_num = len(versions)
+            return (
+                f"projects/{PROJECT}/secrets/{secret_id}/versions/{ver_num}",
+                self.payloads[secret_id],
+            )
         idx = int(ver) - 1
         if idx < 0 or idx >= len(versions):
             raise SecretVersionMissing(name)
-        return versions[idx]
+        return (
+            f"projects/{PROJECT}/secrets/{secret_id}/versions/{idx + 1}",
+            versions[idx],
+        )
+
+    async def read_secret_version(self, name: str) -> bytes:
+        """Return the payload a version's resource name points at."""
+        _, data = await self.resolve_secret_version(name)
+        return data
 
     async def promote_secret(
         self, secret_id: str, payload: bytes, *, expected_prior: bytes

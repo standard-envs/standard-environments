@@ -1583,11 +1583,15 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   `done.json` (so the agent phase cannot resume), promotes that payload onto `ge-job-<uuid>`
   as the next version via `promote_secret` (enforcing exact equality against the prior ungraded
   payload, reusing an equal latest version on retry, and never recreating a missing secret),
-  deletes `ge-job-<uuid>-grader` immediately, and clears `GcpBatchHandle.grader_secret_id`
-  (STA-1597). Both phases resolve `ge-job-<uuid>/versions/latest`, so after promotion a
-  rolled-back worker reads the promoted grader payload and deletes `ge-job-<uuid>` normally;
-  before promotion, drain in-flight separated `start.sh` agent phases before rolling back to a
-  pre-split worker (same drain rule as ADR-0036), as any leftover `-grader` secret remains
+  deletes `ge-job-<uuid>-grader` immediately, clears `GcpBatchHandle.grader_secret_id`, and
+  persists the concrete returned version resource name in `GcpBatchHandle.grader_secret_version`
+  (or recovers it via `resolve_secret_version` if interrupted after deleting `-grader`,
+  STA-1597). `_secret_version` returns that pinned version for `BatchPhase.GRADER` across
+  durable retries rather than `/versions/latest`, while `AGENT` (and rolled-back pre-split
+  workers, which ignore `grader_secret_version` and therefore remain subject to any Secret
+  Manager `latest` alias lag) read `ge-job-<uuid>/versions/latest`. After promotion a
+  rolled-back pre-split worker deletes `ge-job-<uuid>` normally; before promotion, drain
+  in-flight separated `start.sh` agent phases before rolling back to a pre-split worker (same drain rule as ADR-0036), as any leftover `-grader` secret remains
   worker-only until a newer worker reconciles. Every terminal path deletes `secret_id` and any
   held `grader_secret_id`, and `reconcile` matches only exact canonical `ge-job-<uuid>` and
   `ge-job-<uuid>-grader` names (`_secret_job_id`), preserving any unrelated suffix on a known
