@@ -104,6 +104,8 @@ export interface PlatformJob {
   readonly trialIds: readonly string[];
   readonly liveTrialIds: readonly string[];
   readonly lastError?: string;
+  /** The trial this run graded again; absent or null for a run of its own. */
+  readonly retryOfTrialId?: string | null;
 }
 
 export type RunSubject =
@@ -238,6 +240,7 @@ const jobWireSchema = z.object({
   live_trial_ids: z.array(z.string().min(1)).default([]),
   last_error: z.string().nullable().optional(),
   draft_revision_id: z.string().uuid().nullable().optional(),
+  retry_of_trial_id: z.string().uuid().nullable().default(null),
 });
 
 const taskIdentityWireSchema = z.object({ task_id: z.string().uuid() });
@@ -836,6 +839,7 @@ async function parsedJobResponse(response: Response): Promise<PlatformJob> {
     estimatedUsd: wire.estimated_usd,
     trialIds: wire.trial_ids,
     liveTrialIds: wire.live_trial_ids,
+    retryOfTrialId: wire.retry_of_trial_id,
     ...(wire.last_error ? { lastError: wire.last_error } : {}),
   };
 }

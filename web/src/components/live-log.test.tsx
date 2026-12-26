@@ -120,6 +120,17 @@ it("masks text shaped like a credential, as the transcript does, also across two
   await waitFor(() => expect(shown()).toBe('10:00:03  builder  runs  curl -H "Authorization: «redacted:bearer»"'));
 });
 
+// 2026-12-26 (PR 4823): laying out all of a 50 MB log froze the page for 4 to 6 s; this way it takes 1 to 1.5 s.
+it("lets the browser skip the layout of a long log's blocks, except the two a following reader stands on", async () => {
+  const lines = Array.from({ length: 350 }, (_, at) => `10:00:01  planner  says  line ${at}`);
+  streaming(step(1, `${lines.join("\n")}\n`));
+  render(<LiveLog {...props} />);
+
+  await waitFor(() => expect(shown()).toBe(lines.join("")));
+  expect([...screen.getByTestId("live-log-text").children].map((block) => block.classList.contains("[content-visibility:auto]")))
+    .toEqual([true, true, false, false]);
+});
+
 it("keeps one source's entries with the lines below them, and goes back to all", async () => {
   const user = userEvent.setup();
   streaming(step(1, LOG));
@@ -167,6 +178,21 @@ it("says that a stored log could not be read, and reads it on Retry", async () =
   read.mockRejectedValueOnce(new Error("HTTP 503"));
   render(<LiveLog {...props} trialId={TRIAL} running={false} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the log: HTTP 503");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(shown()).toContain("Start with the parser."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("says that the file list could not be read, opens no stream for it, and reads the log on Retry", async () => {
+  const user = userEvent.setup();
+  const { stream } = streaming(step(1, "10:00:01  other  says  The replay.\n"));
+  const { list } = stored([ROW]);
+  list.mockRejectedValueOnce(new Error("HTTP 503"));
+  const onEmpty = vi.fn();
+  render(<LiveLog {...props} trialId={TRIAL} running={false} onEmpty={onEmpty} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the log: HTTP 503");
+  expect(stream).not.toHaveBeenCalled();
+  expect(onEmpty).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(shown()).toContain("Start with the parser."));
   expect(screen.queryByRole("alert")).toBeNull();

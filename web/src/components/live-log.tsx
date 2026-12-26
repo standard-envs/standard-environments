@@ -39,15 +39,23 @@ export function logEntries(text: string): LogEntry[] {
   return entries;
 }
 
-/** Draw one block, masked as a transcript is; its text decides whether it is drawn again. */
-const LogBlock = memo(function LogBlock({ text }: { text: string }) {
-  return logEntries(redactSecrets(text)).map((entry, index) => (
-    <div key={index} className="min-h-[1lh]">
-      <span className="text-faint">{entry.head}</span>
-      <span className="font-semibold text-accent">{entry.source}</span>
-      {entry.rest}
+/** Draw one block, masked as a transcript is; its text decides whether it is drawn again. The browser
+ *  lays it out only near the view, unless it is *atEnd*, where a following reader needs its real height. */
+const LogBlock = memo(function LogBlock({ text, atEnd }: { text: string; atEnd: boolean }) {
+  return (
+    <div
+      className={cn(!atEnd && "[content-visibility:auto]")}
+      style={{ containIntrinsicBlockSize: `auto ${text.split("\n").length}lh` }}
+    >
+      {logEntries(redactSecrets(text)).map((entry, index) => (
+        <div key={index} className="min-h-[1lh]">
+          <span className="text-faint">{entry.head}</span>
+          <span className="font-semibold text-accent">{entry.source}</span>
+          {entry.rest}
+        </div>
+      ))}
     </div>
-  ));
+  );
 });
 
 interface LiveLogProps {
@@ -87,11 +95,29 @@ function LogOf(view: LogOfProps) {
   const traces = useQuery({ ...teamTracesQuery(reference, devUserId), enabled: ended });
   const file = ended ? taskLogOf(traces.data) : undefined;
   if (ended && traces.isPending) return <LogText text="" running={false} empty={LOADING} actions={cancel} />;
+  // Only a list that answered without a log says that none was stored.
+  if (ended && traces.error && !traces.data) {
+    return (
+      <LogText text="" running={false} empty={null}>
+        <LogError error={traces.error} onRetry={() => void traces.refetch()} />
+      </LogText>
+    );
+  }
   if (file) return <StoredLog trialId={reference} devUserId={devUserId} name={file.name} onText={onText} />;
   return <StreamedLog {...view} />;
 }
 
 const LOADING = "Loading the log…";
+
+/** Why a stored log is not shown, and a button that reads it again. */
+function LogError({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <p role="alert" className="px-3 py-2 text-xs text-err">
+      Could not load the log: {error.message}{" "}
+      <button type="button" className="text-accent underline" onClick={onRetry}>Retry</button>
+    </p>
+  );
+}
 
 /** The log *name* a run stored, whole, from its first line. */
 export function StoredLog({ trialId, devUserId, name, onText }: {
@@ -116,12 +142,7 @@ export function StoredLog({ trialId, devUserId, name, onText }: {
       actions={<DownloadTrace trialId={trialId} name={name} label="download" taskLog />}
       onText={onText}
     >
-      {log.error && !log.data ? (
-        <p role="alert" className="px-3 py-2 text-xs text-err">
-          Could not load the log: {log.error.message}{" "}
-          <button type="button" className="text-accent underline" onClick={() => void log.refetch()}>Retry</button>
-        </p>
-      ) : null}
+      {log.error && !log.data ? <LogError error={log.error} onRetry={() => void log.refetch()} /> : null}
     </LogText>
   );
 }
@@ -226,7 +247,7 @@ function LogText({ text, running, empty, actions, onText, children }: {
           follow.current = openedLive.current && followsAfterScroll(currentTarget, follow.current, lastTop);
         }}
       >
-        {blocks.map((text, index) => <LogBlock key={index} text={text} />)}
+        {blocks.map((text, index) => <LogBlock key={index} text={text} atEnd={index >= blocks.length - 2} />)}
       </div>
     </section>
   );

@@ -2539,6 +2539,7 @@ describe("platform jobs", () => {
           estimated_usd: 1.5,
           trial_ids: ["36af7554-ad7d-4141-b9bb-d31b12933aa0"],
           live_trial_ids: ["7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0"],
+          retry_of_trial_id: "c2a1f7de-6c0e-4b0f-8a57-5d0a4c1f9e21",
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       ),
@@ -2552,6 +2553,7 @@ describe("platform jobs", () => {
     expect(job.status).toBe("succeeded");
     expect(job.taskId).toBe(fixtures.TASK_ID);
     expect(job.trialIds).toEqual(["36af7554-ad7d-4141-b9bb-d31b12933aa0"]);
+    expect(job.retryOfTrialId).toBe("c2a1f7de-6c0e-4b0f-8a57-5d0a4c1f9e21");
     expect(job.liveTrialIds).toEqual([
       "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0",
     ]);

@@ -51,6 +51,8 @@ vi.mock("@/components/docs/docs-reader", /** Keep the reader's guide fetch out o
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const TRIAL_ID = "e0500b01-e52e-4635-934f-c329c85a432c";
+/** The trial a regrade's run graded. */
+const GRADED_TRIAL_ID = "c2a1f7de-6c0e-4b0f-8a57-5d0a4c1f9e21";
 const LEGACY_TRIAL_DETAIL = {
   trial_id: TRIAL_ID,
   task_id: null,
@@ -172,8 +174,9 @@ function defaultFetchImpl(retryState: Record<string, unknown> = RETRY_STATE_UNAV
   /** Serve the fixture for the requested route. */
   return async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/artifacts")) {
-      return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
+    const { pathname, searchParams } = new URL(url, "http://test");
+    if (pathname.endsWith("/artifacts")) {
+      return Response.json(searchParams.get("outputs") === "false" ? [] : [archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
     }
     if (url.includes("/files?")) return agentPhaseFilesFetch(input);
     return Response.json(retryState);
@@ -1353,6 +1356,44 @@ it.each(["succeeded", "failed"] as const)("opens a %s run on the log it stored, 
   await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Stored."));
   expect(within(log).queryByRole("button", { name: "Cancel" })).toBeNull();
   expect(streamImpl).not.toHaveBeenCalled();
+});
+
+/** A regrade's log is the graded run's, which another version of the task may have named (ADR-0097). */
+it.each(["succeeded", "failed"] as const)("opens a %s regrade on the graded run's log though its own version names none", async (status) => {
+  const row = { name: "live/combined.log", kind: "task-log", mediaType: "text/plain", sizeBytes: 40, modifiedAt: null, truncated: false } as const;
+  vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([row]);
+  vi.spyOn(trialStream, "fetchTrialTrace").mockResolvedValue({ ...row, text: "10:00:01  planner  says  Graded.\n" });
+  await renderActiveWorkbench({ task: { liveLog: null }, job: { status, retryOfTrialId: GRADED_TRIAL_ID } });
+
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Combined log" })).toHaveAttribute("aria-selected", "true"));
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Graded."));
+});
+
+it.each([["succeeded", "Transcript"], ["failed", "Logs"]] as const)(
+  "has no log tab on a %s regrade whose graded run stored none, whatever its own version names", async (status, opensOn) => {
+    vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([]);
+    await renderActiveWorkbench({ task: { liveLog: "live/combined.log" }, job: { status, retryOfTrialId: GRADED_TRIAL_ID } });
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Combined log" })).toBeNull());
+    expect(screen.getByRole("tab", { name: opensOn })).toHaveAttribute("aria-selected", "true");
+  },
+);
+
+it("says that a regrade's file list could not be read though its own version names no log, and reads the log on Retry", async () => {
+  const user = userEvent.setup();
+  const row = { name: "live/combined.log", kind: "task-log", mediaType: "text/plain", sizeBytes: 40, modifiedAt: null, truncated: false } as const;
+  const list = vi.spyOn(trialStream, "fetchTrialTraces").mockRejectedValue(new Error("HTTP 503"));
+  vi.spyOn(trialStream, "fetchTrialTrace").mockResolvedValue({ ...row, text: "10:00:01  planner  says  Graded.\n" });
+  await renderActiveWorkbench({ task: { liveLog: null }, job: { status: "succeeded", retryOfTrialId: GRADED_TRIAL_ID } });
+
+  expect(await screen.findByText(/Could not load the log: HTTP 503/)).toBeVisible();
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  expect(screen.getByText(/Could not load the log: HTTP 503/)).toBeVisible();
+  // One read for the page and one as the tab opens: a list that keeps failing is not read in a loop.
+  expect(list.mock.calls.length).toBeLessThanOrEqual(2);
+  list.mockResolvedValue([row]);
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.getByTestId("live-log-text")).toHaveTextContent("planner says Graded."));
 });
 
 it.each([["succeeded", "complete", "Transcript"], ["failed", "failed", "Logs"]] as const)(

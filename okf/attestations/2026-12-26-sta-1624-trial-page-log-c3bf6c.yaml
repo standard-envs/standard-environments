@@ -117,3 +117,38 @@
   status: pass
   method: "Read the sentence on grading_actions against load_trial_detail in trial_projection.py, get_trial in routers/trials.py and the field defaults of TrialDetail in schemas.py. The rest of the note was not re-read."
   details: "STA-1624: the trial detail's grading_actions=false returns the regrade fields at their defaults; it does not leave them out."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T05:43:51.251955Z"
+  kind: reread
+  status: pass
+  method: "Read the rows After the end and A regrade against LogOf and StreamedLog in live-log.tsx, regradeFiles and hasLog in workbench.tsx, and _log_trial in trial_artifacts.py. The rest of the note was not re-read."
+  details: "STA-1624, review round 1: an ended regrade's file list decides whether the task page has its log tab, a file list that cannot be read shows its error with Retry, and the browser skips the layout of a log's blocks that are out of view."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T05:43:53.031240Z"
+  kind: reread
+  status: pass
+  method: "Read the Live log tab bullet's sentences on the blocks, the file list and a regrade against LogBlock, LogText and LogOf in live-log.tsx, regradeFiles, hasLog and opensOnLog in workbench.tsx, and retry_of_trial_id in routers/jobs.py. The rest of the note was not re-read."
+  details: "STA-1624, review round 1: an ended regrade's file list decides whether the task page has its log tab, a file list that cannot be read shows its error with Retry, and the browser skips the layout of a log's blocks that are out of view."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T05:43:55.014308Z"
+  kind: reread
+  status: pass
+  method: "Read the lines on the Workbench guide's Live log section against the live log paragraphs of docs_seed/workbench.json. The rest of the note was not re-read."
+  details: "STA-1624, review round 1: an ended regrade's file list decides whether the task page has its log tab, a file list that cannot be read shows its error with Retry, and the browser skips the layout of a log's blocks that are out of view."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T05:45:13.754578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for client.ts, PlatformJob, JobSubmissionRead, retry_of_trial_id and regrade: the note names client.ts for a relay wire field and JobSubmissionRead for sampling and load settings, and never this field. The note was not re-read."
+  details: "STA-1624, review round 1: client.ts reads the job's retry_of_trial_id, which the API already sent, as PlatformJob.retryOfTrialId."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T05:45:16.717228Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for client.ts, PlatformJob, JobSubmissionRead, retry_of_trial_id and regrade: client.ts is only in the sources list, and the regrade passages are about QA selections and evidence, never this field. The note was not re-read."
+  details: "STA-1624, review round 1: client.ts reads the job's retry_of_trial_id, which the API already sent, as PlatformJob.retryOfTrialId."

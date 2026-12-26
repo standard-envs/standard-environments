@@ -58,7 +58,7 @@ import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
-import { fetchTrialTraces, tracesQueryKey } from "@/data/trial-stream";
+import { fetchTrialTraces, taskLogOf, tracesQueryKey } from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import type { RunLaunchRequest } from "@/data/run-setup";
@@ -263,8 +263,13 @@ export function Workbench({
   const [liveJob, setLiveJob] = useState<string>();
   if (run.job && !sourceJobTerminal && liveJob !== run.job.id) setLiveJob(run.job.id);
   const logEmpty = emptyJob !== undefined && emptyJob === run.job?.id;
-  const opensOnLog = Boolean(task?.liveLog) && !logEmpty && !(runHasError && liveJob === run.job?.id);
-  // The Retry control's slow read waits for a team's file list, except on a failed run that opens on Logs, which asks for none.
+  // A regrade's log is the graded run's, which another version may have named, so once it has ended its file list decides;
+  // a list that could not be read keeps the tab, which says so and offers Retry.
+  const regradeTrial = sourceJobTerminal && run.job?.retryOfTrialId ? retainedTrial : undefined;
+  const regradeFiles = useQuery({ ...teamTracesQuery(regradeTrial ?? "", identity.userId), enabled: Boolean(regradeTrial) });
+  const hasLog = regradeFiles.data ? taskLogOf(regradeFiles.data) !== undefined : regradeFiles.errorUpdateCount > 0 || Boolean(task?.liveLog);
+  const opensOnLog = hasLog && !logEmpty && !(runHasError && liveJob === run.job?.id);
+  // The Retry control's slow read waits for a team's file list, except on a failed run that opens on Logs, which need not wait.
   const listFirst = Boolean(retainedTrial && sourceJobTerminal && isTeamTrial && (opensOnLog || !runHasError));
   const teamList = useQuery({ ...teamTracesQuery(retainedTrial ?? "", identity.userId), enabled: listFirst });
   // Fetched is answered or refused at least once, so a re-read after a failure never takes the control away.
@@ -666,13 +671,13 @@ export function Workbench({
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
               key={run.job?.id}
-              reopenKey={`${runHasError}:${logEmpty}`}
+              reopenKey={`${runHasError}:${logEmpty}:${hasLog}`}
               initialTabId={opensOnLog ? "wb-live-log" : runHasError ? "wb-logs" : undefined}
               layout={workbenchLayout}
               slot="run"
               resources={resources}
               additionalTabs={run.job ? [
-                ...(task.liveLog ? [{
+                ...(hasLog ? [{
                   id: "wb-live-log",
                   title: sourceJobTerminal ? "Combined log" : "Live log",
                   staysOpen: loggedJob === run.job.id,
