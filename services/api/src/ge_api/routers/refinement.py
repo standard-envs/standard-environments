@@ -72,6 +72,7 @@ from ge_api.services.workflow_events import (
     WorkflowEventsRead,
     read_events,
 )
+from ge_api.services.workflow_repositories import GithubRepositoryId
 from ge_core.models.credential import CredentialShapeRejected
 
 router = APIRouter(
@@ -590,6 +591,7 @@ async def refine_run(
 class CustomRefinement(RunPressed):
     """A run and what the person typed; `id` is one for each opening of the form."""
 
+    lane: TraceLane
     id: UUID
     goal: Typed
     wrong: Typed
@@ -641,11 +643,11 @@ async def start_custom_refinement(
         # Review note: the repository is looked up first on purpose. With neither it
         # nor the run there, either refusal is true, and Start is off without one.
         try:
-            source, folder = await linked_repository(session, workflow_id)
+            source, folder = await linked_repository(session, workflow_id, sent.lane)
         except RefinementRefused:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                "Link a repository to this workflow first.",
+                "Link a repository to this lane first.",
             ) from None
         return {
             **await _run_facts(session, workflow_id, sent),
@@ -1113,13 +1115,13 @@ async def _eval_press(
 
 
 class EvalDecision(BaseModel):
-    """What the owner decides on a task. `repository` is the one the page showed,
-    which a drop can leave out."""
+    """The action and the repository the owner saw when confirming publication."""
 
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["accept", "take", "drop"]
     repository: Text | None = None
+    repository_id: GithubRepositoryId | None = None
 
 
 @router.post(

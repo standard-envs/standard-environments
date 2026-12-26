@@ -58,7 +58,12 @@ from ge_api.services.repo_sources import (
     authorize_source_access,
     authorize_source_write,
 )
-from ge_api.services.workflow_repositories import target_lane
+from ge_api.services.workflow_repositories import (
+    GithubRepositoryId,
+    RepositoryFolder,
+    TargetLane,
+    target_lane,
+)
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
@@ -130,9 +135,31 @@ class NamedRun(BaseModel):
     folder: Text
 
 
+class RepositoryExpectation(BaseModel):
+    """The repository and folder a hosted custom request already checked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    repository_id: GithubRepositoryId
+    folder: RepositoryFolder
+
+
+def _check_expected(
+    expected: RepositoryExpectation | None, repository_id: int, folder: str
+) -> None:
+    """Refuse a selected target that differs from the caller's expectation."""
+    if expected is not None and (expected.repository_id, expected.folder) != (
+        repository_id,
+        folder,
+    ):
+        raise RefinementRefused(
+            "repository_changed",
+            "the repository or folder changed since this request was made",
+        )
+
+
 class JobAdmission(BaseModel):
-    """What the service asks the app to admit. It names no repository: the app takes
-    the one the workflow's owner linked."""
+    """The job the service asks the app to admit on its authorized target."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -142,7 +169,9 @@ class JobAdmission(BaseModel):
     user_id: Text
     workflow_id: UUID
     #: The lane whose settings the round runs with; empty for one without a lane.
-    lane: Annotated[str, Field(pattern=r"^[^\x00]*$")]
+    lane: TargetLane
+    #: The target already checked by a custom start, when provided by the service.
+    expected_repository: RepositoryExpectation | None = None
     machine_type: Text
     #: The Google Batch job the service will create, by its own id and region.
     batch_job: Annotated[CloudId, AfterValidator(_not_the_apps_own)]
@@ -176,6 +205,12 @@ class RepositoryToken(BaseModel):
     token: str = Field(repr=False)
     repository: str
     default_branch: str
+
+
+class WorkflowRepositoryToken(RepositoryToken):
+    """The read token and GitHub's numeric identity for its selected repository."""
+
+    repository_id: int
 
 
 class Changes(BaseModel):
@@ -387,11 +422,13 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
         organization_id = await admit_launch(session, user_id=asked.user_id)
     except SpendRefused as exc:
         raise RefinementRefused(BALANCE_EXHAUSTED, str(exc)) from exc
-    source, folder = await (
-        linked_repository(session, asked.workflow_id)
-        if started is None
-        else _kept(session, started)
-    )
+    if started is None:
+        source, folder = await linked_repository(session, asked.workflow_id, asked.lane)
+        repository_id = source.github_repo_id
+    else:
+        source, folder = await _kept(session, started)
+        repository_id = started.github_repo_id
+    _check_expected(asked.expected_repository, repository_id, folder)
     connection = _made_for(asked.user_id, source)
     credentials = await choose_credentials(
         session,
@@ -465,8 +502,7 @@ async def _new_round(
     token: str,
     repository: Repository,
 ) -> dict[str, Any]:
-    """The round *asked* starts: on its workflow's linked repository, at the default
-    branch's newest commit."""
+    """Start the round on the selected repository's newest default-branch commit."""
     name, folder = repository.full_name, seen.folder
     try:
         commit = await github.head_commit(token, name, repository.default_branch)
@@ -671,6 +707,7 @@ async def _repeated(
     ) or not await _same_workflow_and_run(session, known, asked):
         raise RefinementRefused("job_taken", "this job was admitted with other details")
     check_running(job)
+    _check_expected(asked.expected_repository, started.github_repo_id, started.folder)
     return AdmittedJob(
         job_id=job.job_id,
         repository_id=started.github_repo_id,
@@ -785,9 +822,10 @@ async def job_token(
             _check_may_write(known)
         return _made_for(known.round.user_id, source)
 
-    return await _fresh_token(
+    _, token = await _fresh_token(
         session, github, f"job {job_id}", look, access, caller_left
     )
+    return token
 
 
 async def workflow_read_token(
@@ -795,22 +833,28 @@ async def workflow_read_token(
     github: GithubApp,
     workflow_id: UUID,
     caller_left: Callable[[], bool],
-) -> RepositoryToken:
-    """A token with no job that reads a workflow's linked repository and lists its pull
-    requests: the service asks its visibility and whether the last round was merged."""
+    *,
+    lane: str = "",
+    expected_repository: RepositoryExpectation | None = None,
+) -> WorkflowRepositoryToken:
+    """A token to read the selected workflow or lane repository and list its pulls."""
 
     async def look() -> _MadeFor:
         """The linked repository, while the workflow's owner is active."""
-        source, _ = await linked_repository(session, workflow_id)
+        source, folder = await linked_repository(session, workflow_id, lane)
         owner_id = await session.scalar(
             sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
         )
         if owner_id is None or not await parties_active(session, owner_id):
             raise RefinementRefused("user_inactive", "this account is not active")
+        _check_expected(expected_repository, source.github_repo_id, folder)
         return _made_for(owner_id, source)
 
-    return await _fresh_token(
+    seen, token = await _fresh_token(
         session, github, f"workflow {workflow_id}", look, "pulls", caller_left
+    )
+    return WorkflowRepositoryToken(
+        **token.model_dump(), repository_id=seen.github_repo_id
     )
 
 
@@ -821,7 +865,7 @@ async def _fresh_token(
     look: Callable[[], Awaitable[_MadeFor]],
     access: TokenAccess,
     caller_left: Callable[[], bool],
-) -> RepositoryToken:
+) -> tuple[_MadeFor, RepositoryToken]:
     """A new token made from what *look* finds, given out only when it finds the same
     after GitHub answered and the caller is still there to receive it."""
 
@@ -836,8 +880,7 @@ async def _fresh_token(
         if caller_left():
             raise RefinementRefused("caller_left", "the caller hung up")
 
-    _, made = await _look_ask_look(session, github, asked_for, look, ask, fit)
-    return made
+    return await _look_ask_look(session, github, asked_for, look, ask, fit)
 
 
 async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> None:

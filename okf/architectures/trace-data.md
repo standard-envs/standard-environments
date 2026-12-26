@@ -706,8 +706,10 @@ names no account answers 204 and creates no grant.
 [ADR-0088](../adrs/adr-0088-workflow-repository-link.md)). It is null while
 `GE_API_REFINEMENT_SERVICE_URL` is empty. Otherwise its `repository` is null or the
 linked repository's name, the folder (empty for the whole repository), when it was
-linked and, for the owner only, `source_id`. The owner sets the link with
+linked and, for the owner only, `source_id`. Its `lane_repositories` maps explicitly
+linked lanes to the same fields. The owner sets the link with
 `PUT /workflows/{id}/repository` and removes it with `DELETE` on the same path. Both
+take an optional `?lane=<name>`. Omitted or empty selects the workflow-wide link. Both
 answer 404 to everyone else and while the setting is empty. `PUT` takes only a
 repository the caller connected, and an admin gets no exception. It locks the
 workflow, then the source `FOR KEY SHARE`, so a source being removed at that moment is
@@ -758,8 +760,10 @@ it returns 503 for the whole read. The route answers 404 when the service URL is
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
 STA-1397 adds `GET /refinement/evals/{id}/reasons`, `.../tasks/{task}/files` (with `?path=` for
 one file's text) and `.../target`, the repository a task would go to and whether it is public.
-`POST /refinement/evals/{id}/tasks/{task}/decision` `{action, repository}` accepts, takes or drops
+`POST /refinement/evals/{id}/tasks/{task}/decision` accepts, takes or drops
 a task, for a signed-in browser alone, and then queues the person's `refinement_evals` notice.
+Alongside the action, it forwards `repository` and a positive integer `repository_id`
+when supplied. The current browser continues to send the name on Accept and Take.
 `accept` and `take` start a machine, so the app puts no time limit on the service's answer.
 
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
@@ -843,9 +847,9 @@ workflow, as a round's plan is read: those going or waiting and the newest, or w
 one's id, the older ones a page at a time. The app adds each run's own name, in one read. `POST`
 to the same address is a press under the rule above, with no limit of the app's on its call.
 The browser sends an id for this opening of the form, the lane, the run's folder and the typed
-`goal`, `wrong` and `notes`; the app adds the run's id and times and the linked repository's id
-and folder from its own rows, and refuses with 409 where none is linked. The app stores none of
-the text. The workflow's page lists them under Custom refinements and
+`goal`, `wrong` and `notes`. The app adds the run's id and times and its lane's linked
+GitHub repository ID and folder. A missing lane link answers 409 even when the workflow-wide
+link exists. The app stores none of the text. The workflow's page lists them under Custom refinements and
 `/tasks/workflows/{id}/refine` is the form, which keeps what was typed in the tab.
 
 Workflows navigate across four addresses (STA-1612): the list on `/tasks?section=workflows`

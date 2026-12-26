@@ -39,8 +39,8 @@ decision 6 says. Updated on 2026-12-26 for
 [STA-1635](https://linear.app/standard-environments/issue/STA-1635) (part of
 [STA-1619](https://linear.app/standard-environments/issue/STA-1619)) to add explicit
 per-lane link storage (`workflow_lane_repositories`) and exact-scope lookup behind the
-existing services; API route wiring, job callers, hosted adapters and UI follow
-separately.
+existing services. STA-1637 wires the API and admission. STA-1638 and STA-1639 carry
+the scope through the hosted adapter and the UI.
 
 ## Context
 
@@ -60,7 +60,7 @@ files a workflow's rounds are about.
    and cascade foreign keys from `trace_folders` and `repo_sources`. An empty folder is
    the whole repository. Linking again replaces that scope's link. An omitted or empty
    lane targets `workflow_repositories`; any other lane string is validated with
-   `clean_lane` (rejecting supplied whitespace or invalid names before selecting a
+   `clean_lane` (rejecting whitespace-only values and invalid names before selecting a
    table) and targets `workflow_lane_repositories` alone. A lane with no row in
    `workflow_lane_repositories` — absent, unlinked or disconnected — has no repository
    and never falls back to `workflow_repositories` or any other source. Sending data
@@ -73,7 +73,9 @@ files a workflow's rounds are about.
    at admission and token minting.
 3. **Readers see the name, not the connection.** Someone the workflow is shared with
    sees the repository's name and folder for workflow and lane links alike. The
-   connection's id (`source_id`) goes to the owner only.
+   connection's id (`source_id`) goes to the owner only. The folder detail sends
+   `refinement.repository` for the workflow-wide link and `refinement.lane_repositories`
+   keyed by lane. The owner can add `?lane=<name>` to both repository mutation routes.
 4. **Saving does not ask GitHub.** It checks the owner and the folder's form: every
    part has a name, and none is `.` or `..`. The branch moves after saving anyway, so
    whether the folder exists is a question for the round.
@@ -85,8 +87,9 @@ files a workflow's rounds are about.
    connection.
 6. **A round picks its commit once.** The link stores no commit. When a round starts,
    the app reads the newest commit of the default branch, and every job of that round
-   uses it. The app takes the repository and folder from the link, never from the
-   service's request. A push between two rounds changes what the next one starts from.
+   uses it. The app selects the repository and folder from the exact scope. A service
+   request can state which target it expects, and the app checks it against its own
+   rows. A push between two rounds changes what the next one starts from.
 
 ## What happens to the link
 

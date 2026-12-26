@@ -93,6 +93,10 @@ STA-1139 (2026-12-22) adds two `write` operations tagged `workflows`, `POST /wor
 
 STA-1611 (2026-12-25) adds `GET /workflows/{workflow_id}/lanes`, tagged `workflows`: `page-read` because `web/src/data/workflow-runs-client.ts` calls it, though no page uses it yet.
 
+STA-1637 adds an optional `lane` to both repository writes, explicit lane links to
+the trace-folder detail read, and an optional numeric repository ID to the eval decision
+request. The [trace data model](trace-data.md) describes the request and response fields.
+
 STA-473 (2026-12-05) adds seven operations tagged `mcp-catalog`; since STA-475 (2026-12-07) `web/src/data/mcp-catalog-client.ts` calls the six read routes, so the list, detail and tree reads are `page-read`, the file and archive reads stay `file-or-stream` with `files` listed, and the admin push `POST /mcp-catalog/servers` stays `write` with empty `files`. [MCP server catalogue](mcp-catalog.md)
 
 STA-65 (2026-12-07) adds eight operations tagged `organizations`: two reads and six `write`. STA-830 (2026-12-12) adds a seventh write, `POST /organizations/invitations/{invitation_id}/decline`; STA-1061 slice 1.12 (2026-12-23) removed all but `GET /organizations`. In the web app (STA-1061 slice 1.4), `web/src/data/organizations-client.ts` now calls only `GET /organizations` (`page-read`, used by Evaluations via `useBillingOrganizations`), while the Settings Organizations panel and its member/invitation/admin client helpers are removed. [Billing organizations](organizations.md) STA-1061 slice 1.7 (2026-12-23) removed the nine `/admin/compute-usage` operations. [Compute usage](compute-usage-metering.md)

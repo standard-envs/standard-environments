@@ -266,7 +266,11 @@ async def test_the_target_claims_the_callers_own_workflows_a_claim_at_a_time(
     world.store.rows.append(
         TraceFolderShare(folder_id=ADMINS_WORKFLOW, user_id=OWNER.user_id)
     )
-    found = {"repository": "example-org/notes", "visibility": "private"}
+    found = {
+        "repository": "example-org/notes",
+        "repository_id": 47,
+        "visibility": "private",
+    }
     replies = [
         httpx.Response(404, json={"error": "not_found"}),
         httpx.Response(200, json=found),
@@ -298,9 +302,13 @@ async def test_no_other_read_passes_a_409_on(world: Presses) -> None:
     assert answer.status_code == 503
 
 
-@pytest.mark.parametrize("sent", [ACCEPT, {"action": "drop"}], ids=["accept", "drop"])
+@pytest.mark.parametrize(
+    "sent",
+    [ACCEPT, ACCEPT | {"repository_id": 47}, {"action": "drop"}],
+    ids=["accept-legacy", "accept-with-id", "drop"],
+)
 async def test_a_decision_goes_as_confirmed_and_the_owners_pages_hear_of_it(
-    world: Presses, sent: dict[str, str]
+    world: Presses, sent: dict[str, str | int]
 ) -> None:
     """Break: a repository other than the confirmed one sent, or a page left unread."""
     world.answer = lambda _request: httpx.Response(200, json=DOCUMENT)
@@ -320,6 +328,15 @@ async def test_a_decision_goes_as_confirmed_and_the_owners_pages_hear_of_it(
     )
     assert (answer.status_code, answer.json()) == (200, DOCUMENT)
     assert world.store.log == ["call", *TOLD]
+
+
+@pytest.mark.parametrize("value", [True, "47", 0, -1])
+async def test_a_nonpositive_or_noninteger_repository_id_is_not_forwarded(
+    world: Presses, value: bool | str | int
+) -> None:
+    """Invalid GitHub IDs do not reach the hosted decision service."""
+    answer = await world.press(OWNER, DECIDE, ACCEPT | {"repository_id": value})
+    assert (answer.status_code, world.calls) == (422, [])
 
 
 @pytest.mark.parametrize(

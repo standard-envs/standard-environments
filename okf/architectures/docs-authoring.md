@@ -281,7 +281,9 @@ Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) say
 shows only where the refinement service is turned on and that only the workflow's owner
 changes it. It covers picking a folder or the whole repository, a file list GitHub cuts
 short, what removes the link, the reasons shown when folders cannot be listed, and the
-`PUT` and `DELETE` requests. `test_docs_seed_content.py` holds its labels and messages to
+`PUT` and `DELETE` requests. STA-1637 adds the optional lane query and explains which
+repository fields folder detail returns to owners and shared viewers.
+`test_docs_seed_content.py` holds its labels and messages to
 the page's and the API's code.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
 `/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's

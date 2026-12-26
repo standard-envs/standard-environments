@@ -48,6 +48,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1441"
   - "https://linear.app/standard-environments/issue/STA-1646"
   - "https://linear.app/standard-environments/issue/STA-1431"
+  - "https://linear.app/standard-environments/issue/STA-1637"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -95,12 +96,17 @@ another: every job's machine runs as the same Google account.
    ([ADR-0046](adr-0046-prepaid-launch-gate.md)), and that every role has a credential it
    can use (decision 10). A refusal records nothing. The lane belongs to the round, so a
    job with another lane cannot join it.
-2. **The app chooses the repository and commit.** The service never names either. A
-   round's first job fixes the linked repository, the folder and the default branch's
-   newest commit, and the round's other jobs get the same ones. Unlinking the workflow, or
-   linking it elsewhere, changes the next round only. Every new job asks GitHub again
+2. **The app chooses the repository and commit.** A round's first job fixes the
+   repository and folder explicitly linked to its lane, or to the workflow when the lane
+   is empty, and the default branch's newest commit. Its other jobs use the pin.
+   Changing or clearing a link changes the next round only. Every new job asks GitHub again
    whether the App is installed and the person may read the round's repository. If not, or
    once the repository is disconnected, the job is refused before a machine starts.
+   Custom requests can provide `expected_repository` with the positive numeric GitHub
+   `repository_id` and `folder` chosen when the app forwarded the start. Admission
+   compares the pair against the authorized link for a new round and the pin for a
+   stored round, including when the round is stored by another request. A mismatch
+   answers `409 repository_changed`.
 3. **Asking again is safe.** The same job with the same details gets the same answer.
    With any other detail it is refused, so a second key cannot take a job over.
 4. **Each job has a key of its own.** The app stores its SHA-256, and a job sends the key
@@ -119,7 +125,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/session`: keep a session of its agents for the admins ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
-   | `POST /workflows/{id}/github-token`: read token that lists pull requests, no job | yes | no |
+   | `POST /workflows/{id}/github-token`: read token for the selected scope, with pull access | yes | no |
    | `POST /workflows/{id}/agent`: the CLI, model and effort its owner picked | yes | no |
    | `POST /notices`: something of a person's changed | yes | no |
    | `POST /jobs/{id}/notices`: something the job works on changed | yes | its own |
@@ -127,6 +133,9 @@ another: every job's machine runs as the same Google account.
    The service's account can act for every owner: it can start a job for any of them and
    get tokens for the repository they linked. That access is on trust; no approval by the
    owner is asked for here. The app does not start when both settings name one account.
+   The workflow token route takes an optional JSON body with `lane` and
+   `expected_repository`. An omitted or empty lane selects the workflow-wide link.
+   The result includes the numeric GitHub `repository_id`.
 6. **Tokens are for one repository and never stored.** A job says whether it will read or
    write, and gets no more than that. A job admitted only to read never gets a token that
    can push, and no job does once the workflow is deleted; reading goes on until the job
@@ -142,8 +151,8 @@ another: every job's machine runs as the same Google account.
    | The account it is for | active | active, and the same account |
    | The job, on a job's route | admitted, not ended, in time, its key fits | the same checks |
    | The right to push, for a write token | admitted to write, workflow not deleted | the same checks |
-   | The workflow's link, on the workflow's route | there | there, to the same repository |
-   | The workflow's link, for a round's first job | there | there, to the same repository and folder |
+   | The selected link, on the workflow token route | there, matches any expected pair | same repository, still matches any expected pair |
+   | The selected link, for a round's first job | there, matches any expected pair | same repository and folder, or an authorized pin that fits the request |
    | The round, for a new job | none yet, or stored | the same, or stored meanwhile by another job: its folder and commit then count |
    | The credential each role runs on, for a new job | chosen | the same one |
    | The repository's connection | there; for a job, the one its round fixed | the same one, for the same repository |
@@ -151,8 +160,8 @@ another: every job's machine runs as the same Google account.
    | The GitHub user whose access is asked about | read from the connection | the same one |
 
    Between the looks GitHub says whether the App is installed and whether that user may
-   read the repository, or push to it for a write token. A caller refused because the
-   connection changed hears `disconnected` and may ask again. A change that lands after
+   read the repository, or push to it for a write token. A changed connection that still
+   matches any expected pair answers `disconnected`. A change that lands after
    the second look, or on GitHub after its answer, does not reach the token on its way:
    nothing in the app ends it, and GitHub does an hour after it was made.
 
