@@ -84,7 +84,7 @@ class ModuleBoundary extends Component<
   }
 }
 
-/** Notify the page after a resolved module commits; Suspense holds this until the code draws. */
+/** Notify the page once the module or its fallback card commits; Suspense holds it until lazy code draws. */
 function Drawn({ onDrawn }: { onDrawn?: () => void }) {
   useEffect(() => { onDrawn?.(); }, [onDrawn]);
   return null;
@@ -264,7 +264,7 @@ export interface ModuleHostProps {
   /** Content the host puts under a module in its own tab, by instance id. */
   below?: Readonly<Record<string, ReactNode>>;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
-  /** Called after each mounted module instance has drawn its lazy code. */
+  /** Called once every module the shown slot renders has drawn, including error cards and extra tabs. */
   onModuleDrawn?: () => void;
 }
 
