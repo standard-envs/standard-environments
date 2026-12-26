@@ -1351,7 +1351,13 @@ workflow's `rounds` by id in service order while keeping full round history, and
 `withoutStarts` keeps `tracker` while stripping start actions. `resolvedTrackerOf` joins
 those rows against the same records' filtered rounds by id and, for non-master rounds
 (`kind !== "master"`), to the matching run by exact lane and folder so each row keeps that
-run's `savedAt` even when another run was saved later. The list is read once for
+run's `savedAt` even when another run was saved later. It also parses each lane's optional
+`overrides` list (`name`, `label`, and `value` as string, non-negative integer, or null)
+while ignoring unknown extra fields (STA-1617). `recordsOf` maps an omitted `overrides`
+list (workflow index or older detail) to `null` and preserves a supplied list (including
+`[]`, explicit `0`, and withheld `null` values) in service order without remapping, and
+`withoutStarts`, `switchLane`, and workflow re-reads after lane setting saves keep it as
+supplied. The list is read once for
 the page; each row then re-reads its own workflow on its `refinement:<id>` subject. Only
 the owner gets controls. "Hide the lanes that are off" keeps a lane with a run still
 going, a round still working or a plan waiting for review, and hides nothing before the

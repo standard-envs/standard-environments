@@ -47,11 +47,18 @@ const workflowSchema = z.object({
   group: groupSchema.nullable(),
   actions: z.array(actionSchema),
 });
+/** One explicit lane setting summary; typed or redacted values arrive as null. */
+const laneOverrideSchema = z.object({
+  name: z.string(),
+  label: z.string(),
+  value: z.union([z.string(), z.number().int().nonnegative()]).nullable(),
+});
 const laneSchema = z.object({
   workflow: z.string(),
   name: z.string(),
   on: z.boolean(),
   grouping: z.string(),
+  overrides: z.array(laneOverrideSchema).optional(),
   status: z.string(),
   runs: z.number(),
   open: z.number(),
@@ -499,10 +506,15 @@ export interface RefinementGroup {
   readonly last: { readonly number: number; readonly round: string | null; readonly note: string | null } | null;
 }
 
+/** One explicit lane setting summary from a workflow detail read, in service order. */
+export type RefinementLaneOverride = Readonly<z.infer<typeof laneOverrideSchema>>;
+
 export interface RefinementLane {
   readonly name: string;
   readonly on: boolean;
   readonly grouping: string;
+  /** Safe explicit lane overrides in service order; null when omitted, empty when none to show. */
+  readonly overrides: readonly RefinementLaneOverride[] | null;
   readonly status: string;
   readonly runs: number;
   readonly open: number;
@@ -784,6 +796,7 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
       name: lane.name,
       on: lane.on,
       grouping: lane.grouping,
+      overrides: lane.overrides ?? null,
       status: lane.status,
       runs: lane.runs,
       open: lane.open,
