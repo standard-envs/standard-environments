@@ -278,10 +278,15 @@ def _upload_and_build(
             image_id = str(_field(started, "id"))
         except (httpx.TransportError, ServerError, InvalidResponse) as exc:
             detail = str(exc) or type(exc).__name__
+            finished = (
+                "; if it has already finished, that starts and bills another build"
+                if pull
+                else ""
+            )
             raise _push.PushRefused(
                 f"{detail}; the build may be running on the server and is "
-                "billed for builder time, run the same command again to "
-                "follow it"
+                f"billed for builder time, run the same command again to "
+                f"follow it{finished}"
             ) from exc
         typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)
         try:

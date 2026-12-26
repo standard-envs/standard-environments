@@ -1,7 +1,0 @@
-- note: "okf/architectures/repo-sources.md"
-  by: "agent10/sb-pull-cli"
-  at: "2026-12-25T16:00:56.049000Z"
-  kind: reread
-  status: pass
-  method: "Read okf/architectures/repo-sources.md lines 169-203 against this PR's diff of cli/src/ge_cli/_sandbox.py and cli/tests/test_sandbox.py; the rest of the note was not read."
-  details: "Added se sandbox build --pull: sends pull: true to join a running build or rebuild from the newest base image; without the flag the request is unchanged, and create and run never send pull."
