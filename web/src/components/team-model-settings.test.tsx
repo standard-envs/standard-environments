@@ -1045,3 +1045,153 @@ it("shows disconnected badge without inventing a client gate and hides revoked S
   });
   expect(await screen.findByText("disconnected")).toBeVisible();
 });
+
+it("recovers a rotated alias on 3a-i manual save without showing an owner key, retrying writes, or touching worker", async () => {
+  const credOr = "d55e7ccb-483e-4756-bf4e-2978300f0178";
+  const server = createServer([
+    makeEndpoint({ endpoint_id: EP_1, label: "Studio Box A", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1 })] }),
+    makeEndpoint({ endpoint_id: EP_2, label: "Studio Box B", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_2 })] }),
+  ]);
+  const origFetch = globalThis.fetch;
+  let detailCalls = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (raw.includes(`/settings/endpoints/${EP_1}`) && (init?.method ?? "GET").toUpperCase() === "GET") {
+      detailCalls += 1;
+    }
+    const res = await origFetch(input, init);
+    if (raw.includes("/agents") && !raw.includes("/catalog")) {
+      const payload = await res.json();
+      payload.items = payload.items.map((item: Record<string, unknown>) => ({
+        ...item,
+        model_routes: [{
+          provider: "openrouter",
+          credential_id: credOr,
+          credential_label: "Lab OR",
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", freshness: "fresh", choices: ["vendor/or-model"], models: [{ provider_model_id: "vendor/or-model", harbor_model_name: "openrouter/vendor/or-model", display_name: "OR Model", is_free: false, available: true, efforts: [] }] },
+        }],
+      }));
+      return Response.json(payload);
+    }
+    return res;
+  }));
+  server.hooks.onSampling = (epId, alias, body) => {
+    const row = server.findRow(epId, alias);
+    if (!row) return Response.json({ detail: `Model alias ${alias} not found` }, { status: 404 });
+    const next: Record<string, number | string> = {};
+    for (const [k, v] of Object.entries(body.sampling)) if (v !== null) next[k] = v;
+    row.model.sampling = next;
+    server.rotateAlias(EP_1, MODEL_ID, ALIAS_1_V2);
+    return Response.json(structuredClone(row.model));
+  };
+  renderTeam();
+  await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
+  const panel = await screen.findByRole("region", { name: "Shared model settings" });
+  fireEvent.change(within(panel).getByLabelText("Temperature"), { target: { value: "0.3" } });
+  fireEvent.change(within(panel).getByLabelText("Top-k"), { target: { value: "0" } });
+  fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
+  fireEvent.change(within(panel).getByLabelText("Lanes"), { target: { value: "2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
+  await screen.findByRole("region", { name: "Trial preview" });
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
+  await waitFor(() => {
+    expect(within(panel).getByRole("status")).toHaveTextContent("model not found");
+    expect(panel).toHaveTextContent(ALIAS_1_V2);
+    expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeDisabled();
+  });
+  const route = screen.getByRole("combobox", { name: "grok-build route" }) as HTMLSelectElement;
+  expect(route.value).toBe(`self-hosted:endpoint:${EP_1}`);
+  expect(route.selectedOptions[0]?.textContent).not.toMatch(/OpenRouter|owner's key/i);
+  expect(within(panel).getByLabelText("Temperature")).toHaveValue("0.3");
+  expect(within(panel).getByLabelText("Top-k")).toHaveValue("0");
+  expect(within(panel).getByLabelText("Context length")).toHaveValue(65536);
+  expect(within(panel).getByLabelText("Lanes")).toHaveValue(2);
+  expect(screen.getByRole("button", { name: "Configure worker" })).toHaveTextContent("Task default");
+  expect(server.findRow(EP_2, ALIAS_2)?.model.gateway_alias).toBe(ALIAS_2);
+  expect(server.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+  expect(server.calls.filter((c) => c.method === "POST" && c.path.endsWith("/load"))).toHaveLength(1);
+  expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
+  expect(detailCalls).toBeLessThanOrEqual(1);
+});
+
+it("keeps bound server route during 3a-iv manual load rotation, refreshes once on live event, and requires re-preview", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const server = createServer([
+      makeEndpoint({ endpoint_id: EP_1, label: "Studio Box A", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1 })] }),
+      makeEndpoint({ endpoint_id: EP_2, label: "Studio Box B", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_2 })] }),
+    ]);
+    let progressCalls = 0;
+    server.hooks.onLoad = (epId, alias, body) => {
+      const row = server.findRow(epId, alias);
+      if (row?.model.load_options) {
+        row.model.loaded = true;
+        row.model.context_length = body.context_length;
+        row.model.parallel_slots = body.lanes;
+        row.model.load_options.requested = structuredClone(body);
+      }
+      server.rotateAlias(EP_1, MODEL_ID, ALIAS_1_V2);
+      return Response.json({ state: "loading" }, { status: 202 });
+    };
+    server.hooks.onLoadProgress = () => {
+      progressCalls += 1;
+      return Response.json({ detail: `Model alias ${ALIAS_1} not found` }, { status: 404 });
+    };
+    const origFetch = globalThis.fetch;
+    let detailCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (raw.includes(`/settings/endpoints/${EP_1}`) && !raw.includes("/models/") && (init?.method ?? "GET").toUpperCase() === "GET") {
+        detailCalls += 1;
+      }
+      return origFetch(input, init);
+    }));
+    renderTeam();
+    await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
+    const panel = await screen.findByRole("region", { name: "Shared model settings" });
+    fireEvent.change(within(panel).getByLabelText("Temperature"), { target: { value: "0.3" } });
+    fireEvent.change(within(panel).getByLabelText("Top-k"), { target: { value: "0" } });
+    fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
+    fireEvent.change(within(panel).getByLabelText("Lanes"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
+    await screen.findByRole("region", { name: "Trial preview" });
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
+    await waitFor(() => {
+      expect(server.calls.some((c) => c.method === "POST" && c.path.endsWith("/load"))).toBe(true);
+      expect(streamSubjects()).toContain(`endpoints:${USER_ID}`);
+      expect((panel.querySelector("button[type='submit']") as HTMLButtonElement | null)?.textContent).toBe("Saving…");
+    });
+    const duringRoute = screen.getByRole("combobox", { name: "grok-build route" }) as HTMLSelectElement;
+    expect(duringRoute.value).toBe(`self-hosted:endpoint:${EP_1}`);
+    expect(duringRoute.selectedOptions[0]?.textContent).not.toMatch(/OpenRouter|owner's key/i);
+
+    await act(async () => {
+      markReady();
+      emitChange([`endpoints:${USER_ID}`]);
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+    await waitFor(() => {
+      expect(within(panel).getByRole("status")).toHaveTextContent(`Model alias ${ALIAS_1} not found`);
+      expect(panel).toHaveTextContent(ALIAS_1_V2);
+      expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeDisabled();
+    });
+    expect(progressCalls).toBe(4);
+    expect(detailCalls).toBeLessThanOrEqual(1);
+    expect(server.calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+    expect(server.calls.filter((c) => c.method === "POST" && c.path.endsWith("/load"))).toHaveLength(1);
+    expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
+    expect(server.findRow(EP_2, ALIAS_2)?.model.gateway_alias).toBe(ALIAS_2);
+    expect(screen.getByRole("button", { name: "Configure worker" })).toHaveTextContent("Task default");
+    expect(within(panel).getByLabelText("Temperature")).toHaveValue("0.3");
+    expect(within(panel).getByLabelText("Top-k")).toHaveValue("0");
+    expect(within(panel).getByLabelText("Context length")).toHaveValue(65536);
+    expect(within(panel).getByLabelText("Lanes")).toHaveValue(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
