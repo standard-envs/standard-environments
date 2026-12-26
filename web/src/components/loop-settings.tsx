@@ -15,15 +15,14 @@ import {
   type SettingPlace,
   type SettingSaver,
 } from "@/components/workflow-setting-field";
-import {
-  fetchRefinementSettings,
-  refinementKeys,
-  saveRefinementSetting,
-  type AgentPick,
-} from "@/data/refinement-client";
+import { fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick } from "@/data/refinement-client";
 import type { LinkedRepository, TraceFolderDetail } from "@/data/traces-client";
+import { onAccountChange } from "@/lib/early-mint";
+import { useIdentity } from "@/lib/identity";
+import * as identityStore from "@/lib/identity-store";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { SITE_NAME } from "@/lib/site";
+import { isViewerClientRetired } from "@/lib/viewer-cache";
 
 /** Per-scope save coordinator shared across remounts of the same viewer, workflow and lane. */
 interface ScopeCoordinator {
@@ -40,8 +39,18 @@ interface ScopeCoordinator {
   readonly listeners: Set<(savedNow: boolean) => void>;
 }
 
+/** Minimal non-secret agent-save lifecycle shared across QueryClient replacements for one viewer scope. */
+interface ScopeLifecycle {
+  pendingAgentBatches: number;
+  interrupted: boolean;
+  readonly views: Set<(interrupted: boolean) => void>;
+}
+
 /** Per-QueryClient map of scope coordinators, isolated by viewer, workflow and lane. */
 const SCOPE_COORDINATORS = new WeakMap<QueryClient, Map<string, ScopeCoordinator>>();
+/** Per-scope lifecycle surviving QueryClient replacement (viewer/workflow/lane key; no values or secrets). */
+const SCOPE_LIFECYCLES = new Map<string, ScopeLifecycle>();
+const INTERRUPTED_NOTICE = "Account changed during a save; review the current settings and choose again.";
 
 /** Return the coordinator map for *client*, creating one on first use. */
 function scopesFor(client: QueryClient): Map<string, ScopeCoordinator> {
@@ -53,23 +62,41 @@ function scopesFor(client: QueryClient): Map<string, ScopeCoordinator> {
   return map;
 }
 
+/** Return the cross-client lifecycle for *scopeKey*, creating one on first use. */
+function lifecycleFor(scopeKey: string): ScopeLifecycle {
+  let life = SCOPE_LIFECYCLES.get(scopeKey);
+  if (!life) {
+    life = { pendingAgentBatches: 0, interrupted: false, views: new Set() };
+    SCOPE_LIFECYCLES.set(scopeKey, life);
+  }
+  return life;
+}
+
+/** Drop an idle lifecycle once no in-flight batches, interruption flag or mounted views remain. */
+function pruneLifecycle(scopeKey: string): void {
+  const life = SCOPE_LIFECYCLES.get(scopeKey);
+  if (life && life.pendingAgentBatches === 0 && !life.interrupted && life.views.size === 0) {
+    SCOPE_LIFECYCLES.delete(scopeKey);
+  }
+}
+
 /** Return the shared coordinator for *(client, scopeKey)*, creating one on first use. */
 function coordinatorFor(client: QueryClient, scopeKey: string): ScopeCoordinator {
   const map = scopesFor(client);
   let scope = map.get(scopeKey);
   if (!scope) {
     scope = {
-      chains: new Map<string, Promise<void>>(),
+      chains: new Map(),
       nextBatchId: 0,
       pendingCliBatchId: null,
       pendingModelBatchId: null,
-      failedBatchFields: new Map<number, Set<string>>(),
+      failedBatchFields: new Map(),
       suppressedRepair: false,
       inflight: 0,
       failed: {},
       versions: {},
-      dirty: new Set<string>(),
-      listeners: new Set<(savedNow: boolean) => void>(),
+      dirty: new Set(),
+      listeners: new Set(),
     };
     map.set(scopeKey, scope);
   }
@@ -79,11 +106,8 @@ function coordinatorFor(client: QueryClient, scopeKey: string): ScopeCoordinator
 /** Drop an idle coordinator once no listeners, chains, refusals or suppressed repair remain. */
 function pruneCoordinator(client: QueryClient, scopeKey: string, scope: ScopeCoordinator): void {
   if (
-    scope.chains.size === 0 &&
-    scope.listeners.size === 0 &&
-    !scope.suppressedRepair &&
-    Object.keys(scope.failed).length === 0 &&
-    scope.dirty.size === 0
+    scope.chains.size === 0 && scope.listeners.size === 0 && !scope.suppressedRepair &&
+    Object.keys(scope.failed).length === 0 && scope.dirty.size === 0
   ) {
     scopesFor(client).delete(scopeKey);
   }
@@ -110,18 +134,12 @@ function drawnElsewhere(name: string, lane: string | undefined): boolean {
 
 /** Format the target phrase of the card's summary line from the app's linked repository only. */
 function targetSummary(repository: LinkedRepository | null): string {
-  if (repository) {
-    return repository.folder ? `Target ${repository.full_name} / ${repository.folder}` : `Target ${repository.full_name}`;
-  }
-  return "No target: runs wait";
+  if (!repository) return "No target: runs wait";
+  return repository.folder ? `Target ${repository.full_name} / ${repository.folder}` : `Target ${repository.full_name}`;
 }
 
 /** Dev's collapsible Loop settings card for a workflow or one of its lanes. */
-export function LoopSettingsCard({ folder, userId, lane }: {
-  folder: TraceFolderDetail;
-  userId: string;
-  lane?: string;
-}) {
+export function LoopSettingsCard({ folder, userId, lane }: { folder: TraceFolderDetail; userId: string; lane?: string }) {
   // Updated in layout effect (before child passive unmount cleanup) so a viewer switch never flushes
   // the previous viewer's debounced edits under the next viewer's session.
   const activeViewerRef = useRef(userId);
@@ -130,7 +148,6 @@ export function LoopSettingsCard({ folder, userId, lane }: {
   }, [userId]);
   /** Return the viewer currently mounted in this card so unmount cleanup detects viewer switches. */
   const currentViewer = useCallback(() => activeViewerRef.current, []);
-  // Scoping by viewer, workflow and lane resets open/closed state, drafts and errors on any scope or viewer change.
   return (
     <LoopSettingsScope
       key={`${userId}\n${folder.folder_id}\n${lane ?? ""}`}
@@ -164,33 +181,71 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
 
   const timersRef = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>>({});
   const mountedRef = useRef(true);
+  const { isDevelopment } = useIdentity();
+  const initialDevUserRef = useRef(isDevelopment ? identityStore.getSnapshot().userId : null);
+  const accountChangedRef = useRef(false);
   const [status, setStatus] = useState<string>(() => statusOf(coordinatorFor(client, scopeKey), false) ?? "");
+  const [interrupted, setInterrupted] = useState<boolean>(
+    () => Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
+  );
+  // Target uses app-owned repository links only; no lane app repository source exists until STA-1639.
+  const scopeRepository = lane ? null : workflowRepository;
+  const [open, setOpen] = useState(() => !scopeRepository || interrupted);
 
-  /** Recompute the single bottom status line from this scope's in-flight, failed and dirty fields. */
+  /** Whether this scope's viewer still matches the active account and non-retired query client. */
+  const viewerStillActive = useCallback(() => {
+    if (currentViewer() !== userId || isViewerClientRetired(client) || accountChangedRef.current) return false;
+    return !isDevelopment || identityStore.getSnapshot().userId === initialDevUserRef.current;
+  }, [client, currentViewer, isDevelopment, userId]);
+
+  /** Recompute the in-card status line and outer interruption banner from this scope's state. */
   const refreshStatus = useCallback((savedNow: boolean) => {
     if (!mountedRef.current) return;
     const next = statusOf(coordinatorFor(client, scopeKey), savedNow);
     if (next !== null) setStatus(next);
+    setInterrupted(Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted));
   }, [client, scopeKey]);
 
   useEffect(() => {
     mountedRef.current = true;
+    const unsubscribeAccount = onAccountChange(() => { accountChangedRef.current = true; });
     const scope = coordinatorFor(client, scopeKey);
     scope.listeners.add(refreshStatus);
+    const life = lifecycleFor(scopeKey);
+    /** Reread settings (cancelling any in-flight pre-commit GET) and surface an interrupted partial batch. */
+    const onLateCommit = (wasInterrupted: boolean) => {
+      if (!viewerStillActive()) return;
+      if (wasInterrupted) {
+        setInterrupted(true);
+        setOpen(true);
+      }
+      // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
+      void client
+        .cancelQueries({ queryKey: refinementKeys.settings(userId, workflowId) }, { silent: true })
+        .then(() => {
+          if (viewerStillActive()) {
+            void client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+          }
+        });
+    };
+    life.views.add(onLateCommit);
     return () => {
       mountedRef.current = false;
+      unsubscribeAccount();
       scope.listeners.delete(refreshStatus);
-      const viewerChanged = currentViewer() !== userId;
+      life.views.delete(onLateCommit);
+      pruneLifecycle(scopeKey);
+      const allowFlush = viewerStillActive();
       const pending = Object.entries(timersRef.current);
       timersRef.current = {};
       for (const [field, entry] of pending) {
         clearTimeout(entry.timer);
-        if (viewerChanged) scope.dirty.delete(field);
-        else entry.flush();
+        if (allowFlush) entry.flush();
+        else scope.dirty.delete(field);
       }
       pruneCoordinator(client, scopeKey, scope);
     };
-  }, [client, currentViewer, refreshStatus, scopeKey, userId]);
+  }, [client, refreshStatus, scopeKey, userId, viewerStillActive, workflowId]);
 
   /** Post one field value and update refusal/dirty state; caller handles queue serialization and reread. */
   const postField = useCallback(async (
@@ -203,19 +258,18 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     try {
       await saveRefinementSetting(workflowId, field, value, lane);
       delete scope.failed[field];
-      if (!timersRef.current[field] && scope.versions[field] === version) {
-        scope.dirty.delete(field);
-      }
-      if (field === "group" || field === "master_start") {
-        void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) });
-        void client.invalidateQueries({ queryKey: refinementKeys.list(userId) });
+      if (!timersRef.current[field] && scope.versions[field] === version) scope.dirty.delete(field);
+      if ((field === "group" || field === "master_start") && !isViewerClientRetired(client)) {
+        const refetchType = viewerStillActive() ? "active" : "none";
+        void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId), refetchType });
+        void client.invalidateQueries({ queryKey: refinementKeys.list(userId), refetchType });
       }
       return true;
     } catch (error) {
       scope.failed[field] = refusalOf(error);
       return false;
     }
-  }, [client, lane, userId, workflowId]);
+  }, [client, lane, userId, viewerStillActive, workflowId]);
 
   /** Serialize one field or agent batch on *queueKey*, enforcing parent dependencies for agent writes. */
   const enqueue = useCallback((
@@ -231,18 +285,12 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
 
     let dependsOn: SaveDependency | undefined;
     if (isAgent) {
-      if (writesCli) {
-        // A fresh CLI change is a root batch and supersedes any older pending model parent.
-        dependsOn = undefined;
-      } else if (writesModel) {
-        if (scope.pendingCliBatchId !== null) {
-          dependsOn = { batchId: scope.pendingCliBatchId, field: "cli" };
-        }
-      } else if (scope.pendingModelBatchId !== null) {
-        dependsOn = { batchId: scope.pendingModelBatchId, field: "model" };
-      } else if (scope.pendingCliBatchId !== null) {
-        dependsOn = { batchId: scope.pendingCliBatchId, field: "cli" };
-      }
+      // Record pending synchronously before dispatch so a fresh remount cannot auto-repair before response.
+      lifecycleFor(scopeKey).pendingAgentBatches += 1;
+      if (writesCli) dependsOn = undefined;
+      else if (writesModel && scope.pendingCliBatchId !== null) dependsOn = { batchId: scope.pendingCliBatchId, field: "cli" };
+      else if (!writesModel && scope.pendingModelBatchId !== null) dependsOn = { batchId: scope.pendingModelBatchId, field: "model" };
+      else if (!writesModel && scope.pendingCliBatchId !== null) dependsOn = { batchId: scope.pendingCliBatchId, field: "cli" };
 
       if (writesCli) {
         scope.pendingCliBatchId = id;
@@ -261,9 +309,10 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
         let ok = true;
         let anySucceeded = false;
         let viewerSwitched = false;
+        let skippedBySwitch: string[] = [];
         const failedFields = new Set<string>();
         try {
-          if (currentViewer() !== userId) {
+          if (!viewerStillActive()) {
             viewerSwitched = true;
             ok = false;
             return;
@@ -275,14 +324,14 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
             return;
           }
           for (let i = 0; i < entries.length; i += 1) {
-            if (currentViewer() !== userId) {
+            if (!viewerStillActive()) {
               viewerSwitched = true;
               ok = false;
+              skippedBySwitch = entries.slice(i).map(([name]) => name);
               break;
             }
             const [field, value] = entries[i];
-            const passed = await postField(scope, field, value);
-            if (passed) {
+            if (await postField(scope, field, value)) {
               anySucceeded = true;
             } else {
               ok = false;
@@ -291,20 +340,37 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               break;
             }
           }
-          if (anySucceeded && currentViewer() === userId) {
-            await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+          if (anySucceeded) {
+            const partialSwitch = viewerSwitched && skippedBySwitch.length > 0;
+            if (isAgent && !viewerSwitched && failedFields.size === 0) {
+              const life = SCOPE_LIFECYCLES.get(scopeKey);
+              if (life) life.interrupted = false;
+            }
+            if (partialSwitch) {
+              lifecycleFor(scopeKey).interrupted = true;
+            }
+            if (viewerStillActive()) {
+              await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+            } else {
+              const views = SCOPE_LIFECYCLES.get(scopeKey)?.views;
+              if (views && views.size > 0) {
+                for (const notify of views) notify(partialSwitch);
+              } else if (!isViewerClientRetired(client)) {
+                await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId), refetchType: "none" });
+              }
+            }
           }
         } finally {
           if (isAgent) {
             if (scope.pendingCliBatchId === id) scope.pendingCliBatchId = null;
             if (scope.pendingModelBatchId === id) scope.pendingModelBatchId = null;
             if (!viewerSwitched) {
-              if (failedFields.has("cli") || failedFields.has("model")) {
-                scope.suppressedRepair = true;
-              } else if (writesModel || (writesCli && !writesModel)) {
-                scope.suppressedRepair = false;
-              }
+              if (failedFields.has("cli") || failedFields.has("model")) scope.suppressedRepair = true;
+              else if (writesModel || (writesCli && !writesModel)) scope.suppressedRepair = false;
             }
+            const life = SCOPE_LIFECYCLES.get(scopeKey);
+            if (life) life.pendingAgentBatches = Math.max(0, life.pendingAgentBatches - 1);
+            pruneLifecycle(scopeKey);
           }
           scope.inflight = Math.max(0, scope.inflight - 1);
           notifyScope(scope, anySucceeded);
@@ -320,7 +386,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     });
     scope.chains.set(queueKey, tracked);
     return id;
-  }, [client, currentViewer, postField, scopeKey, userId, workflowId]);
+  }, [client, postField, scopeKey, userId, viewerStillActive, workflowId]);
 
   const saver = useMemo<SettingSaver>(() => ({
     save: (field, value, wait = 600, onSettled) => {
@@ -328,17 +394,10 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
         clearTimeout(timersRef.current[field].timer);
         delete timersRef.current[field];
       }
-      if (wait === 0) {
-        return enqueue(field, [[field, value]], onSettled, false);
-      }
+      if (wait === 0) return enqueue(field, [[field, value]], onSettled, false);
       /** Dispatch this debounced save on its queue and inform the field when settled. */
-      const fire = () => {
-        enqueue(field, [[field, value]], onSettled, false);
-      };
-      const timer = setTimeout(() => {
-        delete timersRef.current[field];
-        fire();
-      }, wait);
+      const fire = () => { enqueue(field, [[field, value]], onSettled, false); };
+      const timer = setTimeout(() => { delete timersRef.current[field]; fire(); }, wait);
       timersRef.current[field] = { timer, flush: fire };
       return 0;
     },
@@ -354,9 +413,13 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     },
     agentState: () => {
       const scope = coordinatorFor(client, scopeKey);
+      const life = SCOPE_LIFECYCLES.get(scopeKey);
       return {
-        hasPendingParent: scope.pendingCliBatchId !== null || scope.pendingModelBatchId !== null,
-        suppressedRepair: scope.suppressedRepair,
+        hasPendingParent:
+          scope.pendingCliBatchId !== null ||
+          scope.pendingModelBatchId !== null ||
+          (life?.pendingAgentBatches ?? 0) > 0,
+        suppressedRepair: scope.suppressedRepair || Boolean(life?.interrupted),
       };
     },
     markDirty: (field, dirty) => {
@@ -381,47 +444,27 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   const wfModel = lane ? workflowRows.find((each) => each.name === "model") : undefined;
   const wfEffort = lane ? workflowRows.find((each) => each.name === "effort") : undefined;
 
-  // Target uses app-owned repository links only; no lane app repository source exists until STA-1639.
-  const scopeRepository = lane ? null : workflowRepository;
   const heading = lane ? `Loop settings for ${lane}` : "Loop settings";
   const summaryParts = [
     targetSummary(scopeRepository),
     stopAtRecord ? `stops at ${choiceLabel(stopAtRecord, stopAtRecord.value)}` : null,
     !lane && groupRecord ? `new lanes: ${choiceLabel(groupRecord, groupRecord.value)}` : null,
   ].filter(Boolean);
-  const [open, setOpen] = useState(() => !scopeRepository);
 
   const visibleRows = rows.filter((setting) => !drawnElsewhere(setting.name, lane));
   const targetSetting = visibleRows.find((setting) => setting.name === "target");
 
-  /** Target control for this scope: workflow repository picker at workflow scope, unlinked state on a lane. */
-  const renderTargetControl = () => {
-    if (!lane) {
-      return (
-        <WorkflowRepository
-          workflowId={workflowId}
-          userId={userId}
-          repository={workflowRepository}
-          owned={owned}
-          embedded
-        />
-      );
-    }
-    return <span className="font-mono text-[11px] text-faint">None linked for this lane.</span>;
-  };
-
   // Keep Target and Database as direct keyed siblings in one flat list so pending/503 -> loaded
   // transitions never remount an open repository picker or half-typed database form.
   const targetRow = (
-    <div
-      key="target"
-      role="group"
-      aria-label={targetSetting?.label ?? "Target"}
-      className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3"
-    >
+    <div key="target" role="group" aria-label={targetSetting?.label ?? "Target"} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
       <span className="self-start text-[12px] text-muted">{targetSetting?.label ?? "Target"}</span>
       <div className="min-w-0 space-y-1">
-        {renderTargetControl()}
+        {!lane ? (
+          <WorkflowRepository workflowId={workflowId} userId={userId} repository={workflowRepository} owned={owned} embedded />
+        ) : (
+          <span className="font-mono text-[11px] text-faint">None linked for this lane.</span>
+        )}
         {targetSetting?.help ? <p className="text-[11px] text-muted">{targetSetting.help}</p> : null}
       </div>
     </div>
@@ -437,45 +480,17 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     }
     if (setting.name === "cli" && cliRecord && modelRecord && effortRecord) {
       flatRows.push(
-        <AgentSettingsRows
-          key="agent-trio"
-          cliRecord={cliRecord}
-          modelRecord={modelRecord}
-          effortRecord={effortRecord}
-          wfCli={wfCli}
-          wfModel={wfModel}
-          wfEffort={wfEffort}
-          place={place}
-          saver={saver}
-        />,
+        <AgentSettingsRows key="agent-trio" cliRecord={cliRecord} modelRecord={modelRecord} effortRecord={effortRecord} wfCli={wfCli} wfModel={wfModel} wfEffort={wfEffort} place={place} saver={saver} />,
       );
       continue;
     }
-    if ((setting.name === "model" || setting.name === "effort") && cliRecord && modelRecord && effortRecord) {
-      continue;
-    }
+    if ((setting.name === "model" || setting.name === "effort") && cliRecord && modelRecord && effortRecord) continue;
     const inherited = lane ? workflowRows.find((each) => each.name === setting.name) : undefined;
     if (setting.type === "agent") {
-      flatRows.push(
-        <WorkflowAgentRows
-          key={setting.name}
-          setting={setting}
-          inherited={inherited}
-          place={place}
-          saver={saver}
-        />,
-      );
+      flatRows.push(<WorkflowAgentRows key={setting.name} setting={setting} inherited={inherited} place={place} saver={saver} />);
       continue;
     }
-    flatRows.push(
-      <SettingRow
-        key={setting.name}
-        setting={setting}
-        inherited={inherited}
-        place={place}
-        saver={saver}
-      />,
-    );
+    flatRows.push(<SettingRow key={setting.name} setting={setting} inherited={inherited} place={place} saver={saver} />);
     if (setting.name === "linear") {
       flatRows.push(databaseRow);
       databasePlaced = true;
@@ -489,9 +504,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
         <summary className="cursor-pointer rounded-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
           <div className="inline-flex flex-col gap-0.5 align-top">
             <h2 className="min-w-0 break-words font-mono text-[12px] font-medium">{heading}</h2>
-            {summaryParts.length > 0 ? (
-              <span className="text-[11px] text-muted">{summaryParts.join(" · ")}</span>
-            ) : null}
+            {summaryParts.length > 0 ? <span className="text-[11px] text-muted">{summaryParts.join(" · ")}</span> : null}
           </div>
         </summary>
         <div className="px-4 py-3">
@@ -500,25 +513,24 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               ? `Empty fields use ${folder.name}'s settings, except Target (each lane links its own repository).`
               : "Every lane uses these unless it sets its own on its page, except Target (each scope links its own repository)."}
           </p>
-          {settings.isError ? (
-            <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} />
-          ) : null}
-          {!settings.data && !settings.isError ? (
-            <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p>
-          ) : null}
+          {settings.isError ? <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} /> : null}
+          {!settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
           <div className="divide-y divide-border-soft">{flatRows}</div>
           {status ? (
             <p
               role={status.startsWith("Not saved:") ? "alert" : "status"}
-              className={`mt-2 text-[11.5px] ${
-                status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"
-              }`}
+              className={`mt-2 text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
             >
               {status}
             </p>
           ) : null}
         </div>
       </details>
+      {interrupted ? (
+        <p role="alert" className="px-1 text-[11.5px] text-err">
+          Not saved: {INTERRUPTED_NOTICE}
+        </p>
+      ) : null}
       {owned ? (
         <p className="px-1 text-xs text-muted">
           When your workflow is refined or an eval is made for it, the agents&apos; sessions can also be kept for the

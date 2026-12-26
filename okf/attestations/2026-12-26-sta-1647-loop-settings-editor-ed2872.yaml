@@ -1,35 +1,35 @@
 - note: "okf/architectures/trace-data.md"
   by: "agy/sta-1647-loop-settings-editor"
-  at: "2026-12-26T10:23:12.855906Z"
+  at: "2026-12-26T11:49:21.312853Z"
   kind: reread
   status: pass
-  method: "Read the Loop settings and Sign-in or key paragraphs of okf/architectures/trace-data.md against web/src/components/loop-settings.tsx, workflow-setting-field.tsx, workflow-credential-field.tsx, workflow-database.tsx, workflow-repository.tsx, and workflow-settings.tsx. The rest of the note was not re-read."
-  details: "Updated Loop settings card, unified per-scope ScopeCoordinator, model.instead handling, extras folders, and embedded Database/Target scope rules for STA-1647."
+  method: "Read Loop settings and Sign-in or key paragraphs of okf/architectures/trace-data.md (lines 885-952) against loop-settings.tsx, workflow-setting-field.tsx, workflow-credential-field.tsx, workflow-database.tsx, workflow-repository.tsx, workflow-settings.tsx, and viewer-cache.tsx; the rest of the note was not re-read."
+  details: "Documented LoopSettingsCard, unified ScopeCoordinator, ScopeLifecycle across QueryClient replacement (pendingAgentBatches, interrupted flag, cancelQueries+invalidate on late commit, outer interruption banner), model.instead, extras folders, and embedded Database/Target stability."
 - note: "okf/architectures/docs-authoring.md"
   by: "agy/sta-1647-loop-settings-editor"
-  at: "2026-12-26T10:23:14.757630Z"
+  at: "2026-12-26T11:49:22.841405Z"
   kind: reread
   status: pass
-  method: "Read the Loop settings subsection summary in okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed/tasks.json lines 123-136. The rest of the note was not re-read."
-  details: "Updated Loop settings guide summary for STA-1647 standalone card, ScopeCoordinator, extras repository-root folders, and embedded Database."
-- note: "okf/architectures/trace-data.md"
+  method: "Read Loop settings subsection summary in okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed/tasks.json lines 123-138; the rest of the note was not re-read."
+  details: "Aligned Loop settings guide summary with STA-1647 standalone card, ScopeCoordinator, extras folders, embedded Database, and user-facing prose."
+- note: "okf/architectures/docs-rendering.md"
   by: "agy/sta-1647-loop-settings-editor"
-  at: "2026-12-26T10:47:56.411466Z"
-  kind: reread
-  status: pass
-  method: "Re-read the Loop settings and Sign-in or key paragraphs of okf/architectures/trace-data.md against loop-settings.tsx and workflow-setting-field.tsx after Stop 2 revision on 6c6cc7d52. The rest of the note was not re-read."
-  details: "Documented stable Target/Database flat-list keys across pending/503 loads and userId-keyed LoopSettingsScope preventing cross-viewer replay."
-- note: "okf/architectures/docs-authoring.md"
+  at: "2026-12-26T11:49:24.494304Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/docs-rendering.md with rg for viewer-cache|ViewerQueryClient|ScopedQueryClient (frontmatter line 29 only); the rest of the note was not read."
+  details: "Additive isViewerClientRetired WeakSet helper in web/src/lib/viewer-cache.tsx leaves ViewerQueryClient rendering unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
   by: "agy/sta-1647-loop-settings-editor"
-  at: "2026-12-26T10:47:58.052344Z"
-  kind: reread
-  status: pass
-  method: "Re-read the Loop settings subsection summary in okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed/tasks.json lines 123-136 after Stop 2 revision. The rest of the note was not re-read."
-  details: "Aligned Loop settings guide summary with rewritten user-facing save/refusal prose."
-- note: "okf/architectures/trace-data.md"
+  at: "2026-12-26T11:49:25.989573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/run-outcome-classification.md with rg for viewer-cache|ViewerQueryClient|ScopedQueryClient and read lines 2970-2995; the rest of the note was not read."
+  details: "Additive isViewerClientRetired WeakSet helper in web/src/lib/viewer-cache.tsx leaves ViewerQueryClient and BenchmarkSession behavior unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
   by: "agy/sta-1647-loop-settings-editor"
-  at: "2026-12-26T10:56:28.617632Z"
-  kind: reread
-  status: pass
-  method: "Re-read the Loop settings paragraph of okf/architectures/trace-data.md against loop-settings.tsx enqueue viewer-switch guard. The rest of the note was not re-read."
-  details: "Documented stopping unsent in-flight batch continuations on viewer switch."
+  at: "2026-12-26T11:49:27.538422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/runbooks/workos-auth-foundation.md with rg for viewer-cache|ViewerQueryClient|ScopedQueryClient (frontmatter line 88 only); the rest of the note was not read."
+  details: "Additive isViewerClientRetired WeakSet helper in web/src/lib/viewer-cache.tsx leaves WorkOS auth foundation and ViewerQueryClient scoping unchanged."

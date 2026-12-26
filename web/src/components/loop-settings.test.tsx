@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -5,8 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { agentSettingOf, parseRefinementSettings } from "@/data/refinement-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import type { TraceFolderDetail } from "@/data/traces-client";
+import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
+import { LiveEventsProvider } from "@/lib/live-events";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { ViewerQueryClient } from "@/lib/viewer-cache";
 
 import { LoopSettingsCard } from "./loop-settings";
 
@@ -1748,4 +1752,502 @@ it("aborts unsent model/effort continuations on viewer switch while keeping same
       { path: `${SAVE}/effort`, body: { value: "", lane: "lane-a" } },
     ]),
   );
+});
+
+it("stops writes on real ViewerQueryClient account transition and rereads + surfaces partial batch on owner return", async () => {
+  const user = userEvent.setup();
+  const WF_REAL = "f0000000-0000-4000-8000-000000000091";
+  const SAVE_REAL = `/refinement/workflows/${WF_REAL}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-account", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseCli!: () => void;
+  let activeAccount = USER;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const reads: { account: string; path: string }[] = [];
+  const saves: { account: string; path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      }
+      if (path.includes("/credentials")) {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ account: activeAccount, path, body });
+        if (path === `${SAVE_REAL}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_REAL}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      reads.push({ account: activeAccount, path });
+      const doc = serviceDoc({
+        wfOverrides: {
+          cli: { workflow: WF_REAL, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+          model: { workflow: WF_REAL, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+        },
+      });
+      return new Response(JSON.stringify(doc));
+    }),
+  );
+
+  const wfFolder = (owner: string) => folder({ folder_id: WF_REAL, owner_id: owner });
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={wfFolder(identity.userId)} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+
+  // Pending debounced draft + in-flight CLI batch when switching to another account via ViewerQueryClient.
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByRole("textbox", { name: "Linear" }), { target: { value: "STA-secret" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Agent CLI" }), { target: { value: "codex" } });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } }]);
+
+  activeAccount = otherId.userId;
+  view.rerender(tree(otherId));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+
+  // Other account sees clean state, no alert, and owner's debounced Linear draft was never sent.
+  expect(await screen.findByRole("textbox", { name: "Linear" })).toHaveValue("");
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // In-flight CLI write now commits on server; dependent model/effort writes must NOT fire under other account.
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Owner returns under ViewerQueryClient -> fresh GET rereads partial server state and surfaces interruption.
+  activeAccount = ownerId.userId;
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+  // Auto-repair stayed suppressed so the owner sees and explicitly recovers the partial configuration.
+  expect(saves).toEqual([{ account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } }]);
+  expect(reads.filter((r) => r.account === USER && r.path === SAVE_REAL)).toHaveLength(2);
+
+  // Owner recovers by selecting a compatible model -> notice clears and Saved shows.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(saves).toEqual([
+    { account: USER, path: `${SAVE_REAL}/cli`, body: { value: "codex" } },
+    { account: USER, path: `${SAVE_REAL}/model`, body: { value: "gpt-6.2-sol" } },
+  ]);
+});
+
+it("marks shared-client settings stale without fetching under the new viewer and rereads partial save on owner return", async () => {
+  const user = userEvent.setup();
+  const WF_SHARED = "f0000000-0000-4000-8000-000000000092";
+  const SAVE_SHARED = `/refinement/workflows/${WF_SHARED}/settings`;
+  const OTHER_USER = "user-shared-client-other";
+
+  let releaseCli!: () => void;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const reads: string[] = [];
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      }
+      if (path.includes("/credentials")) {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_SHARED}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_SHARED}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      reads.push(path);
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_SHARED, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_SHARED, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const sharedClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  const { Wrapper } = liveWrapper(sharedClient);
+  const view = render(<LoopSettingsCard folder={folder({ folder_id: WF_SHARED })} userId={USER} />, { wrapper: Wrapper });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_SHARED}/cli`, body: { value: "codex" } }]));
+
+  view.rerender(<LoopSettingsCard folder={folder({ folder_id: WF_SHARED, owner_id: OTHER_USER })} userId={OTHER_USER} />);
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  const readsWhileOther = reads.length;
+
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  // No write and no background reread while the other viewer is active.
+  expect(saves).toEqual([{ path: `${SAVE_SHARED}/cli`, body: { value: "codex" } }]);
+  expect(reads.length).toBe(readsWhileOther);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Owner returns on the same QueryClient -> stale invalidation triggers fresh GET of partial state + alert.
+  view.rerender(<LoopSettingsCard folder={folder({ folder_id: WF_SHARED })} userId={USER} />);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("rereads and surfaces a late partial CLI commit when A returns under keyed ViewerQueryClient before the original POST resolves", async () => {
+  const user = userEvent.setup();
+  const WF_LATE = "f0000000-0000-4000-8000-000000000093";
+  const SAVE_LATE = `/refinement/workflows/${WF_LATE}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-late", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseCli!: () => void;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      }
+      if (path.includes("/credentials")) {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_LATE}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_LATE}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_LATE, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_LATE, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const wfFolder = (owner: string) => folder({ folder_id: WF_LATE, owner_id: owner });
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={wfFolder(identity.userId)} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LATE}/cli`, body: { value: "codex" } }]));
+
+  // Switch A -> B -> A while the original CLI POST is STILL held in flight.
+  view.rerender(tree(otherId));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("claude"));
+
+  // Now the original CLI POST commits on the server -> fresh A mount must reread partial state and show alert,
+  // with zero model/effort continuation and zero automatic repair.
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+  expect(saves).toEqual([{ path: `${SAVE_LATE}/cli`, body: { value: "codex" } }]);
+
+  // Owner explicitly recovers -> alert clears and Saved appears.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(saves).toEqual([
+    { path: `${SAVE_LATE}/cli`, body: { value: "codex" } },
+    { path: `${SAVE_LATE}/model`, body: { value: "gpt-6.2-sol" } },
+  ]);
+});
+
+it("keeps linked-workflow interruption alert visible on return and prevents auto-repair when server commits before POST response", async () => {
+  const user = userEvent.setup();
+  const WF_LINKED = "f0000000-0000-4000-8000-000000000094";
+  const SAVE_LINKED = `/refinement/workflows/${WF_LINKED}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-linked", displayName: "Other", role: "contributor" as const, canReview: false };
+  const linkedRepo = { source_id: "s1", full_name: "org/repo", folder: "", linked_at: "2026-12-25T10:00:00Z" };
+
+  let releaseCli!: () => void;
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_LINKED}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        } else if (path === `${SAVE_LINKED}/model`) {
+          serverModel = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_LINKED, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+              model: { workflow: WF_LINKED, value: serverModel, set: serverModel !== "claude-opus-5-5", inherited_from: serverModel === "claude-opus-5-5" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const wfFolder = (owner: string) => folder({ folder_id: WF_LINKED, owner_id: owner, refinement: { repository: linkedRepo } });
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={wfFolder(identity.userId)} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  // Case 1: Linked workflow (collapsed by default) -> owner opens, starts CLI save, switches A -> B -> CLI commits -> returns to A.
+  const view = render(tree(ownerId));
+  fireEvent.click(view.container.querySelector("summary")!);
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
+
+  view.rerender(tree(otherId));
+  await screen.findByText("Loop settings");
+  act(() => releaseCli());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Owner returns to linked workflow -> alert is visible immediately (card opens AND stays visible even if collapsed).
+  view.rerender(tree(ownerId));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Not saved: Account changed during a save; review the current settings and choose again.",
+  );
+  // Collapsing details still keeps the interruption alert visible outside details.
+  fireEvent.click(view.container.querySelector("summary")!);
+  expect(screen.getByRole("alert")).toBeVisible();
+  fireEvent.click(view.container.querySelector("summary")!);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.unmount();
+
+  // Case 2: Server commits CLI before POST response arrives, while A returns under keyed ViewerQueryClient -> no rogue auto-repair.
+  serverCli = "claude";
+  serverModel = "claude-opus-5-5";
+  saves.length = 0;
+  const view2 = render(tree(ownerId));
+  fireEvent.click(view2.container.querySelector("summary")!);
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
+
+  view2.rerender(tree(otherId));
+  await screen.findByText("Loop settings");
+  serverCli = "codex";
+  view2.rerender(tree(ownerId));
+  fireEvent.click(view2.container.querySelector("summary")!);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(saves.map((s) => s.path)).toEqual([`${SAVE_LINKED}/cli`]);
+
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
+  expect(saves.map((s) => s.path)).toEqual([`${SAVE_LINKED}/cli`]);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("cancels an in-flight pre-commit GET when a late interrupted CLI save settles after A returns", async () => {
+  const user = userEvent.setup();
+  const WF_GET = "f0000000-0000-4000-8000-000000000095";
+  const SAVE_GET = `/refinement/workflows/${WF_GET}/settings`;
+  const ownerId = { userId: USER, displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-other-get", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let releaseCli!: () => void;
+  let releaseStaleGet!: () => void;
+  let holdNextOwnerGet = false;
+  let serverCli = "claude";
+  const saves: { path: string; body: unknown }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_GET}/cli`) {
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+          serverCli = body.value;
+        }
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      if (holdNextOwnerGet) {
+        holdNextOwnerGet = false;
+        const snapshotCli = serverCli;
+        await new Promise<void>((resolve) => {
+          releaseStaleGet = resolve;
+        });
+        return new Response(
+          JSON.stringify(
+            serviceDoc({
+              wfOverrides: {
+                cli: { workflow: WF_GET, value: snapshotCli, set: snapshotCli !== "claude", inherited_from: snapshotCli === "claude" ? "default" : "workflow" },
+              },
+            }),
+          ),
+        );
+      }
+      return new Response(
+        JSON.stringify(
+          serviceDoc({
+            wfOverrides: {
+              cli: { workflow: WF_GET, value: serverCli, set: serverCli !== "claude", inherited_from: serverCli === "claude" ? "default" : "workflow" },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_GET, owner_id: identity.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_GET}/cli`, body: { value: "codex" } }]));
+
+  // Switch A -> B -> A while CLI POST is still held; hold A's pre-commit GET too.
+  view.rerender(tree(otherId));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  holdNextOwnerGet = true;
+  view.rerender(tree(ownerId));
+  await screen.findByText("Loading settings…");
+
+  // CLI commits and triggers cancelRefetch=true fresh GET; then the older pre-commit GET resolves late with "claude".
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
+  act(() => releaseStaleGet());
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  // Stale pre-commit GET must NOT overwrite committed "codex", and interruption alert stays visible.
+  expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex");
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(saves).toEqual([{ path: `${SAVE_GET}/cli`, body: { value: "codex" } }]);
 });
