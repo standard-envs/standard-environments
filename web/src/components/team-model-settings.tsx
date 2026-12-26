@@ -44,6 +44,7 @@ export interface TeamModelSettingEntry {
   readonly endpointSource: string;
   readonly endpointStatus: EndpointStatus;
   readonly model: EndpointModel;
+  readonly aliases: readonly string[];
   readonly mode: "settings" | "load" | "sampling";
   readonly seats: readonly string[];
 }
@@ -72,6 +73,7 @@ export function collectTeamModelSettings(options: {
     endpointSource: string;
     endpointStatus: EndpointStatus;
     model: EndpointModel;
+    aliases: string[];
     mode: "settings" | "load" | "sampling";
     seats: string[];
   }>();
@@ -83,15 +85,23 @@ export function collectTeamModelSettings(options: {
     if (!found) return;
     const endpoint = endpoints.find((candidate) => candidate.id === found.endpointId);
     if (endpoint?.revokedAt) return;
+    const isLiveAlias = Boolean(
+      endpoint?.models.some(
+        (candidate) =>
+          candidate.modelId === found.model.modelId &&
+          candidate.gatewayAlias === found.model.gatewayAlias,
+      ),
+    );
     const usesLoad = Boolean(studio?.model.loadOptions && hasLoad);
     const hasSampling = Boolean(actions.setSampling && found.model.samplingFields?.length);
-    const mode = usesLoad && actions.setSampling
-      ? "settings"
-      : usesLoad
-        ? "load"
-        : hasSampling
-          ? "sampling"
-          : null;
+    let mode: TeamModelSettingEntry["mode"] | null = null;
+    if (usesLoad && actions.setSampling) {
+      mode = "settings";
+    } else if (usesLoad) {
+      mode = "load";
+    } else if (hasSampling) {
+      mode = "sampling";
+    }
     if (!mode) return;
     const key = usesLoad
       ? `studio:${found.endpointId}:${found.model.modelId}`
@@ -99,6 +109,10 @@ export function collectTeamModelSettings(options: {
     const existing = byKey.get(key);
     if (existing) {
       if (!existing.seats.includes(label)) existing.seats.push(label);
+      if (!existing.aliases.includes(found.model.gatewayAlias)) {
+        existing.aliases.push(found.model.gatewayAlias);
+      }
+      if (isLiveAlias) existing.model = found.model;
       return;
     }
     const kind = endpoint?.serverKind ? serverKindLabel(endpoint.serverKind) : "Self-hosted";
@@ -110,6 +124,7 @@ export function collectTeamModelSettings(options: {
       endpointSource: endpoint ? `${kind} · ${endpoint.label}` : "Self-hosted",
       endpointStatus: endpoint?.status ?? "unknown",
       model: found.model,
+      aliases: [found.model.gatewayAlias],
       mode,
       seats: [label],
     });
@@ -142,8 +157,12 @@ export function TeamModelSettingsPanel({
   readonly actions: TeamModelActions;
   readonly onModelSettingsReady: (model: StudioSettingsModel, save: SettingsSave | null) => void;
   readonly onModelSamplingPending: (gatewayAlias: string, pending: boolean, formId: string) => void;
-  readonly onStudioLoadSettled: (endpointId: string, model: EndpointModel) => Promise<void> | void;
-  readonly onStudioLoadActive: (gatewayAlias: string, active: boolean) => void;
+  readonly onStudioLoadSettled: (
+    endpointId: string,
+    model: EndpointModel,
+    extraPreviousAliases?: readonly string[],
+  ) => Promise<void> | void;
+  readonly onStudioLoadActive: (entryKey: string, active: boolean) => void;
 }) {
   if (entries.length === 0) return null;
   return (
@@ -174,15 +193,25 @@ export function TeamModelSettingsPanel({
                 onSave={actions.setSampling}
                 onSaveReady={(save) =>
                   onModelSettingsReady(
-                    { endpointId: entry.endpointId, gatewayAlias: entry.model.gatewayAlias },
+                    {
+                      endpointId: entry.endpointId,
+                      gatewayAlias: entry.model.gatewayAlias,
+                      aliases: entry.aliases,
+                    },
                     save,
                   )
                 }
                 onLoad={actions.load}
                 onUnload={actions.unload}
                 onLoadProgress={actions.loadProgress}
-                onLoaded={() => onStudioLoadSettled(entry.endpointId, entry.model)}
-                onActiveChange={(active) => onStudioLoadActive(entry.model.gatewayAlias, active)}
+                onLoaded={() =>
+                  onStudioLoadSettled(
+                    entry.endpointId,
+                    entry.model,
+                    entry.aliases.filter((alias) => alias !== entry.model.gatewayAlias),
+                  )
+                }
+                onActiveChange={(active) => onStudioLoadActive(entry.key, active)}
               />
             )}
             {entry.mode === "load" && actions.load && actions.unload && actions.loadProgress && (
@@ -192,8 +221,14 @@ export function TeamModelSettingsPanel({
                 onLoad={actions.load}
                 onUnload={actions.unload}
                 onLoadProgress={actions.loadProgress}
-                onLoaded={() => onStudioLoadSettled(entry.endpointId, entry.model)}
-                onActiveChange={(active) => onStudioLoadActive(entry.model.gatewayAlias, active)}
+                onLoaded={() =>
+                  onStudioLoadSettled(
+                    entry.endpointId,
+                    entry.model,
+                    entry.aliases.filter((alias) => alias !== entry.model.gatewayAlias),
+                  )
+                }
+                onActiveChange={(active) => onStudioLoadActive(entry.key, active)}
               />
             )}
             {entry.mode === "sampling" && actions.setSampling && (

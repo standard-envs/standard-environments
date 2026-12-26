@@ -1596,18 +1596,21 @@ export function AgentSelector({
             target.providerModelId
               ? studioModels.get(target.providerModelId)
               : undefined;
-          const selfHostedRouteKey = selfHostedListed
-            ? selfHostedSource(endpoints, target.providerModelId).key
-            : !ownRoutesOnly &&
-                target.gateway === "litellm" &&
-                !target.credentialId &&
-                target.providerModelId
-              ? boundStudio
-                ? `endpoint:${boundStudio.endpointId}`
-                : isSelfHostedAlias(target.providerModelId)
-                  ? selfHostedSource(endpoints, target.providerModelId).key
-                  : undefined
-              : undefined;
+          let selfHostedRouteKey: string | undefined;
+          if (selfHostedListed) {
+            selfHostedRouteKey = selfHostedSource(endpoints, target.providerModelId).key;
+          } else if (
+            !ownRoutesOnly &&
+            target.gateway === "litellm" &&
+            !target.credentialId &&
+            target.providerModelId
+          ) {
+            if (boundStudio) {
+              selfHostedRouteKey = `endpoint:${boundStudio.endpointId}`;
+            } else if (isSelfHostedAlias(target.providerModelId)) {
+              selfHostedRouteKey = selfHostedSource(endpoints, target.providerModelId).key;
+            }
+          }
           const routeValue: string =
             target.gateway === "litellm" &&
             target.credentialId &&

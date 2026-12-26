@@ -294,6 +294,7 @@ export function applyStudioEndpointDetail(options: {
 export async function refreshStudioEndpointSettings(options: {
   readonly endpointId: string;
   readonly selectedModel: EndpointModel;
+  readonly extraPreviousAliases?: readonly string[];
   readonly endpoints: readonly ModelEndpoint[] | undefined;
   readonly isMounted: () => boolean;
   readonly isSelectionStale: () => boolean;
@@ -311,6 +312,7 @@ export async function refreshStudioEndpointSettings(options: {
   const {
     endpointId,
     selectedModel,
+    extraPreviousAliases = [],
     endpoints,
     isMounted,
     isSelectionStale,
@@ -350,7 +352,7 @@ export async function refreshStudioEndpointSettings(options: {
       applyEndpointDetail(current, studioSave.current, [{
         modelId: selectedModel.modelId,
         liveModel: selectedModel,
-        extraPreviousAliases: [],
+        extraPreviousAliases,
         requirePresent: Boolean(studioSave.current),
       }]);
     } catch (applyError) {

@@ -3,9 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import type { ModelEndpoint } from "@/contracts";
 import { IdentityProvider } from "@/lib/identity";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { StartShSetup } from "./start-sh-setup";
+import { collectTeamModelSettings } from "./team-model-settings";
 import { TeamSetup } from "./team-planner";
 
 const USER_ID = "owner-1";
@@ -1254,4 +1256,196 @@ it("keeps bound server route during 3a-iv manual load rotation, refreshes once o
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("prefers the active alias and retains superseded aliases when grouping one Studio row", () => {
+  const activeModel = makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1_V2 });
+  const endpoints: readonly ModelEndpoint[] = [
+    {
+      id: EP_1,
+      label: "Studio Box A",
+      access: "public_url",
+      serverKind: "unsloth_studio",
+      publicUrl: "https://studio.example.invalid",
+      hasUpstreamKey: true,
+      anthropicDialect: true,
+      status: "connected",
+      createdAt: NOW,
+      lastSeenAt: NOW,
+      lastProbeAt: NOW,
+      models: [{
+        modelId: activeModel.model_id,
+        displayName: activeModel.display_name,
+        gatewayAlias: activeModel.gateway_alias,
+        harborModelName: activeModel.harbor_model_name,
+        supportsTools: true,
+        supportsVision: false,
+        supportsReasoning: true,
+        reasoningEfforts: ["low", "high"],
+        defaultReasoningEffort: null,
+        contextLength: 32768,
+        loaded: true,
+        modelFormat: "gguf",
+        quantization: "Q4_K_M",
+        declaredQuantization: null,
+        quantizationSource: "probed",
+        quantizationUnrecognized: false,
+        trainingContextLength: 131072,
+        parameterCount: null,
+        sizeBytes: null,
+        parallelSlots: 1,
+        speculativeDecoding: false,
+        serverBuild: "b5000",
+        judgeCertified: true,
+        judgeCertifiedAt: NOW,
+        seenAt: NOW,
+        loadOptions: {
+          requested: null,
+          nativeContextLength: 131072,
+          contextLength: 32768,
+          parallelSlots: 1,
+          ggufVariant: "Q4_K_M",
+          speculativeDecoding: false,
+          serverBuild: "b5000",
+          settings: {},
+        },
+        sampling: { temperature: 0.7, top_p: 0.9, top_k: 40, reasoning: "on" },
+        samplingFields: SAMPLING_FIELDS.map((field) => ({
+          name: field.name,
+          label: field.label,
+          description: field.description,
+          kind: field.kind,
+          minimum: field.minimum,
+          maximum: field.maximum,
+          exclusiveMinimum: field.exclusive_minimum,
+          protocols: [...field.protocols],
+          ...("choices" in field ? { choices: [...field.choices] } : {}),
+        })),
+      }],
+    },
+  ];
+  const liveModel = endpoints[0].models[0];
+  const studioBindings = new Map([
+    [ALIAS_1, { endpointId: EP_1, model: { ...liveModel, gatewayAlias: ALIAS_1 } }],
+    [ALIAS_1_V2, { endpointId: EP_1, model: liveModel }],
+  ]);
+  const actions = {
+    setSampling: vi.fn(async () => {}),
+    load: vi.fn(async () => undefined),
+    unload: vi.fn(async () => {}),
+    loadProgress: vi.fn(async () => undefined),
+  };
+  const supersededFirst = collectTeamModelSettings({
+    teams: [{ id: TASK_1, title: "Team One" }],
+    draft: {
+      tasks: {
+        [TASK_1]: {
+          seats: {
+            lead: { harness: "grok-build", providerModelId: ALIAS_1, gateway: "litellm" },
+            worker: { harness: "grok-build", providerModelId: ALIAS_1_V2, gateway: "litellm" },
+          },
+        },
+      },
+      rounds: 1,
+      concurrency: 1,
+    },
+    judgeBackend: "",
+    judgeModel: "",
+    endpoints,
+    studioBindings,
+    actions,
+    disabled: false,
+  });
+  expect(supersededFirst).toHaveLength(1);
+  expect(supersededFirst[0].model.gatewayAlias).toBe(ALIAS_1_V2);
+  expect(supersededFirst[0].aliases).toEqual([ALIAS_1, ALIAS_1_V2]);
+  expect(supersededFirst[0].seats).toEqual(["lead", "worker"]);
+
+  const activeFirst = collectTeamModelSettings({
+    teams: [{ id: TASK_1, title: "Team One" }],
+    draft: {
+      tasks: {
+        [TASK_1]: {
+          seats: {
+            lead: { harness: "grok-build", providerModelId: ALIAS_1_V2, gateway: "litellm" },
+            worker: { harness: "grok-build", providerModelId: ALIAS_1, gateway: "litellm" },
+          },
+        },
+      },
+      rounds: 1,
+      concurrency: 1,
+    },
+    judgeBackend: "",
+    judgeModel: "",
+    endpoints,
+    studioBindings,
+    actions,
+    disabled: false,
+  });
+  expect(activeFirst).toHaveLength(1);
+  expect(activeFirst[0].model.gatewayAlias).toBe(ALIAS_1_V2);
+  expect(activeFirst[0].aliases).toEqual([ALIAS_1_V2, ALIAS_1]);
+  expect(activeFirst[0].seats).toEqual(["lead", "worker"]);
+});
+
+it("saves and reconciles through the active alias when a superseded alias and current alias share one Studio row", async () => {
+  const server = createServer([
+    makeEndpoint({ endpoint_id: EP_1, label: "Studio Box A", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1 })] }),
+  ]);
+  server.hooks.onLoad = (epId, alias, body) => {
+    const row = server.findRow(epId, alias);
+    if (!row?.model.load_options) return Response.json({ detail: `Model alias ${alias} not found` }, { status: 404 });
+    row.model.loaded = true;
+    row.model.context_length = body.context_length;
+    row.model.parallel_slots = body.lanes;
+    row.model.load_options.requested = structuredClone(body);
+    return Response.json({ state: "loading" }, { status: 202 });
+  };
+  server.hooks.onLoadProgress = () => Response.json({ state: "loaded" });
+  const client = renderTeam();
+  await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
+
+  // Rotate the feed row to ALIAS_1_V2 while lead still retains ALIAS_1.
+  server.rotateAlias(EP_1, MODEL_ID, ALIAS_1_V2);
+  await act(async () => {
+    await client.invalidateQueries();
+  });
+  await pickSeatModel("worker", "Unsloth Studio · Studio Box A", ALIAS_1_V2);
+
+  const panel = await screen.findByRole("region", { name: "Shared model settings" });
+  expect(within(panel).getAllByRole("form")).toHaveLength(1);
+  expect(panel).toHaveTextContent("Shared by lead, worker");
+  expect(panel).toHaveTextContent(ALIAS_1_V2);
+  expect(panel).not.toHaveTextContent(new RegExp(`\\b${ALIAS_1}\\b(?!-v2)`));
+
+  fireEvent.change(within(panel).getByLabelText("Temperature"), { target: { value: "0.3" } });
+  fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
+  fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
+
+  await waitFor(() => {
+    expect(server.calls.some((c) => c.method === "POST" && c.path.endsWith(`/${ALIAS_1_V2}/load`))).toBe(true);
+    expect(streamSubjects()).toContain(`endpoints:${USER_ID}`);
+    expect(screen.getByText("A self-hosted model is reloading; wait for it to finish before launching.")).toBeVisible();
+  });
+  await act(async () => {
+    markReady();
+    emitChange([`endpoints:${USER_ID}`]);
+  });
+
+  await waitFor(() => {
+    expect(server.findRow(EP_1, ALIAS_1_V2)?.model.sampling).toMatchObject({ temperature: 0.3 });
+    expect(screen.getByRole("region", { name: "Shared model settings" })).toHaveTextContent(ALIAS_1_V2);
+  });
+  expect(server.calls.filter((c) => c.method === "PUT" && c.path.endsWith(`/${ALIAS_1}/sampling`))).toHaveLength(0);
+  expect(server.calls.filter((c) => c.method === "PUT" && c.path.endsWith(`/${ALIAS_1_V2}/sampling`))).toHaveLength(1);
+  expect(server.calls.filter((c) => c.method === "POST" && c.path.endsWith(`/${ALIAS_1}/load`))).toHaveLength(0);
+  expect(server.calls.filter((c) => c.method === "POST" && c.path.endsWith(`/${ALIAS_1_V2}/load`))).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Configure lead" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "grok-build model" })).toHaveValue(ALIAS_1_V2),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Configure worker" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "grok-build model" })).toHaveValue(ALIAS_1_V2),
+  );
 });

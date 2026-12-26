@@ -103,7 +103,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
-  const [activeStudioLoads, setActiveStudioLoads] = useState<ReadonlySet<string>>(() => new Set());
+  const [activeStudioLoadKeys, setActiveStudioLoadKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingSampling, setPendingSampling] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [studioStatus, setStudioStatus] = useState<StudioStatus>(EMPTY_STUDIO_STATUS);
   const selectionScope = useMemo(
@@ -139,12 +139,12 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
   const studioAliasHandoff = useStudioAliasHandoff(rawEndpoints ?? [], selectedAliases, selectionScope);
   const endpoints = rawEndpoints ? studioAliasHandoff.endpoints : undefined;
   const studioBindings = useStudioModelBindings(endpoints, selectedAliases, selectionScope);
-  const onStudioLoadActive = useCallback((gatewayAlias: string, activeLoad: boolean) => {
-    setActiveStudioLoads((previous) => {
-      if (previous.has(gatewayAlias) === activeLoad) return previous;
+  const onStudioLoadActive = useCallback((entryKey: string, activeLoad: boolean) => {
+    setActiveStudioLoadKeys((previous) => {
+      if (previous.has(entryKey) === activeLoad) return previous;
       const next = new Set(previous);
-      if (activeLoad) next.add(gatewayAlias);
-      else next.delete(gatewayAlias);
+      if (activeLoad) next.add(entryKey);
+      else next.delete(entryKey);
       return next;
     });
   }, []);
@@ -236,10 +236,15 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
     });
 
   /** Reconcile a model's alias after a Studio action before any launch can proceed. */
-  const refreshStudioSettings = (endpointId: string, selectedModel: EndpointModel) =>
+  const refreshStudioSettings = (
+    endpointId: string,
+    selectedModel: EndpointModel,
+    extraPreviousAliases: readonly string[] = [],
+  ) =>
     refreshStudioEndpointSettings({
       endpointId,
       selectedModel,
+      extraPreviousAliases,
       endpoints,
       isMounted: () => mounted.current,
       isSelectionStale: () => currentSelectionKey.current !== selectionScope,
@@ -310,6 +315,11 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
     actions: modelActions,
     disabled: Boolean(startSh),
   });
+  const activeStudioLoads = new Set<string>();
+  for (const entry of modelEntries) {
+    if (!activeStudioLoadKeys.has(entry.key)) continue;
+    for (const alias of entry.aliases) activeStudioLoads.add(alias);
+  }
   const judgeAlias = !offer && judge.judgeBackend && judge.judgeModel ? judge.judgeModel : undefined;
   const submittedTargets = Object.values(submitted.tasks).flatMap((choices) =>
     Object.values(choices.seats ?? {}).filter((pick): pick is RunTargetSelection => "harness" in pick),
@@ -318,18 +328,23 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
     ? [...submittedTargets, { harness: "", providerModelId: judgeAlias }]
     : submittedTargets;
   const judgeReloadRefusal = judgeAlias && activeStudioLoads.has(judgeAlias) ? STUDIO_RELOAD_REFUSAL : null;
+  // Review finding declined (PR 4891): studioLoadRefusal covers seat picks only (same as
+  // benchmark-run-launcher.tsx:474 and run-setup.tsx:743). When endpoints is undefined,
+  // collectTeamModelSettings returns [] so no judge edit or pending save exists; Code rule 14
+  // bars adding a new launch refusal gate for judge endpoint state.
   const launchRefusal = offer
     ? null
     : studioStatus.refusal
       ?? judgeReloadRefusal
       ?? samplingPendingRefusal(pendingTargets, pendingSampling);
-  const loadNotices = offer
-    ? []
-    : picks.length > 0
-      ? studioStatus.notices
-      : judgeAlias
-        ? studioLoadNotices([], [], endpoints, judgeAlias).map(studioLoadNoticeText)
-        : [];
+  let loadNotices: readonly string[] = [];
+  if (!offer) {
+    if (picks.length > 0) {
+      loadNotices = studioStatus.notices;
+    } else if (judgeAlias) {
+      loadNotices = studioLoadNotices([], [], endpoints, judgeAlias).map(studioLoadNoticeText);
+    }
+  }
   const judgeArgs = [judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort] as const;
   const refusal = judge.judgeBackend
     // A start.sh judge with no login picked runs on the package's own, so none is asked for.
