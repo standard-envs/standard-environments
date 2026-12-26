@@ -16,7 +16,6 @@ from ge_api.services import trial_artifacts as artifacts
 from ge_api.services.run_outputs import (
     JobOutputReference,
     load_stored_tree,
-    trial_slice,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 
@@ -351,14 +350,12 @@ async def test_declared_member_quota_follows_manifest_not_discovery_order(
     assert artifacts.read_artifact(resolved, "artifacts/a/b.txt") is None
 
 
-@pytest.mark.parametrize("shipped", [False, True])
-@pytest.mark.parametrize("refusal", ["retained-view", "member-size"])
 @pytest.mark.parametrize("kind", ["file", "directory"])
 @pytest.mark.parametrize("operation", ["list", "read"])
 async def test_refused_collected_outputs_do_not_spend_member_quota(
-    tmp_path, monkeypatch, shipped, refusal, kind, operation
+    tmp_path, monkeypatch, kind, operation
 ):
-    """Successful collection does not let refused output files displace safe ones."""
+    """Successful collection does not let unsafe output files displace safe ones."""
 
     class CopyEnvironment:
         """Copy real fixture files through Harbor's collection interface."""
@@ -406,10 +403,8 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
     refused.mkdir(parents=True)
     for index in range(3):
         path = refused / f"{index}.txt"
-        # `member-size` uses gzip bytes: past the cap text is served, not refused.
-        path.write_bytes(b"x" * 4097 if refusal == "retained-view" else b"\x1f\x8bxxx")
-        if refusal == "retained-view" and not shipped:
-            path.chmod(0o666)
+        path.write_bytes(b"x")
+        path.chmod(0o666)
     configs = (
         [ArtifactConfig(source=str(refused), destination="refused")]
         if kind == "directory"
@@ -439,41 +434,14 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
     written = json.loads((target / "manifest.json").read_text())
     assert written
     assert all(row.get("provenance") == PROVENANCE_VERSION for row in written)
-    tree = None
-    if shipped:
-        storage = LocalFileStorage(tmp_path / "cas")
-        stored = await storage.put_dir_layered(phase)
-        tree = await load_stored_tree(
-            JobOutputReference(
-                None,
-                storage,
-                stored.digest,
-                select=trial_slice(
-                    job_id, "trial", trace_file_cap=100000, output_file_cap=4096
-                ),
-            )
-        )
-    resolved = artifacts.ResolvedTrialArtifacts(
-        uuid4(),
-        PurePosixPath("jobs") / str(job_id) / "trial" if shipped else trial,
-        PurePosixPath("jobs") / str(job_id) if shipped else trial.parent,
-        "codex",
-        tree=tree,
-    )
+    resolved = artifacts.ResolvedTrialArtifacts(uuid4(), trial, trial.parent, "codex")
     monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBERS", 2)
-    if refusal == "member-size":
-        monkeypatch.setattr(artifacts, "MAX_OUTPUT_MEMBER_BYTES", 4)
     if operation == "list":
         rows = artifacts.list_artifacts(resolved)
-        assert [row.name for row in rows if row.downloadable] == [
+        assert [row.name for row in rows] == [
             "artifacts/safe0.txt",
             "artifacts/safe1.txt",
         ]
-        # A file too large to serve is named, never served; an unsafe local one is not.
-        unsafe = refusal == "retained-view" and not shipped
-        assert sorted(row.name for row in rows if not row.downloadable) == (
-            [] if unsafe else [f"artifacts/refused/{index}.txt" for index in range(3)]
-        )
     else:
         assert artifacts.read_artifact(resolved, "artifacts/safe0.txt").text == "safe"
         assert artifacts.read_artifact(resolved, "artifacts/safe1.txt").text == "safe"

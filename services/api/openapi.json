@@ -34497,6 +34497,11 @@
             "title": "Name",
             "type": "string"
           },
+          "previewable": {
+            "default": true,
+            "title": "Previewable",
+            "type": "boolean"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"

@@ -9,15 +9,14 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from itertools import chain
-from typing import IO
+from typing import IO, cast
 
 from ge_cli_core.scrub_cuts import before_open_match
-from ge_cli_core.scrubber import scrub
+from ge_cli_core.scrubber import Scrubber, scrub
 
 #: Bump when what a served file's scrub removes changes: stored copies of served text,
 #: such as trial records, are rebuilt on it, and the display keeps its own version.
 SCRUB_VERSION = 4
-MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
 #: The leading bytes a file's type is sniffed from.
 SNIFF_BYTES = 8 * 1024
 #: Download streaming: read size and scrubber-window bounds (140.C);
@@ -107,12 +106,7 @@ def is_previewable(head: bytes, media_type: str) -> bool:
 
 
 def classify(
-    name: str,
-    head: bytes,
-    size: int,
-    *,
-    media_type: str | None = None,
-    member_bytes: int = MAX_OUTPUT_MEMBER_BYTES,
+    name: str, head: bytes, *, media_type: str | None = None
 ) -> tuple[bool, bool]:
     """A file's (previewable, downloadable); a compressed container hides its
     contents from the scrubber (PR 445 T10), so it is neither."""
@@ -120,7 +114,7 @@ def classify(
     previewable = not compressed and is_previewable(
         head, media_type or media_type_of(name)
     )
-    return previewable, not compressed and (previewable or size <= member_bytes)
+    return previewable, not compressed
 
 
 def scrubbed_text_chunks(
@@ -245,17 +239,28 @@ def _decoded(chunks: Iterable[bytes]) -> Iterator[str]:
     yield decoder.decode(b"", final=True)
 
 
-def scrubbed_run_file(
-    reader: IO[bytes], name: str, size: int
-) -> Iterator[bytes] | None:
+def scrubbed_binary_chunks(
+    chunks: Iterable[bytes], *, scrubber: Callable[[str], str] = scrub
+) -> Iterator[bytes]:
+    """A binary file masked in the windows text is, each mask as long as what it covers,
+    so no byte of the file moves."""
+    # `scrub` registers no secret, as an empty `Scrubber` does not. Review (2026-12-26),
+    # shown invalid: every caller passes `scrub` or a `Scrubber`, and any other callable
+    # must fail here, because shapes alone would drop the secrets it masks.
+    masks = Scrubber() if scrubber is scrub else cast(Scrubber, scrubber)
+    text = (chunk.decode("latin-1") for chunk in chunks)
+    for masked in scrubbed_text_chunks(text, scrubber=masks.same_length()):
+        yield masked.encode("latin-1")
+
+
+def scrubbed_run_file(reader: IO[bytes], name: str) -> Iterator[bytes] | None:
     """*reader*'s file as the download route serves it; None for a file it refuses.
     Blocking, and only as much of the file is read as its class needs."""
     head = reader.read(SNIFF_BYTES)
-    previewable, downloadable = classify(name, head, size)
+    previewable, downloadable = classify(name, head)
     if not downloadable:
         return None
     chunks = chain((head,), iter(partial(reader.read, READ_BYTES), b""))
     if previewable:
         return (text.encode() for text in scrubbed_text_chunks(_decoded(chunks)))
-    payload = b"".join(chunks).decode("latin-1")
-    return iter((scrub(payload).encode("latin-1"),))
+    return scrubbed_binary_chunks(chunks)

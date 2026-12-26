@@ -3979,7 +3979,9 @@ faster (28.5 ms against 30.7 at 800 forms on 256 KiB), so it runs.
 The masking is the same, longest form first, except that a form found only in text an earlier
 mask wrote (a secret holding part of `[redacted:`) is no longer tried. A key with a non-ASCII
 character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as
-its UTF-8 bytes read in a binary file. A saved sign-in file (the text of a JSON object or
+its UTF-8 bytes read in a binary file. A binary file is masked in the same windows as text since
+2026-12-26, with one `*` for each byte a mask covers (`Scrubber.same_length`,
+`file_scrub.scrubbed_binary_chunks`), so its length and offsets hold. A saved sign-in file (the text of a JSON object or
 array) is also matched as its standard base64, the copy `env_for` hands a Codex run as
 `CODEX_AUTH_JSON_B64` (STA-673); a plain key gets no base64 form. A buffer that is all the start of one registered key
 waits for the key's end instead of being cut at the 16 MiB limit. A saved key that is itself a

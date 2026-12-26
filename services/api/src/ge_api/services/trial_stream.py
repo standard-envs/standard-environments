@@ -58,7 +58,6 @@ from ge_api.services.transcript_projection import (
     run_in_projection_slot,
 )
 from ge_api.services.trial_artifacts import (
-    MAX_OUTPUT_ARCHIVE_BYTES,
     MAX_SOURCE_BYTES,
     open_job_trial,
     project_single_step_transcript,
@@ -737,7 +736,6 @@ async def resolve_trial_stream(
         lane_output_storage=lane_output_storage,
         trial_name=trial_name,
         trace_file_cap=MAX_SOURCE_BYTES,
-        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
     )
     if located is not None and located.local is None:
         # Live files are only ever watched where their writer runs; a stored

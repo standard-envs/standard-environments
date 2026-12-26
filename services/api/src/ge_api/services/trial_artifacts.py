@@ -83,16 +83,17 @@ from ge_cli_core.file_scrub import (
     MAX_BUFFER_CHARS as _MAX_BUFFER_CHARS,
 )
 from ge_cli_core.file_scrub import (
-    MAX_OUTPUT_MEMBER_BYTES,
-    classify,
-    media_type_of,
-    scrubbed_text_chunks,
-)
-from ge_cli_core.file_scrub import (
     READ_BYTES as _DOWNLOAD_READ_BYTES,
 )
 from ge_cli_core.file_scrub import (
     SNIFF_BYTES as _SNIFF_BYTES,
+)
+from ge_cli_core.file_scrub import (
+    classify,
+    is_previewable,
+    media_type_of,
+    scrubbed_binary_chunks,
+    scrubbed_text_chunks,
 )
 from ge_cli_core.file_scrub import (
     is_archive as _is_nested_archive,
@@ -159,7 +160,8 @@ DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES = 2 * 1024**3
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
 
 MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
-MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
+#: The largest output a preview reads whole to scrub it; a download streams any size.
+MAX_OUTPUT_PREVIEW_BYTES = 32 * 1024 * 1024
 MAX_OUTPUT_EXPANDED_BYTES = 1024 * 1024 * 1024
 MAX_OUTPUT_MEMBERS = 10_000
 MAX_OUTPUT_ARCHIVE_HEADER_BYTES = 16 * 1024 * 1024
@@ -181,8 +183,10 @@ class TrialArtifactMemberRead(BaseModel):
     name: str
     media_type: str
     size_bytes: int
-    #: False for a member listed but never served: over the cap, or named as an archive.
+    #: False for a member listed but never served: named as an archive.
     downloadable: bool = True
+    #: False for a member that is not served, or is too large to preview.
+    previewable: bool = True
 
 
 class TrialArtifactRead(BaseModel):
@@ -203,10 +207,9 @@ class TrialArtifactRead(BaseModel):
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
     members: tuple[TrialArtifactMemberRead, ...] = ()
-    #: False for an output these routes do not serve: a binary or compressed file over
-    #: the cap, a file past its read bound, or a refused archive, with no member listed.
+    #: False for an archive the scan refuses, listed with no member.
     downloadable: bool = True
-    #: False for a loose output over the cap, or a file past its read bound: no preview.
+    #: False for a loose output too large to preview.
     previewable: bool = True
 
 
@@ -371,7 +374,7 @@ class _LocalFile:
             self.stat.st_size,
         ):
             return False
-        _safe_file(verified)
+        _owned_file(verified)
         return True
 
 
@@ -581,7 +584,6 @@ async def resolve_job_trial(
         lane_output_storage=lane_output_storage,
         trial_name=trial_name,
         trace_file_cap=MAX_SOURCE_BYTES,
-        output_file_cap=MAX_OUTPUT_ARCHIVE_BYTES,
         **({"phases": phases} if phases is not None else {}),
     )
     if located is None:
@@ -1158,14 +1160,8 @@ def _output_declaration(record: object) -> tuple[str, str] | None:
     return kind, destination
 
 
-def _output_catalog(
-    resolved: ResolvedTrialArtifacts,
-    refused: list[tuple[_Entry, int]] | None = None,
-    *,
-    wanted: str | None = None,
-) -> list[_Entry]:
-    """The manifest's openable output files and archives; *refused* collects those too
-    large to serve, with sizes. A lookup of *wanted* sniffs no other large file."""
+def _output_catalog(resolved: ResolvedTrialArtifacts) -> list[_Entry]:
+    """The manifest's openable output files and archives."""
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
@@ -1234,44 +1230,12 @@ def _output_catalog(
                 filename=member.name,
                 tree=resolved.tree,
             )
-            found = _stat_entry(entry)
-            if found is None or (
-                entry.kind == "output-file"
-                and found[0] > MAX_OUTPUT_MEMBER_BYTES
-                # Past the cap only text is served, streamed as the run folder does.
-                and not (wanted in (None, name) and _run_serves(entry))
-            ):
-                # Review finding shown invalid: no incident, so no cap (Code rule
-                # 12). Sparse local files use no disk: 12,000 such rows listed in
-                # under 3 s (2026-12-25).
-                if refused is not None and (size := _recorded_size(entry)) is not None:
-                    refused.append((entry, size))
+            if _stat_entry(entry) is None:
                 continue
             entries.append(entry)
             if len(entries) >= MAX_OUTPUT_MEMBERS:
                 return entries
     return entries
-
-
-def _recorded_size(entry: _Entry) -> int | None:
-    """A file's size, also one too large to open; None when absent or unsafe."""
-    if entry.tree is None:
-        opened = _open_local(entry, _owned_file)
-        if opened is None:
-            return None
-        os.close(opened[0])
-        return opened[1].st_size
-    stored = entry.tree.entries.get(entry.stored_path)
-    return None if stored is None or stored.digest is None else stored.size or 0
-
-
-def _run_serves(entry: _Entry) -> bool:
-    """Whether the run folder's rule serves *entry*, sniffed from its head."""
-    read = _run_file_read(entry)
-    if read is None:
-        return False
-    read[0].close()
-    return read[1].downloadable
 
 
 def _is_tar_archive(name: str) -> bool:
@@ -1290,18 +1254,14 @@ def _scan_archive(
     entry: _Entry, wanted: str | None = None
 ) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
     """One streamed pass over a retained archive: its safely named members, plus
-    *wanted*'s bytes when it is one that can be served; None when refused."""
+    *wanted*'s bytes when it is one that can be previewed; None when refused."""
     opened = _open_entry(entry)
     if opened is None:
         return None
     with opened:
-        if opened.size > MAX_OUTPUT_ARCHIVE_BYTES:
-            return None
         try:
             with opened.reader() as source:
                 scanned = _archive_pass(source, wanted)
-                if scanned is None:
-                    return None
                 # Read to the end, so a stored archive is checked against its digest.
                 while source.read(_DOWNLOAD_READ_BYTES):
                     pass
@@ -1310,56 +1270,82 @@ def _scan_archive(
             return None
 
 
-def _archive_pass(
-    source: IO[bytes], wanted: str | None
-) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None] | None:
-    """One streaming pass over a tar, under the member, header and expansion caps."""
-    members: list[TrialArtifactMemberRead] = []
+def _archive_files(archive: tarfile.TarFile) -> Iterator[tarfile.TarInfo]:
+    """The archive's files in order; ``ReadError`` for one past the member, header or
+    expansion cap, or with a name given twice."""
     names: set[str] = set()
     expanded = 0
-    member_count = 0
     header_bytes = 0
+    for member_count, member in enumerate(archive, start=1):
+        member_header_bytes = member.offset_data - member.offset
+        header_bytes += member_header_bytes
+        if (
+            member.size < 0
+            or member_header_bytes < 0
+            or member_count > MAX_OUTPUT_MEMBERS
+            or header_bytes > MAX_OUTPUT_ARCHIVE_HEADER_BYTES
+        ):
+            raise tarfile.ReadError("the archive is past an entry or header cap")
+        if not member.isfile():
+            continue
+        expanded += member.size
+        if expanded > MAX_OUTPUT_EXPANDED_BYTES or member.name in names:
+            raise tarfile.ReadError("the archive expands too far or repeats a name")
+        names.add(member.name)
+        yield member
+
+
+def _archive_pass(
+    source: IO[bytes], wanted: str | None
+) -> tuple[tuple[TrialArtifactMemberRead, ...], bytes | None]:
+    """The members of a tar read once, and *wanted*'s bytes when it has a preview."""
+    members: list[TrialArtifactMemberRead] = []
     payload: bytes | None = None
     with tarfile.open(fileobj=source, mode="r|*") as archive:
-        for member in archive:
-            member_count += 1
-            member_header_bytes = member.offset_data - member.offset
-            if (
-                member.size < 0
-                or member_header_bytes < 0
-                or member_count > MAX_OUTPUT_MEMBERS
-            ):
-                return None
-            header_bytes += member_header_bytes
-            if header_bytes > MAX_OUTPUT_ARCHIVE_HEADER_BYTES:
-                return None
-            if not member.isfile():
-                continue
-            expanded += member.size
-            if expanded > MAX_OUTPUT_EXPANDED_BYTES or member.name in names:
-                return None
-            names.add(member.name)
+        for member in _archive_files(archive):
             if not _safe_member_name(member.name):
                 continue
-            servable = (
-                member.size <= MAX_OUTPUT_MEMBER_BYTES
-                and not _is_nested_archive(member.name)
-            )
+            servable = not _is_nested_archive(member.name)
+            previewable = servable and member.size <= MAX_OUTPUT_PREVIEW_BYTES
             members.append(
                 TrialArtifactMemberRead(
                     name=member.name,
                     media_type=_media_type(member.name, "output-member"),
                     size_bytes=member.size,
                     downloadable=servable,
+                    previewable=previewable,
                 )
             )
-            if servable and member.name == wanted:
+            if previewable and member.name == wanted:
                 extracted = archive.extractfile(member)
-                if extracted is None:
-                    return None
+                assert extracted is not None  # `_archive_files` yields files alone
                 with extracted:
                     payload = extracted.read(member.size + 1)
     return tuple(members), payload
+
+
+def _member_bytes(opened: _Opened, wanted: str) -> Generator[bytes, None, None]:
+    """*wanted*'s bytes, its sniffed head first, then the rest of the archive: one the
+    listing would refuse raises, which breaks the download off."""
+    # Review (2026-12-26), shown invalid: the checks are not run before the first byte.
+    # That reads the archive twice, and a chunked body cut short is an error to curl,
+    # httpx and the page (ADR-0102).
+    with opened.reader() as source:
+        with tarfile.open(fileobj=source, mode="r|*") as archive:
+            for member in _archive_files(archive):
+                if member.name != wanted:
+                    continue
+                extracted = archive.extractfile(member)
+                assert extracted is not None  # `_archive_files` yields files alone
+                with extracted:
+                    yield extracted.read(_SNIFF_BYTES)
+                    while chunk := extracted.read(_DOWNLOAD_READ_BYTES):
+                        yield chunk
+        # Read to the end, so a stored archive is checked against its digest.
+        while source.read(_DOWNLOAD_READ_BYTES):
+            pass
+    if not opened.unchanged():
+        raise OSError("the file changed while it was read")
 
 
 def _archive_members(entry: _Entry) -> tuple[TrialArtifactMemberRead, ...] | None:
@@ -1384,7 +1370,7 @@ def _output_archive(
     return next(
         (
             entry
-            for entry in _output_catalog(resolved, wanted=archive_name)
+            for entry in _output_catalog(resolved)
             if entry.name == archive_name
             and entry.kind == "output-archive"
             and _unmasked(resolved, archive_name)
@@ -1418,7 +1404,7 @@ def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | Non
     return next(
         (
             entry
-            for entry in _output_catalog(resolved, wanted=name)
+            for entry in _output_catalog(resolved)
             if entry.kind == "output-file" and entry.name == name
         ),
         None,
@@ -1502,23 +1488,58 @@ def _scrubbed_output_head(payload: bytes, scrubber: Callable[[str], str]) -> str
 def open_output_member_download(
     resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
 ) -> ArtifactDownload | None:
-    result = _read_output_member_bytes(resolved, archive_name, member_name)
-    if result is None:
+    """One file of an output archive, masked as the archive is read; None when it has
+    no such file or does not serve it."""
+    entry = _output_archive(resolved, archive_name)
+    if (
+        entry is None
+        or not _safe_member_name(member_name)
+        or _is_nested_archive(member_name)
+        or not _unmasked(resolved, member_name)
+    ):
         return None
-    metadata, payload = result
-    if _readable_output(metadata.media_type):
-        scrubbed: str | bytes = resolved.scrubber(
-            payload.decode("utf-8", errors="replace")
-        )
-    else:
-        scrubbed = resolved.scrubber(payload.decode("latin-1")).encode("latin-1")
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    raw = _FileChunks(opened, _member_bytes(opened, member_name))
+    try:
+        head = next(raw, None)
+    except (OSError, tarfile.TarError):
+        head = None
+    except BaseException:
+        raw.close()
+        raise
+    if head is None:
+        raw.close()
+        return None
+    media_type = _media_type(member_name, "output-member")
+    text = is_previewable(head, media_type)
     return ArtifactDownload(
-        name=metadata.name,
+        name=member_name,
         kind="output-member",
-        media_type=metadata.media_type,
-        filename=download_filename(resolved.trial_id, metadata.name),
-        chunks=iter((scrubbed,)),
+        media_type=media_type,
+        filename=download_filename(resolved.trial_id, member_name),
+        chunks=_FileChunks(
+            raw, _masked_output(chain((head,), raw), text, resolved.scrubber)
+        ),
     )
+
+
+def _masked_output(
+    chunks: Iterable[bytes], text: bool, scrubber: Callable[[str], str]
+) -> Generator[bytes, None, None]:
+    """An output's bytes masked in windows: text with markers, any other file at its
+    own length. Bytes that are not UTF-8 leave as they are."""
+    # Review (2026-12-26), shown invalid: a file whose first 8 KiB are text stays text
+    # when binary data follows. A streamed file has no later window to judge by, every
+    # run file is classed so, and the trial guide states the test.
+    if not text:
+        yield from scrubbed_binary_chunks(chunks, scrubber=scrubber)
+        return
+    decoder = codecs.getincrementaldecoder("utf-8")("surrogateescape")
+    decoded = (decoder.decode(part, not part) for part in chain(chunks, (b"",)))
+    for masked in _scrubbed_text_chunks(decoded, scrubber):
+        yield masked.encode("utf-8", "surrogateescape")
 
 
 def _report_entries(
@@ -1648,8 +1669,7 @@ def list_artifacts(
         )
     if not outputs:
         return rows
-    refused: list[tuple[_Entry, int]] = []
-    for entry in _output_catalog(resolved, refused):
+    for entry in _output_catalog(resolved):
         found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
         if found is None:
             continue
@@ -1677,23 +1697,10 @@ def list_artifacts(
                 # cannot leave through it.
                 downloadable=entry.kind != "output-archive" or discovered is not None,
                 previewable=not (
-                    entry.kind == "output-file" and size > MAX_OUTPUT_MEMBER_BYTES
+                    entry.kind == "output-file" and size > MAX_OUTPUT_PREVIEW_BYTES
                 ),
             )
         )
-    rows.extend(
-        TrialArtifactRead(
-            name=entry.name,
-            kind=entry.kind,
-            media_type=_media_type(entry.name, entry.kind),
-            size_bytes=size,
-            truncated=False,
-            downloadable=False,
-            previewable=False,
-        )
-        for entry, size in refused
-        if _unmasked(resolved, entry.name)
-    )
     return rows
 
 
@@ -1780,7 +1787,7 @@ def read_artifact(
     with opened:
         if max_bytes is not None and opened.size > max_bytes:
             return None
-        if entry.kind == "output-file" and opened.size > MAX_OUTPUT_MEMBER_BYTES:
+        if entry.kind == "output-file" and opened.size > MAX_OUTPUT_PREVIEW_BYTES:
             return None
         try:
             if entry.kind == "reward-details":
@@ -2458,6 +2465,24 @@ def open_artifact_download(
     entry = _servable_entry(resolved, name)
     if entry is None:
         return None
+    if entry.kind == "output-file":
+        read = _run_file_read(entry)
+        if read is None:
+            return None
+        output, row = read
+        # Every output is served, so of the run folder's row only the text test counts.
+        return ArtifactDownload(
+            name=entry.name,
+            kind=entry.kind,
+            media_type=row.media_type,
+            filename=download_filename(resolved.trial_id, entry.name),
+            chunks=_FileChunks(
+                output,
+                _masked_output(
+                    _whole_chunks(output), row.previewable, resolved.scrubber
+                ),
+            ),
+        )
     opened = _open_entry(entry)
     if opened is None:
         return None
@@ -2475,28 +2500,6 @@ def open_artifact_download(
                     opened, resolved.scrubber, preserve_atif_structure=True
                 ),
             ),
-        )
-    if entry.kind == "output-file":
-        if opened.size > MAX_OUTPUT_MEMBER_BYTES:
-            opened.close()
-            return _run_entry_download(resolved, entry)
-        with opened:
-            payload = opened.read_exact()
-        if payload is None:
-            return None
-        media_type = _media_type(entry.name, entry.kind)
-        if _readable_output(media_type):
-            scrubbed: str | bytes = resolved.scrubber(
-                payload.decode("utf-8", errors="replace")
-            )
-        else:
-            scrubbed = resolved.scrubber(payload.decode("latin-1")).encode("latin-1")
-        return ArtifactDownload(
-            name=entry.name,
-            kind=entry.kind,
-            media_type=media_type,
-            filename=download_filename(resolved.trial_id, entry.name),
-            chunks=iter((scrubbed,)),
         )
     return ArtifactDownload(
         name=entry.name,
@@ -2575,15 +2578,10 @@ def _open_trajectory_download(
 # -- the run folder (451) -----------------------------------------------------
 
 MAX_RUN_FILES = 5_000
-MAX_RUN_ARCHIVE_BYTES = 1024 * 1024 * 1024
 _MAX_RUN_DEPTH = 16
 #: Entries looked at per listed file before the scan gives up.
 _MAX_RUN_VISITS = 4
 _RUN_FILE = "run-file"
-
-
-class RunFolderTooLarge(ValueError):
-    """The scrubbed run folder would exceed the archive cap."""
 
 
 class TrialFileRead(BaseModel):
@@ -2593,7 +2591,7 @@ class TrialFileRead(BaseModel):
     #: None for a manifest row: a layer manifest records no modification time.
     modified_at: datetime | None = None
     previewable: bool
-    #: False for a binary too large to scrub in memory; it is never served raw.
+    #: False for a file this folder lists and does not serve.
     downloadable: bool
 
 
@@ -2856,9 +2854,7 @@ def _run_file_read(entry: _Entry) -> tuple[_Opened, TrialFileRead] | None:
         previewable, downloadable = classify(
             entry.name,
             opened.head(_SNIFF_BYTES),
-            opened.size,
             media_type=media_type,
-            member_bytes=MAX_OUTPUT_MEMBER_BYTES,
         )
         row = TrialFileRead(
             path=entry.name,
@@ -3040,15 +3036,19 @@ def _manifest_row(
 ) -> TrialFileRead:
     """One listing row decided from the manifest's path and size alone (452)."""
     size = entry.size or 0
-    # A file the slice refuses is what the file routes would refuse to fetch.
-    servable = (select is None or select(entry)) and not _is_nested_archive(path)
+    # A file the slice or the read cap refuses is what the file routes refuse to fetch.
+    servable = (
+        (select is None or select(entry))
+        and size <= MAX_SOURCE_BYTES
+        and not _is_nested_archive(path)
+    )
     previewable = servable and _text_by_name(path)
     return TrialFileRead(
         path=path,
         media_type=_media_type(path, _RUN_FILE),
         size_bytes=size,
         previewable=previewable,
-        downloadable=servable and (previewable or size <= MAX_OUTPUT_MEMBER_BYTES),
+        downloadable=servable,
     )
 
 
@@ -3123,29 +3123,23 @@ def read_run_file(
 
 def _scrubbed_run_file(
     opened: _Opened, row: TrialFileRead, scrubber: Callable[[str], str]
-) -> Iterator[str | bytes] | None:
+) -> _FileChunks[str] | _FileChunks[bytes] | None:
     """Scrubbed chunks that own *opened*; None for a file that is not served."""
     if not row.downloadable:
         opened.close()
         return None
     if row.previewable:
         return _FileChunks(opened, _scrubbed_chunks(opened, scrubber))
-    with opened:
-        try:
-            payload = opened.read_exact()
-        except OSError:
-            return None
-    if payload is None:
-        return None
-    return iter((scrubber(payload.decode("latin-1")).encode("latin-1"),))
+    return _FileChunks(opened, _masked_output(_whole_chunks(opened), False, scrubber))
 
 
-def _run_entry_download(
-    resolved: ResolvedTrialArtifacts, entry: _Entry
+def open_run_file_download(
+    resolved: ResolvedTrialArtifacts, path: str
 ) -> ArtifactDownload | None:
-    """*entry* classified and scrubbed as a run file; None when it is not served."""
-    read = _run_file_read(entry)
-    if read is None:
+    """One run-folder file, scrubbed, as a download; None when not served."""
+    entry = _run_entry(resolved, path)
+    read = _run_file_read(entry) if entry is not None else None
+    if entry is None or read is None:
         return None
     opened, row = read
     chunks = _scrubbed_run_file(opened, row, resolved.scrubber)
@@ -3160,14 +3154,6 @@ def _run_entry_download(
     )
 
 
-def open_run_file_download(
-    resolved: ResolvedTrialArtifacts, path: str
-) -> ArtifactDownload | None:
-    """One run-folder file, scrubbed, as a download; None when not served."""
-    entry = _run_entry(resolved, path)
-    return None if entry is None else _run_entry_download(resolved, entry)
-
-
 def _omission_note(omitted: list[str], truncated: bool) -> str:
     lines = []
     if truncated:
@@ -3175,12 +3161,12 @@ def _omission_note(omitted: list[str], truncated: bool) -> str:
             f"Only the first {MAX_RUN_FILES} files of this run folder are packed."
         )
     if omitted:
-        lines.append("Not packed (compressed, too large to scrub, or unreadable):")
+        lines.append("Not packed (compressed, too large to read, or unreadable):")
         lines.extend(omitted)
     return "\n".join(lines) + "\n"
 
 
-def _encoded(chunks: Iterator[str | bytes]) -> Iterator[bytes]:
+def _encoded(chunks: Iterator[str | bytes]) -> Generator[bytes]:
     """Scrubbed chunks as bytes, closing the source however iteration ends."""
     try:
         for chunk in chunks:
@@ -3190,11 +3176,17 @@ def _encoded(chunks: Iterator[str | bytes]) -> Iterator[bytes]:
         getattr(chunks, "close", lambda: None)()
 
 
-def _scrubbed_size(
-    entry: _Entry, budget: int, scrubber: Callable[[str], str]
-) -> tuple[str, int, float, TrialFileRead] | None:
-    """A member's path, scrubbed size, mtime and row from one pass that discards
-    the output; None for a file that is not packed. Refuses past *budget*."""
+_CHANGED_WHILE_PACKED = "run folder changed while it was packed"
+
+
+def _packed_file(
+    folder: str, entry: _Entry, scrubber: Callable[[str], str]
+) -> tuple[tarfile.TarInfo, Generator[bytes]] | None:
+    """*entry* as a tar member, sized now and read as it is packed; None for a file
+    that is not packed. Text takes a pass to size, as a mask changes its length."""
+    # Review (2026-12-26), shown invalid: a large binary costs no more memory than one
+    # under the old 32 MiB limit. With no newline to cut at, a 96 MiB file masked in
+    # windows added 39 MB, and 32 MiB masked whole added 65 MB (measured that day).
     read = _run_file_read(entry)
     if read is None:
         return None
@@ -3202,113 +3194,96 @@ def _scrubbed_size(
     chunks = _scrubbed_run_file(opened, row, scrubber)
     if chunks is None:
         return None
-    size = 0
-    for data in _encoded(chunks):
-        size += len(data)
-        if size > budget:
-            raise RunFolderTooLarge("run folder exceeds the archive cap")
-    mtime = row.modified_at or datetime.now(tz=UTC)
-    return row.path, size, mtime.timestamp(), row
+    if row.previewable:
+        size = sum(map(len, _encoded(chunks)))
+    else:
+        chunks.close()
+        size = row.size_bytes
+    info = _tar_member(f"{folder}/{row.path}", size, row.modified_at)
+    return info, _packed_bytes(entry, row, scrubber)
 
 
-class _Packed:
-    """A member planned by the sizing pass: written by the second, which must
-    produce exactly the bytes the first counted (the scrubber is deterministic)."""
-
-    def __init__(
-        self,
-        info: tarfile.TarInfo,
-        entry: _Entry | None,
-        note: bytes = b"",
-        row: TrialFileRead | None = None,
-        scrubber: Callable[[str], str] = scrub,
-    ):
-        """Pack *entry* as classified by *row*, or the literal *note*."""
-        self.info = info
-        self.entry = entry
-        self.note = note
-        self.row = row
-        self.scrubber = scrubber
-
-    def chunks(self) -> Generator[bytes]:
-        """The member's scrubbed bytes, read again from the tree."""
-        if self.entry is None:
-            yield self.note
-            return
-        assert self.row is not None
-        opened = _open_entry(self.entry)
-        chunks = (
-            None
-            if opened is None
-            else _scrubbed_run_file(opened, self.row, self.scrubber)
-        )
-        if chunks is None:
-            raise OSError("run folder changed while it was packed")
-        yield from _encoded(chunks)
+def _packed_bytes(
+    entry: _Entry, row: TrialFileRead, scrubber: Callable[[str], str]
+) -> Generator[bytes]:
+    """A packed file's scrubbed bytes, opened again only once the tar reads them."""
+    opened = _open_entry(entry)
+    chunks = None if opened is None else _scrubbed_run_file(opened, row, scrubber)
+    if chunks is None:
+        raise OSError(_CHANGED_WHILE_PACKED)
+    yield from _encoded(chunks)
 
 
-def _tar_gz(members: list[_Packed]) -> Generator[bytes]:
+def _tar_member(
+    name: str, size: int, modified_at: datetime | None = None
+) -> tarfile.TarInfo:
+    """A run folder member's header, dated now when its file has no time."""
+    mtime = modified_at or datetime.now(tz=UTC)
+    info = tarfile.TarInfo(name)
+    info.size, info.mtime, info.mode = size, int(mtime.timestamp()), 0o644
+    return info
+
+
+def _tar_gz(
+    members: Iterator[tuple[tarfile.TarInfo, Generator[bytes]]],
+) -> Generator[bytes]:
     """Frame the scrubbed run members and preserve the run-specific size error."""
     try:
-        yield from tar_gz((member.info, member.chunks()) for member in members)
+        yield from tar_gz(members)
     except TarMemberSizeMismatch as exc:
-        raise OSError("run folder changed while it was packed") from exc
+        raise OSError(_CHANGED_WHILE_PACKED) from exc
 
 
 def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownload:
-    """The whole run folder as one scrubbed tar.gz, streamed: a sizing pass now
-    (so the cap refuses before a byte is sent), a writing pass as it is read."""
+    """The whole run folder as one scrubbed tar.gz, each file read as it is packed."""
     folder = re.sub(r"[^A-Za-z0-9_.-]+", "-", resolved.trial_dir.parent.name) or "run"
     entries, truncated = _run_folder(resolved)
-    total = 0
-    omitted: list[str] = []
-    members: list[_Packed] = []
-    # Review (PR 1899), shown invalid as a cap request: a scrub is linear in saved keys
-    # (0.07 s/MiB at 200, 0.54 s/MiB at 5,000, measured 2026-11-15) and no account or
-    # incident is near that, so no archive gate or key limit is added (Code rule 12).
-    for entry, _file_stat in entries:
-        named = _unmasked(resolved, entry.name)
-        sized = (
-            _scrubbed_size(entry, MAX_RUN_ARCHIVE_BYTES - total, resolved.scrubber)
-            if named
-            else None
-        )
-        if sized is None:
-            omitted.append(resolved.scrubber(entry.name))
-            continue
-        path, size, mtime, row = sized
-        total += size
-        info = tarfile.TarInfo(f"{folder}/{path}")
-        info.size, info.mtime, info.mode = size, int(mtime), 0o644
-        members.append(_Packed(info, entry, row=row, scrubber=resolved.scrubber))
-    if omitted or truncated:
-        # Never a silent gap: the archive says what it does not hold.
-        note = _omission_note(omitted, truncated).encode("utf-8")
-        if len(note) > MAX_RUN_ARCHIVE_BYTES - total:
-            raise RunFolderTooLarge("run folder exceeds the archive cap")
-        info = tarfile.TarInfo(f"{folder}/OMITTED.txt")
-        info.size = len(note)
-        info.mtime, info.mode = int(datetime.now(tz=UTC).timestamp()), 0o644
-        members.append(_Packed(info, None, note))
+
+    def members() -> Iterator[tuple[tarfile.TarInfo, Generator[bytes]]]:
+        """Each file that is served, then a note naming those that are not."""
+        omitted: list[str] = []
+        # Review (PR 1899), shown invalid as a cap request: a scrub is linear in saved
+        # keys (0.07 s/MiB at 200, 0.54 s/MiB at 5,000, measured 2026-11-15) and no
+        # account or incident is near that, so no key limit is added (Code rule 12).
+        for entry, _file_stat in entries:
+            packed = (
+                _packed_file(folder, entry, resolved.scrubber)
+                if _unmasked(resolved, entry.name)
+                else None
+            )
+            if packed is None:
+                omitted.append(resolved.scrubber(entry.name))
+            else:
+                yield packed
+        if omitted or truncated:
+            # Never a silent gap: the archive says what it does not hold.
+            note = _omission_note(omitted, truncated).encode("utf-8")
+            info = _tar_member(f"{folder}/OMITTED.txt", len(note))
+            yield info, _encoded(iter((note,)))
+
     return ArtifactDownload(
         name=folder,
         kind="run-folder",
         media_type="application/gzip",
         filename=f"{folder}-run-folder.tar.gz",
-        chunks=_tar_gz(members),
+        chunks=_tar_gz(members()),
     )
 
 
-class _FileChunks(Iterator[str]):
+class _FileChunks[Chunk: (str, bytes)](Iterator[Chunk]):
     """Chunks that own their open file: closing them closes it, even before the first
     chunk, when a generator's own ``finally`` never runs."""
 
-    def __init__(self, opened: _Opened, chunks: Generator[str, None, None]) -> None:
-        """Hold the file and the generator reading it."""
+    def __init__(
+        self,
+        opened: _Opened | _FileChunks[bytes],
+        chunks: Generator[Chunk, None, None],
+    ) -> None:
+        """Hold the file, or the chunks that own it, and the generator reading it."""
         self._opened = opened
-        self._chunks = chunks
+        self._chunks: Generator[Chunk, None, None] = chunks
 
-    def __next__(self) -> str:
+    def __next__(self) -> Chunk:
         """The next chunk."""
         return next(self._chunks)
 
@@ -3339,11 +3314,16 @@ def _decoded_chunks(opened: _Opened, *, document: bool = True) -> Iterator[str]:
     """The file's chunks as text, never splitting a UTF-8 sequence. A JSON document
     decodes strictly and raises ``OSError`` when a local file changed while read."""
     decoder = codecs.getincrementaldecoder("utf-8")("strict" if document else "replace")
-    for chunk in opened.chunks():
+    for chunk in _whole_chunks(opened) if document else opened.chunks():
         yield decoder.decode(chunk)
-    if document and not opened.unchanged():
-        raise OSError("the file changed while it was read")
     yield decoder.decode(b"", final=True)
+
+
+def _whole_chunks(opened: _Opened) -> Iterator[bytes]:
+    """The file's chunks; ``OSError`` at their end when a local file changed."""
+    yield from opened.chunks()
+    if not opened.unchanged():
+        raise OSError("the file changed while it was read")
 
 
 def _scrubbed_json_file_chunks(
@@ -4293,6 +4273,10 @@ def _owned_file(file_stat: os.stat_result) -> None:
         raise OSError("trial artifact is not a safe regular file")
 
 
+#: The kinds served at any size; any other file is bounded by `MAX_SOURCE_BYTES`.
+_OUTPUT_KINDS = frozenset({"output-file", "output-archive"})
+
+
 def _safe_file(file_stat: os.stat_result) -> None:
     """An `_owned_file` small enough to read."""
     _owned_file(file_stat)
@@ -4301,9 +4285,11 @@ def _safe_file(file_stat: os.stat_result) -> None:
 
 
 def _stored_entry(tree: StoredTree, entry: _Entry) -> LayerEntry | None:
-    """The stored file *entry* names, or ``None`` when absent or past the read cap."""
+    """The stored file *entry* names, or ``None`` when absent or past its read cap."""
     found = tree.file(entry.stored_path)
-    return None if found is None or (found.size or 0) > MAX_SOURCE_BYTES else found
+    if found is None or entry.kind in _OUTPUT_KINDS:
+        return found
+    return None if (found.size or 0) > MAX_SOURCE_BYTES else found
 
 
 def stored_run_file(resolved: ResolvedTrialArtifacts, path: str) -> LayerEntry | None:
@@ -4324,10 +4310,8 @@ def _open_entry(entry: _Entry) -> _Opened | None:
     return None if opened is None else _LocalFile(*opened)
 
 
-def _open_local(
-    entry: _Entry, check: Callable[[os.stat_result], None] | None = None
-) -> tuple[int, os.stat_result] | None:
-    """Descriptor-relative open of a host file, or None if *check* refuses it."""
+def _open_local(entry: _Entry) -> tuple[int, os.stat_result] | None:
+    """Descriptor-relative open of a host file, or None when unsafe or past its cap."""
     try:
         _require_descriptor_traversal()
     except OSError:
@@ -4353,7 +4337,7 @@ def _open_local(
             return None
         try:
             file_stat = os.fstat(descriptor)
-            (check or _safe_file)(file_stat)
+            (_owned_file if entry.kind in _OUTPUT_KINDS else _safe_file)(file_stat)
         except BaseException:
             os.close(descriptor)
             raise

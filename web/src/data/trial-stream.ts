@@ -627,6 +627,7 @@ const artifactMemberSchema = z.object({
   media_type: z.string().min(1),
   size_bytes: z.number().int().nonnegative(),
   downloadable: z.boolean().default(true),
+  previewable: z.boolean().default(true),
 });
 
 const artifactSchema = z.object({
@@ -673,7 +674,7 @@ export interface TrialOutputMember {
   readonly sizeBytes: number;
   /** False for a member the server lists but never serves. */
   readonly downloadable?: boolean;
-  /** A loose output row's `previewable`; an archive member has none. */
+  /** The server's `previewable`, kept only when false. */
   readonly previewable?: boolean;
 }
 
@@ -728,6 +729,7 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
             mediaType: member.media_type,
             sizeBytes: member.size_bytes,
             ...(member.downloadable ? {} : { downloadable: false }),
+            ...(member.previewable ? {} : { previewable: false }),
           })),
         }
       : {}),
@@ -868,6 +870,8 @@ export async function fetchTrialOutputDownload(
   if (!response.ok) {
     throw new Error(`Output download failed with HTTP ${response.status}`);
   }
+  // Review (2026-12-26), shown invalid: the body is held whole so that a download that
+  // breaks off saves no file. Chromium saved 1.2 GB this way that day.
   return {
     filename: traceDownloadName(trialId, member),
     blob: await response.blob(),
@@ -883,7 +887,7 @@ export interface TrialFile {
   readonly modifiedAt: string | null;
   /** Text the content route will serve; anything else is download-only. */
   readonly previewable: boolean;
-  /** False for a binary too large for the server to scrub; it is never served raw. */
+  /** False for a file the server lists and does not serve. */
   readonly downloadable: boolean;
 }
 

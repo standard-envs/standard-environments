@@ -205,15 +205,15 @@ def trial_scope(job_id: object, trial_name: str) -> Callable[[LayerEntry], bool]
 
 
 def trial_slice(
-    job_id: object, trial_name: str, *, trace_file_cap: int, output_file_cap: int
+    job_id: object, trial_name: str, *, trace_file_cap: int
 ) -> Callable[[LayerEntry], bool]:
-    """445: the part of a phase tree one trial's pages can ever serve: job-level
-    files and this trial's, each under the cap its reader already enforces."""
+    """445: the part of a phase tree one trial's pages can ever serve: job-level files
+    and this trial's, its outputs at any size and the rest under its reader's cap."""
     job_prefix = (_JOBS_SUBDIR, str(job_id))
     in_scope = trial_scope(job_id, trial_name)
 
     def select(entry: LayerEntry) -> bool:
-        """In scope, and under its reader's cap."""
+        """In scope, and under its reader's cap when it has one."""
         if not in_scope(entry):
             return False
         parts = tuple(entry.path.split("/"))
@@ -221,7 +221,7 @@ def trial_slice(
         if entry.directory:
             return True
         is_output = child == trial_name and parts[3:4] == (_OUTPUTS_DIR,)
-        return (entry.size or 0) <= (output_file_cap if is_output else trace_file_cap)
+        return is_output or (entry.size or 0) <= trace_file_cap
 
     return select
 
@@ -345,7 +345,6 @@ async def job_output_reference(
     lane_output_storage: LaneOutputStorage | None,
     trial_name: str | None = None,
     trace_file_cap: int = 0,
-    output_file_cap: int = 0,
     phases: tuple[str, ...] = _PHASE_ORDER,
 ) -> JobOutputReference | None:
     """The local tree while this host still has it, else the stored tree: a CLI
@@ -397,12 +396,7 @@ async def job_output_reference(
         owned=True,
         select=None
         if trial_name is None
-        else trial_slice(
-            job.job_id,
-            trial_name,
-            trace_file_cap=trace_file_cap,
-            output_file_cap=output_file_cap,
-        ),
+        else trial_slice(job.job_id, trial_name, trace_file_cap=trace_file_cap),
         scope=None if trial_name is None else trial_scope(job.job_id, trial_name),
     )
 

@@ -1164,7 +1164,7 @@ def _place_run_file(storage: ObjectStorage, entry: LayerEntry, inputs: Path) -> 
     assert entry.digest is not None and entry.size is not None
     raw = storage.open_reader(entry.digest, expected_size=entry.size)
     with io.BufferedReader(cast(Any, raw), buffer_size=READ_BYTES) as reader:
-        chunks = scrubbed_run_file(reader, entry.path, entry.size)
+        chunks = scrubbed_run_file(reader, entry.path)
         if chunks is None:
             return
         output = inputs.joinpath(*entry.path.split("/"))

@@ -1,0 +1,83 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:19.798626Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against trial_slice in services/api/src/ge_api/services/run_outputs.py and, in trial_artifacts.py, _archive_files, _archive_pass, _member_bytes, open_output_member_download, _masked_output, open_artifact_download, _manifest_row, _stored_entry, _open_local, _packed_file, _packed_bytes and open_run_folder_archive; classify and scrubbed_binary_chunks in file_scrub.py; the download button in web/src/components/trial-outputs.tsx. The rest of the note was not re-read."
+  details: "Outputs of any size download, masked in windows; which archives are still refused; a download that breaks off; the run folder archive has no size limit and sizes each file as it reaches it; trial_slice bounds no output."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:25.078118Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against the output rows of the artifact listing, _archive_members and _archive_files in services/api/src/ge_api/services/trial_artifacts.py. The rest of the note was not re-read."
+  details: "The first page reads every output archive up to the scan limits, and no loose output."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:31.467234Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against Scrubber.same_length and Scrubber.__call__ in packages/ge-cli-core/src/ge_cli_core/scrubber.py and scrubbed_binary_chunks in file_scrub.py. The rest of the note was not re-read."
+  details: "A binary file is masked in the windows text is, one * for each byte a mask covers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:37.066347Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the Outputs row of read-a-trial-table in services/api/src/ge_api/docs_seed/read-a-trial.json, and lines 440-476 of the note. The rest of the note was not read."
+  details: "Names what the trial guide's Outputs row now says about download size, previews, masks and the no download here mark."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:41.745362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for file_scrub.py and scrubber.py, which now mask a binary in windows at its own length. Searched the note for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB, and read lines 705-722 and 1040-1056. The rest of the note was not read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:43.831923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for scrubber.py, which gained same_length and shapes_filled; no module moved. Searched the note for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB, and read lines 198-206. The rest of the note was not read."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:48.907001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for plugin_exec.py, whose staging call to scrubbed_run_file lost its size argument. Searched the note for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB, and read its Stage step (line 64). The rest of the note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:53.003606Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for plugin_exec.py and run-submission.md. Searched the note for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB, and read lines 786-804 and 1470-1486; Task QA keeps its own 32 MiB bound (MAX_EVIDENCE_BYTES). The rest of the note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:56.580189Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for run-submission.md, which gained one sentence on binary masks. Searched the note for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB, and read lines 60-112. The rest of the note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:59.336019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for dataset-loading-pipeline.md or run-submission.md, whose changes are on output downloads and masks. Searched the notes for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB; the only matches are older attestation text. The rest of the notes was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:59.336019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for dataset-loading-pipeline.md or run-submission.md, whose changes are on output downloads and masks. Searched the notes for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB; the only matches are older attestation text. The rest of the notes was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T07:42:59.336019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for dataset-loading-pipeline.md or run-submission.md, whose changes are on output downloads and masks. Searched the notes for file_scrub, scrubbed_run_file, the removed size constants, trial_slice, previewable, downloadable, trial_artifacts, output archive, folder archive, binary, 32 MiB, 256 MiB, 512 MiB and 1 GiB; the only matches are older attestation text. The rest of the notes was not read."
+- note: "okf/adrs/adr-0102-outputs-of-any-size-download.md"
+  by: "claude/outputs-large-rest"
+  at: "2026-12-26T08:19:32.332981Z"
+  kind: reread
+  status: pass
+  method: "Read the whole record against _archive_files, _member_bytes, _masked_output, _packed_file, _packed_bytes, _stored_entry and _safe_file in services/api/src/ge_api/services/trial_artifacts.py, scrubbed_binary_chunks in packages/ge-cli-core/src/ge_cli_core/file_scrub.py and the download button in web/src/components/trial-outputs.tsx, and the four old limits on origin/main. The 1.2 GB browser download was run that day against a local page with the same steps, not the app."
+  details: "New record."

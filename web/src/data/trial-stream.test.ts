@@ -1764,19 +1764,19 @@ it("keeps the server's refusal on a listed output and on an archive member", asy
     "fetch",
     vi.fn(async () =>
       Response.json([
-        { ...row, kind: "output-archive", members: [{ name: "big.log", media_type: "text/plain", size_bytes: 9, downloadable: false }] },
-        { ...row, name: "artifacts/huge.csv", kind: "output-file", downloadable: false },
+        { ...row, kind: "output-archive", members: [{ name: "inner.tar.gz", media_type: "application/gzip", size_bytes: 9, downloadable: false }] },
+        { ...row, name: "artifacts/broken.tar", kind: "output-archive", members: [], downloadable: false },
       ]),
     ),
   );
 
-  const [archive, file] = await fetchTrialTraces("36af7554-ad7d-4141-b9bb-d31b12933aa0");
+  const [archive, broken] = await fetchTrialTraces("36af7554-ad7d-4141-b9bb-d31b12933aa0");
 
   expect(archive!.members![0]!.downloadable).toBe(false);
-  expect(file!.downloadable).toBe(false);
+  expect(broken!.downloadable).toBe(false);
 });
 
-it("keeps that a listed output has no preview", async () => {
+it("keeps that a listed output or an archive member has no preview", async () => {
   const row = { kind: "output-file", media_type: "text/plain", size_bytes: 9, truncated: false };
   vi.stubGlobal(
     "fetch",
@@ -1784,12 +1784,22 @@ it("keeps that a listed output has no preview", async () => {
       Response.json([
         { ...row, name: "artifacts/big.log", previewable: false },
         { ...row, name: "artifacts/small.log", previewable: true },
+        {
+          ...row,
+          name: "artifacts/out.tar",
+          kind: "output-archive",
+          members: [
+            { name: "big.log", media_type: "text/plain", size_bytes: 9, previewable: false },
+            { name: "small.log", media_type: "text/plain", size_bytes: 9, previewable: true },
+          ],
+        },
       ]),
     ),
   );
 
-  const [big, small] = await fetchTrialTraces("36af7554-ad7d-4141-b9bb-d31b12933aa0");
+  const [big, small, archive] = await fetchTrialTraces("36af7554-ad7d-4141-b9bb-d31b12933aa0");
 
   expect(big!.previewable).toBe(false);
   expect(small!.previewable).toBeUndefined();
+  expect(archive!.members!.map((member) => member.previewable)).toEqual([false, undefined]);
 });

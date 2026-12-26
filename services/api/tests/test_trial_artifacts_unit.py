@@ -6,8 +6,9 @@ import gzip
 import io
 import json
 import os
+import re
 import tarfile
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, cast
 from uuid import uuid4
@@ -15,6 +16,7 @@ from uuid import uuid4
 import pytest
 
 from ge_api.services import trial_artifacts as ta
+from ge_api.services.run_outputs import trial_slice
 from ge_cli_core.scrubber import Scrubber, scrub
 from ge_core.layer_manifest import LayerEntry, digest_bytes
 from ge_core.ports.storage import ObjectStorage
@@ -409,11 +411,6 @@ def test_scan_archive_enforces_caps_dedup_safety_and_eof_digest_drain(
     bad_res, _ = _stored_resolved("job-1/trial-1", {arch_path: b"not-a-tar"})
     assert ta._scan_archive(_archive_entry(bad_res)) is None
 
-    # Oversized archive (> MAX_OUTPUT_ARCHIVE_BYTES) refuses without reading.
-    with monkeypatch.context() as mp:
-        mp.setattr(ta, "MAX_OUTPUT_ARCHIVE_BYTES", len(tar_bytes) - 1)
-        assert ta._scan_archive(entry) is None
-
     # Expanded-bytes bomb (> MAX_OUTPUT_EXPANDED_BYTES) refuses archive.
     with monkeypatch.context() as mp:
         mp.setattr(ta, "MAX_OUTPUT_EXPANDED_BYTES", 5)
@@ -470,189 +467,326 @@ def test_output_member_read_scrubbed_head_and_downloads(
         is None
     )
 
-    # Archive member downloads scrub text (str) and binary (latin-1 bytes).
+    # Archive member downloads mark a secret in text and fill it in a binary.
     dl_text = ta.open_output_member_download(resolved, "artifacts/out.tar", "notes.txt")
     assert dl_text is not None
-    text_out = "".join(cast(list[str], list(dl_text.chunks)))
-    assert TENANT_SECRET not in text_out and "alpha" in text_out
+    text_out = b"".join(cast(list[bytes], list(dl_text.chunks)))
+    assert re.fullmatch(rb"alpha \[redacted:[^]]+\] trailing padding", text_out)
 
     dl_bin = ta.open_output_member_download(resolved, "artifacts/out.tar", "img.png")
     assert dl_bin is not None
     bin_out = b"".join(cast(list[bytes], list(dl_bin.chunks)))
-    assert bin_out.startswith(b"\x89PNG")
-    assert TENANT_SECRET.encode() not in bin_out
+    assert bin_out == b"\x89PNG" + b"*" * len(TENANT_SECRET)
 
-    assert (
-        ta.open_output_member_download(resolved, "artifacts/missing.tar", "x") is None
-    )
+    for archive, member in (
+        ("artifacts/missing.tar", "x"),
+        ("artifacts/out.tar", "missing.txt"),
+        ("artifacts/out.tar", f"{TENANT_SECRET}.txt"),
+    ):
+        assert ta.open_output_member_download(resolved, archive, member) is None
 
     # Masked artifact name is refused by `_servable_entry` / `open_artifact_download`.
     assert ta._servable_entry(resolved, f"artifacts/{TENANT_SECRET}.txt") is None
     assert ta.open_artifact_download(resolved, "artifacts/missing.txt") is None
     art_txt = ta.open_artifact_download(resolved, "artifacts/text.txt")
     assert art_txt is not None
-    assert TENANT_SECRET not in "".join(cast(list[str], list(art_txt.chunks)))
+    assert TENANT_SECRET.encode() not in b"".join(
+        cast(list[bytes], list(art_txt.chunks))
+    )
     art_bin = ta.open_artifact_download(resolved, "artifacts/bin.png")
     assert art_bin is not None
-    art_bin_bytes = b"".join(cast(list[bytes], list(art_bin.chunks)))
-    assert (
-        art_bin_bytes.startswith(b"\x89PNG")
-        and TENANT_SECRET.encode() not in art_bin_bytes
-    )
-
-    monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 4)
-    assert "artifacts/bin.png" not in [e.name for e in ta._output_catalog(resolved)]
-    assert ta.open_artifact_download(resolved, "artifacts/bin.png") is None
+    assert b"".join(cast(list[bytes], list(art_bin.chunks))) == bin_out
 
 
-def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A file or member too large, a nested archive and an unreadable one are named."""
-    monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
-    names = ["out.tar", "large.bin", "broken.tar", "over.tar"]
-    manifest = [
-        {"status": "ok", "type": "file", "destination": f"artifacts/{name}"}
+def _output_manifest(names: Iterable[str], kind: str = "file") -> list[dict[str, str]]:
+    """The manifest rows that declare *names* as collected outputs."""
+    return [
+        {"status": "ok", "type": kind, "destination": f"artifacts/{name}"}
         for name in names
     ]
+
+
+def _outputs(
+    root: Path | None, files: dict[str, bytes], scrubber: Callable[[str], str] = scrub
+) -> ta.ResolvedTrialArtifacts:
+    """A trial that collected *files*, on this host under *root* or in a store."""
+    manifest = json.dumps(_output_manifest(files)).encode()
+    files = {f"artifacts/{name}": data for name, data in files.items()}
+    files["artifacts/manifest.json"] = manifest
+    if root is None:
+        stored = {f"job-1/trial-1/{name}": data for name, data in files.items()}
+        return _stored_resolved("job-1/trial-1", stored, scrubber=scrubber)[0]
+    for name, data in files.items():
+        _write_private(root / "trial-1" / name, data)
+    return ta.ResolvedTrialArtifacts(
+        uuid4(), root / "trial-1", root, "agent", scrubber=scrubber
+    )
+
+
+def _body(download: ta.ArtifactDownload | None) -> bytes:
+    """The bytes a served download sends."""
+    assert download is not None
+    return b"".join(cast(list[bytes], list(download.chunks)))
+
+
+def test_outputs_name_what_they_will_not_serve() -> None:
+    """A nested archive and an unreadable one are named and never served."""
     tar_bytes = _build_tar(
         [
             ("ok.txt", b"small", "file"),
-            ("big.bin", b"x" * 9, "file"),
             ("inner.tar.gz", b"z", "file"),
             ("../escape.txt", b"no", "file"),
         ]
     )
-    resolved, _ = _stored_resolved(
-        "job-1/trial-1",
-        {
-            "job-1/trial-1/artifacts/manifest.json": json.dumps(manifest).encode(),
-            "job-1/trial-1/artifacts/out.tar": tar_bytes,
-            "job-1/trial-1/artifacts/large.bin": b"\x00" * 9,
-            "job-1/trial-1/artifacts/broken.tar": b"not-a-tar",
-            "job-1/trial-1/artifacts/over.tar": tar_bytes,
-        },
-        # The stored view drops a file over its cap before the catalog can stat it.
-        select=lambda entry: not entry.path.endswith("/over.tar"),
-    )
+    resolved = _outputs(None, {"out.tar": tar_bytes, "broken.tar": b"not-a-tar"})
 
     rows = {row.name: row for row in ta.list_artifacts(resolved)}
     assert {name: (row.downloadable, row.size_bytes) for name, row in rows.items()} == {
         "artifacts/out.tar": (True, len(tar_bytes)),
-        "artifacts/large.bin": (False, 9),
         "artifacts/broken.tar": (False, 9),
-        "artifacts/over.tar": (False, len(tar_bytes)),
     }
     listed = rows["artifacts/out.tar"].members
-    assert [(member.name, member.downloadable) for member in listed] == [
-        ("ok.txt", True),
-        ("big.bin", False),
-        ("inner.tar.gz", False),
+    assert [(row.name, row.downloadable, row.previewable) for row in listed] == [
+        ("ok.txt", True, True),
+        ("inner.tar.gz", False, False),
     ]
-    for member in ("big.bin", "inner.tar.gz"):
-        assert (
-            ta.open_output_member_download(resolved, "artifacts/out.tar", member)
-            is None
-        )
-    assert (
-        ta.open_output_member_download(resolved, "artifacts/over.tar", "ok.txt") is None
-    )
-    for name in ("artifacts/large.bin", "artifacts/over.tar"):
-        assert ta.open_artifact_download(resolved, name) is None
-        assert ta.read_artifact(resolved, name) is None
-
-
-def test_outputs_name_a_local_file_past_the_read_limit(tmp_path: Path) -> None:
-    """A host file too large to open is named; a link out of the run gets no row."""
-    trial_dir = tmp_path / "trial-1"
-    outputs = trial_dir / "artifacts"
-    manifest = [
-        {"status": "ok", "type": kind, "destination": f"artifacts/{name}"}
-        for kind, name in (("file", "huge.bin"), ("directory", "out"), ("file", "link"))
-    ]
-    _write_private(outputs / "manifest.json", json.dumps(manifest).encode())
-    huge = ta.MAX_SOURCE_BYTES + 1
-    for path in (outputs / "huge.bin", outputs / "out/in.bin", tmp_path / "outside"):
-        os.truncate(_write_private(path, b""), huge)
-    os.symlink(tmp_path / "outside", outputs / "link")
-    local = ta.ResolvedTrialArtifacts(
-        trial_id=uuid4(), trial_dir=trial_dir, job_dir=tmp_path, agent_name="agent"
-    )
-
-    rows = {r.name: (r.downloadable, r.size_bytes) for r in ta.list_artifacts(local)}
-    assert rows == {
-        "artifacts/huge.bin": (False, huge),
-        "artifacts/out/in.bin": (False, huge),
-    }
+    for archive, member in (
+        ("artifacts/out.tar", "inner.tar.gz"),
+        ("artifacts/out.tar", "../escape.txt"),
+        ("artifacts/broken.tar", "ok.txt"),
+    ):
+        assert ta.open_output_member_download(resolved, archive, member) is None
     for name in rows:
-        assert ta.open_artifact_download(local, name) is None
-        assert ta.read_artifact(local, name) is None
+        assert ta.open_artifact_download(resolved, name) is None
+
+
+def test_outputs_leave_out_a_link_out_of_the_run(tmp_path: Path) -> None:
+    """A declared link to a file outside the run gets no row and no download."""
+    resolved = _outputs(tmp_path, {"kept.bin": b"\x00", "link": b""})
+    link = tmp_path / "trial-1/artifacts/link"
+    link.unlink()
+    link.symlink_to(_write_private(tmp_path / "outside", b"\x00"))
+
+    assert [row.name for row in ta.list_artifacts(resolved)] == ["artifacts/kept.bin"]
+    assert ta.open_artifact_download(resolved, "artifacts/link") is None
 
 
 @pytest.mark.parametrize("stored", [True, False], ids=["stored", "local"])
-def test_outputs_download_a_large_text_output(
+def test_outputs_of_any_size_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored: bool
 ) -> None:
-    """Text over the cap downloads as the run folder serves it, binary never does."""
-    monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    """Past the preview bound and the trace bound every output, loose or in an archive,
+    downloads masked; only its preview is refused."""
+    monkeypatch.setattr(ta, "MAX_OUTPUT_PREVIEW_BYTES", 8)
     secret = TENANT_SECRET.encode()
     files = {
-        # A suffix that says nothing: the list must sniff it, as the download does.
+        # A suffix that says nothing: the head says it is text.
         "large.data": b"report " + secret + b"\n",
         "large.bin": b"\x00" + secret,
         "large.dat": b"\x1f\x8b" + secret,
-        "small.log": b"ok\n",
     }
-    records = [
-        {"status": "ok", "type": "file", "destination": f"artifacts/{name}"}
-        for name in files
-    ]
-    files["manifest.json"] = json.dumps(records).encode()
-    scrubber = Scrubber([TENANT_SECRET])
-    if stored:
-        resolved, _ = _stored_resolved(
-            "job-1/trial-1",
-            {f"job-1/trial-1/artifacts/{n}": data for n, data in files.items()},
-            scrubber=scrubber,
-        )
-    else:
-        trial_dir = tmp_path / "trial-1"
-        for name, data in files.items():
-            _write_private(trial_dir / "artifacts" / name, data)
-        resolved = ta.ResolvedTrialArtifacts(
-            uuid4(), trial_dir, tmp_path, "agent", scrubber=scrubber
-        )
+    members = [(name, data, "file") for name, data in files.items()]
+    out = _build_tar([*members, ("small.log", b"ok\n", "file")])
+    monkeypatch.setattr(ta, "MAX_SOURCE_BYTES", len(out) - 1)
+    resolved = _outputs(
+        None if stored else tmp_path,
+        {**files, "small.log": b"ok\n", "out.tar": out},
+        Scrubber([TENANT_SECRET]),
+    )
 
-    rows = {
-        row.name: (row.downloadable, row.previewable)
-        for row in ta.list_artifacts(resolved)
+    rows = {row.name: row for row in ta.list_artifacts(resolved)}
+    served = {
+        name: (row.downloadable, row.previewable)
+        for name, row in rows.items()
+        if row.kind == "output-file"
     }
-    assert rows == {
+    assert served == {
         "artifacts/large.data": (True, False),
-        "artifacts/large.bin": (False, False),
-        "artifacts/large.dat": (False, False),
+        "artifacts/large.bin": (True, False),
+        "artifacts/large.dat": (True, False),
         "artifacts/small.log": (True, True),
     }
+    assert {
+        f"artifacts/{row.name}": (row.downloadable, row.previewable)
+        for row in rows["artifacts/out.tar"].members
+    } == served
 
-    output = ta.open_artifact_download(resolved, "artifacts/large.data")
-    folder = ta.open_run_file_download(resolved, "trial-1/artifacts/large.data")
-    assert output is not None and folder is not None
-    body = "".join(cast(list[str], list(output.chunks)))
-    assert body == "".join(cast(list[str], list(folder.chunks)))
-    assert body.startswith("report ") and TENANT_SECRET not in body
-    assert (output.name, output.kind, output.filename) == (
-        "artifacts/large.data",
-        "output-file",
-        ta.download_filename(resolved.trial_id, "artifacts/large.data"),
+    masked = b"*" * len(secret)
+    marker = Scrubber([TENANT_SECRET])(TENANT_SECRET).encode()
+    for name, body in {
+        "large.data": b"report " + marker + b"\n",
+        "large.bin": b"\x00" + masked,
+        "large.dat": b"\x1f\x8b" + masked,
+    }.items():
+        output = ta.open_artifact_download(resolved, f"artifacts/{name}")
+        assert output is not None
+        assert (output.name, output.kind) == (f"artifacts/{name}", "output-file")
+        assert _body(output) == body
+        assert ta.read_artifact(resolved, f"artifacts/{name}") is None
+        member = ta.open_output_member_download(resolved, "artifacts/out.tar", name)
+        assert member is not None
+        assert (member.name, member.kind) == (name, "output-member")
+        assert _body(member) == body
+        assert ta.read_output_member(resolved, "artifacts/out.tar", name) is None
+
+
+@pytest.mark.parametrize("member", [False, True], ids=["loose", "member"])
+def test_a_large_output_is_masked_as_it_is_read(member: bool) -> None:
+    """Values the reads split are masked, no byte of a binary moves, and the first bytes
+    leave before the stored file was read to its end."""
+    read, head = ta._DOWNLOAD_READ_BYTES, ta._SNIFF_BYTES
+    secret = TENANT_SECRET.encode()
+    expected = bytearray(b"\x00\xff\n" * (read * 3 // 4))
+    for edge in (head, read, head + read, 2 * read):
+        expected[edge - 9 : edge - 9 + len(secret)] = b"*" * len(secret)
+    body = bytes(expected).replace(b"*" * len(secret), secret)
+    data = _build_tar([("core.bin", body, "file")]) if member else body
+    name = "out.tar" if member else "core.bin"
+    resolved = _outputs(None, {name: data}, Scrubber([TENANT_SECRET]))
+    assert resolved.tree is not None
+    store = cast(_MemoryStore, resolved.tree.storage)
+
+    download = (
+        ta.open_output_member_download(resolved, "artifacts/out.tar", "core.bin")
+        if member
+        else ta.open_artifact_download(resolved, "artifacts/core.bin")
     )
-    assert ta.read_artifact(resolved, "artifacts/large.data") is None
-    for name in ("artifacts/large.bin", "artifacts/large.dat"):
-        assert ta.open_artifact_download(resolved, name) is None
+    assert download is not None
+    first = next(download.chunks)
+    assert digest_bytes(data) not in store.eof_digests
+    assert cast(bytes, first) + _body(download) == bytes(expected)
+    assert digest_bytes(data) in store.eof_digests
 
 
-def test_a_lookup_by_name_reads_no_other_large_output(
+@pytest.mark.parametrize("member", [False, True], ids=["loose", "member"])
+def test_a_text_output_keeps_its_bytes_that_are_not_text(member: bool) -> None:
+    """A script with a binary payload past its head changes only where it is masked."""
+    secret = TENANT_SECRET.encode()
+    script = b"#!/bin/sh\n" * 1000
+    body = script + secret + b"\n\xff\x00\xfe\xc3"
+    files = {"run.sh": body, "out.tar": _build_tar([("run.sh", body, "file")])}
+    resolved = _outputs(None, files, Scrubber([TENANT_SECRET]))
+
+    download = (
+        ta.open_output_member_download(resolved, "artifacts/out.tar", "run.sh")
+        if member
+        else ta.open_artifact_download(resolved, "artifacts/run.sh")
+    )
+
+    served = _body(download)
+    assert served.startswith(script + b"[redacted:")
+    assert served.endswith(b"]\n\xff\x00\xfe\xc3")
+
+
+def test_a_member_of_an_archive_that_fails_later_breaks_off() -> None:
+    """The wanted file leaves first; a repeated name, a cut tail or a bad digest found
+    after it is an error, never a quiet end."""
+    # Past one read, so the first file has left before the archive's end is reached.
+    rest = b"1" * (2 * ta._DOWNLOAD_READ_BYTES)
+    tail = [("b.txt", rest, "file"), ("b.txt", b"2", "file")]
+    whole = _build_tar([("a.bin", b"\x00a", "file"), tail[0]])
+    archives = {
+        "repeated.tar": _build_tar([("a.bin", b"\x00a", "file"), *tail]),
+        "cut.tar": whole[: len(rest)],
+        "corrupt.tar": whole,
+    }
+    resolved = _outputs(None, archives)
+    assert resolved.tree is not None
+    store = cast(_MemoryStore, resolved.tree.storage)
+
+    def bad_digest() -> None:
+        """Fail as the store does once an object's bytes miss its digest."""
+        raise CorruptObject("bad digest")
+
+    open_reader = store.open_reader
+
+    def corrupting(digest: str, **options: Any) -> io.RawIOBase:
+        """The stored object, whose digest fails at its end for `corrupt.tar`."""
+        if digest == digest_bytes(whole):
+            return _RawStream(whole, on_eof=bad_digest)
+        return open_reader(digest, **options)
+
+    store.open_reader = corrupting  # type: ignore[method-assign]
+    for name in archives:
+        archive = f"artifacts/{name}"
+        download = ta.open_output_member_download(resolved, archive, "a.bin")
+        assert download is not None, name
+        with pytest.raises((OSError, tarfile.TarError)):
+            list(download.chunks)
+
+
+def test_a_closed_output_download_leaves_no_file_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closed before or after its first chunk, or refused, each closes its file."""
+    body = b"\x00\n" * ta._DOWNLOAD_READ_BYTES
+    tar_bytes = _build_tar([("core.bin", body, "file")])
+    resolved = _outputs(tmp_path, {"core.bin": body, "out.tar": tar_bytes})
+    opened: list[Any] = []
+    open_entry = ta._open_entry
+
+    def recording(entry: ta._Entry) -> Any:
+        """Open *entry* as usual and keep the file, if it has one."""
+        file = open_entry(entry)
+        if file is not None:
+            opened.append(file)
+        return file
+
+    monkeypatch.setattr(ta, "_open_entry", recording)
+    for started in (False, True):
+        for download in (
+            ta.open_artifact_download(resolved, "artifacts/core.bin"),
+            ta.open_output_member_download(resolved, "artifacts/out.tar", "core.bin"),
+            ta.open_run_folder_archive(resolved),
+        ):
+            assert download is not None
+            if started:
+                next(download.chunks)
+            cast(Generator[bytes, None, None], download.chunks).close()
+    assert ta.open_output_member_download(resolved, "artifacts/out.tar", "no") is None
+    assert opened and [file.descriptor for file in opened] == [-1] * len(opened)
+
+
+def test_a_trials_slice_takes_its_outputs_at_any_size() -> None:
+    """The stored view bounds a trace, never an output, and holds one trial."""
+    job = uuid4()
+    select = trial_slice(job, "trial", trace_file_cap=10)
+
+    def taken(path: str, size: int) -> bool:
+        """Whether the view holds a file of *size* at *path* under the job."""
+        return select(LayerEntry(path=f"jobs/{job}/{path}", digest="d", size=size))
+
+    assert taken("trial/artifacts/core.bin", 11)
+    assert taken("trial/agent/trace.json", 10)
+    assert not taken("trial/agent/trace.json", 11)
+    assert not taken("other/artifacts/core.bin", 1)
+
+
+def test_a_run_folder_lists_what_its_route_serves(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Only the listing and the file asked for are sniffed, each a storage read."""
-    monkeypatch.setattr(ta, "MAX_OUTPUT_MEMBER_BYTES", 8)
+    """A stored binary lists as downloadable up to the read cap its route applies."""
+    monkeypatch.setattr(ta, "MAX_SOURCE_BYTES", 8)
+    monkeypatch.setattr(ta, "MAX_OUTPUT_PREVIEW_BYTES", 4)
+    resolved, _ = _stored_resolved(
+        "job-1/trial-1",
+        {
+            "job-1/trial-1/in.png": b"\x89PNG\x00\x00",
+            "job-1/trial-1/over.png": b"x" * 9,
+        },
+    )
+
+    rows = {row.path: row.downloadable for row in ta.list_run_files(resolved).files}
+
+    assert rows == {"trial-1/in.png": True, "trial-1/over.png": False}
+    assert _body(ta.open_run_file_download(resolved, "trial-1/in.png")) == (
+        b"\x89PNG\x00\x00"
+    )
+    assert ta.open_run_file_download(resolved, "trial-1/over.png") is None
+
+
+def test_a_lookup_by_name_reads_no_other_large_output() -> None:
+    """Only the file asked for is read, each read a storage call."""
     files = {
         "large.data": b"first large report\n",
         "other.data": b"second large report\n",
@@ -939,9 +1073,9 @@ def test_read_run_file_and_open_run_file_download_text_binary_and_refusals(
 
 
 def test_open_run_folder_archive_streams_scrubbed_tar_with_omissions_and_guards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """`open_run_folder_archive` scrubs files, adds `OMITTED.txt`, enforces caps."""
+    """`open_run_folder_archive` scrubs files, adds `OMITTED.txt`, stops on a change."""
     scrubber = Scrubber([TENANT_SECRET])
     job_dir = tmp_path / "job-1"
     trial_dir = job_dir / "trial-1"
@@ -975,39 +1109,23 @@ def test_open_run_folder_archive_streams_scrubbed_tar_with_omissions_and_guards(
     note = ta._omission_note(["a.gz"], truncated=True)
     assert f"Only the first {ta.MAX_RUN_FILES} files" in note and "a.gz" in note
 
-    # Archive cap rejects inside `_scrubbed_size` even with no omitted files.
-    clean_job = tmp_path / "clean-job"
-    clean_trial = clean_job / "trial-1"
-    _write_private(clean_trial / "only.txt", b"more-than-four-bytes")
-    clean_resolved = ta.ResolvedTrialArtifacts(
-        trial_id=uuid4(),
-        trial_dir=clean_trial,
-        job_dir=clean_job,
-        agent_name="agent",
-        scrubber=scrubber,
-    )
-    with monkeypatch.context() as mp:
-        mp.setattr(ta, "MAX_RUN_ARCHIVE_BYTES", 4)
-        with pytest.raises(ta.RunFolderTooLarge):
-            ta.open_run_folder_archive(clean_resolved)
+    # A file that shrinks, grows or goes between its sizing and its read raises.
+    def packing() -> Iterator[bytes]:
+        """An archive whose first header, sized from the file, has just left."""
+        _write_private(trial_dir / "good.txt", b"as it was sized")
+        chunks = cast(Iterator[bytes], ta.open_run_folder_archive(resolved).chunks)
+        next(chunks)
+        return chunks
 
-    # Mid-pack mutation (shrink, grow, or delete between sizing and read) raises.
-    dl_shrink = ta.open_run_folder_archive(resolved)
-    (trial_dir / "good.txt").write_bytes(b"short")
-    (trial_dir / "good.txt").chmod(0o600)
-    with pytest.raises(OSError, match="changed while it was packed"):
-        list(dl_shrink.chunks)
-
-    dl_grow = ta.open_run_folder_archive(resolved)
-    (trial_dir / "good.txt").write_bytes(b"much longer than sized")
-    (trial_dir / "good.txt").chmod(0o600)
-    with pytest.raises(OSError, match="changed while it was packed"):
-        list(dl_grow.chunks)
-
-    dl_gone = ta.open_run_folder_archive(resolved)
-    (trial_dir / "good.txt").unlink()
-    with pytest.raises(OSError, match="changed while it was packed"):
-        list(dl_gone.chunks)
+    for change in (
+        lambda path: _write_private(path, b"short"),
+        lambda path: _write_private(path, b"much longer than sized"),
+        lambda path: path.unlink(),
+    ):
+        chunks = packing()
+        change(trial_dir / "good.txt")
+        with pytest.raises(OSError, match="changed while it was packed"):
+            list(chunks)
 
     # `_encoded` closes an abandoned generator so file descriptors are released.
     closed: list[bool] = []
@@ -1024,6 +1142,25 @@ def test_open_run_folder_archive_streams_scrubbed_tar_with_omissions_and_guards(
     assert next(enc) == b"one"
     enc.close()
     assert closed == [True]
+
+
+def test_a_run_folder_archive_reads_nothing_before_it_is_sent() -> None:
+    """Making the archive reads no file, and a binary is packed with no sizing read."""
+    body = b"\x89PNG" + TENANT_SECRET.encode() + b"\x00"
+    resolved, store = _stored_resolved(
+        "job-1/trial-1",
+        {"job-1/trial-1/pic.png": body},
+        scrubber=Scrubber([TENANT_SECRET]),
+    )
+
+    download = ta.open_run_folder_archive(resolved)
+
+    assert store.opened == []
+    with tarfile.open(fileobj=io.BytesIO(_body(download)), mode="r:gz") as archive:
+        packed = archive.extractfile("job-1/trial-1/pic.png")
+        assert packed is not None
+        assert packed.read() == b"\x89PNG" + b"*" * len(TENANT_SECRET) + b"\x00"
+    assert store.opened == [(digest_bytes(body), len(body)), (digest_bytes(body), None)]
 
 
 def test_stored_member_playback_keeps_only_visible_team_paths():

@@ -129,6 +129,8 @@ def test_a_tail_window_that_opens_on_the_end_of_a_key_says_where_it_ends() -> No
 
 
 NON_ASCII_KEY = "opaque-é-provider-0123456789"
+SHAPED_KEY = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 2
+JSON_KEY = '{"refresh": "opaque-0123456789", "id": 7}'
 
 
 def test_a_non_ascii_key_in_binary_bytes_is_masked() -> None:
@@ -141,6 +143,25 @@ def test_a_non_ascii_key_in_binary_bytes_is_masked() -> None:
 
     assert NON_ASCII_KEY.encode() not in served
     assert served.startswith(b"\x00\xff") and served.endswith(b"\x01")
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        (f"\x00{NON_ASCII_KEY}\xff", f"\x00{'*' * len(NON_ASCII_KEY)}\xff"),
+        (f"\x00{SHAPED_KEY}\xff", f"\x00{'*' * len(SHAPED_KEY)}\xff"),
+        ('{"api_key": "opaque value"}', '{"api_key": "************"}'),
+        (f'{{"login": {JSON_KEY}}}', f'{{"login": {"*" * len(JSON_KEY)}}}'),
+    ],
+    ids=["registered", "shape", "keyed", "registered-json"],
+)
+def test_a_same_length_scrubber_masks_in_place(text: str, masked: str) -> None:
+    """Each pass writes a mask as long as what it covers; the scrubber it was made
+    from still writes markers."""
+    scrubber = Scrubber([NON_ASCII_KEY, JSON_KEY])
+
+    assert scrubber.same_length()(text) == masked
+    assert "[redacted:" in scrubber(text)
 
 
 def test_a_non_ascii_key_json_escaped_to_ascii_is_masked() -> None:
