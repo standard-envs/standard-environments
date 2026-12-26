@@ -36,9 +36,8 @@ def _release(commit: str, digest: str) -> str:
     )
 
 
-# The token, the VM's metadata ($FAKE_VM/reports names its report subscription) and SSH,
-# failing while $FAKE_VM/ssh-fails exists; token and SSH calls log their overrides.
-# A stop answers flock's lock-wait expiry (75) while $FAKE_VM/lock-held exists.
+# Record credential overrides for token and SSH calls. The reports file names the
+# subscription. A lock-held marker makes stop return flock's timeout status (75).
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_VM/calls"
@@ -224,6 +223,7 @@ def vm(tmp_path: Path) -> Iterator[VM]:
 
 
 def _run(vm: VM, release: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    """Run the main setter against this VM with a subprocess timeout in seconds."""
     return subprocess.run(
         ["bash", str(SCRIPT), "ge-dev-main", "us-east1-b", BUCKET, release],
         env=vm.env,

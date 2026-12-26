@@ -61,9 +61,8 @@ case "$*" in
 esac
 """
 
-# release_report_wait.py's `--text` contract: print the report once it arrives, or fail
-# at once with the stream's error while $FAKE_VM/stream-ends exists. Its arguments go to
-# $FAKE_VM/waits, one a line, and its token to $FAKE_VM/wait-token.
+# Record the waiter arguments and token. Print the requested report unless the
+# stream-ends marker asks for an immediate stream error.
 FAKE_WAIT = """#!/usr/bin/env bash
 set -euo pipefail
 echo wait >>"$FAKE_VM/calls"

@@ -193,7 +193,7 @@ def _expire(_signum, _frame):
     raise TimeoutError()
 signal.signal(signal.SIGALRM, _expire)
 def _forward(signum, _frame):
-    # GNU timeout passes a TERM on to its command, then exits with its status.
+    '''Forward the signal and reap the command before exiting.'''
     os.kill(proc.pid, signum) if foreground else os.killpg(proc.pid, signum)
     proc.wait()
     raise SystemExit(128 + signum)
@@ -798,6 +798,7 @@ def test_instance_metadata_never_widens_a_release(watcher: Watcher) -> None:
 def test_a_boot_config_without_a_bucket_reads_nothing(
     watcher: Watcher, tmp_path: Path
 ) -> None:
+    """The pass needs a configured bucket before it can read the release."""
     watcher.env["GE_RELEASE_CONF"] = str(tmp_path / "absent.conf")
     watcher.state.release = json.dumps(RELEASE)
 
@@ -1077,11 +1078,10 @@ def test_the_lock_is_free_while_the_agent_waits_for_a_wake_or_a_retry(
     assert probe.read_text().splitlines() == ["free"]
 
 
-def test_the_loop_applies_at_start_then_reads_once_per_announced_write(
+def test_the_loop_applies_at_start_then_reads_once_per_notification_batch(
     watcher: Watcher, tmp_path: Path
 ) -> None:
-    """The start pass applies the release; each announced write wakes one read, which
-    answers 304 for an unchanged generation and does not restart the stack."""
+    """Each batch wakes one read. A 304 leaves the running stack alone."""
     watcher.state.release = json.dumps(RELEASE)
     watcher.state.pulls = [["wake-1"], ["wake-2", "wake-3"]]
 
@@ -1334,8 +1334,7 @@ def _boot(watcher: Watcher, tmp_path: Path) -> None:
 def test_a_restart_applies_the_running_release_again_only_when_its_inputs_changed(
     watcher: Watcher, tmp_path: Path, between, applied_again: bool
 ) -> None:
-    """Deploy restarts ge-release just before it writes the next release; re-applying
-    the running one first ran Deploys 49952728899 and 50040086441 out of time."""
+    """A restart can resume a healthy generation while its saved inputs match."""
     watcher.state.release = json.dumps(RELEASE)
     watcher.once()
     between(watcher, tmp_path)

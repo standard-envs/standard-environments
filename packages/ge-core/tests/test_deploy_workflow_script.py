@@ -1746,9 +1746,8 @@ def _release_zero_first(
     later: str | None = None,
     timeout_seconds: str = "1",
 ) -> tuple[int, str, str, str]:
-    """Run deploy.yml's forward Zero step with a stub `gcloud` and report waiter (which
-    holds *reported* before the write and *later* for its attempt); return status,
-    output, gcloud and waiter args, and `storage cp -` bytes."""
+    """Run the forward Zero step with stubbed gcloud, curl and report waiter.
+    Return the status, combined output, recorded calls and uploaded zero.json."""
     (step,) = [
         s
         for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]

@@ -71,6 +71,7 @@ class _RefusedStream(_Stream):
     """A StreamingPull the server refused, as for a token without subscriber rights."""
 
     def __init__(self) -> None:
+        """Start with no reports to deliver."""
         super().__init__([])
 
     def add_done_callback(self, callback: Any) -> None:
