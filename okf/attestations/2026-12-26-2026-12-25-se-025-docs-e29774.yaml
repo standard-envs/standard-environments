@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/se-025-docs"
+  at: "2026-12-26T03:41:43.128538Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 1146-1166 (the WorkflowSetupPanel paragraph) against web/src/components/workflow-keys.tsx:16 (WORKFLOW_CLI_VERSION = \"0.2.5\") and :55 (step 1 uses the constant), and against web/src/components/agent-traces.test.tsx:726-727 (the prompt holds the constant's install command; the test asserts the constant is 0.2.5). The note names the constant, not its value, so no sentence in it changed. Not re-read: the rest of the note, and the step 2 connect commands except line 1161, which says a name-based connect takes se 0.2.4 (unchanged)."
+  details: "WORKFLOW_CLI_VERSION moves from 0.2.4 to 0.2.5; the note names the constant, so its text did not change."

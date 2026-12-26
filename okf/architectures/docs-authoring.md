@@ -568,8 +568,8 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 (`CODEX_HOME="$HOME/<dir>" codex`, spaces or tabs between, on one line): the row must name `~/<dir>/auth.json`, and a home whose line runs no `codex` command fails. `codex` counts when whitespace, a shell metacharacter (`|&;()<>`) or the line's end follows it, so `codex<&0` passes and `codex-login` fails. A home set any other way, such as unquoted `CODEX_HOME=~/.codex-other`, fails too, so no home skips these checks. Its Studio section explains that an interrupted
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
 The CLI guide gives separate `uv tool install` and `pip install` commands for the
-`standardenvs` 0.2.4 release. Its live workflow tracing section says it needs 0.2.4 or later, the first
-release whose `se workflow connect` takes a name. 0.2.4 has been on PyPI since 2026-12-25; 0.2.2 reached TestPyPI only.
+`standardenvs` 0.2.5 release. Its live workflow tracing section says it needs 0.2.4 or later, the first
+release whose `se workflow connect` takes a name. 0.2.5 has been on PyPI since 2026-12-26 UTC. 0.2.4 has been on PyPI since 2026-12-25; 0.2.2 reached TestPyPI only.
 Set up also covers the Python floor in `cli/pyproject.toml` and
 the checkout option for the pinned Harbor fork (STA-790).
 It links to the public CLI reference at `https://standardenvs.com/docs/cli` (STA-855).

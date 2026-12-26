@@ -13,7 +13,7 @@ const COPIED_MS = 1500;
 // Review note (#4291): not a new cap. The API already refuses a label over 100 characters (schemas.py, ApiKeyCreate).
 export const MAX_KEY_LABEL_LENGTH = 100;
 /** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
-export const WORKFLOW_CLI_VERSION = "0.2.4";
+export const WORKFLOW_CLI_VERSION = "0.2.5";
 
 /** A new key's secret, held in memory only until the owner has copied it. */
 export interface ShownWorkflowKey {
