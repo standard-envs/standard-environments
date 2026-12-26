@@ -4531,8 +4531,7 @@ class AgentCatalogModelRead(BaseModel):
     is_free: bool
     available: bool
     availability_reason: CatalogUnavailableReason | None = None
-    #: Catalog provider id for gateway rows ("openrouter", "cheaperinference");
-    #: null for direct and self-hosted catalogs. The picker labels by this.
+    #: Catalog provider for gateway options, including self_hosted for an endpoint.
     provider: str | None = None
 
 

@@ -5,13 +5,19 @@ import type {
   LaunchOptionValue,
   RunTargetSelection,
 } from "@/contracts";
-import { isByokRoute, ownKeyCatalogModel } from "@/lib/harness-routing";
+import { agentOffersSelfHostedModel, isByokRoute, ownKeyCatalogModel } from "@/lib/harness-routing";
+import { isSelfHostedAlias } from "@/lib/self-hosted";
 
 /** The launch option a run's reasoning level rides on (`reasoning_effort_kwarg`). */
 export const EFFORT_OPTION = "reasoning_effort";
 
 /** Catalog field carrying discrete selectable context-window token sizes. */
 export const CATALOG_CONTEXT_WINDOWS = "context_windows";
+
+/** An endpoint is selected by its deployment alias and carries no saved key. */
+export function endpointPick(target: RunTargetSelection): boolean {
+  return !target.credentialId && isSelfHostedAlias(target.providerModelId ?? "");
+}
 
 /** Render a whole-token context window in compact `k` form when divisible by 1000. */
 export function formatContextWindow(tokens: number): string {
@@ -60,6 +66,7 @@ export function offeredLaunchOptions(
 ): readonly LaunchOption[] {
   if (target.gateway) {
     if (!model?.provider) return [];
+    const local = endpointPick(target);
     return (agent.launchOptions ?? []).flatMap((option): readonly LaunchOption[] => {
       if (!option.gatewayProviders?.includes(model.provider!)) return [];
       // Review finding (the model may not take every level), kept: its list names none to narrow by.
@@ -70,7 +77,8 @@ export function offeredLaunchOptions(
       const choices = option.choices.length
         ? model.efforts.filter((value) => option.choices.includes(value))
         : [...model.efforts];
-      return choices.length ? [{ ...option, choices, catalogField: undefined, default: undefined, required: true }] : [];
+      if (!choices.length && !(local && target.options?.[option.name] !== undefined)) return [];
+      return [{ ...option, choices, catalogField: undefined, default: undefined, required: !local }];
     });
   }
   return (agent.launchOptions ?? []).filter(
@@ -134,6 +142,8 @@ export function carryLaunchOptions(
   if (!previous.options || previous.gateway !== next.gateway) return next;
   if (next.gateway) {
     if (previous.providerModelId !== next.providerModelId || previous.credentialId !== next.credentialId) return next;
+    // Keep a removed level visible until the user replaces it or clears it.
+    if (endpointPick(next)) return withLaunchOption(next, EFFORT_OPTION, previous.options[EFFORT_OPTION]);
     const carried = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
     const model = carried ?? (next.credentialId ? pickedCatalogModel(agent, next, true) : undefined);
     const options = model ? offeredLaunchOptions(agent, next, model) :
@@ -160,17 +170,21 @@ export function carryLaunchOptions(
   return Object.keys(kept).length > 0 ? { ...next, options: kept } : next;
 }
 
-/** The catalog row a target's options are checked against: the row it carried, its own-key
- *  route's listing, then its route's catalog. The picker and the launch gate both read it. */
+/** An endpoint pick reads its current alias. Other picks can carry a live search row. */
 export function pickedCatalogModel(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   gatewayRouted: boolean,
 ): AgentCatalogModel | undefined {
-  if (target.gatewayCatalogModel) return target.gatewayCatalogModel;
   /** The target's row in `models`, when the list has one. */
   const find = (models?: readonly AgentCatalogModel[]) =>
     models?.find((model) => model.providerModelId === target.providerModelId);
+  if ((target.gateway || gatewayRouted) && endpointPick(target)) {
+    return agentOffersSelfHostedModel(agent, target.providerModelId)
+      ? find(agent.selfHostedModels?.models)
+      : undefined;
+  }
+  if (target.gatewayCatalogModel) return target.gatewayCatalogModel;
   if (!gatewayRouted) return find(agent.modelCatalog.models);
   // A gateway pick never reads the native catalog: admission judges it by the gateway row's
   // provider and tiers. A credential has one provider, so it names one own-key route.
@@ -232,7 +246,7 @@ export function launchOptionRefusal(
       : (agent.launchOptions ?? []).filter((option) => option.gatewayProviders?.length);
     for (const [name, value] of entries) {
       const option = offered.find((candidate) => candidate.name === name);
-      if (!option) return `${agent.name} cannot set ${name.replaceAll("_", " ")} on this route.`;
+      if (!option || (model && !option.choices.length)) return `${agent.name} cannot set ${name.replaceAll("_", " ")} on this route.`;
       if (model && !option.choices.includes(String(value))) {
         return `Launch option ${name} does not accept ${String(value)}.`;
       }

@@ -721,7 +721,11 @@ async def test_owned_alias_facts_scopes_joined_rows_and_locks_snapshot(
     revoked, revoked_ep = paired(
         "revoked", endpoint_fields={"status": EndpointStatus.REVOKED, "revoked_at": NOW}
     )
-    foreign, foreign_ep = paired("foreign", endpoint_fields={"user_id": "other-owner"})
+    foreign, foreign_ep = paired(
+        "live",
+        endpoint_fields={"user_id": "other-owner", "last_probe_at": NOW},
+        model_fields={"reasoning_efforts": ["medium"]},
+    )
     unasked, unasked_ep = paired("unasked")
     pairs = [
         (live, live_ep),
@@ -802,6 +806,9 @@ async def test_owned_alias_facts_scopes_joined_rows_and_locks_snapshot(
     assert set(facts) == expected_names
     for name in (live.gateway_alias, live.legacy_gateway_alias):
         item = facts[name]
+        assert item.catalog_model is not None
+        assert item.catalog_model.provider_model_id == name
+        assert item.catalog_model.efforts == ("low", "high")
         assert (item.alias, item.model_id, item.endpoint_id, item.endpoint_label) == (
             name,
             "live",
@@ -893,6 +900,7 @@ async def test_catalog_excludes_unavailable_rows_and_uses_oldest_contributing_pr
         if item.provider_model_id == certified.gateway_alias
     )
     assert item.harbor_model_name == f"openai/{certified.gateway_alias}"
+    assert item.provider == "self_hosted"
     assert (
         item.display_name,
         item.context_length,

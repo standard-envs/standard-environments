@@ -616,6 +616,8 @@ class PlatformGatewayIntent:
     credential_secret_ref: str | None = None
     #: The catalog's per-request fee. A resubmit reads it back off the route row.
     request_cost: float | None = None
+    #: The owned alias's listing for this admission, outside the frozen route.
+    endpoint_model: CatalogModel | None = None
 
     @property
     def identity(self) -> tuple[object, ...]:
@@ -1041,6 +1043,11 @@ def _gateway_harnesses(
     return tuple(dict.fromkeys(agents))
 
 
+_MISSING_ENDPOINT_MODEL = (
+    "self-hosted model is not served by one of your connected endpoints"
+)
+
+
 def _platform_gateway_intent(
     lifecycle: GatewayRouteLifecycle | None,
     *,
@@ -1113,9 +1120,7 @@ def _platform_gateway_intent(
     try:
         if is_self_hosted_alias(model):
             if model not in facts:
-                raise JobSubmissionRefused(
-                    "self-hosted model is not served by one of your connected endpoints"
-                )
+                raise JobSubmissionRefused(_MISSING_ENDPOINT_MODEL)
             if facts[model].requires_quantization:
                 raise JobSubmissionRefused(
                     "self-hosted GGUF model quantization is unknown; "
@@ -1183,6 +1188,7 @@ def _platform_gateway_intent(
         model_load_settings=model_load_settings,
         model_parallel_slots=model_parallel_slots,
         deployment_alias=deployment_alias,
+        endpoint_model=facts[model].catalog_model if deployment_alias else None,
     )
 
 
@@ -4287,6 +4293,21 @@ async def _listed_for_admission(
     raise ModelListUnread(f"{what} are unavailable ({reason})", catalog.reason)
 
 
+def endpoint_option_kwargs(
+    agent: str, options: Mapping[str, Any], model: CatalogModel | None
+) -> dict[str, str | int | bool]:
+    """Check an explicit pick against the listing for its owned deployment."""
+    if model is None or model.provider is None:
+        raise JobSubmissionRefused(_MISSING_ENDPOINT_MODEL)
+    return launch_option_kwargs(
+        None,
+        agent=agent,
+        agent_options=options,
+        gateway_provider=model.provider,
+        catalog_models=(model,),
+    )
+
+
 async def gateway_option_models(
     catalogs: ModelCatalogService | None,
     agent: str,
@@ -5595,14 +5616,27 @@ async def submit_task_job(
             harness_versions=harness_versions,
         )
     agent_kwargs: dict[str, str | int | bool] = {}
-    if model_effort is not None or agent_options:
-        if len(normalized_targets) != 1 and (
-            len(effective_agents) != 1 or len(models or []) > 1
-        ):
-            raise JobSubmissionRefused(
-                "launch options apply to one agent with at most one model, "
-                "or one exact target"
-            )
+    has_options = model_effort is not None or bool(agent_options)
+    if (
+        has_options
+        and len(normalized_targets) != 1
+        and (len(effective_agents) != 1 or len(models or []) > 1)
+    ):
+        raise JobSubmissionRefused(
+            "launch options apply to one agent with at most one model, "
+            "or one exact target"
+        )
+    if (
+        agent_options
+        and model_effort is None
+        and gateway_intent is not None
+        and gateway_intent.endpoint_model is not None
+        and effective_agents[0] != TEAM_AGENT_NAME
+    ):
+        agent_kwargs = endpoint_option_kwargs(
+            effective_agents[0], agent_options, gateway_intent.endpoint_model
+        )
+    elif has_options:
         option_row = (
             catalogs.provider_for_harness(effective_agents[0])
             if catalogs is not None

@@ -621,8 +621,9 @@ async def _seat_key(
             if isinstance(pick, SeatTarget):
                 chosen = await context._own_key(seat, launch)
                 key = chosen.get(CredentialRole.AGENT)
-                # A gateway seat that names no key takes none, so has none to check.
-                if not seat.gateway:
+                if seat.gateway:
+                    await context.preview_endpoint_options(seat)
+                else:
                     frozen = await freeze_launch_versions(
                         context.session,
                         targets=target_harnesses(launch),
@@ -759,8 +760,7 @@ async def plan_tasks(
     async def finish(next_offset: int | None = None) -> TeamPreview:
         """Read prices and seat keys after storage access and finish the page."""
         await price_plans(output, body, principal, session, services, catalogs)
-        # Review (prime the admission as the launch does) does not hold: priming serves
-        # gateway and catalog picks, and the preview admits neither.
+        # The preview reads endpoint levels directly and prepares no gateway routes.
         context = TeamLaunch(
             session,
             principal,

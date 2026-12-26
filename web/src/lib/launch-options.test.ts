@@ -136,6 +136,45 @@ describe("offeredLaunchOptions", () => {
   });
 });
 
+describe("self-hosted effort", () => {
+  const alias = "sh-00000001-local-demo";
+  const other = "sh-00000002-local-demo";
+  const current = { ...catalogModel(alias, ["low", "high", "max"]), provider: "self_hosted" };
+  const empty = { ...catalogModel(other), provider: "self_hosted" };
+  const agent: AgentRosterEntry = {
+    ...codex,
+    launchOptions: [{ ...effort, gatewayProviders: ["self_hosted"] }],
+    selfHostedModels: {
+      state: "gateway_proven", choices: [alias, other], freshness: "fresh", models: [current, empty],
+    },
+  };
+  const local: RunTargetSelection = { harness: "codex", providerModelId: alias, gateway: "litellm" };
+
+  it("offers the selected endpoint's shared levels and keeps the default optional", () => {
+    const model = pickedCatalogModel(agent, local, true);
+    expect(offeredLaunchOptions(agent, local, model)).toMatchObject([
+      { choices: ["low", "high"], required: false },
+    ]);
+    expect(launchOptionRefusal(agent, local, model)).toBeNull();
+    const second = { ...local, providerModelId: other };
+    expect(offeredLaunchOptions(agent, second, pickedCatalogModel(agent, second, true))).toEqual([]);
+    expect(launchOptionRefusal(agent, withLaunchOption(second, effort.name, "high"), empty)).toMatch(/cannot set/);
+  });
+
+  it("uses refreshed levels ahead of a carried row and cannot revive a delisted alias", () => {
+    const pick = { ...local, gatewayCatalogModel: { ...current, efforts: ["xhigh"] },
+      options: { reasoning_effort: "xhigh" } };
+    const refreshed = pickedCatalogModel(agent, pick, true);
+    expect(carryLaunchOptions(agent, pick, local)).toEqual({ ...local, options: pick.options });
+    expect(carryLaunchOptions(agent, pick, { ...local, providerModelId: other })).not.toHaveProperty("options");
+    expect(launchOptionRefusal(agent, pick, refreshed)).toMatch(/does not accept xhigh/);
+    expect(pickedCatalogModel({ ...agent, selfHostedModels: undefined }, pick, true)).toBeUndefined();
+    expect(pickedCatalogModel({ ...agent, selfHostedModels: {
+      ...agent.selfHostedModels!, freshness: "unavailable",
+    } }, pick, true)).toBeUndefined();
+  });
+});
+
 describe("withLaunchOption", () => {
   it("sets, replaces and clears one option, dropping the key when empty", () => {
     const set = withLaunchOption(target, "reasoning_effort", "xhigh");

@@ -98,6 +98,7 @@ import {
 } from "@/lib/harness-versions";
 import {
   carryLaunchOptions,
+  endpointPick,
   offersCompaction,
   pickedCatalogModel,
   withCompaction,
@@ -1463,7 +1464,9 @@ export function AgentSelector({
             .some((model) => model.providerModelId === gatewayModel) ||
             agent.modelCatalog.choices.includes(gatewayModel ?? "") ||
             Boolean(agent.gatewayModels?.choices.includes(gatewayModel ?? ""));
-          const liveModel = target.gateway && target.credentialId ? undefined : liveModels[target.providerModelId ?? ""];
+          const liveModel = endpointPick(target) || (target.gateway && target.credentialId)
+            ? undefined
+            : liveModels[target.providerModelId ?? ""];
           const selectedModel = pickedCatalogModel(
             agent,
             target,
@@ -2278,6 +2281,7 @@ export function AgentSelector({
                     <LaunchOptionControls
                       agent={agent}
                       target={target}
+                      model={selfHostedTarget ? selectedModel : undefined}
                       onChange={(next) =>
                         onTargetsChange(
                           targets.map((item, itemIndex) =>

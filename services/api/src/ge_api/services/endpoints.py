@@ -1792,6 +1792,7 @@ class SelfHostedAliasFacts:
     load_settings: LoadSettingValues = field(default_factory=dict)
     #: Its copied facts passed the byte budget, so no route can record them.
     copied_over_budget: bool = False
+    catalog_model: CatalogModel | None = None
 
     @property
     def has_lanes(self) -> bool:
@@ -2009,6 +2010,42 @@ async def _register_sampling(
         )
 
 
+def _endpoint_model(
+    alias: str, model: EndpointModel, endpoint: ModelEndpoint
+) -> CatalogModel:
+    """The selected deployment's listing for the picker and launch options."""
+    return CatalogModel(
+        provider=CredentialProvider.SELF_HOSTED.value,
+        provider_model_id=alias,
+        harbor_model_name=f"openai/{alias}",
+        display_name=" · ".join(
+            part
+            for part in (
+                model.display_name,
+                model.effective_quantization,
+                endpoint.label,
+            )
+            if part
+        ),
+        context_length=model.context_length,
+        efforts=tuple(model.reasoning_efforts or ()),
+        default_effort=(
+            model.default_reasoning_effort
+            if model.default_reasoning_effort in (model.reasoning_efforts or ())
+            else None
+        ),
+        supported_parameters=tuple(
+            name
+            for name, flag in (
+                ("tools", model.supports_tools),
+                ("vision", model.supports_vision),
+                ("reasoning", model.supports_reasoning),
+            )
+            if flag
+        ),
+    )
+
+
 def _alias_facts(
     name: str, model: EndpointModel, endpoint: ModelEndpoint
 ) -> SelfHostedAliasFacts:
@@ -2034,6 +2071,9 @@ def _alias_facts(
         context_length=model.context_length,
         load_settings={} if over else model.load_settings,
         copied_over_budget=over or model.copied_over_budget,
+        catalog_model=None
+        if over or model.copied_over_budget
+        else _endpoint_model(name, model, endpoint),
         parallel_slots=model.parallel_slots,
         loaded=model.loaded,
         lane_bearing=endpoint.server_kind in LANE_BEARING_SERVER_KINDS,
@@ -2399,38 +2439,7 @@ async def endpoint_catalog(
                 continue
             if judge_only and model.judge_certified_at is None:
                 continue
-            models.append(
-                CatalogModel(
-                    provider_model_id=model.gateway_alias,
-                    harbor_model_name=f"openai/{model.gateway_alias}",
-                    display_name=" · ".join(
-                        part
-                        for part in (
-                            model.display_name,
-                            model.effective_quantization,
-                            endpoint.label,
-                        )
-                        if part
-                    ),
-                    context_length=model.context_length,
-                    efforts=tuple(model.reasoning_efforts or ()),
-                    default_effort=(
-                        model.default_reasoning_effort
-                        if model.default_reasoning_effort
-                        in (model.reasoning_efforts or ())
-                        else None
-                    ),
-                    supported_parameters=tuple(
-                        name
-                        for name, flag in (
-                            ("tools", model.supports_tools),
-                            ("vision", model.supports_vision),
-                            ("reasoning", model.supports_reasoning),
-                        )
-                        if flag
-                    ),
-                )
-            )
+            models.append(_endpoint_model(model.gateway_alias, model, endpoint))
         probed = endpoint.last_probe_at
         if len(models) > before and probed is not None:
             oldest = probed if oldest is None or probed < oldest else oldest

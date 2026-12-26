@@ -851,7 +851,9 @@ So the entry decides on both protocols, and only a request on the OpenAI route
 that sends its own `chat_template_kwargs` overrides it. The recorded bodies are in
 `.notes/plans/probes/2026-10-06-unsloth-reasoning/`.
 
-A run's record carries the frozen literal as its `reasoning_effort`
+A single agent's explicit effort takes precedence over the frozen thinking setting
+in the evaluation record ([ADR-0068](../adrs/adr-0068-reasoning-effort-on-every-gateway-route.md)).
+Without an explicit effort, the record carries the frozen literal as its `reasoning_effort`
 (`evaluation_config` takes it from the route's frozen values and leaves it out of
 `model_parameters`), where a self-hosted run recorded `provider_default` before.
 A route frozen before this change has no reasoning value and ran with the
