@@ -370,6 +370,37 @@ def test_the_request_refuses_what_a_roster_cannot_hold(
 
 
 CODEX = "codex --model {model} -c 'effort=\"{reasoning}\"'"
+#: Grok Build as a package may still name it, by the name Cursor's program has too.
+GROK = {
+    "cli": "cursor-agent",
+    "model": "grok-4.7-high",
+    "reasoning": "high",
+    "command": "cursor-agent --model {model}",
+}
+
+
+async def test_cursor_picked_for_a_grok_agent_does_not_start_grok(
+    started: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both run a `cursor-agent`, so the roster names Cursor by its harness and drops
+    the command that was written for Grok."""
+    lines = "\n".join(f'{name} = "{value}"' for name, value in GROK.items())
+    roster = (
+        '[metadata.team]\nname = "crew"\n'
+        f'[[metadata.team.members]]\nname = "scout"\n{lines}\n'
+    )
+    files = AsyncMock(return_value={"task.toml": roster.encode()})
+    monkeypatch.setattr(team_submission, "read_bundle_files", files)
+    pick = {"harness": "cursor-cli", "provider_model_id": "composer-2"}
+    kept = await started(_body({"scout": pick}))
+    assert kept["members"] == {
+        "scout": {
+            "cli": "cursor-cli",
+            "model": "composer-2",
+            "reasoning": None,
+            "command": None,
+        }
+    }
 
 
 @pytest.mark.parametrize(
@@ -430,6 +461,36 @@ CODEX = "codex --model {model} -c 'effort=\"{reasoning}\"'"
             {"cli": "antigravity-cli", "model": "neon", "reasoning": None},
             {"cli": "agy", "model": "neon", "command": "agy --model {model}"},
         ),
+        (
+            GROK,
+            {"cli": "grok-build", "model": "grok-5", "reasoning": "low"},
+            {**GROK, "model": "grok-5-low", "reasoning": "low"},
+        ),
+        (
+            {"cli": "codex", "model": "sol", "command": CODEX},
+            {"cli": "grok-build", "model": "grok-5", "reasoning": "low"},
+            {"cli": "grok", "model": "grok-5", "reasoning": "low"},
+        ),
+        (
+            {"cli": "codex", "model": "sol", "command": CODEX},
+            {"cli": "cursor-cli", "model": "composer-2", "reasoning": None},
+            {"cli": "cursor-cli", "model": "composer-2"},
+        ),
+        (
+            {**GROK, "model": "composer-2", "reasoning": None},
+            {"cli": "cursor-cli", "model": "composer-3", "reasoning": None},
+            {"cli": "cursor-agent", "model": "composer-3", "command": GROK["command"]},
+        ),
+        (
+            {"cli": "kimi", "model": "kimi-k3", "command": "kimi -m {model}"},
+            {"cli": "kimi-code", "model": "kimi-k4", "reasoning": None},
+            {"cli": "kimi", "model": "kimi-k4", "command": "kimi -m {model}"},
+        ),
+        (
+            {"cli": "kimi", "model": "kimi-k3", "command": "kimi -m {model}"},
+            {"cli": "kimi-cli", "model": "kimi-k4", "reasoning": None},
+            {"cli": "kimi-cli", "model": "kimi-k4"},
+        ),
     ],
     ids=[
         "effort left unpicked",
@@ -438,6 +499,12 @@ CODEX = "codex --model {model} -c 'effort=\"{reasoning}\"'"
         "level in name",
         "only the level in name",
         "the level goes with the name",
+        "Grok under its older name",
+        "a program only one harness runs",
+        "a program two harnesses run",
+        "Cursor under the name it shares",
+        "Kimi Code under the name it shares",
+        "the other harness of a shared name",
     ],
 )
 def test_a_picked_agent_starts_the_way_its_package_starts_it(

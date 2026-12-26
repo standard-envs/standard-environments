@@ -613,7 +613,7 @@ the scan and trust options and the layout restored by pull. Its section
 option, which names the page lists, what a saved login or a plain value fills, what a
 private proxy's key opens, which logins are not listed, where the `.env` goes, the machine the run gets, what is kept
 and what a regrade does. "Pick its agents and judge" follows: what the team panel's
-picks change in the run's `task.toml`, when an agent needs an effort and Run start.sh
+picks change in the run's `task.toml`, the `cli` name a script finds there, when an agent needs an effort and Run start.sh
 waits for it, the names a picked login and judge are written
 under, which this guide alone lists, what the trial page shows of the judge and what Retry
 grading takes from it, and what is not offered. The `start_sh` request of

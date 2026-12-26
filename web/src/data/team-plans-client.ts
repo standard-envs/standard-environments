@@ -9,7 +9,7 @@ export type Seat = {
   role: string | null;
   start: string | null;
   cli: string;
-  /** The harnesses that run this CLI; a page newer than its API gets neither this nor the next. */
+  /** The harness this CLI and model mean, if any; a page newer than its API gets neither this nor the next. */
   harnesses?: readonly string[];
   own_command?: boolean;
   model_in_command: boolean;

@@ -1296,8 +1296,10 @@ async def submit_team_job(
 
 
 def _keeps_cli(stored: Mapping[str, Any], cli: str) -> bool:
-    """Whether *cli* is, or runs, the program an agent's *stored* entry starts."""
-    return cli == stored["cli"] or cli in seat_harnesses(stored["cli"])
+    """Whether *cli* is what an agent's *stored* entry starts: its own CLI, or the
+    harness that its program and model mean."""
+    own = seat_harnesses(stored["cli"], stored.get("model"))[:1]
+    return cli == stored["cli"] or cli in own
 
 
 def _launcher_member(
@@ -1306,11 +1308,14 @@ def _launcher_member(
     binding: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """An agent's *stored* roster entry as *picked*. On its own CLI it keeps its command
-    and an effort left unpicked; on another it is named by the program that starts."""
+    and an effort left unpicked; on another it is named by the program that starts, or
+    by its harness when others run that program too."""
     cli = picked["cli"]
     if not _keeps_cli(stored, cli):
         row = PINNED_HARNESS_PROVIDER_SUPPORT.get(cli)
-        member = {**picked, "cli": row.programs[0] if row and row.programs else cli}
+        program = row.programs[0] if row and row.programs else cli
+        alone = seat_harnesses(program) == (cli,)
+        member = {**picked, "cli": program if alone else cli}
         return member | _frozen_runtime(member, binding)
     model, effort = stored.get("model") or "", stored.get("reasoning")
     member = {**stored, "model": picked.get("model") or model}

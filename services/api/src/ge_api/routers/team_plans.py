@@ -181,7 +181,7 @@ class TeamSeat(BaseModel):
 
     name: str
     cli: str
-    #: The harnesses that run this CLI: a pick of one keeps the agent's own command.
+    #: The harness its CLI and model mean: a pick of it keeps the agent's own command.
     harnesses: list[str]
     own_command: bool
     model_in_command: bool
@@ -195,11 +195,12 @@ class TeamSeat(BaseModel):
     def from_member(cls, member: dict[str, object]) -> "TeamSeat":
         """Describe editable fields without exposing the template."""
         model, reasoning = command_inputs(member)
+        named = str(member.get("model") or "")
         return cls.model_validate(
             {
                 **member,
                 "reasoning": used_reasoning(member),
-                "harnesses": seat_harnesses(str(member["cli"])),
+                "harnesses": seat_harnesses(str(member["cli"]), named)[:1],
                 "own_command": bool(member.get("command")),
                 "model_in_command": model,
                 "reasoning_in_command": reasoning,

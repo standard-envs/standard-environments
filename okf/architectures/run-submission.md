@@ -6132,12 +6132,15 @@ does. The Import from GitHub guide describes the page and the request.
 Each agent picked with a harness gets an entry in `start_sh.members`
 with the roster fields that differ from the package's, a dropped one as null
 (`_launcher_member`). On its own CLI it keeps its command, and its effort when none was
-picked. It keeps its model too when neither a model nor a login was picked; a harness picked
+picked. Its own CLI is the first harness `seat_harnesses` gives for its program and the package's
+model, so a `cursor-agent` on `grok-4.7` is Grok Build's and a Cursor pick replaces it (`_keeps_cli`;
+the panel gets the same answer as `harnesses` of `POST /tasks/team-plans`). It keeps its model too when neither a model nor a login was picked; a harness picked
 with a login and no model is a 409. When the package ends the model's name with the effort and
 the command has no other place for one, a picked effort takes that place in the name, and a
 model picked with no effort replaces the whole name, so the old effort goes with it. On
 another CLI it is named by
-the program that starts, without the old command, image and Dockerfile. Each agent picked with a saved login is admitted as in any team launch, so a
+the program that starts, or by its harness when others run that program too (Cursor, Kimi Code and
+Kimi CLI today), without the old command, image and Dockerfile. Each agent picked with a saved login is admitted as in any team launch, so a
 login that does not serve its model is a 409 before a machine starts, and gets the entries of
 `agent_login_env` in `start_sh.env`. Admission is asked with the pick as it stands. When it
 refuses that for want of an effort (`EffortUnnamed`), an agent on its own CLI is asked for

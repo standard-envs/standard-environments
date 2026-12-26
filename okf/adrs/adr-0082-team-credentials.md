@@ -81,6 +81,9 @@ row the model's first word names, then the one that lists the program first. So
 `cursor-agent` tries Grok Build first on `grok-4.7` and Cursor first on any other model.
 The seat runs on the first harness with a usable credential.
 
+A pick in a `start.sh` run uses the same order to decide whether an agent stays on its own
+CLI ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)). Only the first harness does.
+
 A seat runs on what an ordinary run of its harness runs on: a sign-in, a raw
 key or a CLI proxy. The principal ruled this on 2026-12-23 for
 [STA-1072](https://linear.app/standard-environments/issue/STA-1072). It replaced
