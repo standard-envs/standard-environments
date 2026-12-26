@@ -94,7 +94,7 @@ def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 10
+CALCULATION_VERSION = 11
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -301,8 +301,6 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     ("trial_rewards", _TRIAL_JOBS.format(trial="{r}.trial_id"), ("status", "value")),
-    # Review finding (rebuilds for nothing until the next release reads these) shown
-    # invalid: an ingest's own trial row already asks, once per run and commit.
     (
         "trial_team_members",
         _TRIAL_JOBS.format(trial="{r}.trial_id"),

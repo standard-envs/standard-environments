@@ -220,7 +220,11 @@ from ge_api.services.retained_metrics import (
     estimate_retained_cost,
 )
 from ge_api.services.runs import runs_team
-from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
+from ge_api.services.trial_policy import (
+    agent_step_count,
+    recorded_agent,
+    timeout_grade_evidence,
+)
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.harbor.reward_errors import (
     collect_reward_errors,
@@ -237,8 +241,14 @@ from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.scrubber import scrub_structure
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
+from ge_core.bundle import (
+    DIGEST_FILES,
+    open_bundle,
+    read_bundle_files,
+    task_reference_digest,
+)
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -315,6 +325,7 @@ from ge_core.harbor.team_evidence import (
     TeamUsageSummary,
     merge_team_member_evidence,
     parse_team_evidence,
+    planned_roster,
 )
 from ge_core.harbor.trajectory_metrics import (
     METRIC_FIELDS,
@@ -804,7 +815,7 @@ def _read_trial_results(
             # Diagnosis only: names why the judge did not score; never a score.
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         if verifier_files or (agent_record is not None and agent_trial is not None):
-            retained_metrics, reasoning_efforts, trajectory_agent = (
+            retained_metrics, reasoning_efforts, trajectory_agent, logged = (
                 _collect_retained_agent_evidence(
                     agent_trial or result_path.parent, session_budget=session_budget
                 )
@@ -818,7 +829,7 @@ def _read_trial_results(
             team_payload = agent_record if agent_record is not None else payload
             if _is_team_payload(payload) or _is_team_payload(team_payload):
                 parsed_team = parse_team_evidence(
-                    agent_trial or result_path.parent, team_payload
+                    agent_trial or result_path.parent, team_payload, logged=logged
                 )
                 team_members = parsed_team.members
                 team_usage = parsed_team.usage
@@ -934,6 +945,49 @@ async def _task_trees(
             continue
         trees[digest] = tree.root
     return trees
+
+
+async def stored_roster(
+    storage: ObjectStorage,
+    archive_digest: str | None,
+    picks: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, PlannedSeatSpec]:
+    """The agents a stored version's `task.toml` starts, with a launch's *picks*; empty
+    when it cannot be read."""
+    if archive_digest is None:
+        return {}
+    try:
+        files = await read_bundle_files(storage, archive_digest, ("task.toml",))
+    # Review finding (another storage error stops the ingest) shown invalid: the worker
+    # rolls back and tries it again. Caught here, the trial would be stored with no plan
+    # for good. `_task_trees` reads a job's manifests by the same rule.
+    except (OSError, ValueError, LayerManifestError) as exc:
+        logger.warning("task %s unreadable for its roster: %s", archive_digest, exc)
+        return {}
+    return planned_roster(files.get("task.toml", b""), picks)
+
+
+async def _job_roster(
+    session: AsyncSession, job_id: UUID, storage: ObjectStorage
+) -> dict[str, PlannedSeatSpec]:
+    """The agents a job with no seat rows was started with: its one version's or its
+    graded run's, as picked. Every trial gets this plan, so several tasks have none."""
+    job = await session.get(JobSubmission, job_id)
+    if job is not None and job.source_agent_job_id is not None:
+        job = await session.get(JobSubmission, job.source_agent_job_id)
+    if job is None or (await load_job_team_seat_rows(session, [job.job_id])):
+        return {}
+    config = job.harbor_job_config
+    paths = [
+        task.get("path") if isinstance(task, Mapping) else None
+        for task in config.get("tasks") or []
+    ]
+    if len(paths) != 1 or not isinstance(paths[0], str):
+        return {}
+    # Review finding (picks of another shape fail the ingest) shown invalid: submit
+    # refuses a caller's `members`; only `start_sh_picks` writes them, agent by agent.
+    picks = (config.get(START_SH_KEY) or {}).get("members")
+    return await stored_roster(storage, task_reference_digest(paths[0]), picks)
 
 
 async def _configured_task_digests(
@@ -1520,6 +1574,7 @@ async def ingest_job_result(
     _trial_candidates: list[_TrialCandidate] | None = None,
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
+    _roster: Mapping[str, PlannedSeatSpec] | None = None,
     slot_task_id: UUID | None = None,
     gateway_usage: GatewayUsage | None = None,
     judge_usage: GatewayUsage | None = None,
@@ -1540,6 +1595,7 @@ async def ingest_job_result(
     Draft-gate callers disable it because identical Harbor bytes do not make an
     unminted draft revision the same subject as an immutable ``Task`` row.
     ``slot_task_id`` is the run-group member a draft revision ran for, if any.
+    ``_roster`` is the plan of an uploaded run, whose job names no stored version.
     """
     # Raw/programmatic mappings carry Harbor aggregates only. Filesystem
     # sidecars travel separately in private typed candidates so a mapping cannot
@@ -1574,6 +1630,12 @@ async def ingest_job_result(
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
     effective_source = _credential_source(credential_source)
+    # Read before the lock below, which no storage read may hold.
+    job_roster = (
+        await _job_roster(session, job_id, task_storage)
+        if task_storage is not None and _any_team_trial(trial_candidates)
+        else _roster
+    )
 
     # Serialize the compare-and-write boundary even for the first relational
     # ingest, when no Job/Trial row exists yet to lock. Worker leases prevent
@@ -1921,6 +1983,7 @@ async def ingest_job_result(
                     _judge_isolation_unproven=judge_isolation_unproven,
                     _judge_model_exposed=judge_model_exposed,
                     _job_team_seats=job_team_seats,
+                    _job_roster=job_roster,
                     _team_operator=team_operator,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
@@ -2287,6 +2350,7 @@ async def ingest_trial_result(
     _judge_isolation_unproven: bool | None = None,
     _judge_model_exposed: bool | object = _JUDGE_MODEL_EXPOSURE_UNSET,
     _job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET,
+    _job_roster: Mapping[str, PlannedSeatSpec] | None = None,
     _team_operator: TeamClasses | None = None,
 ) -> tuple[int, bool]:
     """Write TrialResult; return (reward count, cost recorded).
@@ -3105,7 +3169,9 @@ async def ingest_trial_result(
         else None
     )
     planned_team_seats = (
-        _planned_team_seats(team_seat_rows) if harness == TEAM_HARNESS else {}
+        _planned_team_seats(team_seat_rows) or _job_roster or {}
+        if harness == TEAM_HARNESS
+        else {}
     )
     evaluated = (
         evaluate_configuration(
@@ -3519,23 +3585,22 @@ async def ingest_trial_result(
             scrub=scrub,
         )
 
-    if harness == TEAM_HARNESS and team_sidecars_allowed:
+    if harness == TEAM_HARNESS:
         raw_usage_record = (
             evidence.agent_record if evidence.agent_record is not None else trial_result
         )
-        observed_members = (
-            evidence.team_members if evidence.team_evidence_authoritative else ()
-        )
+        authoritative = team_sidecars_allowed and evidence.team_evidence_authoritative
+        # The plan is the job's own, so it is kept when the run's files are not trusted.
         merged_members = merge_team_member_evidence(
-            observed_members,
+            evidence.team_members if authoritative else (),
             planned_seats=planned_team_seats,
-            result_payload=raw_usage_record,
+            result_payload=raw_usage_record if team_sidecars_allowed else {},
         )
         await _ingest_team_members(
             session,
             trial_id,
             merged_members,
-            authoritative=evidence.team_evidence_authoritative,
+            authoritative=authoritative,
             scrub=scrub,
         )
 
@@ -4071,6 +4136,9 @@ def _scrub_team_member_rows(
                 "observed_version": _scrub_optional_text(
                     member.observed_version, scrub
                 ),
+                "observed_reasoning": _scrub_optional_text(
+                    member.observed_reasoning, scrub
+                ),
                 "lifecycle_status": member.lifecycle_status,
                 "assigned": member.assigned,
                 "assignment_count": member.assignment_count,
@@ -4108,7 +4176,7 @@ async def _ingest_team_members(
         has_existing = (
             await session.scalar(
                 sa.select(TrialTeamMember.seat_name)
-                .where(TrialTeamMember.trial_id == trial_id)
+                .where(TrialTeamMember.trial_id == trial_id, recorded_agent())
                 .limit(1)
             )
             is not None

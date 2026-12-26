@@ -62,8 +62,15 @@ from ge_api.schemas import (
     TrialTeamMemberRead,
     UnrecordedReasonRead,
 )
-from ge_api.services.effective_effort import effective_effort, logged_levels
+from ge_api.services.effective_effort import (
+    SEAT_COLUMNS,
+    effective_effort,
+    logged_levels,
+    team_effort_label,
+    team_levels,
+)
 from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
@@ -361,6 +368,16 @@ async def load_trial_detail(
                 member.model_copy(update={"startup_error": None}) for member in members
             ]
         detail.team_members = members
+        levels = team_levels(
+            (
+                [getattr(member, column.key) for column in SEAT_COLUMNS]
+                for member in members
+            ),
+            (trial.harbor_payload or {}).get(RETAINED_REASONING_EFFORTS_KEY),
+        )
+        # A team's harness is asked for no level, as its stored configuration says.
+        detail.reasoning_effort = PROVIDER_DEFAULT if levels else None
+        detail.effective_reasoning_effort = team_effort_label(levels)
     # Detail and list summaries use the same reward selection policy.
     rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
     values = [(reward.dimension, reward.value) for reward in detail.rewards]

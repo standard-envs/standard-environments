@@ -349,6 +349,7 @@ async def test_hydrate_run_rows_correlates_and_respects_trial_visibility(
                 None,
                 None,
                 None,
+                None,
                 True,
                 2,
                 True,
@@ -359,6 +360,7 @@ async def test_hydrate_run_rows_correlates_and_respects_trial_visibility(
             (
                 job.job_id,
                 t_failed,
+                None,
                 None,
                 None,
                 None,

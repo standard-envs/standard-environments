@@ -50,6 +50,7 @@ def _summary_row(trial_id: UUID | None, **overrides: Any) -> SimpleNamespace:
         "metrics": None,
         "efforts": ["high"],
         "kwargs": None,
+        "team_seats": None,
         "configured_effort": "high",
         "evaluation_config_digest": "sha256:" + "a" * 64,
         "imported_history": None,
@@ -210,6 +211,33 @@ async def test_fast_path_decodes_absent_usage_and_full_usage_without_fallback() 
     assert out[tid_absent].n_input_tokens is None
     assert out[tid_absent].reasoning_efforts == ["provider_default"]
     assert out[tid_absent].retained_metrics is None
+
+
+@pytest.mark.asyncio
+async def test_a_teams_summary_lists_the_efforts_of_its_agents() -> None:
+    """Each agent counts as it ran, else as planned, before the trial's own logs."""
+    team, unknown = uuid4(), uuid4()
+    session = AsyncMock()
+    session.execute.return_value = [
+        _summary_row(
+            team,
+            agent_name="team-harness",
+            team_seats=[
+                ["claude", "xhigh", "claude", "high"],
+                ["codex", "max", None, None],
+            ],
+        ),
+        _summary_row(
+            unknown,
+            agent_name="team-harness",
+            team_seats=[[None, None, None, None]],
+            efforts=None,
+            configured_effort="provider_default",
+        ),
+    ]
+    out = await runs.read_trial_summaries(session, [team, unknown], CONTRIBUTOR)
+    assert out[team].reasoning_efforts == ["high", "max"]
+    assert out[unknown].reasoning_efforts == []
 
 
 @pytest.mark.asyncio

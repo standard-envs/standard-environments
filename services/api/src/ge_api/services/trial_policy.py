@@ -14,6 +14,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Trial,
     TrialReward,
+    TrialTeamMember,
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
@@ -45,6 +46,20 @@ _UNSCORED_GRADE_BINDS: tuple[sa.BindParameter[str], ...] = tuple(
 def grade_status_unscored(grade_status: str | None) -> bool:
     """Whether *grade_status* suppresses scored reward and solved projection/display."""
     return grade_status in UNSCORED_GRADE_STATUSES
+
+
+def recorded_agent() -> sa.ColumnElement[bool]:
+    """A team agent its run left a record of, not one known only from its job's plan."""
+    # Review finding (count a version alone) shown invalid: both launchers record a CLI
+    # for every agent, and a hub record of only a version reads as never assigned.
+    return sa.or_(
+        TrialTeamMember.planned_cli.is_(None),
+        TrialTeamMember.lifecycle_status != "unknown",
+        TrialTeamMember.assigned.is_not(None),
+        TrialTeamMember.observed_cli.is_not(None),
+        TrialTeamMember.observed_model.is_not(None),
+        TrialTeamMember.observed_reasoning.is_not(None),
+    )
 
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:

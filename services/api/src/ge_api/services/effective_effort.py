@@ -6,12 +6,22 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CampaignFollowAsk, ConfigurationObservedEfforts
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_api.db.tables import (
+    CampaignFollowAsk,
+    ConfigurationObservedEfforts,
+    Trial,
+    TrialTeamMember,
+)
+from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
+    explicit_reasoning_effort,
+)
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.harbor.team_evidence import LEVEL_SEPARATOR
 
 #: What every surface shows when a run left the level to the CLI and its log named none.
 DEFAULT_EFFORT_LABEL = "default effort"
@@ -20,6 +30,70 @@ _UNION: sa.ColumnElement[list[str]] = sa.literal_column(
     "ARRAY(SELECT DISTINCT e FROM unnest("
     "configuration_observed_efforts.efforts || excluded.efforts) AS e ORDER BY e)"
 )
+
+#: What `team_levels` takes of an agent, in its order; every read of one uses this.
+SEAT_COLUMNS = (
+    TrialTeamMember.planned_cli,
+    TrialTeamMember.planned_reasoning,
+    TrialTeamMember.observed_cli,
+    TrialTeamMember.observed_reasoning,
+)
+#: A trial's agents by name, as `team_levels` takes them; null for a trial with none.
+TEAM_SEATS: sa.ScalarSelect[Any] = (
+    sa.select(
+        sa.func.jsonb_agg(
+            aggregate_order_by(
+                sa.func.jsonb_build_array(*SEAT_COLUMNS), TrialTeamMember.seat_name
+            )
+        )
+    )
+    .where(TrialTeamMember.trial_id == Trial.trial_id)
+    .correlate(Trial)
+    .scalar_subquery()
+)
+
+
+def team_levels(
+    seats: Iterable[Sequence[str | None]] | None, logged: object
+) -> list[str]:
+    """The levels of a trial's agents, each as `SEAT_COLUMNS`: as it ran, else as
+    planned, else a default. *logged* is the trial's own `_ge_reasoning_efforts`."""
+    levels: list[str] = []
+    for cli, planned, ran_cli, ran in seats or ():
+        # A CLI can have levels no other has, so each value is judged by its own.
+        known = (
+            [
+                level
+                for level in (named or "").split(LEVEL_SEPARATOR)
+                if explicit_reasoning_effort(
+                    harness=harness or TEAM_HARNESS, value=level
+                )
+            ]
+            for harness, named in ((ran_cli or cli, ran), (cli, planned))
+        )
+        own = next(filter(None, known), [])
+        # Review finding (default by the CLI that ran) shown invalid: an agent with no
+        # plan would claim a default nobody planned, and no script swaps for a model.
+        if not own and planned is None and cli and cli != "script":
+            own = [PROVIDER_DEFAULT]
+        levels += [level for level in own if level not in levels]
+    # A row stored before each agent had its log's level leaves that level over here.
+    # Review finding (show it beside a plan too) shown invalid: such a row does not say
+    # whose log named it, so an agent with a plan keeps that plan.
+    rest = [
+        level
+        for level in (logged if isinstance(logged, (list, tuple)) else ())
+        if level not in levels
+    ]
+    if rest and (not levels or PROVIDER_DEFAULT in levels):
+        return [level for level in levels if level != PROVIDER_DEFAULT] + rest
+    return levels
+
+
+def team_effort_label(levels: Iterable[str]) -> str | None:
+    """What a page shows for a team's *levels*; None when nothing is known of any."""
+    known = set(levels)
+    return effective_effort(PROVIDER_DEFAULT, known) if known else None
 
 
 def mixed_label(values: Iterable[str]) -> str:
@@ -49,7 +123,8 @@ def effective_effort(request: str, levels: Iterable[str] = ()) -> str:
     as the level its runs ran at, `Mixed (..)` if they differ, else the shared label."""
     if request != PROVIDER_DEFAULT:
         return request
-    ran = set(levels)
+    # A team's levels can hold the default of an agent nobody set one for.
+    ran = {effective_effort(level) for level in levels}
     if not ran:
         return DEFAULT_EFFORT_LABEL
     return next(iter(ran)) if len(ran) == 1 else mixed_label(ran)

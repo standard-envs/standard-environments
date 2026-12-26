@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -28,7 +29,7 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
-from ge_api.services.retained_agent_metadata import _effort_scan
+from ge_api.services.retained_agent_metadata import _effort_scan, _EffortScan
 from ge_api.services.trial_artifacts import (
     Resolve,
     ResolvedTrialArtifacts,
@@ -212,8 +213,8 @@ def _event(line: str) -> Iterator[dict[str, Any]]:
 def logged_levels(resolved: ResolvedTrialArtifacts, harness: str) -> set[str] | None:
     """The levels this trial's session logs state, read as the files route serves them
     (streamed and scrubbed); None when it keeps no session log. Blocking."""
-    scan = _effort_scan(harness)
-    if scan is None:
+    blank = _effort_scan(harness)
+    if blank is None:
         return None
     # No directory lists the whole run folder, nested `agent/sessions/` logs included.
     # Of the 452 trials this reads, 6 pass the 5,000-file cap and none keeps a log past
@@ -224,15 +225,19 @@ def logged_levels(resolved: ResolvedTrialArtifacts, harness: str) -> set[str] | 
         for f in run_file_pages(resolved)(None).files
         if f.downloadable and SESSION_LOG.search(f.path)
     ]
-    read = 0
+    # Each agent folder decides for itself, as at ingest.
+    scans = defaultdict[str, _EffortScan](
+        lambda: _EffortScan(blank.harness, blank.fields)
+    )
     for path in logs:
         download = open_run_file_download(resolved, path)
         if download is None:
             continue
-        read += 1
+        scan = scans[path.partition("agent/sessions/")[0]]
         for event in _json_lines(download.chunks):
             scan.read(event)
-    return scan.decided() if read else None
+    levels = {level for scan in scans.values() for level in scan.decided()}
+    return levels if scans else None
 
 
 async def _levels_of(resolve: Resolve, trial_id: UUID, harness: str) -> set[str] | None:

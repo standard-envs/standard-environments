@@ -21,6 +21,7 @@ from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     litellm_byok_provider_for_model,
 )
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.launch_options import LaunchOptionRefused
 from ge_core.harbor.provider_support import (
@@ -85,6 +86,11 @@ def test_retained_reasoning_uses_the_reviewed_cross_provider_vocabulary() -> Non
         "config": {"agent": {"kwargs": {"reasoning_effort": "max"}}},
     }
     assert retained_reasoning_effort(claude_tier) == "max"
+    assert retained_reasoning_effort({"agent_info": {"name": "codex"}}) == (
+        "provider_default"
+    )
+    for no_level in (TEAM_HARNESS, "nop", "oracle"):
+        assert retained_reasoning_effort({"agent_info": {"name": no_level}}) is None
     assert public_reasoning_effort(harness="codex", kwargs=None) == "provider_default"
     assert public_reasoning_effort(harness=None, kwargs={}) is None
 

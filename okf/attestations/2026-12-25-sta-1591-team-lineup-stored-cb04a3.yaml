@@ -1,0 +1,196 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:52.999727Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on the trial page's seats, observed_reasoning and a team's reasoning against team_levels, seatEffortLabel, SeatRuntime and the ingest label in results.py. The rest of the note was not read."
+  details: "A team's reasoning is its agents' own."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:54.608148Z"
+  kind: reread
+  status: pass
+  method: "Read the decision and the paragraphs on picks against _job_roster, stored_roster, planned_roster and start_sh.members, and tried a picked run on a scratch database. The rest of the note was not read."
+  details: "Where a start.sh run's stored plan comes from."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:56.214798Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort and the team evidence section's first paragraph against effective_effort.py, evaluation_config.has_own_effort, runs.py and team_evidence.py. The rest of the note was not read."
+  details: "A team's levels, harnesses with no effort of their own, and where observed_reasoning comes from."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:57.784485Z"
+  kind: reread
+  status: pass
+  method: "Read the Team table paragraph against trial-team-members.tsx. The rest of the note was not read."
+  details: "The effort a seat's row shows."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:30:59.387027Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the trial guide's team paragraphs against read-a-trial.json, runs.json and benchmarks.json. The rest of the note was not read."
+  details: "Three guide paragraphs on a team's reasoning."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:31:01.010981Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for effort, observed and team; its one passage on record_observed_efforts names what this change leaves as it was. The rest was not re-read."
+  details: "Named only because effective_effort.py changed."
+- note: "okf/architectures/run-submission.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:34:28.918948Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on SHAPE and CALCULATION_VERSION and the trial_team_members ask against run_list_rows.py. The rest of the note was not read."
+  details: "Version 11 of the stored run rows."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:39:48.932102Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, effective_effort and _rekey_recent_trials after the review. The rest of the note was not read."
+  details: "An unknown recorded level, an unset agent's default and a re-key."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:21.302659Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort and the team evidence section's first paragraph and its sentences on metadata-only replays against runReasoningLabel, reasoning_label, merge_team_member_evidence, _ingest_team_members, recorded_agent and _agent_ran. The rest of the note was not read."
+  details: "The plan of a run whose files are not trusted, and an agent known only from its plan."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:23.048417Z"
+  kind: reread
+  status: pass
+  method: "Read the Team table paragraph and the authored run paragraph against trial-team-members.tsx, trial-review.tsx and _agent_ran, and opened a made-up cancelled run's page. The rest of the note was not read."
+  details: "When the Team table is absent, and an agent known only from its plan."
+- note: "okf/architectures/campaigns.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:24.711491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for run_list_rows, CALCULATION_VERSION, team_members, trialWireSchema and observed_reasoning; none is named. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:24.711491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for run_list_rows, CALCULATION_VERSION, team_members, trialWireSchema and observed_reasoning; none is named. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:24.711491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for run_list_rows, CALCULATION_VERSION, team_members, trialWireSchema and observed_reasoning; none is named. The notes were not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:26.463743Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for run_list_rows, CALCULATION_VERSION, team_members and observed_reasoning; read its one paragraph on the stored run row consumer, whose words on rows of another shape still hold for version 11. The rest was not re-read."
+  details: "Named only because run-submission.md changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:28.134158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for team_members, trialWireSchema, observed_reasoning, run_list_rows and CALCULATION_VERSION; none is named. The notes were not re-read."
+  details: "Named only because web/src/data/client.ts reads one more field of a team's agent, and run-submission.md changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:56:28.134158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for team_members, trialWireSchema, observed_reasoning, run_list_rows and CALCULATION_VERSION; none is named. The notes were not re-read."
+  details: "Named only because web/src/data/client.ts reads one more field of a team's agent, and run-submission.md changed."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T14:57:32.913622Z"
+  kind: reread
+  status: pass
+  method: "Read the note's body in full against trial_policy.py's new recorded_agent and the ingest of a team's agents: its four decisions stand, and what a team's reasoning is stays in ADR-0063."
+  details: "trial_policy.py gained the rule on an agent known only from its plan."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T15:06:21.058581Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against ingest_trial_result's label, _ingest_team_members and record_default_efforts after the second review. The rest of the note was not read."
+  details: "A replay labels a lineup by the agents it kept."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T15:06:22.620095Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the Reasoning cell's fallback against NO_OWN_EFFORT, runReasoningLabel and has_own_effort after the second review. The rest of the note was not read."
+  details: "A control run's configuration names no effort in the cell either."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:35:55.178692Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, SEAT_COLUMNS, explicit_reasoning_effort and the ingest label in results.py, and the sentence on a seat with no plan against seatEffortLabel and _roster. The rest of the note was not read."
+  details: "Each effort is judged by its own agent's CLI, and an imported seat has a plan when its version is known."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:35:58.664560Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraphs on naming the version that ran and on each seat's plan against _Versions.executed, _roster, _project and authored_hashes. The rest of the note was not read."
+  details: "Where an imported team run's plan comes from, also when only the digest matched."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:36:02.067737Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort against effective_effort.py, _trial_reasoning_efforts, _rekey_recent_trials and the ingest label, and the sentences on a seat's planned values against planned_roster, _job_roster and _roster. The rest of the note was not read."
+  details: "A team's fallback to its logged levels, and the plan of an imported run."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-25T22:36:05.288872Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the trial guide's team figures against read-a-trial.json. The rest of the note was not read."
+  details: "The guide says where an imported trial's plan comes from."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T01:07:10.482477Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, and its Decision section against evaluation_config.py: ROUND_EXCLUDED_PATHS, ROUND_OPTIONAL_KEYS, round_identity_document and round_identity_digest, and that dataset_leaderboard.py reads the same registry. The sections on compaction and consequences were not checked against code."
+  details: "evaluation_config.py gained has_own_effort, which only effort labels use; round identity did not change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T03:05:39.228419Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort against team_levels and its four callers (runs.py, trial_projection.py, results.py, completed_rounds.py), the sentences on observed_reasoning against _parse_agent_folder, _collect_agent_metadata and task_history._team_evidence, and the paragraph on steps against _merge_member. The rest of the note was not read."
+  details: "An agent's own session log states its level, a trial's logged levels stand in for a default, and steps keep each level."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T03:05:41.890974Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, _levels and the ingest label in results.py. The rest of the note was not read."
+  details: "An agent with several levels counts at each, and the trial's logged levels stand in for a default."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T04:52:12.159765Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on a run that sent no effort, up to its paragraph on stored reasoning_effort, against _collect_agent_metadata, logged_levels in reasoning_effort_backfill.py, team_levels, _trial_reasoning_efforts, has_own_effort, record_default_efforts, the ingest label in results.py and _rekey_recent_trials. The rest of the note was not read."
+  details: "Each agent folder decides its own level, a lineup's leaderboard row takes no plan, and a control run's stored level does not show."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent2/sta-1591"
+  at: "2026-12-26T04:52:18.387335Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a team's reasoning against team_levels, record_default_efforts, the ingest label in results.py and _rekey_recent_trials. The rest of the note was not read."
+  details: "A lineup's leaderboard and board rows take the levels its traces and logs state, not a plan."

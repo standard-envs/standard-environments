@@ -1300,13 +1300,27 @@ that word. The level that ran comes from the CLI's own session log, read at inge
 through the provider row's ordered `effort_log_fields` (`<entry type>:<dotted path>`): Claude
 Code's request `output_config.effort`, then its assistant lines' `perTurnEffort` and `effort`;
 Codex's `turn_context.payload.effort`; Grok Build's assistant `reasoning_effort`. The first field
-that states a value decides a trial, so two fields cannot make a false `Mixed`. The levels go on
+that states a value decides one agent folder, so two fields of a log cannot make a false `Mixed`. A trial has the
+levels of all its folders, at ingestion and in the backfill (STA-1591). The levels go on
 the trial as `_ge_reasoning_efforts` and, for a default request, under its digest in
 `configuration_observed_efforts` (written only when a level is new). Antigravity states its level
 in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. One function,
 `effective_effort` (`services/effective_effort.py`), decides what shows: an explicit request as
 sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
-differ, else `default effort`. `reasoning_effort` keeps meaning the request, and every match
+differ, else `default effort`. A `team-harness` trial takes its levels from its stored agents instead
+(`team_levels`, STA-1591), each judged by that agent's own CLI, and `ge-ingest backfill-reasoning-efforts`
+does not read those. The runs list, a run's trials and the trial read give `team_levels`
+the trial's `_ge_reasoning_efforts` too. When no agent has a level, or one has `default effort`, the levels there that no
+agent has show instead: results stored before each agent had its own log's level have it only there.
+A lineup's leaderboard and board rows do not read `team_levels`. Like any default run's, they take the levels under its
+digest, where ingest and a re-key write the trial's `_ge_reasoning_efforts` and no agent's plan, so a lineup whose
+traces and logs state no level reads `default effort` there.
+A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default, and a level stored for a
+`nop` or `oracle` trial, as when a solution script leaves a trace, does not show. So the runs list
+shows `—`, and the trial read names no effort, for a team with nothing known, for a team run whose results are not
+stored yet and for a control run. The Reasoning cell of the graded runs table falls back to the evaluated
+configuration when a run lists no level, and skips those harnesses there (`NO_OWN_EFFORT` in `web/src/lib/effort-label.ts`).
+`reasoning_effort` keeps meaning the request, and every match
 (rounds, campaigns, model-group matching, round completion) still reads it; the digest, stored
 configuration and `completed_rounds` do not move. When no log states a level (a default Codex
 run, OpenCode, Pi, purged files), ingest takes the level the agent's route froze at submission:
@@ -3060,10 +3074,18 @@ published, and the web app needs none: a comparable import that succeeded with a
 `MAX_INGEST_JSON_BYTES`, skipping unfetched manifest files), and `result.json`
 `agent_result.metadata.team.seats`. With hub/trace evidence observed, silent seats classify as
 `"unassigned"` (`assigned = false`, `assignment_count = 0`; else `"unknown"`), distinct from
-`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. `NEVER_WORKED` holds the two states
+`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. A seat's `observed_reasoning` is the level its
+trace names in `agent.extra`, else each level its CLI's own session log states (`effort_log_fields`, read at ingestion from
+the seat's folder when it has a trace), else its `lifecycle.json` record's, else its `result.json` record's, under `reasoning`,
+`effort` or `reasoning_effort` (STA-1591). Several levels are stored as `high, low`. An imported run's logs are not read
+(`task_history._team_evidence`). Its planned role, harness, model and effort come from the job's frozen `job_team_seats`,
+else from the roster of the one stored version the job ran (`planned_roster`), as
+[ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md) says for a `start.sh` run and [ADR-0076](../adrs/adr-0076-private-job-history.md) for an imported one. That plan is the job's own, so ingest stores it on every lane even when the
+run's files are not read as evidence, as after a cancel: such a seat is `"unknown"` with nothing recorded beside its plan, and
+a later record of the run replaces it (`recorded_agent`, `services/trial_policy.py`). `NEVER_WORKED` holds the two states
 of a seat that made no model call, `"unassigned"` and `"startup_failed"`. The authored-run state
 (`_agent_ran` in `services/authored_runs.py`) asks `_worked`'s rule of a `start.sh` run's stored seats:
-neither of those states, a CLI other than `script`, and `assigned` not false. No column holds an exit, so a seat whose record
+neither of those states, a CLI other than `script`, `assigned` not false, and more on record than its plan. No column holds an exit, so a seat whose record
 says `not_started` or `not_installed` and that is stored as `"unknown"` counts there, though `_worked` rules
 it out. Two seats do not count there though they may have worked: one that failed to start in one of several
 steps, stored as `"startup_failed"` for the whole trial, and one with no trace, steps or counted calls that
@@ -3091,7 +3113,7 @@ first of `_WORST_FIRST` that any step gave. Each figure adds up the steps and is
 the seat worked in lacks it (`_total`). The hub keeps its board between steps, so a step's
 `messages.json` repeats the earlier ones, and only messages numbered above them count. CLI, model,
 version, trace path and digest come from the last step that left a trace, else the last that names
-them. `retained_agent_metadata._agent_directories` counts every step's seat traces for the trial's
+them. The effort lists each level that any step names, in step order (STA-1591). `retained_agent_metadata._agent_directories` counts every step's seat traces for the trial's
 totals, only when `result.json` names `team-harness`, and `harbor_inventory_matches` counts the
 declared traced seats of each step that started an agent (or `1` where a step declares none).
 
@@ -3178,7 +3200,7 @@ distinguishes hub/trajectory artifact parses (`lifecycle.json` seats, `usage.jso
 `messages.json`, or parsed seat traces) from metadata-only replays; `_ingest_team_members` scrubs
 every non-enum string field, fails closed on colliding scrubbed `seat_name` before delete/insert,
 clears stale rows on authoritative empty evidence, and preserves stored `TrialTeamMember` rows on
-metadata-only replays when rows already exist.
+metadata-only replays when one of them is more than its plan (`recorded_agent`).
 A `team-harness` trial's input, cached and output tokens are stored together, from the first source
 that counted every seat (`_team_tokens`, STA-1077), because Harbor's sum leaves out seats whose CLI it
 does not count. The order is: the seats' own tokens added up when `TeamUsageSummary.counts_tokens` holds

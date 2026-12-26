@@ -15,7 +15,7 @@ from ge_api.schemas import (
     SelfHostedReasoningRead,
 )
 from ge_api.services.effective_effort import DEFAULT_EFFORT_LABEL
-from ge_api.services.evaluation_config import PROVIDER_DEFAULT
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT, has_own_effort
 from ge_core.models.credential import CredentialProvider
 
 DASH = "—"
@@ -156,6 +156,7 @@ def reasoning_label(run: RunRead) -> str:
     efforts = run.reasoning_efforts or [
         configuration.reasoning_effort
         for configuration in run.evaluation_configurations
+        if has_own_effort(configuration.harness)
     ]
     return LIST_JOIN.join(_unique(_effort(value, run) for value in efforts)) or DASH
 

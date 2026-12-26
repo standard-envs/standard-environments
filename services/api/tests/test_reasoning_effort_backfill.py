@@ -88,6 +88,23 @@ def test_a_regrade_takes_its_sources_logged_levels_before_its_route(
     assert unlogged_levels(source, route) == levels
 
 
+def test_each_step_of_a_trial_keeps_the_level_of_its_own_log(tmp_path: Path) -> None:
+    """A step whose log uses a later field counts beside one that uses the first."""
+    steps = {
+        "one": {
+            "type": "api-request",
+            "params": {"output_config": {"effort": "high"}},
+        },
+        "two": {"type": "assistant", "effort": "low"},
+    }
+    for step, line in steps.items():
+        log = tmp_path / "t1" / "steps" / step / SESSION
+        log.parent.mkdir(parents=True)
+        log.write_text(json.dumps(line) + "\n")
+    trial = ResolvedTrialArtifacts(uuid4(), tmp_path / "t1", tmp_path, "claude-code")
+    assert backfill.logged_levels(trial, "claude-code") == {"high", "low"}
+
+
 def test_a_regrade_with_no_route_default_is_selected_for_its_sources_levels() -> None:
     """With no route default, a regrade whose own logs name no level is still selected
     when its source trial logged one, so the backfill can copy it."""

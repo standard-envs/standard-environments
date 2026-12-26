@@ -135,9 +135,10 @@ cost. The trial's and the run's tokens are the seats' added up, and their cost k
 The trial page lists each stored seat's state, assignment and usage (STA-1077). It shows no seat of a
 running trial, because seats are stored when the trial's results are. Since STA-1568 it also shows a failed
 seat's recorded error and files and the hub's messages, to viewers who may read the run folder. That page and the planner write
-`default effort` for a planned model seat with no level, on every lane that takes a team launch; neither
-reads a level from the seat's log. A script seat has no effort, and a seat with no frozen lineup, such as
-an imported one, shows none (`seatEffortLabel`, `web/src/lib/effort-label.ts`). The planner writes no
+`default effort` for a planned model seat with no level, on every lane that takes a team launch. Since STA-1591
+(2026-12-25) the page shows the level a seat ran at first, and names the planned one beside it when they differ.
+A script seat has no effort, and a seat with no plan, such as an imported one whose version is unknown, shows only a level its run
+recorded (`seatEffortLabel`, `web/src/lib/effort-label.ts`). The planner writes no
 `default effort` for a pick whose line is Run setup's `needs a reasoning effort` (`seatLine`,
 `web/src/components/team-planner.tsx`). The normalized persistence schema (`run_group_team_target_seats`,
 `job_team_lineups`, `job_team_seats`, `job_seat_credentials`, and
@@ -150,5 +151,18 @@ which do not publish these tables) untouched. Hosted ingest/projection wiring, p
 distribution, provider routing, Batch launch and comparison
 UI are separate acceptance steps on STA-1070. A preview does not allocate compute.
 `trial_team_members.observed_reasoning` (2026-12-25, STA-1591) is for the effort an agent ran at,
-apart from `planned_reasoning`, so a run that differs from its plan keeps both. Its migration ships
-alone and leaves it empty.
+apart from `planned_reasoning`, so a run that differs from its plan keeps both. Its migration shipped
+alone and left it empty; results stored since the next release fill it.
+
+A team's reasoning is its agents' own (2026-12-25, STA-1591). The harness is asked for no level, so its
+`provider_default` never stands for the team. The runs list, a run's trials and the trial read take the
+levels of the stored agents through `team_levels`. An agent counts at the level it ran at, else the planned one,
+and as `default effort` only when it has a planned harness with no level. An agent whose log or steps name several levels
+counts at each. The trial's own logged levels stand in for `default effort`, and for a team with no level at all, since
+results stored before each agent had its log's level name it only there. Each value is judged by the CLI it
+belongs to, since some have levels of their own (`off` on Pi). A value that is neither a level of that CLI
+nor one of a model provider counts as not recorded. A lineup's
+leaderboard and board rows are named only by the levels its traces and logs state, stored under its digest in
+`configuration_observed_efforts`. That row only grows, so an agent's plan, which a later read can correct, stays out of it.
+[Run outcomes](../architectures/run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
+says where each value comes from.

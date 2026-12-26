@@ -82,9 +82,11 @@ from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import shared_group
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_run_filter
+from ge_api.services.effective_effort import TEAM_SEATS, team_levels
 from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     explicit_reasoning_effort,
+    has_own_effort,
     public_evaluation_configuration_digest,
     public_reasoning_effort,
 )
@@ -489,6 +491,8 @@ def config_reasoning_efforts(config: dict[str, Any] | None) -> list[str]:
     """
     efforts: list[str] = []
     for entry in config_agent_entries(config):
+        if not has_own_effort(entry.get("name")):
+            continue
         effort = public_reasoning_effort(
             harness=entry.get("name"), kwargs=entry.get("kwargs")
         )
@@ -1326,9 +1330,20 @@ async def list_graded_runs_by_tasks(
 
 
 def _trial_reasoning_efforts(
-    *, harness: object, retained: object, kwargs: object, configured: object = None
+    *,
+    harness: object,
+    retained: object,
+    kwargs: object,
+    seats: Any,
+    configured: object = None,
 ) -> tuple[str, ...]:
-    """Prefer validated retained efforts, then evaluated identity and agent kwargs."""
+    """A team's own agents. A harness with an effort of its own: validated retained
+    efforts, then evaluated identity and agent kwargs. A control run has none."""
+    if seats or harness == TEAM_HARNESS:
+        # Ingest keeps a team's logged levels only as each agent's own CLI names them.
+        return tuple(team_levels(seats, retained))
+    if not has_own_effort(harness):
+        return ()
     efforts = [
         accepted
         for value in (retained if isinstance(retained, list) else [])
@@ -1376,6 +1391,7 @@ def _trial_summary_columns(job: Any) -> tuple[Any, ...]:
         Trial.harbor_payload[RETAINED_METRICS_KEY].label("metrics"),
         Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("efforts"),
         Trial.harbor_payload["config"]["agent"]["kwargs"].label("kwargs"),
+        TEAM_SEATS.label("team_seats"),
         Trial.evaluation_config["reasoning_effort"].astext.label("configured_effort"),
         Trial.evaluation_config_digest,
         job.imported_history,
@@ -1400,6 +1416,7 @@ def _trial_summary_read(row: Any) -> RunTrialSummaryRead:
                 harness=row.agent_name,
                 retained=row.efforts,
                 kwargs=row.kwargs,
+                seats=row.team_seats,
                 configured=row.configured_effort,
             )
         ),
@@ -1598,6 +1615,7 @@ async def trial_subset_evidence(
             Trial.harbor_payload["agent_info"]["name"].astext,
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY],
             Trial.harbor_payload["config"]["agent"]["kwargs"],
+            TEAM_SEATS,
             authoritative_trial(Trial),
             Job.n_total_trials,
             Trial.evaluation_config_digest,
@@ -1618,6 +1636,7 @@ async def trial_subset_evidence(
         harness,
         trajectory_efforts,
         kwargs,
+        seats,
         is_authoritative,
         expected_count,
         digest,
@@ -1637,7 +1656,10 @@ async def trial_subset_evidence(
                     else {"missing_trajectory_inventory": True}
                 ),
                 efforts=_trial_reasoning_efforts(
-                    harness=harness, retained=trajectory_efforts, kwargs=kwargs
+                    harness=harness,
+                    retained=trajectory_efforts,
+                    kwargs=kwargs,
+                    seats=seats,
                 ),
                 is_authoritative=bool(is_authoritative),
                 expected_count=expected_count,
@@ -2082,6 +2104,7 @@ async def _trial_evidence_by_job(
             Trial.harbor_payload["config"]["agent"]["kwargs"].label(
                 "observed_agent_kwargs"
             ),
+            TEAM_SEATS.label("team_seats"),
             authoritative_trial(Trial).label("is_authoritative"),
             Job.n_total_trials,
             is_visible,
@@ -2105,6 +2128,7 @@ async def _trial_evidence_by_job(
         observed_harness,
         trajectory_efforts,
         observed_agent_kwargs,
+        team_seats,
         is_authoritative,
         expected_count,
         can_read,
@@ -2137,6 +2161,7 @@ async def _trial_evidence_by_job(
                 harness=observed_harness,
                 retained=trajectory_efforts,
                 kwargs=observed_agent_kwargs,
+                seats=team_seats,
             ):
                 if effort not in observed_efforts.setdefault(job_id, []):
                     observed_efforts[job_id].append(effort)

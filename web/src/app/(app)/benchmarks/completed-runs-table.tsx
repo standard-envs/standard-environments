@@ -30,7 +30,7 @@ import { RunDeleteMenu } from "@/components/run-delete";
 import { useRunTrialSummaries } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 import { Button } from "@/components/ui/button";
-import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
+import { DEFAULT_EFFORT_LABEL, NO_OWN_EFFORT, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
@@ -127,10 +127,12 @@ export function runHarnessLabel(run: Run): string {
   ) ?? "—";
 }
 
-/** Prefer retained efforts; use evaluated configuration when no effort was recorded. */
+/** Prefer retained efforts; use evaluated configuration when no effort was recorded.
+ *  A team's or a control run's configuration names none. */
 export function runReasoningLabel(run: Run): string {
   const retained = run.reasoningEfforts ?? [];
-  const efforts = retained.length > 0 ? retained : (run.evaluationConfigurations ?? []).map((configuration) => configuration.reasoningEffort);
+  const efforts = retained.length > 0 ? retained : (run.evaluationConfigurations ?? [])
+    .filter((configuration) => !NO_OWN_EFFORT.has(configuration.harness)).map((configuration) => configuration.reasoningEffort);
   return [...new Set(efforts.map((value) => effortLabel(value, run)))].join(" + ") || "—";
 }
 

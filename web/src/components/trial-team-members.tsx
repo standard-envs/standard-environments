@@ -16,12 +16,19 @@ const STATE_TONES: Readonly<Record<string, ChipProps["tone"]>> = {
   timed_out: "warn",
 };
 
-/** What the seat ran, or what its lineup planned when nothing was observed; a line breaks only between parts. */
+/** What the seat ran, or what its lineup planned when nothing was observed; a line breaks only between parts.
+ *  An effort it did not run at as planned names both. */
 function SeatRuntime({ member }: { member: TeamMember }) {
+  const { planned_reasoning: planned, observed_reasoning: ran } = member;
+  // Review finding (use the CLI it ran as) shown invalid: only a planned seat can be said to
+  // have been given no level, and an import has a CLI it ran as but no plan.
+  const effort = seatEffortLabel(member.planned_cli, ran ?? planned);
+  // Review finding (the planned effort is a caption) shown invalid: it is the seat's own
+  // stored value, as its harness and model are, and no remark on a figure.
   const parts = [
     member.observed_cli ?? member.planned_cli,
     displayModelName(member.observed_model ?? member.planned_model),
-    seatEffortLabel(member.planned_cli, member.planned_reasoning),
+    ran && planned && ran !== planned ? `${effort} (planned ${planned})` : effort,
   ].filter(Boolean);
   if (parts.length === 0) return "—";
   return parts.map((part, index) => (

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ import sqlalchemy as sa
 from harbor.models.job.config import JobConfig
 from harbor.models.trial.config import TrialConfig
 from score_projection_support import NOON, SCORED, A, B, C, D, family_row, reward_row
+from selected_reads_support import selected_rows
 from session_reads_support import Rows
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +32,7 @@ from ge_api.db.tables import (
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import EvaluationConfigurationRead
 from ge_api.services import (
+    effective_effort,
     evaluation_config,
     evaluation_config_backfill,
     ingest,
@@ -59,6 +62,10 @@ from ge_core.gcp_batch.operator_exec import OperatorLaunch
 from ge_core.harbor import provider_support
 from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.harbor.team_contract import effective_contract
+from ge_core.harbor.team_evidence import (
+    PlannedSeatSpec,
+    merge_team_member_evidence,
+)
 from ge_core.harbor.trajectory_metrics import METRIC_FIELDS
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.models.market import CredentialSource
@@ -1176,9 +1183,7 @@ def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
                 }
             )
         )
-    summary, _efforts, _agent = (
-        retained_agent_metadata._collect_retained_agent_evidence(trial_dir)
-    )
+    summary, *_ = retained_agent_metadata._collect_retained_agent_evidence(trial_dir)
     assert summary is not None
     assert summary["total_trajectories"] == 2
     assert summary["known_prompt_tokens"] == 3000
@@ -1229,7 +1234,7 @@ def test_team_retained_trajectory_inventory_and_harbor_inventory_matches(
             )
         )
     )
-    partial_summary, _, _ = retained_agent_metadata._collect_retained_agent_evidence(
+    partial_summary, *_ = retained_agent_metadata._collect_retained_agent_evidence(
         partial_dir
     )
     assert partial_summary is not None
@@ -1729,8 +1734,9 @@ class _MockIngestSession:
             return self.trials[tid]["credential_source"]
         if "FROM trial_team_members" in sql:
             tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
-            existing = self.team_members.get(tid, []) if tid is not None else []
-            return existing[0]["seat_name"] if existing else None
+            stored = self.team_members.get(tid, []) if tid is not None else []
+            found = selected_rows(stmt, [TrialTeamMember(**row) for row in stored])
+            return found[0][0] if found else None
         if "FROM job_submissions" in sql:
             return self.job_submission
         return None
@@ -2674,9 +2680,8 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
 
     monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
     monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
-    monkeypatch.setattr(
-        results, "record_default_efforts", AsyncMock(return_value=False)
-    )
+    labelled = AsyncMock(return_value=False)
+    monkeypatch.setattr(results, "record_default_efforts", labelled)
     monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
 
     # Wrong job_id in DB -> fails closed with NO_MODEL_INFO.
@@ -2703,6 +2708,9 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         _evidence=results._TrialEvidence(),
         **_direct_ingest_kwargs(),
     )
+    # A plan alone labels no leaderboard or board row: only a log's level does.
+    assert labelled.await_args is not None
+    assert labelled.await_args.args[-1] == ()
     expected = evaluate_configuration(
         spoofed_payload,
         credential_source=CredentialSource.OWNER_KEYS,
@@ -2808,6 +2816,87 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     assert set(report.projected_trial_ids) == {t_direct.trial_id, t_regrade.trial_id}
     assert report.unresolved_trial_ids == [t_missing.trial_id]
     assert report.unresolved_reasons == {UnrecordedReason.NO_MODEL_INFO.value: 1}
+
+
+async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
+    """A run's own record replaces a bare plan, never the other way round."""
+    session, trial_id = _MockIngestSession(), uuid4()
+    planned = {"agent1": PlannedSeatSpec(cli="codex", reasoning="high")}
+    result = {
+        "agent_result": {
+            "metadata": {"team": {"seats": {"agent1": {"cli": "codex", "exit": 0}}}}
+        }
+    }
+    states = []
+    for payload in ({}, result, {}):
+        await results._ingest_team_members(
+            cast(AsyncSession, session),
+            trial_id,
+            merge_team_member_evidence(
+                (), planned_seats=planned, result_payload=payload
+            ),
+            authoritative=False,
+            scrub=results.shape_scrub,
+        )
+        states += [row["lifecycle_status"] for row in session.team_members[trial_id]]
+
+    assert states == ["unknown", "completed", "completed"]
+
+
+@pytest.mark.parametrize("planned", [None, "xhigh"], ids=["unset", "planned"])
+async def test_a_replay_leaves_a_lineups_logged_level_alone_in_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planned: str | None
+) -> None:
+    """The row only grows, so what a first read without the files knew must stay out."""
+    job_id, trial_id = uuid4(), uuid4()
+    seat = JobTeamSeat(
+        job_id=job_id,
+        seat_name="orchestrator",
+        cli="codex",
+        model="gpt-6.3-astra",
+        reasoning=planned,
+        options={},
+        is_scripted=False,
+        is_override=False,
+    )
+    session = _MockIngestSession(job_seats=[seat])
+    row: set[str] = set()
+
+    async def grow(_session: Any, _digest: str, efforts: Sequence[str]) -> bool:
+        """Add to the configuration's row, as its union does."""
+        row.update(efforts)
+        return False
+
+    monkeypatch.setattr(effective_effort, "record_observed_efforts", grow)
+    for name in ("_intern_agent", "_intern_model", "notify_leaderboard_pages"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
+    agent = tmp_path / "t1" / "agent" / "orchestrator"
+    agent.mkdir(parents=True)
+    payload = _team_payload(
+        trial_id=trial_id, seats={"orchestrator": {"cli": "codex", "exit": 0}}
+    )
+    (tmp_path / "t1" / "result.json").write_text(json.dumps(payload))
+
+    async def read() -> set[str]:
+        """Ingest what the folder holds now, and return the row after it."""
+        [found] = results._read_trial_results(tmp_path).candidates
+        await results.ingest_trial_result(
+            cast(AsyncSession, session),
+            cast(dict[str, Any], found.result),
+            job_id=job_id,
+            _evidence=found.evidence,
+            **_direct_ingest_kwargs(),
+        )
+        return set(row)
+
+    assert await read() == set()
+    log = {"type": "turn_context", "payload": {"effort": "high"}}
+    (agent / "trajectory.json").write_text(
+        json.dumps({"agent": {"name": "codex"}, "steps": []})
+    )
+    (agent / "sessions").mkdir()
+    (agent / "sessions" / "one.jsonl").write_text(json.dumps(log))
+    assert await read() == {"high"}
 
 
 async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_delete(

@@ -189,8 +189,9 @@ stores every import `owner_only`.
 A `team-harness` trial also has a Team table above Traces (`TrialTeamMembers`), one row per
 stored `TrialDetail.team_members` seat, on every lane and for every reader of the trial. The
 table is absent when that list is empty: before the trial's results are stored, for an imported
-regrade, and for stored results that name no seats. `lifecycle_status` shows as the API sends it.
-The API sends `startup_error` only to a viewer who passes `viewer_owns`. `assignment_count` is
+regrade, and for stored results that name no seats of a job with no plan. `lifecycle_status` shows as the API sends it.
+The API sends `startup_error` only to a viewer who passes `viewer_owns`. A seat's effort is `observed_reasoning`,
+else `planned_reasoning`, and reads `high (planned xhigh)` when both are known and differ (STA-1591). `assignment_count` is
 headed "Messages received", because team-harness reports no count of assignments and ingest counts
 the direct messages addressed to the seat. `seatCostLabel` shows a dash for a cost with unpriced
 calls beside it, whatever the priced part is, since that is not the seat's cost (STA-1592). A null
@@ -669,7 +670,7 @@ on its seats), at any grade. For a saved version a grading retry or regrade job
 launcher's digest, so it counts by the task its job names once its trial has a seat that
 worked: its state is not `unassigned` or `startup_failed` (`NEVER_WORKED`), its CLI is not
 `script` and it is not marked as unassigned (`assigned` false); a missing CLI or mark counts
-as worked. One that succeeded with no such seat, a `--preflight` for example, is left out.
+as worked, except for a seat known only from its plan (`recorded_agent`, STA-1591). One that succeeded with no such seat, a `--preflight` for example, is left out.
 Otherwise the
 header reads running while a run is going, else how the run that ended last did
 (cancelled or failed; runs tied for last read cancelled only if all of them were), else not run.

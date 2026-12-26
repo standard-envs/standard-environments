@@ -14,6 +14,7 @@ from ge_core.harbor.team_evidence import (
     TeamMemberEvidence,
     merge_team_member_evidence,
     parse_team_evidence,
+    planned_roster,
 )
 
 
@@ -489,6 +490,8 @@ def test_parse_team_evidence_without_hub_uses_unknown_and_keeps_explicit_complet
     assert by_seat["agent1"].lifecycle_status == "unknown"
     assert by_seat["agent1"].assigned is None
     assert by_seat["agent1"].planned_reasoning is None
+    assert by_seat["agent1"].observed_reasoning == "high"
+    assert by_seat["reviewer"].observed_reasoning is None
     assert by_seat["agent2"].lifecycle_status == "unknown"
     assert by_seat["agent2"].assigned is None
     assert by_seat["reviewer"].lifecycle_status == "completed"
@@ -1037,7 +1040,9 @@ def _write_team_step(
     for seat, role in _LINEUP.items():
         seats[seat] = {"role": role, "cli": "codex", "model": "openai/gpt-6.3-astra"}
         if seat in ran:
-            ended = {"error": "RuntimeError"} if seat == error else {"exit": 0}
+            ended: dict[str, Any] = (
+                {"error": "RuntimeError"} if seat == error else {"exit": 0}
+            )
             seats[seat] |= {"launch_utc": at, **ended}
     _write_json(
         agent / "hub" / "lifecycle.json", {"ended": "all finished", "seats": seats}
@@ -1196,3 +1201,154 @@ def test_a_worked_seat_without_a_trace_is_missing_in_each_step(tmp_path: Path) -
     usage = parse_team_evidence(tmp_path, result).usage
     assert usage is not None
     assert (usage.untraced_seats, usage.covers_trial) == (2, False)
+
+
+@pytest.mark.parametrize("key", ["reasoning", "effort", "reasoning_effort"])
+def test_a_seat_records_the_effort_it_ran_at_beside_a_plan_that_differs(
+    tmp_path: Path, key: str
+) -> None:
+    """The hub's own record of an effort is kept apart from the planned one."""
+    record: dict[str, dict[str, Any]] = {
+        "lead": {"cli": "agy", "model": "gemini-4-neon-high", key: "high"},
+        "helper": {"cli": "codex", "model": "gpt-6-luna", key: 3},
+    }
+    _write_json(
+        tmp_path / "agent" / "hub" / "lifecycle.json",
+        {"ended": "all finished", "seats": record},
+    )
+    plan = {
+        "lead": PlannedSeatSpec("orchestrator", "agy", "gemini-4-neon-high", "xhigh"),
+        "helper": PlannedSeatSpec("agent", "codex", "gpt-6-luna", "max"),
+    }
+    seats = {
+        seat.seat_name: (seat.planned_reasoning, seat.observed_reasoning)
+        for seat in parse_team_evidence(tmp_path, None, planned_seats=plan).members
+    }
+    assert seats == {"lead": ("xhigh", "high"), "helper": ("max", None)}
+
+
+def test_a_seats_own_trace_says_the_effort_before_its_record(tmp_path: Path) -> None:
+    """The trace and the session log are the CLI's own word; the record is what the
+    launcher passed it."""
+    seats = {
+        name: {"cli": "codex", "model": "gpt-6-luna", "reasoning": "xhigh"}
+        for name in ("traced", "logged", "silent")
+    }
+    _write_json(tmp_path / "agent" / "hub" / "lifecycle.json", {"seats": seats})
+    named = {"traced": {"reasoning_effort": "high"}, "logged": None, "silent": None}
+    for name, extra in named.items():
+        trace = _trajectory(name, cli="codex", model="gpt-6-luna")
+        trace["agent"]["extra"] = extra
+        _write_json(tmp_path / "agent" / name / "trajectory.json", trace)
+    logged = {
+        tmp_path / "agent" / "traced": ("low",),
+        tmp_path / "agent" / "logged": ("low", "medium"),
+        tmp_path / "agent" / "silent": (),
+    }
+    ran = {
+        seat.seat_name: seat.observed_reasoning
+        for seat in parse_team_evidence(tmp_path, None, logged=logged).members
+    }
+    assert ran == {"traced": "high", "logged": "low, medium", "silent": "xhigh"}
+
+
+def test_a_steps_seat_keeps_each_effort_its_steps_ran_at(tmp_path: Path) -> None:
+    """Folding a trial's steps into one row keeps every effort a seat ran at, once."""
+    records = []
+    for name, level in (("one", "high"), ("two", "max"), ("three", "high")):
+        seats = {"lead": {"cli": "codex", "model": "gpt-6-luna", "reasoning": level}}
+        _write_json(
+            tmp_path / "steps" / name / "agent" / "hub" / "lifecycle.json",
+            {"ended": "all finished", "seats": seats},
+        )
+        records.append({"step_name": name})
+    (lead,) = parse_team_evidence(tmp_path, {"step_results": records}).members
+    assert lead.observed_reasoning == "high, max"
+
+
+_ROSTER = b"""
+[[metadata.team.members]]
+name = "lead"
+role = "orchestrator"
+cli = "claude"
+model = "claude-opus-5-6"
+
+[[metadata.team.members]]
+name = "coder"
+cli = "codex"
+model = "gpt-6-luna"
+reasoning = "xhigh"
+command = "codex -m {model} -c effort={reasoning}"
+
+[[metadata.team.members]]
+name = "fixed"
+cli = "agy"
+model = "gemini-4-neon-high"
+reasoning = "xhigh"
+command = "agy --model {model}"
+
+[[metadata.team.members]]
+name = "tiered"
+cli = "cursor-agent"
+model = "grok-4.7-{reasoning}"
+reasoning = "high"
+command = "cursor-agent --model {model}"
+"""
+
+
+def test_the_plan_is_the_versions_own_roster() -> None:
+    """Each member as written, less an effort its command has no place for."""
+    assert planned_roster(_ROSTER) == {
+        "lead": PlannedSeatSpec("orchestrator", "claude", "claude-opus-5-6"),
+        "coder": PlannedSeatSpec(None, "codex", "gpt-6-luna", "xhigh"),
+        "fixed": PlannedSeatSpec(None, "agy", "gemini-4-neon-high"),
+        "tiered": PlannedSeatSpec(None, "cursor-agent", "grok-4.7-high", "high"),
+    }
+
+
+def test_a_planned_models_name_keeps_the_effort_its_command_does_not_take() -> None:
+    """The member names it, so the name is whole, though no effort is planned."""
+    task = b"""
+[[metadata.team.members]]
+name = "own"
+cli = "agy"
+model = "gemini-4-neon-{reasoning}"
+reasoning = "high"
+command = "agy --yolo"
+"""
+    own = PlannedSeatSpec(None, "agy", "gemini-4-neon-high")
+    assert planned_roster(task) == {"own": own}
+    # A package's own file can hold a level that is no text, which names nothing.
+    unnamed = planned_roster(task.replace(b'"high"', b"3"))
+    assert unnamed == {"own": PlannedSeatSpec(None, "agy", "gemini-4-neon-")}
+
+
+def test_the_plan_takes_the_agents_a_launch_changed() -> None:
+    """A pick replaces its fields, a null one drops its own, and the rest stay."""
+    picks: dict[str, dict[str, Any]] = {
+        "lead": {"model": "claude-sonnet-5-6", "reasoning": "high"},
+        "coder": {"cli": "claude", "model": "claude-haiku-5-5", "command": None},
+        "stranger": {"model": "nobody"},
+    }
+    assert planned_roster(_ROSTER, picks) == {
+        "lead": PlannedSeatSpec("orchestrator", "claude", "claude-sonnet-5-6", "high"),
+        "coder": PlannedSeatSpec(None, "claude", "claude-haiku-5-5", "xhigh"),
+        "fixed": PlannedSeatSpec(None, "agy", "gemini-4-neon-high"),
+        "tiered": PlannedSeatSpec(None, "cursor-agent", "grok-4.7-high", "high"),
+    }
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        b"",
+        b"not = [toml",
+        b"\xff",
+        b"[metadata]\nteam = 3",
+        b"[metadata.team]\nmembers = 3",
+        b'[metadata.team]\nmembers = [1, {cli = "codex"}, {name = "x"}]',
+    ],
+)
+def test_a_file_that_names_no_roster_plans_nothing(task: bytes) -> None:
+    """An unreadable file or a member with no harness gives no plan, never a guess."""
+    assert planned_roster(task) == {}

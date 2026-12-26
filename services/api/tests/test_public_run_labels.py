@@ -14,6 +14,8 @@ from ge_api.services.public_run_labels import (
     reasoning_label,
     tokens_label,
 )
+from ge_cli_core.team import TEAM_HARNESS
+from ge_core.harbor.provider_support import credentialless_harnesses
 
 CASES = json.loads(
     (Path(__file__).parent / "fixtures" / "public_run_labels.json").read_text()
@@ -32,6 +34,16 @@ def test_each_label_matches_the_web(case) -> None:
         "tokens": tokens_label(evidence),
         "cost": cost_label(evidence),
     } == case["expected"]
+
+
+def test_a_case_covers_each_harness_with_no_effort_of_its_own() -> None:
+    """The web lists them by name, so a new control needs its case to fail there."""
+    covered = {
+        configuration["harness"]
+        for case in CASES
+        for configuration in case["run"]["evaluation_configurations"]
+    }
+    assert credentialless_harnesses() | {TEAM_HARNESS} <= covered
 
 
 def _bare_usage(**changes: object) -> RunTrialSummaryRead:
