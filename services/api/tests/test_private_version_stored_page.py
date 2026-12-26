@@ -197,7 +197,7 @@ async def _run_full_build(
         admitted_runs=None,
         scores_updating=False,
         scores_stale=False,
-        model_dump_json=lambda: json.dumps(
+        model_dump_json=lambda **_: json.dumps(
             _page_dict(exclusions or {FAMILY: 1, EMPTY: 0}, trials[0])
         ),
     )
