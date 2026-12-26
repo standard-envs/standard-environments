@@ -152,3 +152,31 @@
   status: unknown
   method: "Dependency-only: Searched for client.ts, PlatformJob, JobSubmissionRead, retry_of_trial_id and regrade: client.ts is only in the sources list, and the regrade passages are about QA selections and evidence, never this field. The note was not re-read."
   details: "STA-1624, review round 1: client.ts reads the job's retry_of_trial_id, which the API already sent, as PlatformJob.retryOfTrialId."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T07:57:53.759817Z"
+  kind: reread
+  status: pass
+  method: "Read the rows When the run ends and After the end against LiveLog, LogOf and StoredLog in live-log.tsx, fetchTrialTrace in trial-stream.ts and MAX_ARTIFACT_BYTES in trial_artifacts.py. The rest of the note was not re-read."
+  details: "STA-1624, review round 2: a stored log over 4 MiB opens with its last 4 MiB, says so, and loads whole when the reader presses Show the whole log."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T07:57:56.645841Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs after the table of What a team run shows against StoredLog in live-log.tsx, fetchTrialTrace and fetchTrialTraceDownload in trial-stream.ts, and trial_task_log in trial_artifacts.py. The rest of the note was not re-read."
+  details: "STA-1624, review round 2: a stored log over 4 MiB opens with its last 4 MiB, says so, and loads whole when the reader presses Show the whole log."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T07:58:01.643246Z"
+  kind: reread
+  status: pass
+  method: "Read the first sentence of Live log against StoredLog in live-log.tsx. The rest of the note was not re-read."
+  details: "STA-1624, review round 2: a stored log over 4 MiB opens with its last 4 MiB, says so, and loads whole when the reader presses Show the whole log."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1624-trial-page-log"
+  at: "2026-12-26T07:58:04.674723Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the Task format and Workbench guides' Live log sections against the live log paragraphs of docs_seed/task-format.json and workbench.json. The rest of the note was not re-read."
+  details: "STA-1624, review round 2: a stored log over 4 MiB opens with its last 4 MiB, says so, and loads whole when the reader presses Show the whole log."
