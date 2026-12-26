@@ -206,3 +206,81 @@ pr = 149
 patch = "tar-live-file-warning"
 why = "a folder that changed while it was packed failed the trial, as seen in hub row 86's gate"
 proof = "tests/unit/environments/test_docker_stream_collection.py"
+
+[46634d08da3c57d69149f7bd84b94c4691da271f]
+pr = 151
+patch = "open-code-review"
+why = "the Codex review Action failed on a refused sign-in; this adds the Open Code Review workflow in its place and changes no runtime file"
+proof = "the Open Code Review check passed on harbor-patches#152"
+
+[685a51832bab825802f0c3a0c069fbda6824cee3]
+pr = 150
+patch = "agy-cli-adapter"
+why = "agy's sign-in could be saved with the trial, or be missing from the step that needed it"
+proof = "tests/unit/agents/installed/test_sign_in_file.py"
+
+[10d304eb3d5a04c84227b4f9863c9ea4b79f93f8]
+pr = 150
+patch = "grok-session-auth"
+why = "a grok session file could be saved with the trial"
+proof = "tests/unit/agents/installed/test_sign_in_file.py"
+
+[3d581682b2dec2561b21186a0652b53116e46926]
+pr = 150
+patch = "shared-step-regrade"
+why = "a regrade could see a file that was gone when the live verifier started"
+proof = "tests/unit/trial/test_container_state.py"
+
+[690c067d70e46564268f2c299dafe77c7e916fff]
+pr = 150
+patch = "agy-cli-adapter"
+why = "a multi-step agy trial on an Alpine image stopped at its second step"
+proof = "tests/unit/agents/installed/test_antigravity_cli.py"
+
+[18c48da8c5f9609d0f8ff54f417725f728d66baf]
+pr = 150
+patch = "agy-cli-adapter"
+why = "a sign-in could still be saved with the trial after its step had removed it"
+proof = "tests/unit/agents/installed/test_sign_in_file.py"
+
+[781ca309d09094620156e0f03a7b7dce69982ff1]
+pr = 150
+patch = "shared-step-regrade"
+why = "one file that a leftover process removed cost a step its regrade"
+proof = "tests/unit/trial/test_container_state.py"
+
+[24bee2254edb717d4364f18112ced4006c14c049]
+pr = 150
+patch = "agy-cli-adapter"
+why = "with the web block on, a multi-step agy trial stopped at the first step of a second user"
+proof = "tests/unit/agents/installed/test_antigravity_cli.py"
+
+[b3e9008ba58bd8cb1e629c99022f3ec11586a6ea]
+pr = 150
+patch = "agy-cli-adapter"
+why = "a sign-in removal that hung after a timeout kept the trial from ending"
+proof = "tests/unit/agents/installed/test_sign_in_file.py"
+
+[5d559fd0a44e5d6578dd34bbc542d49d9dbf51fe]
+pr = 150
+patch = "shared-step-regrade"
+why = "a regrade could see another mode, owner or time than the live verifier did"
+proof = "tests/unit/trial/test_container_state.py"
+
+[7dc0bee04572206654dde4fe59db9bc86d2debf8]
+pr = 150
+patch = "agy-cli-adapter"
+why = "with the web block on, an agy step in a home first used by a later step could run without the block"
+proof = "tests/unit/agents/installed/test_antigravity_cli.py"
+
+[d96c627768663d0bf5f434eaddb24a8e9c75bb24]
+pr = 150
+patch = "agy-cli-adapter"
+why = "with the web block on, an agy step in a home first used by a later step could run without the block"
+proof = "tests/unit/agents/installed/test_antigravity_cli.py"
+
+[35c965b543d071bb2a0dd0375f0cc29d7cbc3cc0]
+pr = 150
+patch = "agy-cli-adapter, grok-session-auth"
+why = "a step's time limit that hit in that moment left a sign-in in the saved container"
+proof = "tests/unit/agents/installed/test_sign_in_file.py"

@@ -1494,9 +1494,9 @@ class LocalHarborRunner:
           * `antigravity-cli` resolves `AGY_AUTH_JSON_PATH`, or
             `AGY_FORCE_AUTH_JSON` falling back to
             `~/.gemini/antigravity-cli/antigravity-oauth-token`
-            (antigravity_cli.py:183-214). Its `install()` then uploads the file
-            into the trial container, chmods it 0600 there, and scrubs it again
-            after the run -- so this file is the only copy the platform holds.
+            (antigravity_cli.py). Its `run()` puts the file in the trial
+            container, 0600, for each prompt and removes it after the prompt --
+            so this file is the only copy the platform holds.
 
         So the blob travels as an env value and lands here as a 0600 file
         inside the job directory, which already holds `job.yaml` and Harbor's

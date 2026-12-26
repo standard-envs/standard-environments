@@ -1987,7 +1987,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "if not access.candidate_base_url and provider not in PROVIDERS:",
                 '"base_url": access.candidate_base_url,',
             ),
-            key_symbol="run",
+            key_symbol="_run_signed_in",
             key_resolution=KeyResolution.MODEL_CONNECTION,
             routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
             routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
