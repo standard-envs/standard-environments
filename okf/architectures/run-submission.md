@@ -6162,8 +6162,12 @@ to `site_grades: false` on transient errors, and returns `site_grades`,
 sends the judge in `env` and `judge_credential_id` when `site_grades` is true, the task has
 a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact arguments** is off,
 no filled `.env` name outside the picked judge triggers `verifier_in_place_names` or
-`judge_env_prefix`, and any picked judge satisfies `verifier_required_names`
-(`startShSiteGrades`), and in `start_sh.env` otherwise.
+`judge_env_prefix`, and any complete picked judge satisfies `verifier_required_names`
+(`startShSiteGrades`), and in `start_sh.env` otherwise. When `verifier_required_names` is
+non-empty (such as `REWARDKIT_JUDGE`), the picker stays usable to choose an ordinary judge
+while `startShUnsetTaskDefault` labels the unset judge option `Task default` to match server
+script fallback on no pick or after clearing; picking a judge still requires a login and routes
+to site grading.
 `resolve_sandbox` also stores `STANDARD` when the request names no
 `sandbox.provisioning_model`, whatever the deployment's default, since Batch reruns a
 preempted SPOT task and the launcher would start the whole team again. A request that names

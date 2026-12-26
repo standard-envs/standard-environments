@@ -109,11 +109,16 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   warning, and notes that `start.sh` grades the run. Where the site grades (`startShSiteGrades`:
   `GET /tasks/{id}/start-env` returns `site_grades: true`, `siteCanGrade` sees a separate
   verifier and no `[[steps]]`, Pass exact arguments is off, no filled `.env` name outside the
-  picked judge matches `verifier_in_place_names` or `judge_env_prefix`, and any picked judge
-  satisfies `verifier_required_names`; STA-1597, 2026-12-25), the judge picker is the ordinary
-  one: none in place of Task default, the default login filled in, a sign-in that is a file
-  offered, and Run held while a picked judge has no login. The judge then goes in the request's
-  `env` and `judge_credential_id`. Where the script grades (including exact arguments, a
+  picked judge matches `verifier_in_place_names` or `judge_env_prefix`, and any complete picked
+  judge satisfies `verifier_required_names`; STA-1597, 2026-12-25), the judge picker is the
+  ordinary one: `"none — judge-graded runs finish unscored"` when `verifier_required_names` is
+  empty, or `"Task default"` when `verifier_required_names` is non-empty
+  (`startShUnsetTaskDefault` / `judgeTaskDefault`, matching server script fallback when unset),
+  with the default login filled in, a sign-in that is a file offered, incomplete routed-judge
+  picks kept in the ordinary picker while choosing a model, and Run held while a picked judge
+  has no login (`"choose a judge credential…"`). The judge then goes in the request's
+  `env` and `judge_credential_id`, and clearing it returns to the unset option without sending
+  hidden judge or login entries. Where the script grades (including exact arguments, a
   verifier `.env` input, or a server-reported in-place fallback), the picker keeps to what the
   script can take and hides the standalone judge picker when there is no team or an unreadable
   team; clearing exact arguments or the verifier `.env` input restores ordinary mode without

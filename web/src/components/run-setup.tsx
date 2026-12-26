@@ -974,6 +974,7 @@ export function JudgeControls({
   disabled = false,
   judgeLocked = false,
   taskDefault = false,
+  judgeTaskDefault,
 }: {
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
@@ -996,6 +997,8 @@ export function JudgeControls({
   judgeLocked?: boolean;
   /** The task has a judge and a login of its own, which run until another is picked. */
   taskDefault?: boolean;
+  /** Override for the unset judge option when leaving judge blank falls back to the task's own judge while picking one still requires a credential. */
+  judgeTaskDefault?: boolean;
 }) {
   const judgeSource = judgeSources.find((source) => source.id === judgeBackend);
   const judgeModelChoices = judgeSource?.models ?? [];
@@ -1021,7 +1024,7 @@ export function JudgeControls({
           value={judgeBackend}
           onChange={(event) => onPickJudgeBackend(event.target.value)}
         >
-          <option value="">{taskDefault ? "Task default" : "none — judge-graded runs finish unscored"}</option>
+          <option value="">{(judgeTaskDefault ?? taskDefault) ? "Task default" : "none — judge-graded runs finish unscored"}</option>
           {judgeSources.map((source) => (
             <option
               key={source.id}

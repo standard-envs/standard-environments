@@ -161,6 +161,13 @@ export function startShSiteGrades(
   return true;
 }
 
+/** Whether leaving the judge unset lets `start.sh` grade with the task's own judge:
+ *  always when the script grades, and whenever `[verifier.env]` requires a selector
+ *  such as `REWARDKIT_JUDGE` that an unset choice leaves to the script. */
+export function startShUnsetTaskDefault(offer: StartEnvOptions, siteGrades: boolean): boolean {
+  return !siteGrades || (offer.verifier_required_names?.length ?? 0) > 0;
+}
+
 /** The judge picker of a start.sh run. Where the site grades it is the ordinary one, less the judges that take no login.
  *  Else it holds the judges its grader can call and the logins its network reaches, none picked by itself. */
 export function startShJudge<Judge extends JudgePick>(judge: Judge, startSh?: { offer: StartEnvOptions; siteGrades: boolean }): Judge {

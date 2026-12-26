@@ -2979,6 +2979,91 @@ async def test_google_secret_held_for_the_worker_opens_on_a_later_call() -> None
     }
 
 
+async def test_google_secret_promote_checks_prior_reuses_exact_never_recreates() -> (
+    None
+):
+    """`promote_secret` transitions only from exact `expected_prior`, reuses equal
+    latest on retry (including after transient 503), refuses unrelated payloads, and
+    never recreates a deleted secret."""
+    from google.api_core.exceptions import NotFound, ServiceUnavailable
+
+    from ge_core.gcp_batch.client import SecretVersionMissing
+
+    ungraded = b'{"judge_credential":null}'
+    promoted = b'{"judge_credential":{"env":{"OPENAI_API_KEY":"k"}}}'
+
+    class RawSecrets:
+        def __init__(self) -> None:
+            self.versions: list[bytes] | None = [ungraded]
+            self.create_calls = 0
+            self.policy_writes = 0
+            self.add_calls = 0
+            self.fail_after_add = False
+
+        def create_secret(self, **_kwargs: object) -> None:
+            self.create_calls += 1
+            raise AssertionError("promote_secret must never create a secret")
+
+        def set_iam_policy(self, **_kwargs: object) -> None:
+            self.policy_writes += 1
+            raise AssertionError("promote_secret must never edit IAM policy")
+
+        def access_secret_version(self, *, request: dict[str, str]) -> SimpleNamespace:
+            if not self.versions:
+                raise NotFound("missing secret")
+            return SimpleNamespace(
+                name=f"projects/{PROJECT}/secrets/ge-job-1/versions/{len(self.versions)}",
+                payload=SimpleNamespace(data=self.versions[-1]),
+            )
+
+        def add_secret_version(self, *, parent: str, payload: Any) -> SimpleNamespace:
+            self.add_calls += 1
+            assert self.versions is not None
+            self.versions.append(payload.data)
+            if self.fail_after_add:
+                self.fail_after_add = False
+                raise ServiceUnavailable("503 after version write")
+            return SimpleNamespace(name=f"{parent}/versions/{len(self.versions)}")
+
+    raw = RawSecrets()
+    client = GoogleSecretClient.__new__(GoogleSecretClient)
+    client._project = PROJECT
+    client._worker_email = "worker@proj.iam.gserviceaccount.com"
+    client._client = raw
+
+    # Transient 503 right after writing v2: retry sees latest == promoted and reuses v2.
+    raw.fail_after_add = True
+    version = await client.promote_secret("ge-job-1", promoted, expected_prior=ungraded)
+    assert version.endswith("/versions/2")
+    assert raw.add_calls == 1
+    assert raw.versions == [ungraded, promoted]
+
+    # Explicit idempotent retry reuses v2 with zero additional version writes.
+    assert (
+        await client.promote_secret("ge-job-1", promoted, expected_prior=ungraded)
+        == version
+    )
+    assert raw.add_calls == 1
+
+    # Unrelated latest payload conflicts without writing a version.
+    raw.versions = [b'{"other":"value"}']
+    with pytest.raises(ValueError, match="conflicts"):
+        await client.promote_secret("ge-job-1", promoted, expected_prior=ungraded)
+    assert raw.add_calls == 1
+
+    # Deleted secret after cancellation raises SecretVersionMissing and never recreates.
+    raw.versions = None
+    with pytest.raises(SecretVersionMissing):
+        await client.promote_secret("ge-job-1", promoted, expected_prior=ungraded)
+    with pytest.raises(SecretVersionMissing):
+        await client.read_secret_version(
+            f"projects/{PROJECT}/secrets/ge-job-1/versions/latest"
+        )
+    assert raw.create_calls == 0
+    assert raw.policy_writes == 0
+    assert raw.add_calls == 1
+
+
 async def test_status_discards_clients_but_does_not_repeat_a_cancel_action(
     tmp_path: Path,
 ) -> None:

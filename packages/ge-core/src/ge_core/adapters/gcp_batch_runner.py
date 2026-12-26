@@ -48,6 +48,7 @@ from ge_core.gcp_batch.client import (
     ReservationClient,
     ReservationHold,
     SecretClient,
+    SecretVersionMissing,
     billed_start,
     event_times,
 )
@@ -1136,12 +1137,23 @@ class GcpBatchRunner:
         held: bool = False,
     ) -> str:
         """Bind the job secret to the same identity that Batch launches; *held* keeps
-        it to the worker until a later call without it."""
+        it to the worker alone."""
         accessor = None if held else self._runner_account(runner_service_account)
         return await self._provider_action(
             "secrets.ensure",
             lambda clients: clients.secrets.ensure_secret(
                 secret_id, payload, accessor=accessor, labels=labels
+            ),
+        )
+
+    async def _promote_secret(
+        self, secret_id: str, payload: bytes, *, expected_prior: bytes
+    ) -> str:
+        """Add *payload* onto existing *secret_id* from exact *expected_prior*."""
+        return await self._provider_action(
+            "secrets.promote",
+            lambda clients: clients.secrets.promote_secret(
+                secret_id, payload, expected_prior=expected_prior
             ),
         )
 
@@ -3251,17 +3263,42 @@ class GcpBatchRunner:
         )
         assert typed.secret_id is not None
         if typed.grader_secret_id is not None:
-            # The agent phase's Batch job has ended, so its machine cannot read this.
-            name = self._latest_version(typed, typed.grader_secret_id)
-            await self._ensure_secret(
-                typed.grader_secret_id,
-                await self._provider_read(
+            # The agent phase's Batch job has ended (SUCCEEDED + done.json), so its
+            # machine cannot resume. Promote the held worker-only grader payload as v2
+            # on `secret_id` (enforcing exact prior ungraded payload) and delete
+            # `grader_secret_id` immediately so the runner SA never gets access to it.
+            held_name = self._latest_version(typed, typed.grader_secret_id)
+            try:
+                raw_grader = await self._provider_read(
                     "secrets.read",
-                    lambda clients: clients.secrets.read_secret_version(name),
-                ),
-                runner_service_account=typed.runner_service_account,
-                labels={MANAGED_LABEL: "true", JOB_LABEL: str(typed.job_id)},
-            )
+                    lambda clients: clients.secrets.read_secret_version(held_name),
+                )
+            except SecretVersionMissing:
+                # Interrupted after deleting `grader_secret_id` before handle write:
+                # continue only if `secret_id` already holds a promoted payload.
+                main_name = self._latest_version(typed, typed.secret_id)
+                current = SecretPayload.from_stored(
+                    await self._provider_read(
+                        "secrets.read",
+                        lambda clients: clients.secrets.read_secret_version(main_name),
+                    )
+                )
+                if (
+                    current.judge_credential is None
+                    and current.judge_gateway_runtime is None
+                ):
+                    raise
+            else:
+                grader_payload = SecretPayload.from_stored(raw_grader)
+                expected_prior = await asyncio.to_thread(
+                    grader_payload.model_copy(
+                        update={"judge_credential": None, "judge_gateway_runtime": None}
+                    ).stored
+                )
+                await self._promote_secret(
+                    typed.secret_id, raw_grader, expected_prior=expected_prior
+                )
+                await self._delete_secret_id(typed.grader_secret_id)
         grader = PhaseRecord(
             machine_type=self._machine_type_of(typed, BatchPhase.GRADER),
             region=typed.agent.region,
@@ -3271,6 +3308,7 @@ class GcpBatchRunner:
         return typed.model_copy(
             update={
                 "phase": BatchPhase.GRADER,
+                "grader_secret_id": None,
                 "grader": grader,
                 "grader_boot_disk_gb": await self._grader_disk(typed),
                 "advance_pending": None,
@@ -3279,11 +3317,9 @@ class GcpBatchRunner:
         )
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
-        """The trusted VM resolves `latest` to the version created at submit.
-        The worker no longer holds the payload and cannot re-add it.
-        """
-        own = typed.grader_secret_id if typed.phase is BatchPhase.GRADER else None
-        return self._latest_version(typed, own or typed.secret_id)
+        """The trusted VM resolves `latest` to v1 (ungraded during AGENT, or shared)
+        or v2 (promoted grader payload during GRADER)."""
+        return self._latest_version(typed, typed.secret_id)
 
     @staticmethod
     def _latest_version(typed: GcpBatchHandle, secret_id: str | None) -> str:
@@ -4952,14 +4988,31 @@ class GcpBatchRunner:
                 await self._release_reservation(name, zone=zone)
                 report.released_reservations.append(name)
         secret_ids = await self._list_secret_ids("ge-job-")
-        await resolve(secret_id[7:43] for secret_id in secret_ids)
+        await resolve(
+            job_id
+            for secret_id in secret_ids
+            if (job_id := _secret_job_id(secret_id)) is not None
+        )
         for secret_id in secret_ids:
-            job_id = secret_id[7:43]  # ge-job-<uuid>, or ge-job-<uuid>-grader
-            if job_id in active or job_id not in known:
+            job_id = _secret_job_id(secret_id)
+            if job_id is None or job_id in active or job_id not in known:
                 continue
             await self._delete_secret_id(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
+
+
+def _secret_job_id(secret_id: str) -> str | None:
+    """Canonical job UUID for exact managed secret names `ge-job-<uuid>` or
+    `ge-job-<uuid>-grader`; None for any other suffix or UUID formatting."""
+    if not secret_id.startswith("ge-job-"):
+        return None
+    raw = secret_id.removeprefix("ge-job-").removesuffix("-grader")
+    try:
+        parsed = UUID(raw)
+    except ValueError:
+        return None
+    return raw if str(parsed) == raw else None
 
 
 def _unchecked_uuids(

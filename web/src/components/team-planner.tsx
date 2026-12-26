@@ -12,7 +12,7 @@ import { seatEffortLabel } from "@/lib/effort-label";
 import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
-import { editedChoices, judgeNames, startShChoices, startShJudge, startShRefusal } from "@/lib/start-sh-picks";
+import { editedChoices, judgeNames, startShChoices, startShJudge, startShRefusal, startShUnsetTaskDefault } from "@/lib/start-sh-picks";
 import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
@@ -55,15 +55,16 @@ function resolvedSiteGrades(startSh: StartSh, judge: Judge): boolean {
   const env = judge.judgeBackend
     ? judgeSelectionEnvironment(judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort, "")
     : undefined;
+  if (!env) return startSh.siteGradesFor(hidden);
   const login = (startSh.offer.judge_logins ?? []).find((item) => item.credential_id === judge.judgeCredentialId);
   const prefix = startSh.offer.judge_env_prefix ?? "";
   const loginNames = Object.keys(login?.env ?? {});
   const supplied = new Set([
-    ...Object.keys(env ?? {}),
+    ...Object.keys(env),
     ...loginNames,
     ...(prefix ? loginNames.map((name) => name.startsWith(prefix) ? name.slice(prefix.length) : name) : []),
   ]);
-  return startSh.siteGradesFor(hidden, supplied.size ? supplied : undefined);
+  return startSh.siteGradesFor(hidden, supplied);
 }
 
 /** The names a judge picker sends, and why its pick holds Start. */
@@ -92,14 +93,18 @@ function judgePanel(judge: Judge, startSh: StartShMode): Panel {
   } };
 }
 
-/** The judge picker under its heading. *taskDefault*: the task's own judge runs when none is picked. */
-function Grading({ judge, refusal, taskDefault }: { judge: Judge; refusal: string | null; taskDefault: boolean }) {
+/** The judge picker under its heading. *taskDefault*: the task's own judge and login run when none is picked;
+ *  *judgeTaskDefault*: leaving the judge unset falls back to the task's own judge even when a picked judge requires a login. */
+function Grading({ judge, refusal, taskDefault, judgeTaskDefault }: {
+  judge: Judge; refusal: string | null; taskDefault: boolean; judgeTaskDefault?: boolean;
+}) {
   return <div className="mb-3 grid min-w-0 gap-2 rounded border border-border p-3">
     <h4 className="text-sm font-semibold">Grading</h4>
     <div className="grid min-w-0 items-end gap-3 @xl:grid-cols-2 @4xl:grid-cols-4 [&_select]:min-w-0 [&_select]:max-w-full">
       <JudgeControls
         {...judge}
         taskDefault={taskDefault}
+        judgeTaskDefault={judgeTaskDefault}
         onPickJudgeBackend={judge.pickJudgeBackend}
         onPickJudgeCredential={judge.setJudgeCredentialId}
         onPickJudgeModel={judge.pickJudgeModel}
@@ -120,7 +125,8 @@ function StartShAlone({ user, startSh }: { user: string; startSh: StartSh }) {
   if (!mode.siteGrades) return startSh.form();
   const panel = judgePanel(judge, mode);
   return <div className="@container min-h-0 min-w-0 flex-1 overflow-auto p-4 text-xs">
-    <Grading judge={judge} refusal={panel.refusal} taskDefault={false} />
+    <Grading judge={judge} refusal={panel.refusal} taskDefault={false}
+      judgeTaskDefault={startShUnsetTaskDefault(startSh.offer, mode.siteGrades)} />
     {startSh.form(panel)}
   </div>;
 }
@@ -251,7 +257,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
           );
         })}
       </div>
-      <Grading judge={judge} refusal={refusal} taskDefault={Boolean(startShMode && !startShMode.siteGrades)} />
+      <Grading judge={judge} refusal={refusal} taskDefault={Boolean(startShMode && !startShMode.siteGrades)}
+        judgeTaskDefault={startShMode ? startShUnsetTaskDefault(startShMode.offer, startShMode.siteGrades) : false} />
       {picks.length > 0 && <SeatRefusalRead user={user} picks={picks} startSh={offer && { choices, members }} onRead={setRefusals} />}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
         keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins} />

@@ -188,10 +188,13 @@ class GcpBatchHandle(BaseModel):
     gpu_shapes: dict[str, list[str]] = Field(default_factory=dict)
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
-    #: The grader's own secret, which its VM may read only once the agent phase ended;
-    #: None when both phases read `secret_id`.
-    # No schema bump: a rolled-back worker then grades without the judge's login, where
-    # a newer schema would refuse every in-flight job.
+    #: Held worker-only secret for the grader's judge login during the agent phase,
+    #: promoted onto `secret_id` and deleted at `_advance_to_grader` (cleared to None
+    #: on the GRADER handle); None when both phases share `secret_id` from launch.
+    # No schema bump: after promotion a rolled-back worker reads `secret_id` (v2) and
+    # deletes it normally. Before promotion, drain in-flight separated `start.sh` agent
+    # phases before rolling back to a pre-split worker (same drain rule as ADR-0036);
+    # any un-swept `-grader` secret remains worker-only until a newer worker reconciles.
     grader_secret_id: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
