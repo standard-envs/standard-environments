@@ -489,28 +489,26 @@ async def remove_version(
     ).all()
     # A group the deleted version made private joins the benchmark's shared
     # scope once its draft revision cascades away, so those groups count too.
+    # Kept as a subquery: a scope's groups go back to the reset as SQL, not as
+    # one bind parameter per group.
     affected_groups = (
-        list(
-            await session.scalars(
-                sa.select(RunGroup.group_id)
-                .where(
-                    sa.or_(
-                        *(
-                            _same_scope(benchmark_id, owner, private, deployment)
-                            for benchmark_id, owner, private, deployment in affected
-                        ),
-                        *(
-                            _same_scope(benchmark_id, None, False, deployment)
-                            for benchmark_id, _, private, deployment in affected
-                            if private and benchmark_id is not None
-                        ),
-                    )
-                )
-                .distinct()
+        sa.select(RunGroup.group_id)
+        .where(
+            sa.or_(
+                *(
+                    _same_scope(benchmark_id, owner, private, deployment)
+                    for benchmark_id, owner, private, deployment in affected
+                ),
+                *(
+                    _same_scope(benchmark_id, None, False, deployment)
+                    for benchmark_id, _, private, deployment in affected
+                    if private and benchmark_id is not None
+                ),
             )
         )
+        .distinct()
         if affected
-        else []
+        else None
     )
     await _shrink_run_groups(session, task_id)
     # Membership changed, as `set_member_order` and the other member paths record.
@@ -534,7 +532,7 @@ async def remove_version(
         await session.execute(sa.delete(model).where(model.task_id == task_id))
     # The rounds that held this version left with its slots, so the surviving
     # versions in those same review scopes compare again; other scopes did not.
-    if affected_groups:
+    if affected_groups is not None:
         await session.execute(
             sa.update(RunGroupTask)
             .where(

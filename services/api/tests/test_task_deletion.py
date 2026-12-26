@@ -209,13 +209,12 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
 
     from ge_api.services import task_deletion
 
-    held = uuid4()
     session = AsyncMock()
     empty = Mock(all=Mock(return_value=[]))
     held_scope = Mock(all=Mock(return_value=[(uuid4(), "owner-1", False, "local")]))
     answers = iter([empty, held_scope])
     session.execute = AsyncMock(side_effect=lambda *_a, **_k: next(answers, empty))
-    session.scalars.side_effect = [[], [held]]
+    session.scalars.return_value = []
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
     task = Task(task_id=uuid4(), org="acme", name="report", version=2)
@@ -226,12 +225,9 @@ async def test_version_removal_rechecks_only_scopes_that_held_it(monkeypatch):
         if isinstance(call.args[0], sa.Update)
         and getattr(call.args[0].table, "name", None) == "run_group_tasks"
     ]
-    bound = [
-        item
-        for value in reset.compile().params.values()
-        for item in (value if isinstance(value, list) else [value])
-    ]
-    assert held in bound
+    compiled = str(reset.compile(compile_kwargs={"literal_binds": True}))
+    assert "run_groups.group_id" in compiled
+    assert "review_snapshot IS NOT NULL" in compiled
 
 
 async def test_version_removal_skips_the_reset_when_no_scope_held_it(monkeypatch):
@@ -266,7 +262,7 @@ async def test_version_removal_invalidates_outstanding_review_claims(monkeypatch
     held_scope = Mock(all=Mock(return_value=[(uuid4(), "owner-1", False, "local")]))
     answers = iter([empty, held_scope])
     session.execute = AsyncMock(side_effect=lambda *_a, **_k: next(answers, empty))
-    session.scalars.side_effect = [[], [uuid4()]]
+    session.scalars.return_value = []
     monkeypatch.setattr(task_deletion, "_shrink_run_groups", AsyncMock())
     monkeypatch.setattr(task_deletion, "undo_return", AsyncMock())
     task = Task(task_id=uuid4(), org="acme", name="report", version=1)
