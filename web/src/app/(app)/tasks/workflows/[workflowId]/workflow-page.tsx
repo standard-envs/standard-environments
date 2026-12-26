@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { TraceGroupRow } from "@/components/agent-traces";
 import { SECTION_FRAME, sectionClass } from "@/components/benchmark-sections";
+import { LoopSettingsCard } from "@/components/loop-settings";
 import { useWorkflowLanes } from "@/components/use-workflow-lanes";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { WorkflowDownloadButton } from "@/components/workflow-download";
@@ -124,27 +125,32 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   </Link>
                 </nav>
               ) : null}
-              {/* Review note: the Event log takes precedence. Runs shows stored lanes directly when refinement is off. */}
+              {/* Review note: the Event log takes precedence. Runs shows Loop settings and stored lanes even when refinement is off. */}
               {log ? (
                 <WorkflowEvents workflowId={workflowId} userId={userId} />
-              ) : serviceOn ? (
-                <RefinedLanes
-                  workflowId={workflowId}
-                  userId={userId}
-                  owned={owned}
-                  refinement={folder.refinement}
-                  groups={folder.groups}
-                />
               ) : (
-                <LaneList
-                  workflowId={workflowId}
-                  userId={userId}
-                  owned={owned}
-                  refinement={null}
-                  serviceOn={false}
-                  records={null}
-                  groups={folder.groups}
-                />
+                <>
+                  <LoopSettingsCard folder={folder} userId={userId} credentialMode="summary" />
+                  {serviceOn ? (
+                    <RefinedLanes
+                      workflowId={workflowId}
+                      userId={userId}
+                      owned={owned}
+                      refinement={folder.refinement}
+                      groups={folder.groups}
+                    />
+                  ) : (
+                    <LaneList
+                      workflowId={workflowId}
+                      userId={userId}
+                      owned={owned}
+                      refinement={null}
+                      serviceOn={false}
+                      records={null}
+                      groups={folder.groups}
+                    />
+                  )}
+                </>
               )}
             </div>
           </div>

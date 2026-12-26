@@ -9,6 +9,7 @@ import { WorkflowDatabase } from "@/components/workflow-database";
 import { Failure, refusalOf, UNAVAILABLE } from "@/components/workflow-refinement";
 import { WorkflowRepository } from "@/components/workflow-repository";
 import {
+  accessErrorStatus,
   AgentSettingsRows,
   choiceLabel,
   SettingRow,
@@ -17,14 +18,17 @@ import {
   type SettingPlace,
   type SettingSaver,
 } from "@/components/workflow-setting-field";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { DEFAULT_LOOP_SETTINGS } from "@/data/loop-settings-defaults";
 import { fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick } from "@/data/refinement-client";
-import { repositoryForLane, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
+import { repositoryForLane, traceKeys, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
 import { onAccountChange } from "@/lib/early-mint";
 import { useIdentity } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { SITE_NAME } from "@/lib/site";
 import { isViewerClientRetired } from "@/lib/viewer-cache";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** Per-scope save coordinator shared across remounts of the same viewer, workflow and lane. */
 interface ScopeCoordinator {
@@ -144,65 +148,141 @@ function targetSummary(repository: LinkedRepository | null): string {
   return repository.folder ? `Target ${repository.full_name} / ${repository.folder}` : `Target ${repository.full_name}`;
 }
 
+/** No-op saver used while refinement is not switched on yet. */
+const NOOP_SAVER: SettingSaver = {
+  save: () => {},
+  saveAgent: () => {},
+  agentState: () => ({ hasPendingParent: false, suppressedRepair: false, pendingAgent: {} }),
+  markDirty: () => {},
+};
+
 /** Reusable collapsible Loop settings card for a workflow or one of its lanes. */
-export function LoopSettingsCard({ folder, userId, lane }: { folder: TraceFolderDetail; userId: string; lane?: string }) {
-  // Updated in layout effect (before child passive unmount cleanup) so a viewer switch never flushes
-  // the previous viewer's debounced edits under the next viewer's session.
-  const activeViewerRef = useRef(userId);
+export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit" }: {
+  folder: TraceFolderDetail;
+  userId: string;
+  lane?: string;
+  /** `"summary"` on mounted workflow/lane pages; `"edit"` (default) on standalone `/settings`. */
+  credentialMode?: "edit" | "summary";
+}) {
+  const owned = folder.owner_id === userId;
+  const serviceOn = Boolean(folder.refinement);
+  // Updated in layout effect (before child passive unmount cleanup) so a viewer switch, ownership loss
+  // or switch-off never flushes stale debounced edits or sends unsent batch continuations.
+  const activeContextRef = useRef({ userId, owned, serviceOn });
   useLayoutEffect(() => {
-    activeViewerRef.current = userId;
-  }, [userId]);
-  /** Return the viewer currently mounted in this card so unmount cleanup detects viewer switches. */
-  const currentViewer = useCallback(() => activeViewerRef.current, []);
+    activeContextRef.current = { userId, owned, serviceOn };
+  }, [userId, owned, serviceOn]);
+  /** Return whether the mounted viewer still owns an enabled workflow, allowing writes and flush. */
+  const canKeepWriting = useCallback((expectedUserId: string) => {
+    const now = activeContextRef.current;
+    return now.userId === expectedUserId && now.owned && now.serviceOn;
+  }, []);
   return (
     <LoopSettingsScope
-      key={`${userId}\n${folder.folder_id}\n${lane ?? ""}`}
+      key={`${userId}\n${folder.folder_id}\n${lane ?? ""}\n${owned ? "owner" : "shared"}\n${serviceOn ? "on" : "off"}`}
       folder={folder}
       userId={userId}
       lane={lane}
-      currentViewer={currentViewer}
+      serviceOn={serviceOn}
+      credentialMode={credentialMode}
+      canKeepWriting={canKeepWriting}
     />
   );
 }
 
 /** One workflow-or-lane scope of the Loop settings card, holding its own debounced save queue. */
-function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
+function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, canKeepWriting }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
-  currentViewer: () => string;
+  serviceOn: boolean;
+  credentialMode: "edit" | "summary";
+  canKeepWriting: (expectedUserId: string) => boolean;
 }) {
   const workflowId = folder.folder_id;
   const owned = folder.owner_id === userId;
+  useObserveQueryRefusals();
   const client = useQueryClient();
   const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}`;
   const key = refinementKeys.settings(userId, workflowId);
+  const settingsKey = [...key, lane ?? ""];
+  const settingsRefused = serviceOn ? keyRefusal(client, settingsKey) : undefined;
   const settings = useQuery({
-    queryKey: [...key, lane ?? ""],
+    queryKey: settingsKey,
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane, signal),
+    enabled: serviceOn,
+    // A successful read lifts a latched refusal even when it repeats cached data.
+    notifyOnChangeProps: settingsRefused ? "all" : undefined,
   });
-  useLiveSubjects([liveSubject.refinement(workflowId), owned && liveSubject.refinementModels(userId)], key);
+  useLiveSubjects(
+    [serviceOn && liveSubject.refinement(workflowId), serviceOn && owned && liveSubject.refinementModels(userId)],
+    key,
+  );
+
+  const [writeAccessLost, setWriteAccessLost] = useState<{ status: 401 | 403 | 404; at: number } | null>(null);
+  const settingsUpdatedAtRef = useRef(settings.dataUpdatedAt);
+  useLayoutEffect(() => {
+    settingsUpdatedAtRef.current = settings.dataUpdatedAt;
+  }, [settings.dataUpdatedAt]);
+  const activeWriteErr =
+    writeAccessLost && settings.dataUpdatedAt <= writeAccessLost.at ? writeAccessLost.status : null;
+  const settingsAccessErr =
+    (serviceOn ? (accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused)) : null) ?? activeWriteErr;
+  const accessLost = settingsAccessErr !== null;
+  const accessLostRef = useRef(accessLost);
 
   const timersRef = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>>({});
   const mountedRef = useRef(true);
   const { isDevelopment } = useIdentity();
   const initialDevUserRef = useRef(isDevelopment ? identityStore.getSnapshot().userId : null);
   const accountChangedRef = useRef(false);
-  const [status, setStatus] = useState<string>(() => statusOf(coordinatorFor(client, scopeKey), false) ?? "");
-  const [, setPendingAgent] = useState<LocalAgent>(() => coordinatorFor(client, scopeKey).pendingAgent);
+  const [status, setStatus] = useState<string>(() => (serviceOn ? (statusOf(coordinatorFor(client, scopeKey), false) ?? "") : ""));
+  const [, setPendingAgent] = useState<LocalAgent>(() => (serviceOn ? coordinatorFor(client, scopeKey).pendingAgent : {}));
   const [interrupted, setInterrupted] = useState<boolean>(
-    () => Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
+    () => serviceOn && Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
   );
   // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
-  const scopeRepository = lane ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null);
+  const scopeRepository = serviceOn ? (lane ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null)) : null;
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(() => !scopeRepository || interrupted);
 
-  /** Whether this scope's viewer still matches the active account and non-retired query client. */
+  /** Cancel every pending debounced timer on this scope without sending it. */
+  const dropPendingTimers = useCallback(() => {
+    const scope = coordinatorFor(client, scopeKey);
+    const pending = Object.entries(timersRef.current);
+    timersRef.current = {};
+    for (const [field, entry] of pending) {
+      clearTimeout(entry.timer);
+      scope.dirty.delete(field);
+    }
+    pruneCoordinator(client, scopeKey, scope);
+  }, [client, scopeKey]);
+
+  useLayoutEffect(() => {
+    accessLostRef.current = accessLost;
+    if (accessLost) dropPendingTimers();
+  }, [accessLost, dropPendingTimers]);
+
+  /** Whether this scope's viewer still owns an enabled, accessible workflow on a live query client. */
   const viewerStillActive = useCallback(() => {
-    if (currentViewer() !== userId || isViewerClientRetired(client) || accountChangedRef.current) return false;
-    return !isDevelopment || identityStore.getSnapshot().userId === initialDevUserRef.current;
-  }, [client, currentViewer, isDevelopment, userId]);
+    if (
+      !serviceOn ||
+      accessLostRef.current ||
+      !canKeepWriting(userId) ||
+      isViewerClientRetired(client) ||
+      accountChangedRef.current
+    ) {
+      return false;
+    }
+    if (isDevelopment && identityStore.getSnapshot().userId !== initialDevUserRef.current) return false;
+    const folderKey = traceKeys.folder(userId, workflowId);
+    if (keyRefusal(client, folderKey)) return false;
+    const folderErr = client.getQueryState(folderKey)?.error;
+    if (folderErr instanceof DatasetRequestError && (folderErr.status === 401 || folderErr.status === 403 || folderErr.status === 404)) {
+      return false;
+    }
+    return true;
+  }, [canKeepWriting, client, isDevelopment, serviceOn, userId, workflowId]);
 
   /** Recompute the in-card status line, optimistic agent pick and outer interruption banner. */
   const refreshStatus = useCallback((savedNow: boolean) => {
@@ -281,10 +361,19 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       }
       return true;
     } catch (error) {
-      scope.failed[field] = refusalOf(error);
+      const lost = accessErrorStatus(error);
+      if (lost !== null) {
+        accessLostRef.current = true;
+        dropPendingTimers();
+        if (mountedRef.current) setWriteAccessLost({ status: lost, at: settingsUpdatedAtRef.current });
+        scope.failed[field] =
+          lost === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
+      } else {
+        scope.failed[field] = refusalOf(error);
+      }
       return false;
     }
-  }, [client, lane, userId, viewerStillActive, workflowId]);
+  }, [client, dropPendingTimers, lane, userId, viewerStillActive, workflowId]);
 
   /** Serialize one field or agent batch on *queueKey*, enforcing parent dependencies for agent writes. */
   const enqueue = useCallback((
@@ -418,23 +507,27 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     life.chains.set(queueKey, tracked);
   }, [client, postField, scopeKey, userId, viewerStillActive, workflowId]);
 
-  const saver = useMemo<SettingSaver>(() => ({
+  const saver = useMemo<SettingSaver>(() => (!serviceOn ? NOOP_SAVER : {
     save: (field, value, wait = 600, onSettled) => {
       if (timersRef.current[field]) {
         clearTimeout(timersRef.current[field].timer);
         delete timersRef.current[field];
       }
+      if (!viewerStillActive()) return;
       if (wait === 0) {
         enqueue(field, [[field, value]], onSettled);
         return;
       }
       /** Dispatch this debounced save on its queue and inform the field when settled. */
-      const fire = () => { enqueue(field, [[field, value]], onSettled); };
+      const fire = () => {
+        if (!viewerStillActive()) return;
+        enqueue(field, [[field, value]], onSettled);
+      };
       const timer = setTimeout(() => { delete timersRef.current[field]; fire(); }, wait);
       timersRef.current[field] = { timer, flush: fire };
     },
     saveAgent: (entries, expected) => {
-      if (entries.length === 0) return;
+      if (entries.length === 0 || !viewerStillActive()) return;
       for (const [field] of entries) {
         if (timersRef.current[field]) {
           clearTimeout(timersRef.current[field].timer);
@@ -461,11 +554,13 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       notifyScope(scope, false);
       if (!dirty) pruneCoordinator(client, scopeKey, scope);
     },
-  }), [client, enqueue, scopeKey]);
+  }), [client, enqueue, scopeKey, serviceOn, viewerStillActive]);
 
-  const workflowRows = settings.data?.workflow ?? [];
-  const rows = (lane ? settings.data?.lane : settings.data?.workflow) ?? [];
-  const place: SettingPlace = { workflowId, userId, workflowName: folder.name, lane, owned };
+  // Never substitute DEFAULT_LOOP_SETTINGS when serviceOn is true (including during outages or access loss).
+  const source = !serviceOn ? DEFAULT_LOOP_SETTINGS : accessLost ? undefined : settings.data;
+  const workflowRows = source?.workflow ?? [];
+  const rows = (lane ? source?.lane : source?.workflow) ?? [];
+  const place: SettingPlace = { workflowId, userId, workflowName: folder.name, lane, owned, serviceOn, credentialMode };
 
   const stopAtRecord = rows.find((each) => each.name === "stop_at");
   const groupRecord = workflowRows.find((each) => each.name === "group");
@@ -478,7 +573,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
 
   const heading = lane ? `Loop settings for ${lane}` : "Loop settings";
   const summaryParts = [
-    targetSummary(scopeRepository),
+    serviceOn && !accessLost ? targetSummary(scopeRepository) : null,
     stopAtRecord ? `stops at ${choiceLabel(stopAtRecord, stopAtRecord.value)}` : null,
     !lane && groupRecord ? `new lanes: ${choiceLabel(groupRecord, groupRecord.value)}` : null,
   ].filter(Boolean);
@@ -492,7 +587,9 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     <div key="target" role="group" aria-label={targetSetting?.label ?? "Target"} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
       <span className="self-start text-[12px] text-muted">{targetSetting?.label ?? "Target"}</span>
       <div className="min-w-0 space-y-1">
-        {lane && !scopeRepository ? (
+        {!serviceOn ? (
+          <span className="font-mono text-[11px] text-faint">—</span>
+        ) : lane && !scopeRepository ? (
           <span className="font-mono text-[11px] text-faint">None linked for this lane.</span>
         ) : (
           <WorkflowRepository workflowId={workflowId} userId={userId} repository={scopeRepository} owned={owned && !lane} embedded />
@@ -504,8 +601,8 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   const databaseRow = <WorkflowDatabase key="database" place={place} embedded />;
   const flatRows: ReactNode[] = [];
   let databasePlaced = false;
-  if (!targetSetting) flatRows.push(targetRow);
-  for (const setting of visibleRows) {
+  if (!accessLost && !targetSetting) flatRows.push(targetRow);
+  for (const setting of accessLost ? [] : visibleRows) {
     if (setting.name === "target") {
       flatRows.push(targetRow);
       continue;
@@ -528,7 +625,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       databasePlaced = true;
     }
   }
-  if (!databasePlaced) flatRows.push(databaseRow);
+  if (!accessLost && !databasePlaced) flatRows.push(databaseRow);
 
   return (
     <div className="space-y-2">
@@ -546,16 +643,34 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
                 ? `Empty fields use settings from ${folder.name}, except Target.`
                 : `Lanes inherit these settings except Target.${owned ? " You can override them on each lane's page." : ""}`}
             </p>
-            {!settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
+            {serviceOn && !settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
+            {serviceOn && settings.data && !settings.isError && visibleRows.length === 0 ? (
+              <p role="status" className="py-2 font-mono text-[11px] text-faint">No settings returned for this scope.</p>
+            ) : null}
             <LoopSettingsAlerts.Provider value={open ? null : outlet}>
-              <div className="divide-y divide-border-soft">{flatRows}</div>
+              {flatRows.length > 0 ? <div className="divide-y divide-border-soft">{flatRows}</div> : null}
             </LoopSettingsAlerts.Provider>
           </div>
         </details>
         <div ref={setOutlet} className="space-y-2 px-4 py-2 empty:hidden" />
         <div className="space-y-2 px-4 py-2 empty:hidden">
-          {settings.isError ? <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} /> : null}
-          {status ? (
+          {!serviceOn ? (
+            <p role="status" className="text-[11.5px] text-muted">
+              Refinement is not switched on yet.
+            </p>
+          ) : null}
+          {accessLost ? (
+            <Failure
+              text={
+                settingsAccessErr === 404
+                  ? "Loop settings were not found."
+                  : "You don't have access to these settings."
+              }
+            />
+          ) : serviceOn && settings.isError ? (
+            <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} />
+          ) : null}
+          {status && !accessLost ? (
             <p
               role={status.startsWith("Not saved:") ? "alert" : "status"}
               className={`text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
@@ -563,14 +678,14 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               {status}
             </p>
           ) : null}
-          {interrupted ? (
+          {interrupted && !accessLost ? (
             <p role="alert" className="text-[11.5px] text-err">
               Not saved: {INTERRUPTED_NOTICE}
             </p>
           ) : null}
         </div>
       </section>
-      {owned ? (
+      {owned && !accessLost ? (
         <p className="px-1 text-xs text-muted">
           When your workflow is refined or an eval is made for it, the agents&apos; sessions can also be kept for the
           admins of {SITE_NAME}, who use them to improve refinement. They can hold parts of your traces and your

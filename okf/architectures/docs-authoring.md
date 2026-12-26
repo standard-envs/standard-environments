@@ -334,9 +334,12 @@ Separate, the card's lists of the gathering group, the owner's two buttons and t
 list, what each charges for, what a failed master says, and how a master's plan page and a
 grouped lane's link to each other.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in
-STA-1660) covers how to open or close a workflow's or a lane's Loop settings card on the
-standalone settings route, when it starts open, how to retry a failed read while closed,
-who sees controls, scope-only app-linked Target with no workflow
+STA-1660 and STA-1632) covers how to open or close a workflow's or a lane's Loop settings card
+mounted on workflow and lane pages (read-only defaults before switch-on with
+`"Refinement is not switched on yet."`, `"Default"` for Brief, and `"—"` for unfetched
+Target/Database; live service settings after switch-on, with inline Sign-in or key summaries
+only for saved overrides) and on the standalone settings route, when it starts open, how to
+retry a failed read while closed, who sees controls, scope-only app-linked Target with no workflow
 fallback on a lane, `Skills and plugins to bundle` (`extras` repository-root-relative folders,
 independent of Target's link scope), how setting lists, repository/legacy pickers and typed boxes
 save and report refusal sentences on the bottom status line, linked `Agent CLI`/`Model`/`Effort`

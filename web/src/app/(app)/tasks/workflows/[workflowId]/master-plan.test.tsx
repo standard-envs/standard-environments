@@ -116,9 +116,18 @@ function show(shape: Shape = {}) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const to = new URL(String(input), "http://localhost").pathname.split(`/refinement/workflows/${WF}`)[1] ?? "";
     if ((init?.method ?? "GET") === "GET") {
-      // The custom refinements card reads its own list; these tests ask nothing of it.
+      // The custom refinements and loop settings cards read their own endpoints; these tests ask nothing of them.
       if (to === "/refinements") {
         return new Response(JSON.stringify({ format: 1, refinements: [], refinement_texts: [], rounds: [], pull_requests: [], earlier: 0 }));
+      }
+      if (to === "/settings") {
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      if (to === "/database") {
+        return new Response(JSON.stringify({ is_set: false, connections: null }));
+      }
+      if (to === "/credentials") {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
       }
       made.reads += 1;
       return new Response(JSON.stringify(made.body));

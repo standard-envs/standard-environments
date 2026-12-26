@@ -5,11 +5,11 @@ import Link from "next/link";
 import { useId } from "react";
 
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
+import { workflowSettingsHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { SettingFailure } from "@/components/loop-settings-alert";
 import { refusalOf } from "@/components/workflow-refinement";
-import { SettingRow, type SettingPlace, type SettingSaver } from "@/components/workflow-setting-field";
+import { accessErrorStatus, SettingRow, type SettingPlace, type SettingSaver } from "@/components/workflow-setting-field";
 import { FieldHelp } from "@/components/ui/field-help";
-import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   fetchRefinementCredentials,
@@ -25,6 +25,7 @@ import {
 import type { CredentialKind } from "@/contracts";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { keyRefusal, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 const LABEL = "Sign-in or key";
 const ROLES = [["planner", "Planner"], ["builder", "Builder"]] as const;
@@ -70,10 +71,16 @@ function pickedAgent(setting: RefinementSetting, read: RefinementCredentials | u
 
 /** What the owner's roles can sign in with and run on at one level, read again when any part of it changes. */
 export function useRefinementCredentials(userId: string, workflowId: string, lane: string | undefined, enabled: boolean) {
+  useObserveQueryRefusals();
+  const client = useQueryClient();
+  const queryKey = [...refinementKeys.credentials(userId, workflowId), lane ?? ""];
+  const refused = enabled ? keyRefusal(client, queryKey) : undefined;
   const read = useQuery({
-    queryKey: [...refinementKeys.credentials(userId, workflowId), lane ?? ""],
+    queryKey,
     queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane, signal),
     enabled,
+    // A successful read lifts a latched refusal even when it repeats cached data.
+    notifyOnChangeProps: refused ? "all" : undefined,
   });
   // A choice saved in another tab is announced for the workflow, not as a credential. A pick is announced by
   // neither: the page follows it (`useFollowPlugins`).
@@ -81,7 +88,7 @@ export function useRefinementCredentials(userId: string, workflowId: string, lan
     [enabled && liveSubject.credentials(userId), enabled && liveSubject.refinement(workflowId)],
     refinementKeys.credentials(userId, workflowId),
   );
-  return read;
+  return maskRefusedQueryResult(client, queryKey, read);
 }
 
 /** Legacy combined `type: "agent"` setting with its owner's planner and builder credentials under it. */
@@ -92,29 +99,128 @@ export function WorkflowAgentRows({ setting, inherited, place, saver }: {
   saver: SettingSaver;
 }) {
   const { workflowId, userId, lane, owned } = place;
+  const serviceOn = place.serviceOn ?? true;
   const unsaved = setting.inheritedFrom === "default";
-  const asked = owned && (unsaved || appCli((setting.value as AgentPick).cli) !== undefined);
+  const asked = serviceOn && owned && (unsaved || appCli((setting.value as AgentPick).cli) !== undefined);
   const credentials = useRefinementCredentials(userId, workflowId, lane, asked);
   // The pick may put another agent in the row, so it isn't drawn before that is known.
   if (asked && unsaved && !credentials.isFetched) {
     return <p role="status" className="py-2.5 font-mono text-[11px] text-faint">Loading agent…</p>;
   }
-  const agent = pickedAgent(setting, credentials.data);
+  const agent = pickedAgent(setting, serviceOn ? credentials.data : undefined);
   const serviceCli = (agent.value as AgentPick).cli;
   const cliName = agent.choices.find((choice) => choice.value === serviceCli)?.label ?? serviceCli;
   return (
     <>
       <SettingRow setting={agent} inherited={inherited} place={place} saver={saver} />
       {asked ? (
-        <WorkflowCredentialField
-          serviceCli={serviceCli}
-          cliName={cliName}
-          credentials={credentials}
-          place={place}
-          usingPluginsAgent={agent.inheritedFrom === "plugins"}
-        />
+        place.credentialMode === "summary" ? (
+          <WorkflowCredentialSummary
+            serviceCli={serviceCli}
+            cliName={cliName}
+            credentials={credentials}
+            place={place}
+          />
+        ) : (
+          <WorkflowCredentialField
+            serviceCli={serviceCli}
+            cliName={cliName}
+            credentials={credentials}
+            place={place}
+            usingPluginsAgent={agent.inheritedFrom === "plugins"}
+          />
+        )
       ) : null}
     </>
+  );
+}
+
+/** Warning sentence for a saved credential override that was removed or cannot run *cliName*. */
+function overrideProblem(choice: CredentialChoice, cliName: string): string | null {
+  if (!choice.problem) return null;
+  const why = choice.problem === "choice_removed" ? "was removed" : `has expired or can't run ${cliName}`;
+  return `This one ${why}. The next refinement won't start until you choose another.`;
+}
+
+/** Inline summary of actual saved workflow/lane credential overrides for mounted workflow and lane pages. */
+export function WorkflowCredentialSummary({ serviceCli, cliName, credentials, place }: {
+  serviceCli: string;
+  cliName: string;
+  credentials: UseQueryResult<RefinementCredentials>;
+  place: SettingPlace;
+}) {
+  const { workflowId, userId, workflowName, lane } = place;
+  const client = useQueryClient();
+  const cli = appCli(serviceCli);
+  const latched = keyRefusal(client, [...refinementKeys.credentials(userId, workflowId), lane ?? ""]);
+  const errStatus = accessErrorStatus(credentials.error) ?? accessErrorStatus(latched);
+  const absent = errStatus === 404;
+  const denied = errStatus === 401 || errStatus === 403;
+  if (cli === undefined || absent) return null;
+
+  const choices = denied ? [] : (credentials.data?.choices.filter((choice) => choice.cli === cli) ?? []);
+  const activeRoles = ROLES.flatMap(([role, roleLabel]) => {
+    const roleChoices = choices.filter((choice) => choice.role === role);
+    const own = roleChoices.find((choice) => choice.lane === (lane ?? ""));
+    const inherited = lane ? roleChoices.find((choice) => choice.lane === "") : undefined;
+    const active = own ?? inherited;
+    if (!active) return [];
+    const scope: "own" | "workflow" = own ? "own" : "workflow";
+    return [{ role, roleLabel, choice: active, scope }];
+  });
+
+  if (!denied && !credentials.isError && activeRoles.length === 0) return null;
+
+  const hasOwn = activeRoles.some((each) => each.scope === "own");
+  const hasInherited = activeRoles.some((each) => each.scope === "workflow");
+
+  return (
+    <div role="group" aria-label={LABEL} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+      <span className="self-start text-[12px] text-muted">{LABEL}</span>
+      <div className="min-w-0 space-y-1.5 text-[12px]">
+        {denied ? (
+          <SettingFailure text="You don't have access to sign-in or key overrides." />
+        ) : credentials.isError ? (
+          <SettingFailure text="Could not load your sign-ins and keys." onRetry={() => void credentials.refetch()} />
+        ) : null}
+        {activeRoles.map(({ role, roleLabel, choice, scope }) => {
+          const problem = overrideProblem(choice, cliName);
+          return (
+            <div key={role} className="space-y-0.5">
+              <p className="break-words">
+                <span className="font-mono text-[10.5px] text-faint">{roleLabel}</span>{" "}
+                {scope === "workflow"
+                  ? `Same as ${workflowName}: ${choiceName(choice)}`
+                  : choiceName(choice)}
+              </p>
+              {problem ? <p className="text-[11.5px] text-warn">{problem}</p> : null}
+            </div>
+          );
+        })}
+        {activeRoles.length > 0 ? (
+          <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+            {hasOwn && hasInherited ? (
+              <>
+                <Link href={workflowSettingsHref(workflowId, lane)} className="underline">
+                  Edit or clear in lane settings
+                </Link>
+                <Link href={workflowSettingsHref(workflowId)} className="underline">
+                  Edit or clear in workflow settings
+                </Link>
+              </>
+            ) : hasOwn ? (
+              <Link href={workflowSettingsHref(workflowId, lane)} className="underline">
+                Edit or clear in Settings
+              </Link>
+            ) : (
+              <Link href={workflowSettingsHref(workflowId)} className="underline">
+                Edit or clear in workflow settings
+              </Link>
+            )}
+          </p>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -127,15 +233,21 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
   /** Whether Settings, Plugins supplied the default agent for this level. */
   usingPluginsAgent?: boolean;
 }) {
+  const { workflowId, userId, lane } = place;
+  const client = useQueryClient();
   const cli = appCli(serviceCli);
   // Where refinement is not set up the route is not there, and there is nothing to say.
-  const absent = credentials.error instanceof DatasetRequestError && credentials.error.status === 404;
+  const latched = keyRefusal(client, [...refinementKeys.credentials(userId, workflowId), lane ?? ""]);
+  const errStatus = accessErrorStatus(credentials.error) ?? accessErrorStatus(latched);
+  const absent = errStatus === 404;
+  const denied = errStatus === 401 || errStatus === 403;
   if (cli === undefined || absent) return null;
-  const offered = credentials.data?.clis.find((each) => each.cli === cli);
+  const offered = denied ? undefined : credentials.data?.clis.find((each) => each.cli === cli);
   if (!offered && !credentials.isError) return null;
-  const choices = credentials.data?.choices.filter((choice) => choice.cli === cli) ?? [];
+  const choices = denied ? [] : (credentials.data?.choices.filter((choice) => choice.cli === cli) ?? []);
   /** What Settings, Plugins picked for *role* on this CLI. */
-  const pickOf = (role: string) => picksFor(credentials.data, "workflow-refinement", role).find((pick) => pick.agent.cli === cli);
+  const pickOf = (role: string) =>
+    denied ? undefined : picksFor(credentials.data, "workflow-refinement", role).find((pick) => pick.agent.cli === cli);
   // With nothing listed, saved or picked there is no select to draw.
   const nothing = offered?.credentials.length === 0 && choices.length === 0 && !ROLES.some(([role]) => pickOf(role));
 
@@ -147,7 +259,9 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
       </div>
       <div className="min-w-0 space-y-2">
         {/* Planner and Builder share one credential query per workflow or lane. Each role saves separately. */}
-        {credentials.isError ? (
+        {denied ? (
+          <SettingFailure text="You don't have access to sign-in or key overrides." />
+        ) : credentials.isError ? (
           <SettingFailure text="Could not load your sign-ins and keys." onRetry={() => void credentials.refetch()} />
         ) : null}
         {offered && nothing ? <p className="text-[11.5px] text-warn">{noticeOf(undefined, undefined, offered, cliName)}</p> : null}

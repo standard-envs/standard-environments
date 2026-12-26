@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { LoopSettingsCard } from "@/components/loop-settings";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, UNAVAILABLE, useWorkflowRecords } from "@/components/workflow-refinement";
@@ -51,6 +52,7 @@ export function WorkflowLaneView({
             </header>
             <div className="space-y-3 p-4">
               {failed}
+              <LoopSettingsCard folder={folder} userId={userId} lane={lane} credentialMode="summary" />
               {serviceOn ? (
                 <RefinedLaneRuns
                   workflowId={workflowId}

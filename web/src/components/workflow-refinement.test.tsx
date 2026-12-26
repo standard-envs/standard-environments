@@ -92,6 +92,17 @@ function service(over: Partial<Service> = {}): Service {
     const method = init?.method ?? "GET";
     const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
     made.calls.push({ method, path, body });
+    if (method === "GET") {
+      if (path.includes("/settings")) {
+        return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
+      }
+      if (path.endsWith("/database")) {
+        return new Response(JSON.stringify({ is_set: false, connections: null }));
+      }
+      if (path.includes("/credentials")) {
+        return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      }
+    }
     const id = path.split("/")[3];
     const answer: Answer = await (method === "POST" ? made.post(path, body)
       : id ? (made.one[id] ?? { body: { format: 1, workflows: [], lanes: [], runs: [], rounds: [] } })
@@ -216,7 +227,15 @@ it("says once that refinement is unavailable, keeps the lanes, and calls no lane
   expect(within(mac).getByRole("link", { name: "mac" })).toBeInTheDocument();
   expect(within(mac).queryByText("Off")).not.toBeInTheDocument();
   expect(within(mac).queryByRole("checkbox")).not.toBeInTheDocument();
-  expect(made.calls.map((call) => call.path).filter((path) => !path.endsWith("/refinements"))).toEqual([`/refinement/workflows/${FIRST}`]);
+  expect(made.calls.filter((call) => call.path === `/refinement/workflows/${FIRST}`)).toHaveLength(1);
+  expect(new Set(made.calls.map((call) => call.path))).toEqual(
+    new Set([
+      `/refinement/workflows/${FIRST}`,
+      `/refinement/workflows/${FIRST}/refinements`,
+      `/refinement/workflows/${FIRST}/settings`,
+      `/refinement/workflows/${FIRST}/database`,
+    ]),
+  );
 });
 
 it("never calls the service where refinement is not set up", async () => {
@@ -308,7 +327,16 @@ it("re-reads only the workflow a notice names, and changes its chip", async () =
   act(() => emitChange([`refinement:${FIRST}`]));
 
   await within(mac).findByText("Failed");
-  expect(made.calls.map((call) => call.path).filter((path) => !path.endsWith("/refinements"))).toEqual([`/refinement/workflows/${FIRST}`]);
+  expect(made.calls.filter((call) => call.path === `/refinement/workflows/${FIRST}`)).toHaveLength(1);
+  expect(
+    made.calls.every((call) =>
+      [
+        `/refinement/workflows/${FIRST}`,
+        `/refinement/workflows/${FIRST}/refinements`,
+        `/refinement/workflows/${FIRST}/settings`,
+      ].includes(call.path),
+    ),
+  ).toBe(true);
 });
 
 it("hides the lanes that are off, but not one with a run going or being imported, a round working or a plan to review", async () => {

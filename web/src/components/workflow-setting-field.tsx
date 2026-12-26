@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 
 import { agentText, AgentSettingField, type AgentDraft } from "@/components/workflow-agent-field";
-import { useRefinementCredentials, WorkflowCredentialField } from "@/components/workflow-credential-field";
+import {
+  useRefinementCredentials,
+  WorkflowCredentialField,
+  WorkflowCredentialSummary,
+} from "@/components/workflow-credential-field";
+import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   picksFor,
@@ -12,8 +17,15 @@ import {
   type SettingModel,
 } from "@/data/refinement-client";
 
+/** Return HTTP status when *error* is an explicit 401/403/404 access refusal, else null. */
+export function accessErrorStatus(error: unknown): 401 | 403 | 404 | null {
+  if (!(error instanceof DatasetRequestError)) return null;
+  return error.status === 401 || error.status === 403 || error.status === 404 ? error.status : null;
+}
+
 /** The types whose value is what a person typed. */
 const TYPED: ReadonlySet<string> = new Set(["long_text", "text", "folders"]);
+const OFF_TITLE = "Refinement is not switched on yet";
 
 /** Where one setting is shown: the workflow's own, or a lane's. */
 export interface SettingPlace {
@@ -23,6 +35,10 @@ export interface SettingPlace {
   /** Undefined on the workflow's own settings. */
   readonly lane?: string;
   readonly owned: boolean;
+  /** False when showing read-only pre-switch-on defaults without calling the service. */
+  readonly serviceOn?: boolean;
+  /** `"summary"` on mounted workflow/lane pages; `"edit"` (default) on standalone `/settings`. */
+  readonly credentialMode?: "edit" | "summary";
 }
 
 /** Effective CLI and model an agent batch targets, checked against pending parent batches. */
@@ -88,15 +104,16 @@ function textareaRows(setting: RefinementSetting): number {
 }
 
 /** One option list in a select, keeping any saved value the list lacks so it is never lost. */
-function SelectOptions({ options, value }: {
+function SelectOptions({ options, value, lockOthers = false }: {
   options: readonly (readonly [string, string])[];
   value: string;
+  lockOthers?: boolean;
 }) {
   const kept = value && !options.some(([optionValue]) => optionValue === value) ? [[value, value] as const] : [];
   return (
     <>
       {[...kept, ...options].map(([optionValue, optionLabel]) => (
-        <option key={optionValue} value={optionValue}>
+        <option key={optionValue} value={optionValue} disabled={lockOthers && optionValue !== value}>
           {optionLabel}
         </option>
       ))}
@@ -132,6 +149,7 @@ export function SettingRow({ setting, inherited, place, saver }: {
   saver: SettingSaver;
 }) {
   const { workflowName, lane, owned } = place;
+  const serviceOn = place.serviceOn ?? true;
   const [draft, setDraft] = useState<string | AgentDraft | null>(null);
   const draftOwnerRef = useRef<object>({});
   const agentDirtyRef = useRef(false);
@@ -149,7 +167,9 @@ export function SettingRow({ setting, inherited, place, saver }: {
   if (!controlled) {
     control = <p className="break-words whitespace-pre-wrap text-[12px]">{valueText(setting, text)}</p>;
   } else if (setting.type === "agent") {
-    control = (
+    control = !serviceOn ? (
+      <p title={OFF_TITLE} className="break-words text-[12px]">{valueText(setting, text)}</p>
+    ) : (
       <AgentSettingField
         setting={setting}
         draft={draft as AgentDraft | null}
@@ -180,14 +200,16 @@ export function SettingRow({ setting, inherited, place, saver }: {
       <select
         className="input max-w-full text-[12px]"
         aria-label={setting.label}
+        title={serviceOn ? undefined : OFF_TITLE}
         value={shown}
         onChange={(event) => {
+          if (!serviceOn) return;
           const next = event.target.value;
           setDraft(next);
           saver.save(setting.name, next, 0, () => setDraft((now) => (now === next ? null : now)));
         }}
       >
-        <SelectOptions options={options} value={shown} />
+        <SelectOptions options={options} value={shown} lockOthers={!serviceOn} />
       </select>
     );
   } else {
@@ -210,7 +232,10 @@ export function SettingRow({ setting, inherited, place, saver }: {
       placeholder = numberPlaceholder(setting, inherited, lane, workflowName);
     } else if (isBrief) {
       saved = own ? (setting.text ?? "") : (setting.defaultText ?? "");
-      placeholder = setting.placeholder ?? (setting.defaultText === null && !own ? "Default" : "");
+      placeholder =
+        !serviceOn && !own && setting.defaultText === null
+          ? "Default"
+          : (setting.placeholder ?? (setting.defaultText === null && !own ? "Default" : ""));
     } else {
       saved = own ? (setting.text ?? "") : "";
       placeholder = setting.placeholder ?? "";
@@ -218,6 +243,7 @@ export function SettingRow({ setting, inherited, place, saver }: {
 
     /** Debounce and queue a typed edit on this field. */
     const onTyped = (next: string) => {
+      if (!serviceOn) return;
       setDraft(next);
       saver.markDirty(setting.name, true);
       saver.save(setting.name, next, 600, (ok) => {
@@ -230,9 +256,11 @@ export function SettingRow({ setting, inherited, place, saver }: {
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
           <span>Set</span>
           <span className="text-muted">{setting.withheld}</span>
-          <button type="button" className="button-secondary" onClick={() => setDraft("")}>
-            Replace
-          </button>
+          {serviceOn ? (
+            <button type="button" className="button-secondary" onClick={() => setDraft("")}>
+              Replace
+            </button>
+          ) : null}
         </div>
       );
     } else if (number || setting.type === "text") {
@@ -242,6 +270,8 @@ export function SettingRow({ setting, inherited, place, saver }: {
           aria-label={setting.label}
           autoComplete="off"
           spellCheck={false}
+          readOnly={!serviceOn}
+          title={serviceOn ? undefined : OFF_TITLE}
           // Text, not a number box, which empties itself on a slip and would clear the setting.
           inputMode={number ? "numeric" : undefined}
           value={typed ?? saved}
@@ -255,6 +285,8 @@ export function SettingRow({ setting, inherited, place, saver }: {
           className="input w-full text-[12px]"
           aria-label={setting.label}
           rows={textareaRows(setting)}
+          readOnly={!serviceOn}
+          title={serviceOn ? undefined : OFF_TITLE}
           value={typed ?? saved}
           placeholder={placeholder}
           onChange={(event) => onTyped(event.target.value)}
@@ -268,7 +300,7 @@ export function SettingRow({ setting, inherited, place, saver }: {
       <span className="self-start text-[12px] text-muted">{setting.label}</span>
       <div className="min-w-0 space-y-1">
         {control}
-        {controlled && own && (setting.type === "agent" || (setting.withheld !== null && TYPED.has(setting.type))) ? (
+        {serviceOn && controlled && own && (setting.type === "agent" || (setting.withheld !== null && TYPED.has(setting.type))) ? (
           <button
             type="button"
             className="button-secondary"
@@ -310,6 +342,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   saver: SettingSaver;
 }) {
   const { workflowId, userId, workflowName, lane, owned } = place;
+  const serviceOn = place.serviceOn ?? true;
   const allDefault =
     cliRecord.inheritedFrom === "default" &&
     modelRecord.inheritedFrom === "default" &&
@@ -324,10 +357,10 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   const baseWfCli = String((wfCli ?? cliRecord).value ?? "");
   const laneCli = ownCli ? String(cliRecord.value ?? "") : "";
   const queriedCli = (pendingAgent.cli ?? (lane ? laneCli : baseWfCli)) || baseWfCli;
-  const asked = owned && (allDefault || appCli(queriedCli) !== undefined);
+  const asked = serviceOn && owned && (allDefault || appCli(queriedCli) !== undefined);
   const credentials = useRefinementCredentials(userId, workflowId, lane, asked);
 
-  const [pluginPick] = allDefault && owned ? picksFor(credentials.data, "workflow-refinement", "builder") : [];
+  const [pluginPick] = serviceOn && allDefault && owned ? picksFor(credentials.data, "workflow-refinement", "builder") : [];
   const matchedPluginCli = pluginPick
     ? cliRecord.choices.find((choice) => appCli(choice.value) === pluginPick.agent.cli)
     : undefined;
@@ -365,7 +398,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   // Review (PR 4845, send lane repair to workflow): saves in the active scope (lane or workflow);
   // repairing to workflow from a lane with its own CLI would corrupt the workflow and sibling lanes.
   useEffect(() => {
-    if (!owned || allDefault || !rawEffectiveModel) return;
+    if (!serviceOn || !owned || allDefault || !rawEffectiveModel) return;
     if (pendingAgent.cli !== undefined || pendingAgent.model !== undefined || pendingAgent.effort !== undefined) return;
     const { hasPendingParent, suppressedRepair } = saver.agentState();
     if (hasPendingParent || suppressedRepair) return;
@@ -389,6 +422,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
       : [["model", replacement]];
     saver.saveAgent(entries, { cli: effectiveCli, model: replacement });
   }, [
+    serviceOn,
     owned,
     allDefault,
     effectiveCli,
@@ -430,6 +464,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
 
   /** Save CLI, then its first model (or empty on lane clear), then empty effort as one root agent change. */
   const onCliChange = (nextCli: string) => {
+    if (!serviceOn) return;
     const nextEffCli = nextCli || wfCliVal;
     const firstModel = lane && !nextCli ? "" : (modelsOf(cliRecord, nextEffCli)[0]?.value ?? "");
     saver.saveAgent(
@@ -440,6 +475,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
 
   /** Save model (materializing Plugins CLI/effort on first edit), clearing effort if incompatible. */
   const onModelChange = (nextModel: string) => {
+    if (!serviceOn) return;
     const nextEffModel = nextModel || effectiveWfModelVal;
     const takes = effortsOf(cliRecord, effectiveCli, nextEffModel);
     const { hasPendingParent } = saver.agentState();
@@ -462,6 +498,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
 
   /** Save effort (materializing Plugins CLI/model on first edit), dependent on pending CLI or model saves. */
   const onEffortChange = (nextEffort: string) => {
+    if (!serviceOn) return;
     const { hasPendingParent } = saver.agentState();
     const expected: AgentTarget = { cli: effectiveCli, model: effectiveModel };
     const entries: (readonly [string, string])[] = usingPluginsAgent && !hasPendingParent
@@ -481,10 +518,11 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
             <select
               className="input max-w-full text-[12px]"
               aria-label={cliRecord.label}
+              title={serviceOn ? undefined : OFF_TITLE}
               value={cliShown}
               onChange={(event) => onCliChange(event.target.value)}
             >
-              <SelectOptions options={cliOptions} value={cliShown} />
+              <SelectOptions options={cliOptions} value={cliShown} lockOthers={!serviceOn} />
             </select>
           ) : (
             <p className="break-words text-[12px]">{effectiveCliLabel}</p>
@@ -500,10 +538,11 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
             <select
               className="input max-w-full text-[12px]"
               aria-label={modelRecord.label}
+              title={serviceOn ? undefined : OFF_TITLE}
               value={modelShown}
               onChange={(event) => onModelChange(event.target.value)}
             >
-              <SelectOptions options={modelOptions} value={modelShown} />
+              <SelectOptions options={modelOptions} value={modelShown} lockOthers={!serviceOn} />
             </select>
           ) : (
             <p className="break-words text-[12px]">{effectiveModel}</p>
@@ -519,10 +558,11 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
             <select
               className="input max-w-full text-[12px]"
               aria-label={effortRecord.label}
+              title={serviceOn ? undefined : OFF_TITLE}
               value={effortShown}
               onChange={(event) => onEffortChange(event.target.value)}
             >
-              <SelectOptions options={effortOptions} value={effortShown} />
+              <SelectOptions options={effortOptions} value={effortShown} lockOthers={!serviceOn} />
             </select>
           ) : (
             // Review (PR 4857, lane read-only effort): GET /settings returns saved or inherited effort
@@ -534,13 +574,22 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
       </div>
 
       {asked ? (
-        <WorkflowCredentialField
-          serviceCli={effectiveCli}
-          cliName={effectiveCliLabel}
-          credentials={credentials}
-          place={place}
-          usingPluginsAgent={usingPluginsAgent}
-        />
+        place.credentialMode === "summary" ? (
+          <WorkflowCredentialSummary
+            serviceCli={effectiveCli}
+            cliName={effectiveCliLabel}
+            credentials={credentials}
+            place={place}
+          />
+        ) : (
+          <WorkflowCredentialField
+            serviceCli={effectiveCli}
+            cliName={effectiveCliLabel}
+            credentials={credentials}
+            place={place}
+            usingPluginsAgent={usingPluginsAgent}
+          />
+        )
       ) : null}
     </>
   );
