@@ -1,21 +1,21 @@
 - note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
   by: "agent5/sta-1616-end-run-event"
-  at: "2026-12-26T08:14:32.189106Z"
+  at: "2026-12-26T08:57:40.020801Z"
   kind: reread
   status: pass
-  method: "Read adr-0093 lines 1-148 against web/src/data/workflow-runs-client.ts:249-271, web/src/components/workflow-runs.tsx:236-295, services/api/src/ge_api/routers/workflows.py:333-404, services/api/src/ge_api/services/trace_ingest.py:221-230,395-518, and services/api/src/ge_api/services/run_end_calls.py:1-173."
+  method: "Rebased onto 83c3323a7 (unchanged for adr-0093). Read lines 50-70 now (lines 1-148 read earlier) against web/src/data/workflow-runs-client.ts:249-271, web/src/components/workflow-runs.tsx:236-295, services/api/src/ge_api/routers/workflows.py:333-404, services/api/src/ge_api/services/trace_ingest.py:221-230,395-518, and services/api/src/ge_api/services/run_end_calls.py:1-173."
   details: "Owner End run button sends v1 workflow.run.ended while signed in (no workflow_run_event_calls row); closing-session ends stay plain."
 - note: "okf/architectures/trace-data.md"
   by: "agent5/sta-1616-end-run-event"
-  at: "2026-12-26T08:14:35.045398Z"
+  at: "2026-12-26T08:57:42.257423Z"
   kind: reread
   status: pass
-  method: "Read trace-data.md lines 800-845, 1565-1635, and 1835-1865 against endWorkflowRun, EndRun, workflows.py:333-404, trace_ingest.py:395-518, workflow_events.py:17,203-208, and docs_seed tasks.json/workflow-setup.json. The rest of trace-data.md was not re-read."
-  details: "Updated navigation summary line 820, How, and End run sections for the v1 event body, confirmation text, signed-in no-call-row behavior, already-ended event recording, and off-lane no-start note."
+  method: "Rebased onto 83c3323a7 and resolved line 821-824 keeping both gateway_calls and v1 workflow.run.ended. Read lines 814-832 and 1848-1866 on 83c3323a7 (lines 800-845 and 1565-1635 read earlier) against endWorkflowRun, EndRun, workflow-runs.tsx:44, workflows.py:333-404, trace_ingest.py:395-518, and workflow_events.py:17,203-208. The rest of trace-data.md was not re-read."
+  details: "Kept 83c3323a7 gateway_calls subscription note alongside End run v1 event body, confirmation text, signed-in no-call-row behavior, already-ended event recording, and off-lane no-start note."
 - note: "okf/architectures/docs-authoring.md"
   by: "agent5/sta-1616-end-run-event"
-  at: "2026-12-26T08:14:38.871404Z"
+  at: "2026-12-26T08:57:44.706151Z"
   kind: reread
   status: pass
-  method: "Read docs-authoring.md lines 290-348 against the changed blocks of services/api/src/ge_api/docs_seed/tasks.json (lines 52, 88, 93, 101) and workflow-setup.json (line 29). The rest of docs-authoring.md was not re-read."
-  details: "Updated End run confirmation summary to include starting refinement when the lane is on."
+  method: "Rebased onto 83c3323a7 (unchanged for docs-authoring.md). Read lines 290-345 against services/api/src/ge_api/docs_seed/tasks.json (lines 52, 88, 93, 101) and workflow-setup.json (line 29), and workflow-page.tsx:103-120 for the Runs tab wording. The rest of docs-authoring.md was not re-read."
+  details: "Updated End run confirmation summary to include starting refinement when the lane is on; tasks.json line 101 Runs tab wording now matches L2 lanes and uploaded trace groups."
