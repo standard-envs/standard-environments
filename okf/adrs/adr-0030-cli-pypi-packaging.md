@@ -245,7 +245,9 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     Ordinary `se push` uses it and adds `.gitignore`. For a committed launcher
     collection (ADR-0073), Git supplies the files and `ge_cli_core.repo_manifest`
     maps them into the archive without a Harbor dependency. `packages/ge-cli-core/tests/test_publishable_files.py`
-    compares it with Harbor's own selector on every kind of entry.
+    compares it with Harbor's own selector on every kind of entry. The API takes the root
+    files and the `.harborignore` rules from the same module to hash a stored version as its owner's
+    folder ([ADR-0076](adr-0076-private-job-history.md), STA-1589).
   - The API's digest collector, `bundles.collect_hashed_files`, is left as it is. It already
     differs from Harbor's selector in four ways:
     - it skips a root `trajectory.json`;

@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import pytest
 
+from ge_core import task_tree
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import admission_view
 from ge_core.layer_manifest import (
@@ -435,6 +440,52 @@ async def test_an_admission_view_reads_every_step_recipe_past_1024_files():
     async with admission_view(storage, digest) as view:  # type: ignore[arg-type]
         last = view / "steps" / "s1024" / "tests" / "Dockerfile"
         assert last.read_text() == "FROM alpine:3.22\n"
+
+
+async def test_manifests_are_read_off_the_event_loop_and_decoded_one_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large manifest holds the loop for a second, and decoding several at once would
+    hold all their parser memory together."""
+    root, _ = _both(tmp_path)
+    store = LocalFileStorage(tmp_path / "bucket")
+    stored = await store.put_dir_layered(root)
+    threads: list[int] = []
+    running: list[int] = []
+
+    def decode(raw: bytes) -> tuple[LayerEntry, ...]:
+        """Decode slowly enough that a second decode would overlap this one."""
+        threads.append(threading.get_ident())
+        running.append(1)
+        assert len(running) == 1
+        time.sleep(0.01)
+        running.pop()
+        return decode_layer_manifest(raw)
+
+    matching: list[int] = []
+
+    def matcher(patterns: Iterable[str]) -> Callable[[str], bool]:
+        """The loader's own matcher, noting the thread that asks it."""
+        matches = own_matcher(patterns)
+
+        def match(path: str) -> bool:
+            """Whether the loader fetches *path*."""
+            matching.append(threading.get_ident())
+            return matches(path)
+
+        return match
+
+    own_matcher = task_tree._matcher
+    monkeypatch.setattr(task_tree, "_matcher", matcher)
+    monkeypatch.setattr(task_tree, "decode_layer_manifest", decode)
+    wanted = ("verifier/*.json",)
+    trees = await asyncio.gather(
+        *(task_tree.load_manifest_tree(store, stored.digest, wanted) for _ in range(4))
+    )
+    assert {tree.entries for tree in trees} == {tuple(tree_entries(root))}
+    assert all(tree.files == {"verifier/reward.json": b"{}"} for tree in trees)
+    assert len(threads) == len(matching) == 4
+    assert threading.get_ident() not in {*threads, *matching}
 
 
 async def test_files_of_one_content_are_transferred_once(tmp_path: Path) -> None:

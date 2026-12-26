@@ -45,6 +45,13 @@ def import_label(
     return None
 
 
+def run_version(meta: Mapping[str, Any] | None, version: int | None) -> int | None:
+    """The version a run ran: its task row's *version*, or None for an import that is
+    only filed under that row because no version's files matched."""
+    # Review finding shown invalid: every importer so far has written `version`.
+    return None if meta is not None and meta["version"] is None else version
+
+
 def import_models(meta: Mapping[str, Any], model_name: str | None) -> list[str]:
     """The seats' recorded models, else the trial's own."""
     # Review (cubic, PR 4303): a seat without `model` cannot raise here, as the filter

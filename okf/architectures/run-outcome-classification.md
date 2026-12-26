@@ -2987,8 +2987,9 @@ For a flat verifier with a matching unit score for every dimension it adds
 the normalized sum as the primary reward. Matching dimension scores allow
 floating-point roundoff. Legacy criterion lists without a dimension score
 remain evidence and supply no reconstructed total. Missing or conflicting totals
-stay out of comparisons, as do controls, incomplete records and trials whose
-executed task digest has no match in the owner's family. The importer records
+stay out of comparisons, as do controls, incomplete records, trials whose lock
+names no executed task digest and trials that match no version in the owner's
+family. The importer records
 the regrade parent before ingest so the grader inherits source failures.
 Incomplete regrades and contradictory reward files retain their evidence
 without superseding the previous grade. Regrades omit copied agent usage
@@ -3001,7 +3002,9 @@ eligibility rules.
 The common REST and Zero run reader takes the execution version from
 `imported.version` when present. A missing match displays the start of the execution
 digest, or Version unknown when the import recorded none.
-The task used to store the evidence cannot supply its execution version.
+The task used to store the evidence cannot supply its execution version, so `task_version` on the
+run row and in the trial list is null for an import that matched none (`run_version` in
+`services/imported_runs.py`, 2026-12-25, STA-1589). Runs launched here keep their version on every lane.
 
 Since 2026-12-22 (STA-1077) an owner's graded lists and counts include their imports.
 `listed_graded_run()` in `trial_policy.py` is `completed_graded_run()` or a stored
@@ -3030,7 +3033,9 @@ and its regrade are two listed runs with at most one graded trial between them.
 `services/imported_runs.py` states the label (control, partial, regrade, ungraded, in that
 order), the models and the comparison key for `RunRead.imported`, `RunTrialSummaryRead.imported`,
 `TrialDetail.imported` and `task_run_totals`. On a run row `comparison` is set whenever the import is
-comparable and has a configuration, including a superseded original for row display. A superseded
+comparable and has a configuration, including a superseded original for row display. An import whose
+files are not proven to be its version's is not comparable, so it keeps a row of its own
+([ADR-0076](../adrs/adr-0076-private-job-history.md)). A superseded
 original keeps its row but is excluded from `pass@k` and totals: `task_run_totals` counts only the
 viewer's unpurged imports that pass `scored_import` (`authoritative`, `outcome_class == "scored"`,
 `score_reward` not null, `status == SUCCEEDED`, and `solved` not null), and sends no statement for

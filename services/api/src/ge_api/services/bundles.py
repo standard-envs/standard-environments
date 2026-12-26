@@ -81,16 +81,24 @@ from ge_api.services.task_taxonomy import (
     extract_taxonomy,
     resolve_taxonomies,
 )
+from ge_cli_core.harbor.publishable_files import ROOT_FILES, HarborIgnore
 from ge_cli_core.harbor.scaffold import instruction_has_canary
 from ge_cli_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
-from ge_cli_core.repo_manifest import LAUNCHER, package_version
+from ge_cli_core.repo_manifest import LAUNCHER, authored_package_task, package_version
 from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.bundle import REQUIRED_TASK_FILES, OpenedBundle, derive_bundle, parse_view
+from ge_core.bundle import (
+    DIGEST_FILES,
+    REQUIRED_TASK_FILES,
+    OpenedBundle,
+    derive_bundle,
+    open_bundle,
+    parse_view,
+)
 from ge_core.file_digest import sha256_file
 from ge_core.gcp_batch.shape import (
     InvalidHostKernelMin,
@@ -162,7 +170,9 @@ def _harbor_ignore_spec(lines: list[str] | None = None) -> pathspec.PathSpec:
     return pathspec.PathSpec.from_lines("gitignore", patterns)
 
 
-def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
+def collect_hashed_files[P: TaskPath](
+    root: P, single: tuple[str, ...] = _HASHED_FILES
+) -> list[P]:
     """The files that contribute to a bundle's Harbor digest.
 
     A faithful reimplementation of `Packager.collect_files`
@@ -176,7 +186,7 @@ def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
     test fails rather than trials quietly stopping resolving.
     """
     root = root.resolve()
-    files: list[P] = [root / name for name in _HASHED_FILES if (root / name).is_file()]
+    files: list[P] = [root / name for name in single if (root / name).is_file()]
     for directory in _HASHED_DIRS:
         target = root / directory
         if target.is_dir():
@@ -196,14 +206,18 @@ def collect_hashed_files[P: TaskPath](root: P) -> list[P]:
     return files
 
 
-def _outer_digest(root: TaskPath, file_digest: Callable[[Any, str], str]) -> str:
+def _outer_digest(
+    root: TaskPath,
+    file_digest: Callable[[Any, str], str],
+    single: tuple[str, ...] = _HASHED_FILES,
+) -> str:
     """The manifest-of-per-file-hashes construction, per-file source pluggable.
 
     Shared by `harbor_content_digest` and `harbor_content_digest_from_entries`.
     """
     resolved = root.resolve()
     outer = hashlib.sha256()
-    for path in collect_hashed_files(resolved):
+    for path in collect_hashed_files(resolved, single):
         relative = path.relative_to(resolved).as_posix()
         outer.update(f"{relative}\0{file_digest(path, relative)}\n".encode())
     return f"sha256:{outer.hexdigest()}"
@@ -813,6 +827,88 @@ async def _store_plugin_version(
         size_bytes=stored.size_bytes + added,
         content_type=CONTENT_TYPE,
     )
+
+
+async def authored_hashes(
+    storage: ObjectStorage, archive_digest: str
+) -> tuple[str, str]:
+    """Harbor's lock digest and `Task.checksum` of a version's task folder as its owner
+    has it, no stamps or launcher, less the files its `.harborignore` rules hide."""
+    overrides = f"{LAUNCHER}/task/"
+    held = (f"{overrides}{name}" for name in DIGEST_FILES)
+    patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
+    async with open_bundle(storage, archive_digest, patterns) as opened:
+        return await asyncio.to_thread(_authored, opened.entries, opened.files)
+
+
+async def stored_checksum(storage: ObjectStorage, archive_digest: str) -> str:
+    """Harbor's `Task.checksum` of a version's folder as it is stored, which a hosted
+    run and a pulled task without a launcher run from."""
+    async with open_bundle(storage, archive_digest, ("**/.harborignore",)) as opened:
+        return await asyncio.to_thread(
+            lambda: _folder_checksum(_without_hidden(opened.tree))
+        )
+
+
+def _authored(
+    entries: tuple[LayerEntry, ...], files: Mapping[str, bytes]
+) -> tuple[str, str]:
+    """`authored_hashes` of a stored version's *entries* and the *files* read of it."""
+    overrides = f"{LAUNCHER}/task/"
+    if any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries):
+        files = {path.removeprefix(overrides): raw for path, raw in files.items()}
+        entries = tuple(
+            replace(entry, path=entry.path.removeprefix(overrides))
+            for entry in entries
+            if entry.path.startswith(overrides)
+            or not entry.path.startswith(f"{LAUNCHER}/")
+        )
+    # Review finding shown invalid: every version has a `task.toml`, as both push paths
+    # refuse a bundle without one.
+    task = _unstamped(authored_package_task(files["task.toml"]))
+    tree = _without_hidden(ManifestTree(entries, files, {"task.toml": task}))
+    # A stored digest leaves out a root `trajectory.json`, which Harbor's own counts.
+    digest = _outer_digest(tree.root, _manifest_file_digest(tree), ROOT_FILES)
+    return digest, _folder_checksum(tree)
+
+
+def _without_hidden(tree: ManifestTree) -> ManifestTree:
+    """*tree* less the files its `.harborignore` rules hide, and the rules files."""
+    if not any(path.endswith(".harborignore") for path in tree.files):
+        return tree
+    # Review finding shown invalid: the rules have no limit. 10,000 on 10,000 files take
+    # 13 s, but 100 on 9,287 take the 1.1 s that 20 do (measured 2026-12-25): it takes a
+    # task made to be slow, and this runs off the event loop.
+    ignores = HarborIgnore(tree.root)
+    kept = (e for e in tree.entries if not ignores.excludes(tree.root / e.path))
+    return replace(tree, entries=tuple(kept))
+
+
+def _folder_checksum(tree: ManifestTree) -> str:
+    """Harbor's `Task.checksum` of *tree*, dirhash's SHA-256 over every file's path and
+    bytes. A link in the owner's folder makes it miss Harbor's."""
+    file_digest = _manifest_file_digest(tree)
+    root: dict[str, Any] = {}
+    for entry in tree.entries:
+        *parents, name = entry.path.split("/")
+        if entry.directory:
+            continue
+        folder = root
+        for parent in parents:
+            folder = folder.setdefault(parent, {})
+        folder[name] = file_digest(None, entry.path)
+
+    def checksum(folder: dict[str, Any]) -> str:
+        """One folder's hash, from the sorted name and hash of all it holds."""
+        rows = sorted(
+            f"data:{held}\0name:{name}"
+            if isinstance(held, str)
+            else f"dirhash:{checksum(held)}\0name:{name}"
+            for name, held in folder.items()
+        )
+        return hashlib.sha256("\0\0".join(rows).encode()).hexdigest()
+
+    return checksum(root)
 
 
 async def prepare_stored_bundle(

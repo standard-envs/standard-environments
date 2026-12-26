@@ -85,6 +85,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.grading_declaration import read_declared_grading_type
 from ge_api.services.human_review_results import trial_preferences, trial_review
+from ge_api.services.imported_runs import run_version
 from ge_api.services.job_logs import run_scrubber
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -832,8 +833,8 @@ async def _mark_running_analyses(session: DbSession, reads: list[TrialRead]) -> 
 
 
 def _page_jobs(viewer: QueryViewer) -> sa.Select[Any]:
-    """The bound jobs of a page: whether the output is kept, and a status only where
-    `GET /jobs/{id}` would serve the viewer."""
+    """The bound jobs of a page: whether the output is kept, a status only where
+    `GET /jobs/{id}` would serve the viewer, and an import's record."""
     readable = job_readable_to(viewer, bound_rows("job_ids"), board=True)
     return sa.select(
         JobSubmission.job_id,
@@ -842,6 +843,7 @@ def _page_jobs(viewer: QueryViewer) -> sa.Select[Any]:
             JobSubmission.purged_at.is_(None),
         ),
         sa.case((readable, JobSubmission.status)),
+        JobSubmission.imported_history,
     ).where(JobSubmission.job_id == sa.any_(bound_ids("job_ids")))
 
 
@@ -962,13 +964,13 @@ async def list_trials(
         session, [row.task_id for row in rows if row.task_id]
     )
     source_job_ids = {row.job_id for row in rows if row.job_id is not None}
-    jobs: dict[UUID | None, tuple[bool, RunStatus | None]] = {}
+    jobs: dict[UUID | None, tuple[bool, RunStatus | None, dict[str, Any] | None]] = {}
     history_job_ids: set[UUID] = set()
     if source_job_ids:
         # The page's jobs in one read; status is selected by `GET /jobs/{id}`'s rule.
         jobs = {
-            job_id: (retained, job_status)
-            for job_id, retained, job_status in await viewer_rows(
+            job_id: (retained, job_status, record)
+            for job_id, retained, job_status, record in await viewer_rows(
                 session, principal, _page_jobs, job_ids=sorted(source_job_ids)
             )
         }
@@ -991,7 +993,7 @@ async def list_trials(
     items: list[TrialRead] = []
     for row in rows:
         read = trial_read(row, principal, scored=row.trial_id in scored)
-        retained, read.job_status = jobs.get(row.job_id, (False, None))
+        retained, read.job_status, record = jobs.get(row.job_id, (False, None, None))
         read.can_analyze = (
             not read.redacted and row.finished_at is not None and retained
         )
@@ -1005,7 +1007,9 @@ async def list_trials(
             reward=reward,
             solved=solved.get(row.trial_id),
         )
-        read.task_version = versions.get(row.task_id) if row.task_id else None
+        read.task_version = run_version(
+            record, versions.get(row.task_id) if row.task_id else None
+        )
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         read.human_preference = preferences.get(row.trial_id)
         items.append(read)

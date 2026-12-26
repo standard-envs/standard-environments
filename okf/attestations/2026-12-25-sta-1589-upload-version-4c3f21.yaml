@@ -1,0 +1,140 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:27:06.346052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version (0 hits). The note was not read."
+  details: "An uploaded run's version is found from the hashes in its files (STA-1589); this note says nothing of it."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:27:06.346052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version (0 hits). The note was not read."
+  details: "An uploaded run's version is found from the hashes in its files (STA-1589); this note says nothing of it."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:27:06.346052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version (0 hits). The note was not read."
+  details: "An uploaded run's version is found from the hashes in its files (STA-1589); this note says nothing of it."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:27:06.346052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version (0 hits). The note was not read."
+  details: "An uploaded run's version is found from the hashes in its files (STA-1589); this note says nothing of it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:27:06.346052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version (0 hits). The note was not read."
+  details: "An uploaded run's version is found from the hashes in its files (STA-1589); this note says nothing of it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:27:06.346052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version (0 hits). The note was not read."
+  details: "An uploaded run's version is found from the hashes in its files (STA-1589); this note says nothing of it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:27:09.844208Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version: 4 hits, two old attestations and two on the files routes under GET /trials/{id}. The rest was not read."
+  details: "GET /trials now gives no task_version for an import that matched no version (STA-1589); this note does not describe that list."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:39:37.064247Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version: 2 hits, at lines 49 and 283, read in lines 43-56 and 274-292 (job status on GET /trials rows, and an artifact route). The rest was not read."
+  details: "GET /trials now gives no task_version for an import that matched no version (STA-1589); the job status rule this note states is unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:39:38.881384Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the whole note for imported_history, _fill_version, run_version, _page_jobs, imported.version, task_checksum, private job history, imported run/attempt/version, import history, GET /trials and task_version: 5 hits, all on task_version, read in lines 1276-1286, 1818-1830, 3940-3945, 3950-3956 and 3993-4001 (evidence columns, judge pairing, admitted versions, attempt numbering and relaunched failures). None names an import. The rest was not read."
+  details: "An uploaded run's version is found from the hashes in its files (STA-1589); the lines read say nothing of an import."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T14:50:46.104200Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the new version paragraphs, the repeated-import sentences and the comparison sentence against services/task_history.py (_Versions, _ran, _fill_version, _project), services/bundles.py (authored_hashes, _folder_checksum, _unstamped, version_plugins) and Harbor 0.28's Packager and Task.checksum. The seat, listing, score and package paragraphs were read, not re-checked against their code."
+  details: "An import's version is found from the hashes in its files, a regrade takes that of the run it regrades, and a repeated import fills it in (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T15:35:30.554770Z"
+  kind: reread
+  status: pass
+  method: "Read the repeated-import paragraph, where a rebase joined this PR's sentences with STA-1592's, against services/task_history.py (_project's reused branch, _fill_version, _fill_team_seats and _SEAT_FIGURES). The rest of the note was not read again."
+  details: "A repeated import fills in the version, and replaces a seat's figures together (STA-1589, STA-1592)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:10:41.846315Z"
+  kind: reread
+  status: pass
+  method: "Read lines 44-63, on finding an import's version, against services/task_history.py (_Versions.executed, _hashes) and services/bundles.py (authored_hashes), after a test of Harbor's Packager and Task.checksum over a folder with .harborignore rules and a root trajectory.json. The rest of the note was not read again."
+  details: "Both hashes follow Harbor's rules for a .harborignore and a root trajectory.json, and the scan stops at the version that ran (STA-1589)."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:10:43.422091Z"
+  kind: reread
+  status: pass
+  method: "Read lines 236-259, on the shared file selector and the API's digest collector, against ge_cli_core/harbor/publishable_files.py and services/bundles.py (collect_hashed_files, authored_hashes). The rest of the note was not read."
+  details: "The API takes Harbor's root files and .harborignore rules from publishable_files to hash a stored version as its owner's folder; stored digests are unchanged (STA-1589)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:44:38.962084Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on services/imported_runs.py and the comparison key (from 'states the label' to 'no comparable import') against imported_runs.py (import_comparison) and task_history.py (_ran). The rest of the note was not read again."
+  details: "An import whose files are not proven to be its version's is not comparable and keeps its own row (STA-1589)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:44:40.490397Z"
+  kind: reread
+  status: pass
+  method: "Read the Version bullet of the private job history section against task_history.py (_Versions.executed, _ran) and imported_runs.py (run_version, import_comparison). The rest of the note was not read again."
+  details: "A run that only the digest matches shows its version on its own row and counts toward no pass@k (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T16:45:54.044301Z"
+  kind: reread
+  status: pass
+  method: "Read lines 44-85, on finding an import's version, against services/task_history.py (_Versions.executed, _hashes, _ran, _fill_version, _project) and services/bundles.py (authored_hashes, version_plugins), after tests over Harbor's own Packager and Task.checksum, and after hashing a task with a cache folder with and without its own .gitignore. The rest of the note was not read again."
+  details: "A version is proven by a stored digest or by every recorded hash; one the digest alone gives is named only when all versions of that digest hold the same files, and is never compared (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T22:36:06.949200Z"
+  kind: reread
+  status: pass
+  method: "Read lines 44-106, on finding an import's version, against services/task_history.py (_Versions.executed, _proven, _hashes, _project) and services/bundles.py (authored_hashes, stored_checksum, _without_hidden), after imports of runs with Harbor's own hashes: pulled, edited, with jobs/ inside, unpacked as hosted, and ordinary. The rest of the note was not read again."
+  details: "A team task's run is compared only when Harbor's checksum also proves its files, jobs/ inside the task is named as a cause, and the hashing runs off the event loop (STA-1589)."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T22:36:09.531464Z"
+  kind: reread
+  status: pass
+  method: "Read the section on reading a bundle without materialising it against ge_core/task_tree.py (load_manifest_tree, _decoded, _fetch) and ge_core/bundle.py (open_bundle). The rest of the note was not read."
+  details: "Decoding a manifest and choosing its files run in worker threads, one decode at a time in a process (STA-1589)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T22:36:12.127462Z"
+  kind: reread
+  status: pass
+  method: "Read the Version bullet of the private job history section against task_history.py (_Versions.executed, _proven, _ran) and the guide's paragraph in docs_seed/custom-benchmarks.json. The rest of the note was not read again."
+  details: "A run whose files are not proven shows its version on its own row, and a team task's run needs the checksum for that (STA-1589)."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1589-upload-version"
+  at: "2026-12-25T23:32:37.769550Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph on a record's exact against _Versions.executed, _Versions._proven, _ran, _fill_version, the reuse branch of _project and the order of import_history in services/task_history.py, and import_comparison in services/imported_runs.py. The counts are from GET /runs on the live site, read as the owner. The rest of the note was not read again."
+  details: "An import stored without exact is not proven: the same files again settle it once, and a regrade does not lean on it (STA-1589)."
