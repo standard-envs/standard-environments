@@ -133,7 +133,9 @@ function graderCanCall(source: JudgeSourceCatalog): boolean {
   return source.credentialRequired && !source.judgeRoutePrefix?.includes("/");
 }
 
-/** Whether a task's own file lets our grader grade what its start.sh leaves; the launch asks the same. */
+/** Whether a task's own file lets our grader grade what its start.sh leaves; the launch asks the same.
+ *  Review finding (ask the resolved mode, as images or Compose can keep the grading in the script) shown invalid:
+ *  only submit resolves it, and the guide names the picks that cannot run in the script then. */
 export function siteCanGrade(modes?: VerifierModes | null): boolean {
   return modes?.task === "separate" && !modes.steps.length;
 }
