@@ -969,6 +969,14 @@ enabled and shared viewers disabled. Selects and legacy controls clear local dra
 for retry; typed inputs keep refused text with 600 ms debounce and same-viewer unmount flush. The card re-reads on `refinement:<id>` and, for the
 owner, `refinement_models:<user>`.
 
+Standalone direct-link handling lives in `settings/page.tsx` (`resolveSettingsLane`).
+Omitted or empty `?lane=` opens workflow scope. Repeated `?lane=` (same name, different names,
+or empty plus named) and whitespace-only values render `Failure("This page was not found.")`
+without mounting `WorkflowSettingsView`. A single padded name is trimmed with Unicode
+`White_Space` plus `U+001C`–`U+001F` to match Python `str.strip()` in `clean_lane`, leaving
+`U+FEFF` and all other `clean_lane` checks to the API. The route performs no second URL decode,
+keeping internal spaces, Unicode, `+` (`%2B`), and literal `%2F` (`%252F`) intact.
+
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
 record and not the service's (ADR-0092), together with a read-only link to `Settings, Plugins,
 Workflow refinement` (`pluginSettingsHref("workflow-refinement")`, no switch of its own). The

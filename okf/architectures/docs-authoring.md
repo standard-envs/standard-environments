@@ -351,6 +351,8 @@ describes the owner's API request to add or remove a model, the request defaults
 the shared reader's view of the settings.
 The API names paragraph (`tasks-agent-traces-loop-settings-api-names`, STA-1634) gives
 the workflow scope for reads and saves, the lane name rule and the setting path format.
+The direct links paragraph (`tasks-agent-traces-loop-settings-links-p`, STA-1650) covers
+empty, repeated, whitespace-only and padded `?lane=` links and encoding examples for spaces, `+` and `%2F`.
 Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
 where the refinement service is turned on. It covers the Runs and Event log views, which calls
 write an event and which do not, each line a row can show, the search by run, outcome and days,
