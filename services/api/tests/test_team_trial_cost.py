@@ -1221,7 +1221,7 @@ async def test_the_cost_backfill_never_totals_a_team_missing_a_seat(
         retained_metrics=None,
     )
     session = SimpleNamespace(
-        scalars=AsyncMock(return_value=[trial]),
+        scalars=AsyncMock(side_effect=[[trial], []]),
         get=AsyncMock(return_value=None),
         add=lambda _row: None,
     )

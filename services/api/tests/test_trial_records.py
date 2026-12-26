@@ -1819,3 +1819,4 @@ async def test_record_version_sql_and_reader_agree_on_persisted_members(
     assert multi_paths[0] not in recorded(
         multi_paths, TRIAL, "custom-swarm", team=False
     )
+    assert not hasattr(trial_records, "RECORD_VERSIONS")

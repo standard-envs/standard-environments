@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: searched all five notes with rg for team-harness, TrialTeamMember, trial_team_members, extractor_version, team-members-v, and read-a-trial; none changed contract semantics (scoring, live events, dataset loading, Task QA, and team-harness evaluation config remain unchanged); full text of those five notes was not re-read."
   details: "Dependency-only attestation for STA-1673."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T19:06:00.001955Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated backfill_cost_metrics and task_history._roster sentences against team_evidence.py (seat_may_have_worked, team_inventory_signals), trial_artifacts.py (team_member_inventory), retained_agent_metadata.py (collect_team_trace_coverage), cost_metrics_backfill.py (_persisted_seat_expects_trace, _team_traces_cover_trial, backfill_cost_metrics), task_history.py (_roster, read_attempt), and trial_records.py (removed unused RECORD_VERSIONS) at this head; unrelated sections of the note were not re-read."
+  details: "STA-1673 redesign: persisted seat inventory + retained step/seat coverage in backfill_cost_metrics, team-harness-only task_history._roster, removed unused RECORD_VERSIONS."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agy/sta-1673-custom-team-results"
+  at: "2026-12-26T19:07:34.848296Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0076 in full (lines 1-158) and checked the _roster and team import paragraphs against task_history._roster (lines 571-583), task_history.read_attempt (lines 376-383), task_history._project (lines 619-629, 677), and results.ingest_trial_result (lines 3181-3185) at this head."
+  details: "STA-1673: _roster applies only to team-harness imports/re-imports; custom launchers keep observed team members from read_attempt without merging task.toml's planned roster."

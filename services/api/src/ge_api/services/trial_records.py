@@ -62,7 +62,6 @@ logger = logging.getLogger(__name__)
 RECORD_VERSION = 3
 #: Only team records need a fresh copy for member trajectories and hub logs.
 TEAM_RECORD_VERSION = 4
-RECORD_VERSIONS = {TEAM_HARNESS: TEAM_RECORD_VERSION}
 #: An agent folder's ATIF; a folder without one holds a run that failed.
 ATIF = "agent/trajectory.json"
 #: What a run file holds, by where it sits past its trial and step folders. The next

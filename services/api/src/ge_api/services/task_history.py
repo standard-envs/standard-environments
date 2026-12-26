@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO
@@ -571,12 +571,13 @@ async def _fill_version(
 async def _roster(
     storage: ObjectStorage, attempt: Attempt, version: Task | None
 ) -> dict[str, PlannedSeatSpec]:
-    """The agents the *version* a team run matched starts it with. A regrade keeps no
-    seats, and a run whose version is unknown has no plan."""
+    """The agents the *version* a `team-harness` run matched starts it with. A regrade
+    keeps no seats, and a custom launcher owns its own declared team."""
+    agent = attempt.payload.get("agent_info")
     if (
         version is None
         or attempt.provenance["parent"]
-        or not _is_team_payload(attempt.payload)
+        or not (isinstance(agent, Mapping) and agent.get("name") == TEAM_HARNESS)
     ):
         return {}
     return await stored_roster(storage, version.archive_digest)

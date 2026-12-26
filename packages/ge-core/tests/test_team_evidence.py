@@ -1453,3 +1453,46 @@ def test_is_team_trial_payload_explicit_seats_and_invalid_metadata() -> None:
     ):
         assert has_explicit_team_metadata(non_team) is False, non_team
         assert is_team_trial_payload(non_team) is False, non_team
+
+
+def test_team_inventory_signals_and_shared_worked_predicate(tmp_path: Path) -> None:
+    """Bare traces are no explicit roster; hub and result records collect exits."""
+    from ge_core.harbor.team_evidence import (
+        seat_may_have_worked,
+        team_inventory_signals,
+    )
+
+    assert seat_may_have_worked(cli="codex", status="completed", assigned=True) is True
+    assert (
+        seat_may_have_worked(cli="script", status="completed", assigned=True) is False
+    )
+    assert (
+        seat_may_have_worked(
+            cli="codex", status="unknown", assigned=None, raw_exit="not_started"
+        )
+        is False
+    )
+    assert (
+        seat_may_have_worked(
+            cli="codex", status="unknown", assigned=None, raw_exit="not_installed"
+        )
+        is False
+    )
+
+    bare = tmp_path / "bare"
+    _write_json(
+        bare / "agent" / "alpha" / "trajectory.json",
+        _trajectory("alpha", cli="codex", model="m"),
+    )
+    bare_signals = team_inventory_signals(bare, None)
+    assert bare_signals.has_explicit_roster is False
+    assert bare_signals.raw_exits == {}
+
+    with_hub = tmp_path / "with_hub"
+    _write_json(
+        with_hub / "agent" / "hub" / "lifecycle.json",
+        {"seats": {"alpha": {"exit": 0}, "beta": {"exit": "not_started"}}},
+    )
+    hub_signals = team_inventory_signals(with_hub, None)
+    assert hub_signals.has_explicit_roster is True
+    assert hub_signals.raw_exits == {"alpha": (0,), "beta": ("not_started",)}

@@ -3132,8 +3132,8 @@ totals whenever `result.json` satisfies `is_team_trial_payload` (`team-harness` 
 `is_team_trial_payload` and `ingest_trial_result` uses `_is_team_payload(scrubbed_trial) or
 _is_team_payload(evidence.agent_record)` for team usage, cost settlement, and `TrialTeamMember`
 persistence (still honoring `team_sidecars_allowed` and preserving original `agent_name`,
-`agent_version`, and rewards), while `JobTeamSeat` / `_job_roster` / `evaluation_config` and
-`storable_criterion_rows` repeated-name rules stay gated on `agent_name == "team-harness"`.
+`agent_version`, and rewards), while `JobTeamSeat` / `_job_roster` / `task_history._roster` / `evaluation_config` and
+`storable_criterion_rows` repeated-name rules stay gated on `agent_name == "team-harness"` (`task_history.read_attempt` keeps `_is_team_payload` for observed team evidence).
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
@@ -3239,10 +3239,18 @@ above 0 are left out, because that source counted nothing; a 0 beside a count of
 expected at most (`with_known_trial_tokens`), because leaderboards and public run labels read full
 coverage as a total. `_project_team_run` stores the sum of the trials'
 totals on the job when it read every trial and each has one, and no total otherwise.
-`backfill_cost_metrics` selects team trace discovery (`collect_atif_final_metrics(..., team=is_team)`)
-and cost settlement from `trial.agent_name == "team-harness"` or batched persisted `TrialTeamMember`
-rows (`trial_artifacts.trials_with_team_members` via one `uuid_array` `ANY` bind), and leaves a team
-trial's tokens as ingest stored them.
+`backfill_cost_metrics` loads persisted `TrialTeamMember` rows for every trial in the batch
+(`trial_artifacts.team_member_inventory` via one `uuid_array` `ANY` bind), treats a trial as a team
+when `trial.agent_name == "team-harness"` or persisted member rows exist, collects seat traces with
+`collect_team_trace_coverage(..., team=True)`, and requires whole-trial trace coverage before
+settling cost (`_team_traces_cover_trial`): every collected trace must come from a seat directory
+(never root `agent/` fallback), `usage.untraced_seats` must be 0, every expected persisted seat
+(traced, positive usage, or observed non-script seat passing `seat_may_have_worked` with raw
+`not_started`/`not_installed` exits from `team_inventory_signals`) and persisted `trajectory_path`
+must be covered by priced seat traces on disk, every named step/seat entry and count in
+`_ge_retained_metrics` (`trajectories`, `total_trajectories`) must match priced seat trace origins,
+and a `missing_trajectory_inventory` summary is accepted only when persisted members or an explicit
+hub/result seat roster recover the inventory. Team trials keep their tokens as ingest stored them.
 Importing an uploaded run's same files again applies this rule to its stored trial, run and cost record
 (`reread_team_tokens`, called by `task_history._fill_team_totals`, STA-1592). The trial keeps its cost.
 Three limits: a successful call that reported no usage counts as 0 in the hub, which shows only when the

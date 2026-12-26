@@ -593,6 +593,70 @@ def collect_retained_agent_metrics(
     return _collect_retained_agent_evidence(trial_dir, team=team).summary
 
 
+@dataclass(frozen=True, slots=True)
+class TeamTraceCoverage:
+    """Retained ATIF metrics together with verified seat-trace origins on disk."""
+
+    summary: dict[str, Any]
+    metrics: dict[str, Any] | None
+    all_seat_traces: bool
+    priced_seats: frozenset[str]
+    priced_origins: frozenset[str]
+    priced_paths: frozenset[str]
+    priced_count: int
+
+
+def collect_team_trace_coverage(
+    trial_dir: TaskPath, *, team: bool = True
+) -> TeamTraceCoverage | None:
+    """Collect team ATIF metrics and priced seat-trace origins without root fallback."""
+    agents = _agent_directories(trial_dir, team=team)
+    if not agents:
+        return None
+    read = _collect_agent_metadata(agents, _atif_documents(agents))
+    if read.summary is None:
+        return None
+    all_seats = True
+    priced_seats: set[str] = set()
+    priced_origins: set[str] = set()
+    priced_paths: set[str] = set()
+    priced_count = 0
+    for agent_dir, entry in zip(
+        agents, read.summary.get("trajectories") or (), strict=True
+    ):
+        is_seat = (
+            agent_dir.parent.name == "agent"
+            and SEAT_PATH.fullmatch(f"agent/{agent_dir.name}/trajectory.json")
+            is not None
+        )
+        all_seats = all_seats and is_seat
+        entry_metrics = entry.get("metrics") if isinstance(entry, Mapping) else None
+        if (
+            is_seat
+            and isinstance(entry_metrics, Mapping)
+            and atif_number(entry_metrics, "total_cost_usd") is not None
+        ):
+            seat = agent_dir.name
+            step = agent_dir.parent.parent
+            priced_seats.add(seat)
+            priced_origins.add(_trajectory_name(agent_dir))
+            priced_paths.add(
+                f"steps/{step.name}/agent/{seat}/trajectory.json"
+                if step.parent.name == "steps"
+                else f"agent/{seat}/trajectory.json"
+            )
+            priced_count += 1
+    return TeamTraceCoverage(
+        summary=read.summary,
+        metrics=complete_metrics(read.summary) or None,
+        all_seat_traces=all_seats,
+        priced_seats=frozenset(priced_seats),
+        priced_origins=frozenset(priced_origins),
+        priced_paths=frozenset(priced_paths),
+        priced_count=priced_count,
+    )
+
+
 def collect_atif_final_metrics(
     trial_dir: TaskPath, *, team: bool | None = None
 ) -> dict[str, Any] | None:

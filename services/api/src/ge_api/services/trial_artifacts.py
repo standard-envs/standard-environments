@@ -829,6 +829,23 @@ async def trials_with_team_members(
     )
 
 
+async def team_member_inventory(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> dict[UUID, tuple[TrialTeamMember, ...]]:
+    """Persisted `TrialTeamMember` rows per trial in one UUID-array bind."""
+    if not trial_ids:
+        return {}
+    rows = await session.scalars(
+        sa.select(TrialTeamMember)
+        .where(TrialTeamMember.trial_id == sa.any_(uuid_array(trial_ids)))
+        .order_by(TrialTeamMember.trial_id, TrialTeamMember.seat_name)
+    )
+    grouped: dict[UUID, list[TrialTeamMember]] = {}
+    for row in rows:
+        grouped.setdefault(row.trial_id, []).append(row)
+    return {trial_id: tuple(items) for trial_id, items in grouped.items()}
+
+
 def _team_members_enabled(resolved: ResolvedTrialArtifacts) -> bool:
     """Whether *resolved* serves per-seat team traces."""
     return resolved.team_members_enabled or resolved.agent_name == TEAM_HARNESS
