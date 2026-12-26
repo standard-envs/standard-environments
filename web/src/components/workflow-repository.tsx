@@ -17,11 +17,13 @@ interface Pick {
 }
 
 /** The repository and folder a workflow is linked to; its owner can link, change or unlink it. */
-export function WorkflowRepository({ workflowId, userId, repository, owned }: {
+export function WorkflowRepository({ workflowId, userId, repository, owned, embedded = false }: {
   workflowId: string;
   userId: string;
   repository: LinkedRepository | null;
   owned: boolean;
+  /** When true, omits the outer "Repository" label because the enclosing setting row provides its own. */
+  embedded?: boolean;
 }) {
   const [picking, setPicking] = useState(false);
   const client = useQueryClient();
@@ -41,9 +43,9 @@ export function WorkflowRepository({ workflowId, userId, repository, owned }: {
     if (change.isError) change.reset();
   };
   return (
-    <div className="mb-2 space-y-2">
+    <div className={embedded ? "space-y-2" : "mb-2 space-y-2"}>
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        <span className="text-muted">Repository</span>
+        {embedded ? null : <span className="text-muted">Repository</span>}
         {repository ? (
           <span className="break-all font-mono text-[11.5px]">
             {repository.full_name} · {repository.folder || "whole repository"}

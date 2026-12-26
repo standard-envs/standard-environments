@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1647-loop-settings-editor"
+  at: "2026-12-26T10:23:12.855906Z"
+  kind: reread
+  status: pass
+  method: "Read the Loop settings and Sign-in or key paragraphs of okf/architectures/trace-data.md against web/src/components/loop-settings.tsx, workflow-setting-field.tsx, workflow-credential-field.tsx, workflow-database.tsx, workflow-repository.tsx, and workflow-settings.tsx. The rest of the note was not re-read."
+  details: "Updated Loop settings card, unified per-scope ScopeCoordinator, model.instead handling, extras folders, and embedded Database/Target scope rules for STA-1647."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1647-loop-settings-editor"
+  at: "2026-12-26T10:23:14.757630Z"
+  kind: reread
+  status: pass
+  method: "Read the Loop settings subsection summary in okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed/tasks.json lines 123-136. The rest of the note was not re-read."
+  details: "Updated Loop settings guide summary for STA-1647 standalone card, ScopeCoordinator, extras repository-root folders, and embedded Database."

@@ -932,18 +932,39 @@ trace ingest rule above. The app sends the models in an agent's choices (and the
 `agentSettingOf` adapts either separate `cli`/`model`/`effort` records (preferring
 `model.instead` when present) or legacy combined `type: "agent"` records for the eval form's
 builder default (`eval-form.tsx`).
-The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, draws each setting from its
-record's type, label, help and choices, so a new one of a known type needs no change here, and
-saves one at a time through the settings route above; someone who may only read gets no
-control. It leaves the repository to the app's own row, and a lane's grouping and the hiding
-of lanes that are off to the list of workflows. It re-reads on `refinement:<id>` and, for the
-owner, `refinement_models:<user>`.
+The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable collapsible
+`LoopSettingsCard` (`web/src/components/loop-settings.tsx`, STA-1647, initialized open when that
+scope has no app-linked repository and kept under user control), drawing each setting from its
+record's type, label, help, placeholder and choices, so a new setting of a known type needs no
+change here; someone who may only read gets no control and makes zero writes. Target uses
+app-owned repository links strictly at the requested scope (workflow shows `WorkflowRepository`
+embedded; a lane shows unlinked state with no workflow repository fallback). `extras` (`folders`,
+"Skills and plugins to bundle") takes multiline repository-root-relative folders independently of
+Target's link scope, keeps withheld/Replace handling, preserves refused drafts and clears to
+reset. `WorkflowDatabase` renders embedded right after `linear` (or at the foot when `linear` is
+absent), and a lane's `group` and workflow `hide_off` stay on the workflows list. Split
+`cli`/`model`/`effort` records render as three linked selects (`AgentSettingsRows` in
+`workflow-setting-field.tsx`, preserving legacy combined `type: "agent"` controls with their reset
+button). All agent writes (CLI/model/effort edits, first edits materializing the `Settings,
+Plugins` agent, and owner-only cross-CLI repair for models listed under another CLI) flow through
+one per-`(QueryClient, userId, workflowId, lane)` `ScopeCoordinator` (`WeakMap`): fresh CLI
+supersedes older pending model parents, dependent child writes skip when a parent write fails,
+a refused `cli`/`model` write suppresses automatic repair across live refetches, stale `inCurrent`
+refreshes and remounts until a later `cli`/`model` write succeeds, and unrelated controls save on
+independent per-field queues without erasing active refusals. `AgentSettingsRows` preserves raw
+saved `model.value` and prefers `model.instead` when presenting the effective model, computing
+efforts, or choosing a listed cross-CLI replacement, never writing solely because `instead` is
+present. Selects and legacy agent controls clear local draft on settlement so the owner can
+re-select a refused option to retry, while typed inputs preserve refused text with 600 ms
+debounce, unmount flush, and one bottom status line. The card re-reads on `refinement:<id>` and,
+for the owner, `refinement_models:<user>`.
 
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
-record and not the service's (ADR-0092). The page reads
-`GET /refinement/workflows/{id}/credentials` with the lane, saves one role's pick through
-`PUT /refinement/workflows/{id}/credentials/{role}`, re-reads on `credentials:<owner>`, on
-`refinement:<id>`, which a saved or cleared choice queues, and draws no row where that read
+record and not the service's (ADR-0092), together with a read-only link to `Settings, Plugins,
+Workflow refinement` (`pluginSettingsHref("workflow-refinement")`, no switch of its own). The
+page reads `GET /refinement/workflows/{id}/credentials` with the lane, saves one role's pick
+through `PUT /refinement/workflows/{id}/credentials/{role}`, re-reads on `credentials:<owner>`,
+on `refinement:<id>`, which a saved or cleared choice queues, and draws no row where that read
 answers 404. That read also has the owner's picks under Settings, Plugins: a workflow or lane
 with no agent of its own shows the picked one, and the first entry of each list names the picked
 sign-in or key. The eval form starts its roles on them too. An owner's page that is open follows

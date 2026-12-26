@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -102,6 +102,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -116,22 +117,24 @@ it("scrolls in itself, as the app shell clips what overflows", async () => {
 });
 
 it("draws a number setting it has never heard of, and saves it by its name", async () => {
-  const user = userEvent.setup();
   app();
   const made = service([setting("example_limit", "number", { value: 3, set: true, inherited_from: "workflow" })]);
   renderPage();
   const box = (await field("example_limit")).getByRole("textbox", { name: "Label example_limit" });
   expect(box).toHaveValue("3");
 
-  await user.clear(box);
-  await user.type(box, "12{Enter}");
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "12" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
 
   await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/example_limit`, body: { value: "12" } }]));
   expect(made.reads[0]).toBe(SAVE);
 });
 
-it("shows what a lane inherits, saves its own, and goes back to the workflow's", async () => {
-  const user = userEvent.setup();
+it("shows what a lane inherits, saves its own as you type, and clears back to the workflow's", async () => {
   app();
   const inherited = [
     when("later"),
@@ -149,19 +152,28 @@ it("shows what a lane inherits, saves its own, and goes back to the workflow's",
 
   const helpers = await field("helpers");
   const box = helpers.getByRole("textbox");
-  expect([box.getAttribute("placeholder"), (box as HTMLInputElement).value]).toEqual(["2", ""]);
-  expect(helpers.getByText("Workflow's")).toBeInTheDocument();
-  expect(helpers.queryByRole("button", { name: "Use the workflow's" })).toBeNull();
+  expect([box.getAttribute("placeholder"), (box as HTMLInputElement).value]).toEqual(["Same as Refactors: 2", ""]);
   const choice = (await field("when")).getByRole("combobox") as HTMLSelectElement;
   expect([choice.value, choice.options[0].textContent]).toEqual(["", "Same as Refactors: Later"]);
-  expect((await field("notes")).getByRole("textbox")).toHaveAttribute("placeholder", "Mind the retry.");
+  expect((await field("notes")).getByRole("textbox")).toHaveAttribute("placeholder", "Same as Refactors: Mind the retry.");
   expect(made.reads).toEqual([`${SAVE}?lane=a%26b`]);
 
   made.settings = onLane(4, "lane");
-  await user.type(box, "4{Enter}");
-  await user.click(await helpers.findByRole("button", { name: "Use the workflow's" }));
-  made.settings = onLane(2, "workflow");
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "4" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/helpers`, body: { value: "4", lane: "a&b" } }]));
 
+  made.settings = onLane(2, "workflow");
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
   await waitFor(() => expect(made.saves).toEqual([
     { path: `${SAVE}/helpers`, body: { value: "4", lane: "a&b" } },
     { path: `${SAVE}/helpers`, body: { value: "", lane: "a&b" } },
@@ -169,7 +181,6 @@ it("shows what a lane inherits, saves its own, and goes back to the workflow's",
 });
 
 it("sends the older of two changes first, and the newer only once it is answered", async () => {
-  const user = userEvent.setup();
   app();
   const made = service([setting("helpers", "number", { value: 1, set: true, inherited_from: "workflow" })]);
   let answer = () => {};
@@ -177,19 +188,25 @@ it("sends the older of two changes first, and the newer only once it is answered
   renderPage();
   const box = (await field("helpers")).getByRole("textbox");
 
-  await user.clear(box);
-  await user.type(box, "4{Enter}");
-  await user.clear(box);
-  await user.type(box, "5{Enter}");
-  await waitFor(() => expect(made.saves).toHaveLength(1));
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "4" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  expect(made.saves).toHaveLength(1);
+  fireEvent.change(box, { target: { value: "5" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  expect(made.saves).toHaveLength(1);
   made.held = null;
   act(() => answer());
+  vi.useRealTimers();
 
   await waitFor(() => expect(made.saves.map((save) => save.body)).toEqual([{ value: "4" }, { value: "5" }]));
 });
 
 it("shows the service's sentence for a refused value and keeps what was typed", async () => {
-  const user = userEvent.setup();
   app();
   const made = service([setting("helpers", "number", { value: 1, set: true, inherited_from: "workflow" })]);
   made.refusal = { status: 422, detail: "Give a whole number." };
@@ -197,36 +214,51 @@ it("shows the service's sentence for a refused value and keeps what was typed", 
   const row = await field("helpers");
   const box = row.getByRole("textbox");
 
-  await user.clear(box);
-  await user.type(box, "lots{Enter}");
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "lots" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
 
-  expect(await row.findByRole("alert")).toHaveTextContent("Give a whole number.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: Give a whole number.");
   expect(box).toHaveValue("lots");
-  expect(row.queryByText("Saved.")).toBeNull();
+  expect(screen.queryByText("Saved.")).toBeNull();
 });
 
 it("does not say Saved. beside text typed while the save ran, until that is saved too", async () => {
-  const user = userEvent.setup();
   app();
   const made = service([setting("helpers", "number", { value: 1, set: true, inherited_from: "workflow" })]);
   let answer = () => {};
   made.held = new Promise<void>((resolve) => { answer = resolve; });
   renderPage();
-  const row = await field("helpers");
-  const box = row.getByRole("textbox");
+  const box = (await field("helpers")).getByRole("textbox");
 
-  await user.clear(box);
-  await user.type(box, "4{Enter}");
-  await user.type(box, "5");
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "4" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  expect(made.saves.map((save) => save.body)).toEqual([{ value: "4" }]);
+  expect(screen.getByText("Saving…")).toBeInTheDocument();
+
+  fireEvent.change(box, { target: { value: "45" } });
   made.held = null;
-  act(() => answer());
-
-  await waitFor(() => expect(row.queryByText("Saving…")).toBeNull());
+  await act(async () => {
+    answer();
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  });
+  expect(screen.queryByText("Saving…")).toBeNull();
   expect(box).toHaveValue("45");
-  expect(row.queryByText("Saved.")).toBeNull();
+  expect(screen.queryByText("Saved.")).toBeNull();
 
-  await user.type(box, "{Enter}");
-  expect(await row.findByText("Saved.")).toBeInTheDocument();
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  expect(made.saves.map((save) => save.body)).toEqual([{ value: "4" }, { value: "45" }]);
 });
 
 it("does not say Saved. beside an agent half picked while the save ran", async () => {
@@ -243,9 +275,9 @@ it("does not say Saved. beside an agent half picked while the save ran", async (
   made.held = null;
   act(() => answer());
 
-  await waitFor(() => expect(row.queryByText("Saving…")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Saving…")).toBeNull());
   expect(row.getByRole("button", { name: "Model: Choose a model" })).toBeInTheDocument();
-  expect(row.queryByText("Saved.")).toBeNull();
+  expect(screen.queryByText("Saved.")).toBeNull();
 });
 
 it("marks a saved model the list lacks as picked and not offered", async () => {
@@ -276,19 +308,26 @@ it("still offers the CLI's default among an agent's models", async () => {
   expect(models.getByRole("option", { name: /CLI's default/ })).toBeEnabled();
 });
 
-it("offers the default back for the workflow's own value, and marks a value that is only the default", async () => {
+it("reverts a workflow number to default when cleared", async () => {
   app();
-  service([
-    setting("helpers", "number", { value: 3, set: true, inherited_from: "workflow" }),
+  const made = service([
+    setting("helpers", "number", { value: 3, set: true, inherited_from: "workflow", placeholder: "1" }),
     setting("limit", "number", { value: 2, set: true }),
   ]);
   renderPage();
   const own = await field("helpers");
-  expect(own.getByRole("button", { name: "Use the default" })).toBeInTheDocument();
-  expect(own.queryByText("Default")).toBeNull();
-  const limit = await field("limit");
-  expect(limit.getByText("Default")).toBeInTheDocument();
-  expect(limit.queryByRole("button", { name: "Use the default" })).toBeNull();
+  const box = own.getByRole("textbox");
+  expect(box).toHaveValue("3");
+  expect(box).toHaveAttribute("placeholder", "1");
+  expect((await field("limit")).getByRole("textbox")).toHaveValue("2");
+
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/helpers`, body: { value: "" } }]));
 });
 
 it("keeps what is being typed when a notice brings a change from elsewhere", async () => {
@@ -354,7 +393,7 @@ it("refreshes two owned model catalogs once each after an add or remove", async 
   expect([...made.reads].sort()).toEqual(reads);
 });
 
-it("shows a text that is not sent as set, and saves nothing until Save", async () => {
+it("shows a text that is not sent as set, and saves nothing until typed after Replace", async () => {
   const user = userEvent.setup();
   app();
   const made = service([
@@ -371,15 +410,14 @@ it("shows a text that is not sent as set, and saves nothing until Save", async (
   const box = brief.getByRole("textbox");
   expect(box).toHaveValue("");
   await user.tab();
-  await user.click(brief.getByRole("button", { name: "Cancel" }));
-  expect([brief.queryByRole("textbox"), made.saves]).toEqual([null, []]);
-
-  await user.click(brief.getByRole("button", { name: "Replace" }));
-  await user.type(brief.getByRole("textbox"), "Look at the tests.");
-  await user.tab();
   expect(made.saves).toEqual([]);
-  await user.click(brief.getByRole("button", { name: "Save" }));
 
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "Look at the tests." } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
   await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/brief`, body: { value: "Look at the tests." } }]));
 });
 
@@ -397,7 +435,12 @@ it("shows a short text that is not sent as set, not as an empty box", async () =
   expect(word.queryByRole("textbox")).toBeNull();
 
   await user.click(word.getByRole("button", { name: "Replace" }));
-  await user.type(word.getByRole("textbox"), "heron{Enter}");
+  vi.useFakeTimers();
+  fireEvent.change(word.getByRole("textbox"), { target: { value: "heron" } });
+  await act(async () => {
+    vi.advanceTimersByTime(600);
+  });
+  vi.useRealTimers();
 
   await waitFor(() => expect(made.saves).toEqual([{ path: `${SAVE}/word`, body: { value: "heron" } }]));
 });
@@ -517,7 +560,7 @@ it("shows a setting of a type it does not know as a plain row", async () => {
   expect([shade.queryByRole("textbox"), shade.queryByRole("combobox")]).toEqual([null, null]);
 });
 
-it("leaves the repository to its own row, and to the list what the list draws", async () => {
+it("renders target through the embedded repository row, and leaves list-only settings to the list", async () => {
   app();
   const records = (lane: string | null) => [
     setting("target", "label", { lane, value: "made-up / repo", set: true }),
@@ -527,8 +570,8 @@ it("leaves the repository to its own row, and to the list what the list draws", 
   const made = service(records(null));
   const view = renderPage();
   expect(await screen.findByRole("group", { name: "Label group" })).toBeInTheDocument();
-  expect(screen.getByText("Repository")).toBeInTheDocument();
-  expect(screen.queryByRole("group", { name: "Label target" })).toBeNull();
+  const target = screen.getByRole("group", { name: "Label target" });
+  expect(within(target).getByRole("button", { name: "Link a repository" })).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Label hide_off" })).toBeNull();
   view.unmount();
 
@@ -538,14 +581,14 @@ it("leaves the repository to its own row, and to the list what the list draws", 
   expect(screen.queryByRole("group", { name: "Label group" })).toBeNull();
 });
 
-it("keeps the repository row and offers Retry while the service does not answer", async () => {
+it("keeps the Target repository row and offers Retry while the service does not answer", async () => {
   const user = userEvent.setup();
   app();
   const made = service([when("now")]);
   made.down = true;
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("Refinement is unavailable. Try again later.");
-  expect(screen.getByText("Repository")).toBeVisible();
+  expect(within(screen.getByRole("group", { name: "Target" })).getByRole("button", { name: "Link a repository" })).toBeVisible();
 
   made.down = false;
   await user.click(screen.getByRole("button", { name: "Retry" }));

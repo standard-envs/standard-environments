@@ -1,24 +1,19 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { agentText, AgentSettingField, type AgentDraft } from "@/components/workflow-agent-field";
-import { refusalOf } from "@/components/workflow-refinement";
-import { Chip } from "@/components/ui/chip";
-import { FieldHelp } from "@/components/ui/field-help";
+import { useRefinementCredentials, WorkflowCredentialField } from "@/components/workflow-credential-field";
 import {
-  refinementKeys,
-  saveRefinementSetting,
+  appCli,
+  picksFor,
   type AgentPick,
   type RefinementSetting,
+  type SettingModel,
 } from "@/data/refinement-client";
 
 /** The types whose value is what a person typed. */
 const TYPED: ReadonlySet<string> = new Set(["long_text", "text", "folders"]);
-
-/** Where a value comes from that the level shown did not save. */
-const ORIGINS: Readonly<Record<string, string>> = { default: "Default", plugins: "Settings, Plugins" };
 
 /** Where one setting is shown: the workflow's own, or a lane's. */
 export interface SettingPlace {
@@ -30,9 +25,45 @@ export interface SettingPlace {
   readonly owned: boolean;
 }
 
+/** Parent batch dependency for a queued child setting change. */
+export interface SaveDependency {
+  readonly batchId: number;
+  readonly field: string;
+}
+
+/** Shared card save engine: debounced per-field saves, unified agent coordinator and one bottom status line. */
+export interface SettingSaver {
+  /** Queue one save of *field*; *wait* ms debounce (default 600; 0 for selects). */
+  readonly save: (
+    field: string,
+    value: string | AgentPick,
+    wait?: number,
+    onSettled?: (ok: boolean) => void,
+  ) => number;
+  /** Dispatch one agent change on the shared scope coordinator, deriving parent dependencies from *entries*. */
+  readonly saveAgent: (
+    entries: readonly (readonly [string, string])[],
+    onSettled?: (ok: boolean) => void,
+  ) => number;
+  /** Current shared agent queue state for this scope across remounts. */
+  readonly agentState: () => {
+    readonly hasPendingParent: boolean;
+    readonly suppressedRepair: boolean;
+  };
+  /** Record a field as having local unsaved edits (or clear it when settled). */
+  readonly markDirty: (field: string, dirty: boolean) => void;
+}
+
+/** Local optimistic selections for the split agent selects while writes are in flight. */
+interface LocalAgent {
+  readonly cli?: string;
+  readonly model?: string;
+  readonly effort?: string;
+}
+
 /** The label of a choice's value, or the value itself for one with no choice. */
-function choiceLabel(setting: RefinementSetting, value: unknown): string {
-  return setting.choices.find((choice) => choice.value === value)?.label ?? String(value ?? "");
+export function choiceLabel(setting: RefinementSetting | undefined, value: unknown): string {
+  return setting?.choices.find((choice) => choice.value === value)?.label ?? String(value ?? "");
 }
 
 /** A setting as words, for one that takes no control here. */
@@ -49,170 +80,482 @@ function valueText(setting: RefinementSetting, text: string | null): string {
   return ["string", "number", "boolean"].includes(typeof setting.value) ? String(setting.value) : "";
 }
 
-/** One setting: its label and help, a control for the owner by its type, and where its value comes from. */
-export function SettingRow({ setting, inherited, place }: {
+/** Rows to give a multiline setting box, matching dev's card. */
+function textareaRows(setting: RefinementSetting): number {
+  if (setting.name === "brief") return 9;
+  return setting.type === "folders" ? 2 : 3;
+}
+
+/** One option list in a select, keeping any saved value the list lacks so it is never lost. */
+function SelectOptions({ options, value }: {
+  options: readonly (readonly [string, string])[];
+  value: string;
+}) {
+  const kept = value && !options.some(([optionValue]) => optionValue === value) ? [[value, value] as const] : [];
+  return (
+    <>
+      {[...kept, ...options].map(([optionValue, optionLabel]) => (
+        <option key={optionValue} value={optionValue}>
+          {optionLabel}
+        </option>
+      ))}
+    </>
+  );
+}
+
+/** Number placeholder for a lane or workflow, preferring the service's effective value when a default differs. */
+function numberPlaceholder(
+  setting: RefinementSetting,
+  inherited: RefinementSetting | undefined,
+  lane: string | undefined,
+  workflowName: string,
+): string {
+  if (lane) {
+    if (inherited !== undefined && setting.value === inherited.value) {
+      return `Same as ${workflowName}: ${String(inherited.value ?? "")}`;
+    }
+    return `${String(setting.value ?? "")} (default)`;
+  }
+  if (setting.inheritedFrom === "default" && setting.value !== null && setting.value !== undefined) {
+    return String(setting.value);
+  }
+  return setting.placeholder ?? "";
+}
+
+/** One setting row: label, control (or read-only text), and help text always visible underneath. */
+export function SettingRow({ setting, inherited, place, saver }: {
   setting: RefinementSetting;
   /** The workflow's record of the same setting, on a lane. */
   inherited?: RefinementSetting;
   place: SettingPlace;
+  saver: SettingSaver;
 }) {
-  const { workflowId, userId, lane, owned } = place;
-  const client = useQueryClient();
+  const { workflowName, lane, owned } = place;
   const [draft, setDraft] = useState<string | AgentDraft | null>(null);
-  const save = useMutation({
-    // One field's changes go one after another, so an older value never lands last.
-    scope: { id: `refinement-setting ${workflowId} ${lane ?? ""} ${setting.name}` },
-    mutationFn: (value: string | AgentPick) => saveRefinementSetting(workflowId, setting.name, value, lane),
-    /** Stays "Saving…" until the settings are read again. */
-    onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) }),
-  });
-  /** Save *value*; what was typed stays on screen until this very value is saved. */
-  const send = (value: string | AgentPick) => {
-    setDraft(value);
-    save.mutate(value, { onSuccess: () => setDraft((now) => (now === value ? null : now)) });
-  };
-  /** Keep what is being typed; what an earlier save said is about another value. */
-  const change = (value: string | AgentDraft | null) => {
-    setDraft(value);
-    if (!save.isPending && !save.isIdle) save.reset();
-  };
   const own = setting.inheritedFrom === (lane ? "lane" : "workflow");
   const controlled = owned && ["agent", "choice", "number", ...TYPED].includes(setting.type);
-  // On a lane a choice's own list has the way back; on the workflow one is simply picked again.
-  const clearable = own && setting.type !== "choice";
   const text = own ? setting.text : (inherited?.text ?? setting.text);
 
   let control;
   if (!controlled) {
     control = <p className="break-words whitespace-pre-wrap text-[12px]">{valueText(setting, text)}</p>;
   } else if (setting.type === "agent") {
-    control = <AgentSettingField setting={setting} draft={draft as AgentDraft | null} onDraft={change} onPick={send} />;
+    control = (
+      <div className="space-y-1.5">
+        <AgentSettingField
+          setting={setting}
+          draft={draft as AgentDraft | null}
+          onDraft={(next) => {
+            setDraft(next);
+            saver.markDirty(setting.name, next !== null);
+          }}
+          onPick={(pick) => {
+            setDraft(pick);
+            saver.markDirty(setting.name, false);
+            // Review (PR 4845, keep refused pick): typed boxes keep refused text, but selects and AgentSettingField
+            // (workflow-agent-field.tsx:96) revert to server state on refusal so the owner can re-select the refused
+            // option to retry while the bottom alert reports the error.
+            saver.save(setting.name, pick, 0, () => setDraft((now) => (now === pick ? null : now)));
+          }}
+        />
+        {own ? (
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={() => {
+              setDraft(null);
+              saver.markDirty(setting.name, false);
+              saver.save(setting.name, "", 0);
+            }}
+          >
+            {lane ? "Use the workflow's" : "Use the default"}
+          </button>
+        ) : null}
+      </div>
+    );
   } else if (setting.type === "choice") {
     const saved = lane && !own ? "" : String(setting.value ?? "");
-    // Review (PR 4559, keep a refused choice showing) does not hold: a choice saves as picked, and a select
-    // reports only a change, so left showing it could not be picked again without picking another first.
-    const shown = save.isPending ? String(save.variables) : saved;
+    const shown = (draft as string | null) ?? saved;
+    const options: (readonly [string, string])[] = [
+      ...(lane ? [["", `Same as ${workflowName}: ${choiceLabel(setting, (inherited ?? setting).value)}`] as const] : []),
+      ...setting.choices.map((choice) => [choice.value, choice.label] as const),
+    ];
     control = (
-      <select className="input max-w-full text-[12px]" aria-label={setting.label} value={shown} onChange={(event) => send(event.target.value)}>
-        {lane ? (
-          <option value="">
-            Same as {place.workflowName}: {choiceLabel(setting, (inherited ?? setting).value)}
-          </option>
-        ) : null}
-        {setting.choices.map((choice) => (
-          <option key={choice.value} value={choice.value}>{choice.label}</option>
-        ))}
+      <select
+        className="input max-w-full text-[12px]"
+        aria-label={setting.label}
+        value={shown}
+        onChange={(event) => {
+          const next = event.target.value;
+          setDraft(next);
+          saver.save(setting.name, next, 0, () => setDraft((now) => (now === next ? null : now)));
+        }}
+      >
+        <SelectOptions options={options} value={shown} />
       </select>
     );
   } else {
     const number = setting.type === "number";
-    const saved = own ? (number ? String(setting.value) : (setting.text ?? "")) : "";
+    const isBrief = setting.name === "brief";
     const typed = draft as string | null;
-    let placeholder = "";
-    if (!own) {
-      if (number) placeholder = String(setting.value);
-      else placeholder = text ?? (setting.set && setting.inheritedFrom === "default" ? "Default" : "");
+    let saved: string;
+    let placeholder: string;
+    if (lane) {
+      if (own) {
+        saved = number ? String(setting.value ?? "") : (setting.text ?? "");
+      } else {
+        saved = "";
+      }
+      if (number) placeholder = numberPlaceholder(setting, inherited, lane, workflowName);
+      else if (isBrief) placeholder = inherited?.text ?? setting.defaultText ?? "Default";
+      else placeholder = `Same as ${workflowName}: ${inherited?.text || "none"}`;
+    } else if (number) {
+      saved = setting.value !== null && setting.value !== undefined ? String(setting.value) : "";
+      placeholder = numberPlaceholder(setting, inherited, lane, workflowName);
+    } else if (isBrief) {
+      saved = own ? (setting.text ?? "") : (setting.defaultText ?? "");
+      placeholder = setting.placeholder ?? (setting.defaultText === null && !own ? "Default" : "");
+    } else {
+      saved = own ? (setting.text ?? "") : "";
+      placeholder = setting.placeholder ?? "";
     }
+
+    /** Debounce and queue a typed edit on this field. */
+    const onTyped = (next: string) => {
+      setDraft(next);
+      saver.markDirty(setting.name, true);
+      saver.save(setting.name, next, 600, (ok) => {
+        if (ok) setDraft((now) => (now === next ? null : now));
+      });
+    };
+
     if (setting.withheld !== null && typed === null) {
       control = (
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
           <span>Set</span>
           <span className="text-muted">{setting.withheld}</span>
-          <button type="button" className="button-secondary" onClick={() => change("")}>
+          <button type="button" className="button-secondary" onClick={() => setDraft("")}>
             Replace
           </button>
         </div>
       );
     } else if (number || setting.type === "text") {
-      /** Save a changed box; one left as it was drops back to the stored value. */
-      const commit = () => {
-        if (typed === null) return;
-        if (typed === (save.isPending ? save.variables : saved)) {
-          if (!save.isPending) setDraft(null);
-          return;
-        }
-        // Review (PR 4559, send a number as one) does not hold: the refinement service takes digits as text and
-        // has its own sentence for other text. Number("3x") would be sent as null, which clears the setting.
-        send(typed);
-      };
       control = (
         <input
-          className="input w-full text-[12px]"
+          className="input w-full font-mono text-[12px]"
           aria-label={setting.label}
+          autoComplete="off"
+          spellCheck={false}
           // Text, not a number box, which empties itself on a slip and would clear the setting.
           inputMode={number ? "numeric" : undefined}
           value={typed ?? saved}
           placeholder={placeholder}
-          onChange={(event) => change(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") commit();
-          }}
+          onChange={(event) => onTyped(event.target.value)}
         />
       );
     } else {
-      // Saved only by the button, so a half-typed text never reaches a round.
       control = (
-        <>
-          <textarea
-            className="input min-h-20 w-full text-[12px]"
-            aria-label={setting.label}
-            value={typed ?? saved}
-            placeholder={placeholder}
-            onChange={(event) => change(event.target.value)}
-          />
-          {typed !== null ? (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                className="button-secondary"
-                disabled={typed === saved || (save.isPending && typed === save.variables)}
-                onClick={() => send(typed)}
-              >
-                Save
-              </button>
-              <button type="button" className="button-secondary" onClick={() => change(null)}>
-                Cancel
-              </button>
-            </div>
-          ) : null}
-        </>
+        <textarea
+          className="input w-full text-[12px]"
+          aria-label={setting.label}
+          rows={textareaRows(setting)}
+          value={typed ?? saved}
+          placeholder={placeholder}
+          onChange={(event) => onTyped(event.target.value)}
+        />
       );
     }
   }
 
-  let origin = null;
-  if (!own) {
-    if (setting.set) origin = <Chip>{ORIGINS[setting.inheritedFrom] ?? "Workflow's"}</Chip>;
-  } else if (controlled && clearable) {
-    origin = (
-      <button
-        type="button"
-        className="button-secondary"
-        onClick={() => {
-          setDraft(null);
-          save.mutate("");
-        }}
-      >
-        {lane ? "Use the workflow's" : "Use the default"}
-      </button>
-    );
-  }
-
   return (
     <div role="group" aria-label={setting.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
-      <div className="flex items-center gap-1.5 self-start text-[12px] text-muted">
-        <span>{setting.label}</span>
-        <FieldHelp label={setting.label} what={setting.help} />
-      </div>
+      <span className="self-start text-[12px] text-muted">{setting.label}</span>
       <div className="min-w-0 space-y-1">
         {control}
-        {origin}
-        {save.isPending ? <p role="status" className="text-[11px] text-muted">Saving…</p> : null}
-        {/* "Saved." is about the value sent, so it never sits beside something newer that isn't saved. */}
-        {save.isSuccess && draft === null ? <p role="status" className="text-[11px] text-ok">Saved.</p> : null}
-        {save.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(save.error)}</p> : null}
+        {setting.help ? <p className="text-[11px] text-muted">{setting.help}</p> : null}
       </div>
     </div>
+  );
+}
+
+/** Models listed for *cli* on the CLI record. */
+function modelsOf(cliRecord: RefinementSetting, cli: string): readonly SettingModel[] {
+  return cliRecord.choices.find((choice) => choice.value === cli)?.models ?? [];
+}
+
+/** Efforts listed for *model* under *cli* on the CLI record. */
+function effortsOf(cliRecord: RefinementSetting, cli: string, model: string): readonly string[] {
+  return modelsOf(cliRecord, cli).find((each) => each.value === model)?.efforts ?? [];
+}
+
+/** Three plain lists (`Agent CLI`, `Model`, `Effort`) and the owner's credentials row under them. */
+export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, place, saver }: {
+  cliRecord: RefinementSetting;
+  modelRecord: RefinementSetting;
+  effortRecord: RefinementSetting;
+  wfCli?: RefinementSetting;
+  wfModel?: RefinementSetting;
+  wfEffort?: RefinementSetting;
+  place: SettingPlace;
+  saver: SettingSaver;
+}) {
+  const { workflowId, userId, workflowName, lane, owned } = place;
+  const allDefault =
+    cliRecord.inheritedFrom === "default" &&
+    modelRecord.inheritedFrom === "default" &&
+    effortRecord.inheritedFrom === "default";
+  const [local, setLocal] = useState<LocalAgent>({});
+  const seqRef = useRef(0);
+  const correctedRef = useRef<string | null>(null);
+
+  const rawCli = local.cli ?? String(cliRecord.value ?? "");
+  const asked = owned && (allDefault || appCli(rawCli) !== undefined);
+  const credentials = useRefinementCredentials(userId, workflowId, lane, asked);
+
+  const [pluginPick] = allDefault && owned ? picksFor(credentials.data, "workflow-refinement", "builder") : [];
+  const matchedPluginCli = pluginPick
+    ? cliRecord.choices.find((choice) => appCli(choice.value) === pluginPick.agent.cli)
+    : undefined;
+  const usingPluginsAgent = Boolean(matchedPluginCli && pluginPick);
+
+  const wfCliVal = usingPluginsAgent
+    ? matchedPluginCli!.value
+    : String((wfCli ?? cliRecord).value ?? "");
+  const wfModelSource = wfModel ?? modelRecord;
+  const rawWfModelVal = usingPluginsAgent
+    ? (pluginPick!.agent.model || modelsOf(cliRecord, wfCliVal)[0]?.value || "")
+    : String(wfModelSource.value ?? "");
+  const effectiveWfModelVal = usingPluginsAgent
+    ? rawWfModelVal
+    : String(wfModelSource.instead || wfModelSource.value || "");
+  const wfEffortVal = usingPluginsAgent
+    ? pluginPick!.agent.effort
+    : String((wfEffort ?? effortRecord).value ?? "");
+
+  const ownCli = cliRecord.inheritedFrom === "lane";
+  const ownModel = modelRecord.inheritedFrom === "lane";
+  const ownEffort = effortRecord.inheritedFrom === "lane";
+
+  const laneCli = ownCli ? String(cliRecord.value ?? "") : "";
+  const cliShown = local.cli ?? (lane ? laneCli : wfCliVal);
+  const effectiveCli = cliShown || wfCliVal;
+  const laneModel = ownModel ? String(modelRecord.value ?? "") : "";
+  const modelShown = local.model ?? (lane ? laneModel : rawWfModelVal);
+  const rawEffectiveModel = modelShown || rawWfModelVal;
+  const serviceInstead = local.cli === undefined && local.model === undefined ? modelRecord.instead : null;
+  // Prefer the service's effective model when presenting read-only state or choosing efforts, while keeping raw saved value.
+  let effectiveModel = rawEffectiveModel;
+  if (!usingPluginsAgent) {
+    if (serviceInstead) effectiveModel = serviceInstead;
+    else if (local.model !== undefined) effectiveModel = local.model || effectiveWfModelVal;
+  }
+  const laneEffort = ownEffort ? String(effortRecord.value ?? "") : "";
+  const effortShown = local.effort ?? (lane ? laneEffort : wfEffortVal);
+  const effectiveEffort = effortShown || wfEffortVal;
+
+  /** Dispatch any agent write (user change, Plugins materialization or repair) through one coordinator. */
+  const submitAgent = (
+    entries: readonly (readonly [string, string])[],
+    nextLocal: LocalAgent | ((was: LocalAgent) => LocalAgent) | null,
+  ) => {
+    const seq = ++seqRef.current;
+    if (nextLocal !== null) setLocal(nextLocal);
+    saver.saveAgent(entries, () => {
+      if (seqRef.current === seq) setLocal({});
+    });
+  };
+
+  // Correct a model listed under another CLI in `choices` (owner only); never write solely because `instead` exists.
+  // Review (PR 4845, send lane repair to workflow): matches dev web/app.js:3277-3286,3397-3404 by
+  // saving in the active scope; repairing to workflow from a lane with its own CLI would corrupt the workflow.
+  useEffect(() => {
+    if (!owned || allDefault || !rawEffectiveModel) return;
+    if (local.cli !== undefined || local.model !== undefined || local.effort !== undefined) return;
+    const { hasPendingParent, suppressedRepair } = saver.agentState();
+    if (hasPendingParent || suppressedRepair) return;
+    const listed = modelsOf(cliRecord, effectiveCli);
+    const inCurrent = listed.some((each) => each.value === rawEffectiveModel);
+    const inOther = cliRecord.choices.some(
+      (choice) => choice.value !== effectiveCli && (choice.models ?? []).some((each) => each.value === rawEffectiveModel),
+    );
+    if (inCurrent || !inOther) return;
+    const key = `${workflowId}|${lane ?? ""}|${effectiveCli}|${rawEffectiveModel}`;
+    if (correctedRef.current === key) return;
+    correctedRef.current = key;
+    const replacement =
+      modelRecord.instead && listed.some((each) => each.value === modelRecord.instead)
+        ? modelRecord.instead
+        : (listed[0]?.value ?? "");
+    const takes = effortsOf(cliRecord, effectiveCli, replacement);
+    const nextEffort = !effortShown || takes.includes(effectiveEffort) ? effortShown : "";
+    const entries: (readonly [string, string])[] = nextEffort !== effortShown
+      ? [["model", replacement], ["effort", nextEffort]]
+      : [["model", replacement]];
+    const seq = ++seqRef.current;
+    saver.saveAgent(entries, () => {
+      if (seqRef.current === seq) setLocal({});
+    });
+  }, [
+    owned,
+    allDefault,
+    effectiveCli,
+    rawEffectiveModel,
+    effectiveEffort,
+    effortShown,
+    local.cli,
+    local.model,
+    local.effort,
+    cliRecord,
+    modelRecord.instead,
+    workflowId,
+    lane,
+    saver,
+  ]);
+
+  // Wait for the Plugins pick when nothing is saved, so Claude doesn't flash before a Codex pick.
+  if (asked && allDefault && !credentials.isFetched) {
+    return <p role="status" className="py-2.5 font-mono text-[11px] text-faint">Loading agent…</p>;
+  }
+
+  const cliModels = modelsOf(cliRecord, effectiveCli);
+  const modelEfforts = effortsOf(cliRecord, effectiveCli, effectiveModel);
+  const cliOptions: (readonly [string, string])[] = [
+    ...(lane ? [["", `Same as ${workflowName}: ${choiceLabel(cliRecord, wfCliVal)}`] as const] : []),
+    ...cliRecord.choices.map((choice) => [choice.value, choice.label] as const),
+  ];
+  const modelOptions: (readonly [string, string])[] = [
+    ...(lane ? [["", `Same as ${workflowName}: ${effectiveWfModelVal}`] as const] : []),
+    ...cliModels.map((model) => [model.value, model.value] as const),
+  ];
+  const emptyEffortLabel = lane
+    ? `Same as ${workflowName}: ${wfEffortVal || "the CLI's own default"}`
+    : "The CLI's own default";
+  const effortOptions: (readonly [string, string])[] = [
+    ["", emptyEffortLabel],
+    ...modelEfforts.map((effort) => [effort, effort] as const),
+  ];
+
+  /** Save CLI, then its first model (or empty on lane clear), then empty effort as one root agent change. */
+  const onCliChange = (nextCli: string) => {
+    const nextEffCli = nextCli || wfCliVal;
+    const firstModel = lane && !nextCli ? "" : (modelsOf(cliRecord, nextEffCli)[0]?.value ?? "");
+    submitAgent(
+      [["cli", nextCli], ["model", firstModel], ["effort", ""]],
+      { cli: nextCli, model: firstModel, effort: "" },
+    );
+  };
+
+  /** Save model (materializing Plugins CLI/effort on first edit), clearing effort if incompatible. */
+  const onModelChange = (nextModel: string) => {
+    const nextEffModel = nextModel || effectiveWfModelVal;
+    const takes = effortsOf(cliRecord, effectiveCli, nextEffModel);
+    const { hasPendingParent } = saver.agentState();
+    const materialize = usingPluginsAgent && !hasPendingParent;
+    // Review (Codex Luna P2, clear inherited workflow effort on a lane): saving "" deletes the lane's
+    // effort key so it still inherits the workflow's (`loop_settings.py:258-276`), dev checks `effort.value`
+    // identically (`app.js:3302-3309`), and engine/hosted admission coerce incompatible inherited efforts to default.
+    const currentEffort = materialize ? effectiveEffort : effortShown;
+    const keepEffort = !currentEffort || takes.includes(currentEffort);
+    const nextEffort = keepEffort ? currentEffort : "";
+    let entries: (readonly [string, string])[];
+    if (materialize) {
+      entries = [["cli", effectiveCli], ["model", nextModel], ["effort", nextEffort]];
+    } else if (keepEffort) {
+      entries = [["model", nextModel]];
+    } else {
+      entries = [["model", nextModel], ["effort", nextEffort]];
+    }
+    submitAgent(entries, (was) => ({
+      ...was,
+      ...(materialize ? { cli: effectiveCli } : {}),
+      model: nextModel,
+      ...(materialize || !keepEffort ? { effort: nextEffort } : {}),
+    }));
+  };
+
+  /** Save effort (materializing Plugins CLI/model on first edit), dependent on pending CLI or model saves. */
+  const onEffortChange = (nextEffort: string) => {
+    const { hasPendingParent } = saver.agentState();
+    if (usingPluginsAgent && !hasPendingParent) {
+      submitAgent(
+        [["cli", effectiveCli], ["model", effectiveModel], ["effort", nextEffort]],
+        { cli: effectiveCli, model: effectiveModel, effort: nextEffort },
+      );
+      return;
+    }
+    submitAgent([["effort", nextEffort]], (was) => ({ ...was, effort: nextEffort }));
+  };
+
+  const effectiveCliLabel = choiceLabel(cliRecord, effectiveCli);
+
+  return (
+    <>
+      <div role="group" aria-label={cliRecord.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+        <span className="self-start text-[12px] text-muted">{cliRecord.label}</span>
+        <div className="min-w-0 space-y-1">
+          {owned ? (
+            <select
+              className="input max-w-full text-[12px]"
+              aria-label={cliRecord.label}
+              value={cliShown}
+              onChange={(event) => onCliChange(event.target.value)}
+            >
+              <SelectOptions options={cliOptions} value={cliShown} />
+            </select>
+          ) : (
+            <p className="break-words text-[12px]">{effectiveCliLabel}</p>
+          )}
+          {cliRecord.help ? <p className="text-[11px] text-muted">{cliRecord.help}</p> : null}
+        </div>
+      </div>
+
+      <div role="group" aria-label={modelRecord.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+        <span className="self-start text-[12px] text-muted">{modelRecord.label}</span>
+        <div className="min-w-0 space-y-1">
+          {owned ? (
+            <select
+              className="input max-w-full text-[12px]"
+              aria-label={modelRecord.label}
+              value={modelShown}
+              onChange={(event) => onModelChange(event.target.value)}
+            >
+              <SelectOptions options={modelOptions} value={modelShown} />
+            </select>
+          ) : (
+            <p className="break-words text-[12px]">{effectiveModel}</p>
+          )}
+          {modelRecord.help ? <p className="text-[11px] text-muted">{modelRecord.help}</p> : null}
+        </div>
+      </div>
+
+      <div role="group" aria-label={effortRecord.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+        <span className="self-start text-[12px] text-muted">{effortRecord.label}</span>
+        <div className="min-w-0 space-y-1">
+          {owned ? (
+            <select
+              className="input max-w-full text-[12px]"
+              aria-label={effortRecord.label}
+              value={effortShown}
+              onChange={(event) => onEffortChange(event.target.value)}
+            >
+              <SelectOptions options={effortOptions} value={effortShown} />
+            </select>
+          ) : (
+            <p className="break-words text-[12px]">{effectiveEffort || "The CLI's own default"}</p>
+          )}
+          {effortRecord.help ? <p className="text-[11px] text-muted">{effortRecord.help}</p> : null}
+        </div>
+      </div>
+
+      {asked ? (
+        <WorkflowCredentialField
+          serviceCli={effectiveCli}
+          cliName={effectiveCliLabel}
+          credentials={credentials}
+          place={place}
+          usingPluginsAgent={usingPluginsAgent}
+        />
+      ) : null}
+    </>
   );
 }
