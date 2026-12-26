@@ -535,8 +535,8 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       <section aria-label={heading} className="surface-card">
         <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
-            <h2 aria-label={heading} className="inline-block max-w-[calc(100%-1.5rem)] break-words align-top font-mono text-[12px] font-medium">
-              <span>{heading}</span>
+            <h2 className="inline-block max-w-[calc(100%-1.5rem)] break-words align-top font-mono text-[12px] font-medium">
+              <span>{heading}</span>{" "}
               <span className="block text-[11px] font-normal text-muted">{summaryParts.join(" · ")}</span>
             </h2>
           </summary>

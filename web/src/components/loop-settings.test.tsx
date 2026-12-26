@@ -558,6 +558,10 @@ it("does not fall back to the workflow's repository on an unlinked lane or let a
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
+  toggle("Loop settings for control-plane");
+  expect(screen.getByRole("heading", { level: 2 })).toHaveAccessibleName(
+    "Loop settings for control-plane No target: runs wait · stops at The plan, for you to review",
+  );
 });
 
 it("keeps the expanded workflow card and header summary updated when a repository is linked mid-edit", async () => {
@@ -2439,6 +2443,9 @@ it("keeps linked workflow 503 and Retry visible while folded on first load and r
   await waitFor(() => expect(summary).toHaveTextContent(/stops at/));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(details.open).toBe(false);
+  expect(screen.getByRole("heading", { level: 2 })).toHaveAccessibleName(
+    "Loop settings Target acme/toolkit / pkg · stops at The plan, for you to review · new lanes: Separate",
+  );
   await user.click(summary);
   expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toBeVisible();
 

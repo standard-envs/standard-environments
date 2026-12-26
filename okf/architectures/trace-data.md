@@ -936,7 +936,7 @@ trace ingest rule above. The app sends the models in an agent's choices (and the
 builder default (`eval-form.tsx`).
 The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable
 `LoopSettingsCard` section (`web/src/components/loop-settings.tsx`, STA-1647, STA-1660).
-The native disclosure shows Target and, when present, Stop at and workflow New lanes.
+The disclosure heading includes Target and, when present, Stop at and workflow New lanes.
 It starts open without a repository at this scope or after an interrupted agent save.
 A late interruption reopens it. Toggling leaves the fields mounted. The settings read
 error and Retry, save status and interruption notice sit outside the disclosure.
