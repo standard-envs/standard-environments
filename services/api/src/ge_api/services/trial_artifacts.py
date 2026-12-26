@@ -1235,10 +1235,13 @@ def _output_catalog(
 
 
 def _recorded_size(entry: _Entry) -> int | None:
-    """A file's size, also one the stored view will not open; None when absent."""
+    """A file's size, also one too large to open; None when absent or unsafe."""
     if entry.tree is None:
-        found = _stat_entry(entry)
-        return None if found is None else found[0]
+        opened = _open_local(entry, _owned_file)
+        if opened is None:
+            return None
+        os.close(opened[0])
+        return opened[1].st_size
     stored = entry.tree.entries.get(entry.stored_path)
     return None if stored is None or stored.digest is None else stored.size or 0
 
@@ -4248,14 +4251,21 @@ def _safe_directory(descriptor: int) -> None:
         raise OSError("trial artifact is not in a safe directory")
 
 
-def _safe_file(file_stat: os.stat_result) -> None:
+def _owned_file(file_stat: os.stat_result) -> None:
+    """Our own single-link regular file that no one else can write, of any size."""
     if (
         not stat.S_ISREG(file_stat.st_mode)
         or file_stat.st_uid != os.geteuid()
         or file_stat.st_nlink != 1
         or stat.S_IMODE(file_stat.st_mode) & 0o022
-        or file_stat.st_size > MAX_SOURCE_BYTES
     ):
+        raise OSError("trial artifact is not a safe regular file")
+
+
+def _safe_file(file_stat: os.stat_result) -> None:
+    """An `_owned_file` small enough to read."""
+    _owned_file(file_stat)
+    if file_stat.st_size > MAX_SOURCE_BYTES:
         raise OSError("trial artifact is not a safe regular file")
 
 
@@ -4283,8 +4293,10 @@ def _open_entry(entry: _Entry) -> _Opened | None:
     return None if opened is None else _LocalFile(*opened)
 
 
-def _open_local(entry: _Entry) -> tuple[int, os.stat_result] | None:
-    """Descriptor-relative open of a file on this host, or None if unsafe."""
+def _open_local(
+    entry: _Entry, check: Callable[[os.stat_result], None] | None = None
+) -> tuple[int, os.stat_result] | None:
+    """Descriptor-relative open of a host file, or None if *check* refuses it."""
     try:
         _require_descriptor_traversal()
     except OSError:
@@ -4310,7 +4322,7 @@ def _open_local(entry: _Entry) -> tuple[int, os.stat_result] | None:
             return None
         try:
             file_stat = os.fstat(descriptor)
-            _safe_file(file_stat)
+            (check or _safe_file)(file_stat)
         except BaseException:
             os.close(descriptor)
             raise

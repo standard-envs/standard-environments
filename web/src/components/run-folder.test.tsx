@@ -142,8 +142,8 @@ it("fetches one directory at a time, only when it is expanded", async () => {
 
   expect(await screen.findByText("artifacts.tar.gz")).toBeInTheDocument();
   expect(fetchSpy).toHaveBeenCalledTimes(2);
-  // A file that cannot be scrubbed is still listed, and says it is not served.
-  expect(screen.getByText("not served")).toBeInTheDocument();
+  // A file the site cannot check is still listed, and says it is not served.
+  expect(screen.getByText("not served")).toHaveAttribute("title", "The site cannot check this file, so it is not served.");
 
   await user.click(screen.getByRole("button", { name: "verifier/" }));
 

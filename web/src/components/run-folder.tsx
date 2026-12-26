@@ -222,7 +222,7 @@ export function FilePreview({
 export function NotServed() {
   return (
     <span
-      title="This file cannot be scrubbed for publication, so it is not served."
+      title="The site cannot check this file, so it is not served."
       className="font-mono text-[10.5px] uppercase tracking-wide text-faint"
     >
       not served

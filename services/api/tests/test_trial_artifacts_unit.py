@@ -560,6 +560,33 @@ def test_outputs_name_what_they_will_not_serve(monkeypatch: pytest.MonkeyPatch) 
         assert ta.read_artifact(resolved, name) is None
 
 
+def test_outputs_name_a_local_file_past_the_read_limit(tmp_path: Path) -> None:
+    """A host file too large to open is named; a link out of the run gets no row."""
+    trial_dir = tmp_path / "trial-1"
+    outputs = trial_dir / "artifacts"
+    manifest = [
+        {"status": "ok", "type": kind, "destination": f"artifacts/{name}"}
+        for kind, name in (("file", "huge.bin"), ("directory", "out"), ("file", "link"))
+    ]
+    _write_private(outputs / "manifest.json", json.dumps(manifest).encode())
+    huge = ta.MAX_SOURCE_BYTES + 1
+    for path in (outputs / "huge.bin", outputs / "out/in.bin", tmp_path / "outside"):
+        os.truncate(_write_private(path, b""), huge)
+    os.symlink(tmp_path / "outside", outputs / "link")
+    local = ta.ResolvedTrialArtifacts(
+        trial_id=uuid4(), trial_dir=trial_dir, job_dir=tmp_path, agent_name="agent"
+    )
+
+    rows = {r.name: (r.downloadable, r.size_bytes) for r in ta.list_artifacts(local)}
+    assert rows == {
+        "artifacts/huge.bin": (False, huge),
+        "artifacts/out/in.bin": (False, huge),
+    }
+    for name in rows:
+        assert ta.open_artifact_download(local, name) is None
+        assert ta.read_artifact(local, name) is None
+
+
 # -- Cluster 3: live control, agent file, and local/stored reward details ------
 
 
