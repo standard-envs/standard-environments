@@ -251,7 +251,13 @@ async def test_start_pins_from_composes_own_model(tmp_path, monkeypatch) -> None
 
     await env.start(False)
 
-    assert [name for name, _ in compose.calls] == ["config", "build", "down", "up"]
+    assert [name for name, _ in compose.calls] == [
+        "config",
+        "build",
+        "down",
+        "up",
+        "ps",
+    ]
     overlay = env.trial_paths.trial_dir / "pinned-images-environment.json"
     assert overlay not in compose.calls[0][1]
     assert all(paths[-1] == overlay for _, paths in compose.calls[1:])
@@ -306,7 +312,7 @@ async def test_with_no_alias_harbor_starts_unchanged(
 
     await env.start(False)
 
-    assert [name for name, _ in compose.calls] == ["build", "down", "up"]
+    assert [name for name, _ in compose.calls] == ["build", "down", "up", "ps"]
     assert env._docker_compose_paths == before
 
 

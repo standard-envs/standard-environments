@@ -148,7 +148,9 @@ async def test_a_local_first_launch_publishes_the_wrapper_and_downloads_it(
     uploaded bundle is the job's task; a local lane gets the path once downloaded."""
     bundles = tmp_path / "bundles"
     built = _assembly(monkeypatch, tmp_path)
-    rows = _first_launch(monkeypatch, harbor_payload={"note": "SECRET", "café": 1})
+    # What a start printed (`_ge_start`) is its task author's, never the analyst's.
+    payload = {"note": "SECRET", "café": 1, "_ge_start": {"missing_files": ["/a"]}}
+    rows = _first_launch(monkeypatch, harbor_payload=payload)
     storage, session = _storage(), _session(rows)
     task_root = task_root and tmp_path / task_root
 

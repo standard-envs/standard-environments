@@ -807,3 +807,11 @@ it("waits for the verifier module to draw before sending page_load", async () =>
   await loadsSent(1);
   expect(loads()).toHaveLength(1);
 });
+
+it("shows what the trial's start did when the trial record carries it", async () => {
+  const start = { containers: [], startup: null, collectors: [], missingFiles: ["/app/report.md"] };
+  renderPage(TRIAL, undefined, { start });
+
+  expect(await screen.findByText("What the start did")).toBeVisible();
+  expect(screen.getByText("/app/report.md")).toBeInTheDocument();
+});

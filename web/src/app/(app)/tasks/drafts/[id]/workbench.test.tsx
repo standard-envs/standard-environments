@@ -554,6 +554,21 @@ describe("DraftWorkbench saving a private fork", () => {
 });
 
 describe("DraftWorkbench", () => {
+  it("shows what the draft gate's start did", async () => {
+    const gate = {
+      nop_reward: 0, oracle_reward: null, nop_exceptions: 0, oracle_exceptions: null,
+      gate_error: null, canary_present: true, schema_valid: true, quality_check_passed: false,
+      checked_at: null, passed: false, outcome: "not_run",
+      start: { containers: [], startup: null, collectors: [], missing_files: ["/app/report.md"] },
+    };
+    vi.stubGlobal("fetch", vi.fn(/** Serve the draft workspace with a recorded start. */ async () =>
+      workspaceResponse(undefined, undefined, undefined, undefined, undefined, undefined, undefined, gate)));
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    expect(await screen.findByRole("region", { name: "Files for the grader" })).toHaveTextContent("/app/report.md");
+  });
+
   it("keeps the draft app count without loading the retired selector", async () => {
     const fetchMock = vi.fn(/** Serve the draft workspace for each read. */ async (url: string) => {
       void url;

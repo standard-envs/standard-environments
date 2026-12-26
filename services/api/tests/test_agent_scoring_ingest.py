@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+import json
+import shutil
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +29,14 @@ from harbor.models.trial.result import (
 )
 from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import JobSubmission, RunGroupAttemptSlot
 from ge_api.services import results
+from ge_api.services.job_logs import scrubber_for_materials
+from ge_api.services.run_group_retries import _build_frozen_grading_replacement
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.handle import PhaseRecord
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.harbor.batch_evidence import load_phase_tree
 from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
 
 
@@ -552,6 +564,7 @@ async def _capture_grade(
     evidence: results._TrialEvidence,
     *,
     deletes: list[str] | None = None,
+    scrub: Callable[[str], str] | None = None,
 ) -> tuple[dict[str, Any], list[tuple[str, float | None, str]]]:
     """Run live ingest through its PostgreSQL reward writes against a mocked session."""
 
@@ -608,6 +621,7 @@ async def _capture_grade(
             payload,
             job_id=uuid4(),
             _evidence=evidence,
+            **({"scrub": scrub} if scrub is not None else {}),
             _quality_run=None,
             _judge_env={},
             _gateway_quantizations=(None, None),
@@ -623,3 +637,247 @@ async def _capture_grade(
         )
 
     return stored, rewards
+
+
+async def _stored_output(tree: Any, bucket_root: Path) -> Any:
+    """The grader's output as Batch ingest reads it, from both shipped manifests."""
+    bucket = LocalFileStorage(bucket_root)
+    phases = []
+    for phase in BatchPhase:
+        shipped = await bucket.put_dir_layered(tree.job_dir / phase.value)
+        phases.append((phase, bucket, shipped.digest))
+    handle = (tree.job_dir / "handle.json").read_text()
+    root = (await load_phase_tree(tree.job_id, phases, handle)).root
+    return root / str(tree.job_id) / "grader" / "jobs" / str(tree.job_id)
+
+
+def _write_start(
+    trial: Path, session_id: str, containers: list[dict[str, Any]]
+) -> None:
+    """One environment's recorded start, as the Docker environment writes it."""
+    trial.joinpath(f".ge-start-{session_id}.json").write_text(
+        json.dumps({"containers": containers})
+    )
+
+
+def _batch_tree(tmp_path: Path) -> Any:
+    """ge-core's two-machine fixture tree."""
+    fixture = Path(__file__).parents[3] / "packages/ge-core/tests"
+    spec = importlib.util.spec_from_file_location(
+        "batch_fixture", fixture / "test_gcp_batch_evidence.py"
+    )
+    assert spec is not None and spec.loader is not None
+    batch = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(batch)
+    return batch.Tree(tmp_path)
+
+
+async def test_a_grading_machine_alone_records_no_start(tmp_path: Path) -> None:
+    """STA-1574: with the agent's trial folder gone, the grading machine's restart of
+    the task is not shown as the task's own start."""
+    tree = _batch_tree(tmp_path)
+    grader = tree.grader_out / f"trial-{tree.grader_trial_id.hex[:8]}"
+    _write_start(grader, f"{grader.name}__env", [{"service": "world"}])
+    shutil.rmtree(tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}")
+    tree.write_handle()
+
+    read = await asyncio.to_thread(
+        results._read_trial_results,
+        tree.grader_out,
+        expected_platform_job_id=tree.job_id,
+    )
+
+    [candidate] = read.candidates
+    assert candidate.evidence.start_report is None
+
+
+async def test_ingest_replaces_what_postgres_refuses_in_a_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """STA-1574: a NUL in a container's log, or anywhere in an uploaded part, would
+    refuse the trial's row, grade and all."""
+    trial = tmp_path / "trial-a"
+    trial.mkdir()
+    trial.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
+    log = ["before\x00after"]
+    _write_start(trial, "trial-a__env", [{"service": "world", "log": log}])
+    uploaded = {"service": "main", "na\x00me": "lone \udcff half", "log": []}
+    _write_start(trial, "uploaded", [uploaded])
+    [candidate] = results._read_trial_results(
+        tmp_path, expected_platform_job_id=None
+    ).candidates
+    assert isinstance(candidate.result, dict)
+    scrubber, _ = scrubber_for_materials(["made-up-run-key-9f2c41d7"])
+
+    stored, _ = await _capture_grade(
+        monkeypatch, candidate.result, candidate.evidence, scrub=scrubber
+    )
+
+    world, main = stored["harbor_payload"]["_ge_start"]["containers"]
+    assert world["log"] == ["before\ufffdafter"]
+    assert (main["na\ufffdme"], main["service"]) == ("lone ? half", "main")
+
+
+async def test_ingest_drops_a_start_row_that_nests_past_its_walk(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """STA-1574: an uploaded part nested past the stack would end the job's ingest."""
+    trial = tmp_path / "trial-a"
+    trial.mkdir()
+    trial.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
+    deep = "[" * 2000 + "]" * 2000
+    trial.joinpath(".ge-start-trial-a__env.json").write_text(
+        f'{{"containers": [{{"service": "world", "log": ["up"]}}, {{"log": {deep}}}], '
+        f'"collectors": [{{"error": {deep}}}], "startup": {{"error": {deep}}}}}'
+    )
+    [candidate] = results._read_trial_results(
+        tmp_path, expected_platform_job_id=None
+    ).candidates
+    assert isinstance(candidate.result, dict)
+    scrubber, _ = scrubber_for_materials(["made-up-run-key-9f2c41d7"])
+
+    stored, _ = await _capture_grade(
+        monkeypatch, candidate.result, candidate.evidence, scrub=scrubber
+    )
+
+    start = stored["harbor_payload"]["_ge_start"]
+    assert [row["service"] for row in start["containers"]] == ["world"]
+    assert (start["collectors"], start["startup"]) == ([], None)
+
+
+@pytest.mark.parametrize("machines", ["one", "two", "two-stored"])
+async def test_ingest_keeps_the_recorded_start_with_the_run_key_masked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, machines: str
+) -> None:
+    """STA-1574: the run's scrubber masks a key in a container's log, on one machine and
+    on two, from folders or the stored tree Batch reads, and missing files are named."""
+    key = "made-up-run-key-9f2c41d7"
+    two_vm = machines != "one"
+    if two_vm:
+        tree = _batch_tree(tmp_path)
+        output, job_id = tree.grader_out, tree.job_id
+        agent = tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}"
+        grader = output / f"trial-{tree.grader_trial_id.hex[:8]}"
+    else:
+        output, job_id = tmp_path, None
+        agent = grader = tmp_path / "trial-a"
+        agent.joinpath("artifacts").mkdir(parents=True)
+        agent.joinpath("result.json").write_text(json.dumps({"id": str(uuid4())}))
+    log = [f"login refused for {key}"]
+    _write_start(agent, f"{agent.name}__env", [{"service": "world", "log": log}])
+    _write_start(grader, "trial-a__verifier__trial", [{"service": "main", "log": []}])
+    agent.joinpath("artifacts/manifest.json").write_text(
+        json.dumps(
+            [
+                {"source": "/logs/artifacts", "status": "empty"},
+                {"source": "/app/report.md", "status": "absent"},
+            ]
+        )
+    )
+    if two_vm:
+        tree.write_handle()
+    if machines == "two-stored":
+        output = await _stored_output(tree, tmp_path / "bucket")
+    batch_read = await asyncio.to_thread(
+        results._read_trial_results, output, expected_platform_job_id=job_id
+    )
+    [candidate] = batch_read.candidates
+    assert isinstance(candidate.result, dict)
+    scrubber, _ = scrubber_for_materials([key])
+
+    stored, _ = await _capture_grade(
+        monkeypatch, candidate.result, candidate.evidence, scrub=scrubber
+    )
+
+    start = stored["harbor_payload"]["_ge_start"]
+    assert key not in json.dumps(start)
+    assert start["containers"][0]["log"][0].startswith("login refused for ")
+    assert [(row["service"], row["grader"]) for row in start["containers"]] == [
+        ("world", False),
+        ("main", True),
+    ]
+    assert start["missing_files"] == ["/app/report.md"]
+
+
+def _regrade(purpose: str, source: JobSubmission) -> JobSubmission:
+    """The job that grades *source*'s agent output: the real frozen retry, which copies
+    its submitter, or a grading "author" pressed."""
+    if purpose == "frozen-retry":
+        slot = RunGroupAttemptSlot(task_id=source.task_id)
+        return _build_frozen_grading_replacement(source, slot, ())
+    return JobSubmission(
+        job_id=uuid4(), submitted_by="author", source_agent_job_id=source.job_id
+    )
+
+
+@pytest.mark.parametrize(
+    ("purpose", "runner", "found", "kept"),
+    [
+        pytest.param("judge", "runner", True, False, id="another-persons-run"),
+        pytest.param("judge", "author", True, True, id="own-run"),
+        pytest.param("frozen-retry", "runner", True, True, id="frozen-retry"),
+        pytest.param("judge", "author", False, False, id="source-job-gone"),
+    ],
+)
+async def test_a_grading_job_keeps_only_its_own_submitters_start(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    purpose: str,
+    runner: str,
+    found: bool,
+    kept: bool,
+) -> None:
+    """STA-1574: a grading-only Batch job mounts the source run's trial folder, whose
+    log lines can hold that run's key, and its trial is its own submitter's to read."""
+    tree = _batch_tree(tmp_path)
+    source = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=runner,
+        task_id=uuid4(),
+        harbor_job_config={},
+        retained_output_ref="cas:sha256:" + "9" * 64,
+        env=[],
+        sandbox_images=[],
+        sandbox_gpus=[],
+    )
+    job = _regrade(purpose, source)
+    agent = tree.agent_out / f"trial-{tree.agent_trial_id.hex[:8]}"
+    _write_start(agent, f"{agent.name}__env", [{"service": "world", "log": ["a line"]}])
+    tree.write_handle(
+        regrade_source_job_id=source.job_id,
+        agent=PhaseRecord(output_digest="sha256:" + "9" * 64),
+    )
+    tree.agent_out.rename(tree.agent_out.parent / str(source.job_id))
+    read = await asyncio.to_thread(
+        results._read_trial_results,
+        tree.grader_out,
+        expected_platform_job_id=tree.job_id,
+    )
+    assert read.candidates[0].evidence.start_report is not None
+
+    async def scalar(statement: Any) -> Any:
+        """The locked grading job, then the submitter of the job it names as source."""
+        if job.job_id in statement.compile().params.values():
+            return job
+        assert source.job_id in statement.compile().params.values()
+        return runner if found else None
+
+    replayed = AsyncMock(return_value="stored")
+    monkeypatch.setattr(results, "_receipt_replay_outcome", replayed)
+
+    await results.ingest_job_result(
+        SimpleNamespace(scalar=scalar),  # type: ignore[arg-type]
+        job.job_id,
+        {"id": str(uuid4())},
+        submitted_by=job.submitted_by,
+        _trial_candidates=read.candidates,
+    )
+
+    [candidate] = replayed.await_args.kwargs["candidates"]
+    assert (candidate.evidence.start_report is not None) is kept
+    assert candidate.result == read.candidates[0].result
+    unstarted = {"start_report": None}
+    assert replace(candidate.evidence, **unstarted) == replace(
+        read.candidates[0].evidence, **unstarted
+    )

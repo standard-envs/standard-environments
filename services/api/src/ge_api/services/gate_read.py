@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -12,19 +12,23 @@ from ge_api.db.tables import (
     DraftQualityCheckRun,
     HarborCheckRun,
     JobSubmission,
+    Trial,
     TrialCriterionResult,
     ValidityGateResult,
     ValidityGateRun,
 )
 from ge_api.schemas import (
     GateRungStatus,
+    GateStartRead,
     QualityCheckCriterionRead,
     QualityCheckOutcome,
     QualityCheckReportRead,
     ValidityGateRead,
     ValidityGateRungRead,
 )
+from ge_core.harbor.start_report import START_REPORT_KEY, facts_only
 from ge_core.models.task import RUNG_TARGETS, GateRung
+from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 
@@ -92,8 +96,80 @@ def _harbor_checks_rungs(
     return rungs
 
 
+def reads_start(principal: Principal, author: str) -> bool:
+    """Whether *principal* reads a recorded start at all: the task's *author* or an
+    admin."""
+    return principal.is_admin or author == principal.user_id
+
+
+def shown_start(
+    principal: Principal, submitter: str | None, author: str, report: dict[str, Any]
+) -> dict[str, Any] | None:
+    """A run's recorded start as *principal* reads it: None unless the task's *author*
+    or an admin, and facts alone unless they or the author submitted the run."""
+    if not reads_start(principal, author):
+        return None
+    if submitter in (principal.user_id, author):
+        return report
+    # A task's containers can print the key that paid the run: facts only here.
+    return facts_only(report)
+
+
+async def read_gate_start(
+    session: AsyncSession,
+    subject: sa.ColumnElement[bool],
+    principal: Principal,
+    contributor_id: str,
+) -> GateStartRead | None:
+    """What *subject*'s newest nop or Harbor checks run recorded of its start; None
+    while that run has no record, never an earlier run's."""
+    if not reads_start(principal, contributor_id):
+        return None
+    run = (
+        await session.execute(
+            sa.select(ValidityGateRun.job_id, JobSubmission.submitted_by)
+            .join(JobSubmission, JobSubmission.job_id == ValidityGateRun.job_id)
+            .where(
+                subject,
+                sa.or_(
+                    ValidityGateRun.rung == GateRung.NOP, ValidityGateRun.rung.is_(None)
+                ),
+            )
+            .order_by(
+                ValidityGateRun.requested_at.desc(), ValidityGateRun.job_id.desc()
+            )
+            .limit(1)
+        )
+    ).first()
+    if run is None:
+        return None
+    job_id, runner = run
+    report = await session.scalar(
+        sa.select(Trial.harbor_payload[START_REPORT_KEY])
+        .where(
+            Trial.job_id == job_id,
+            # A Harbor checks job holds the oracle's trial too, another start.
+            Trial.agent_name == "nop",
+            Trial.harbor_payload.has_key(START_REPORT_KEY),
+        )
+        .order_by(Trial.trial_id)
+        .limit(1)
+    )
+    # Review finding shown invalid: gate runs come only from the platform (gate.py,
+    # harbor_checks.py), never an upload, and task Compose cannot mount the trial
+    # folder (compose_networks.py), so this report is our environment's own.
+    if report is None:
+        return None
+    shown = shown_start(principal, runner, contributor_id, report)
+    return None if shown is None else GateStartRead.model_validate(shown)
+
+
 async def read_task_validity_gate(
-    session: AsyncSession, task_id: UUID
+    session: AsyncSession,
+    task_id: UUID,
+    *,
+    principal: Principal | None = None,
+    contributor_id: str = "",
 ) -> ValidityGateRead | None:
     """Return the task gate through the one public read interface.
 
@@ -105,6 +181,10 @@ async def read_task_validity_gate(
     if gate is None:
         return None
     read = ValidityGateRead.model_validate(gate)
+    if principal is not None:
+        read.start = await read_gate_start(
+            session, ValidityGateRun.task_id == task_id, principal, contributor_id
+        )
 
     rung_rows = (
         await session.execute(

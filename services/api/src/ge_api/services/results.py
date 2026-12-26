@@ -225,6 +225,7 @@ from ge_api.services.trial_policy import (
     recorded_agent,
     timeout_grade_evidence,
 )
+from ge_api.services.trial_records import storable
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.harbor.reward_errors import (
     collect_reward_errors,
@@ -319,6 +320,7 @@ from ge_core.harbor.reward_dimensions import (
     collect_reward_dimensions,
     is_fatal_egress_trial,
 )
+from ge_core.harbor.start_report import START_REPORT_KEY, read_start_report
 from ge_core.harbor.team_evidence import (
     PlannedSeatSpec,
     TeamMemberEvidence,
@@ -381,6 +383,17 @@ def _scrubbed(
 ) -> Any:
     """Compatibility name for the shared structured artifact scrubber."""
     return scrub_structure(value, scrub, containing_key=containing_key)
+
+
+def _start_projection(
+    evidence: _TrialEvidence, scrub: Callable[[str], str]
+) -> dict[str, Any]:
+    """The recorded start as the trial's payload keeps it: credentials masked, and what
+    Postgres refuses replaced, so a container's log never costs the trial's row."""
+    if evidence.start_report is None:
+        return {}
+    start = _scrubbed(dict(evidence.start_report), scrub)
+    return {START_REPORT_KEY: storable(start)}
 
 
 def _credential_source(declared: CredentialSource | None) -> CredentialSource:
@@ -533,6 +546,8 @@ class _TrialEvidence:
     grader_task_digest: str | None = None
     #: Lock-first explicit rubric revision read from `lock.json`.
     rubric_revision: str | None = None
+    #: What the trial's start did, as its Docker environments recorded it.
+    start_report: Mapping[str, Any] | None = None
 
     @property
     def allow_budget_zero(self) -> bool:
@@ -906,6 +921,15 @@ def _read_trial_results(
                     team_evidence_authoritative=team_evidence_authoritative,
                     grader_task_digest=lock_grader_digest,
                     rubric_revision=lock_rubric_revision,
+                    # A grading folder alone holds no record of the task's own start.
+                    # Review finding (PR 4737) shown invalid: a user's history upload
+                    # carries no start (`task_history.read_attempt`); an imported
+                    # folder is read here only by the operator's `ge_api` commands.
+                    start_report=None
+                    if grader_tree and agent_trial is None
+                    else read_start_report(
+                        agent_trial or result_path.parent, result_path.parent
+                    ),
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -1336,6 +1360,7 @@ async def _receipt_replay_outcome(
                 if not isinstance(incoming_payload, dict):
                     raise ValueError("scrubbed trial payload must be an object")
                 incoming_payload.update(_evidence_projection(candidate.evidence))
+                incoming_payload.update(_start_projection(candidate.evidence, scrub))
             except (TypeError, ValueError, RecursionError):
                 unprotected_changed.append(trial_id)
                 continue
@@ -1648,6 +1673,9 @@ async def ingest_job_result(
     )
     if locked_job is None:
         raise RuntimeError("result ingest requires a platform job submission")
+    trial_candidates = await _own_starts_only(
+        session, trial_candidates, locked_job, submitted_by
+    )
 
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
@@ -2102,6 +2130,32 @@ async def _route_default_efforts(
         )
     )
     return (default,) if default else ()
+
+
+async def _own_starts_only(
+    session: AsyncSession,
+    candidates: list[_TrialCandidate],
+    job: JobSubmission,
+    submitted_by: str | None,
+) -> list[_TrialCandidate]:
+    """*candidates* without their recorded starts when the agents *job* grades ran in
+    another person's job, or one not found: `shown_start` trusts a trial's submitter."""
+    if (
+        all(candidate.evidence.start_report is None for candidate in candidates)
+        or job.source_agent_job_id is None
+    ):
+        return candidates
+    runner = await session.scalar(
+        sa.select(JobSubmission.submitted_by).where(
+            JobSubmission.job_id == job.source_agent_job_id
+        )
+    )
+    if runner is not None and runner == submitted_by:
+        return candidates
+    return [
+        replace(candidate, evidence=replace(candidate.evidence, start_report=None))
+        for candidate in candidates
+    ]
 
 
 async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
@@ -2744,6 +2798,7 @@ async def ingest_trial_result(
         cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.update(evidence_projection)
+    harbor_payload.update(_start_projection(evidence, scrub))
     harbor_payload.pop(RETAINED_REASONING_EFFORTS_KEY, None)
     if evidence.reasoning_efforts:
         harbor_payload[RETAINED_REASONING_EFFORTS_KEY] = list(

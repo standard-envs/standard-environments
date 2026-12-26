@@ -24,6 +24,7 @@ import { SourceBrowser } from "@/components/source-browser";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { Button } from "@/components/ui/button";
 import { UnavailablePanel } from "@/components/unavailable-panel";
+import { StartReport } from "@/components/start-report";
 import type { GateCheck, QualityCheckCriterion, Task } from "@/contracts";
 import { fetchJob } from "@/data/client";
 import { taskArchiveUrl, type TaskRun, type TaskRuns } from "@/data/dataset-client";
@@ -214,6 +215,11 @@ export function TaskGateEvidence({ task }: { task: Task }) {
           <Card className={styles.gateCard} variant="secondary"><Card.Content><div className={styles.gateFacts}>{checks.map((check) => <GateFact key={check.id} check={check} task={task} />)}</div></Card.Content></Card>
           <QualityReport check={checks.find((check) => check.id === "check")} />
         </div>
+        {task.gateStart ? (
+          <div className="mt-3 rounded border border-border p-3">
+            <StartReport start={task.gateStart} />
+          </div>
+        ) : null}
       </div>
     </div>
   );

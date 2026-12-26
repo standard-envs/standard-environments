@@ -449,7 +449,9 @@ async def get_task(
     # routes carry; the web task page reads `/workspace`, which maps the same field.
     await attach_fork_origin(session, principal, [detail])
     detail.author_run_status = await authored_task_run_status(session, task)
-    detail.validity_gate = await read_task_validity_gate(session, task_id)
+    detail.validity_gate = await read_task_validity_gate(
+        session, task_id, principal=principal, contributor_id=task.contributor_id
+    )
     detail.credential_provenance = await read_credential_provenance(
         session,
         task,
@@ -623,6 +625,9 @@ async def get_task_start_sheet(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
     # A task page's own slots: a very large task takes seconds of processor time.
+    # Review finding (PR 4734) shown invalid: no per-user limit on waiting sheets, as
+    # the task page's read waits in these slots too and no incident asks for a cap or
+    # a refusal (CLAUDE.md Code rules 12 and 14).
     async with _projection_semaphore():
         lines = await stored_start_sheet(session, principal.user_id, storage, digest)
     return StartSheetRead(lines=lines)
