@@ -43,6 +43,8 @@ export function WorkflowTracker({ workflowId, records }: { workflowId: string; r
   const selected = resolvedTrackerOf(records);
   if (selected === null) return null;
   const groups: { day: string; rows: ResolvedTrackerRow[] }[] = [];
+  // Review note: the server renders the workflow loading state. This tracker
+  // mounts after the browser's detail read, so date groups are formed in the viewer's zone.
   for (const row of selected) {
     const day = row.entry.at === null ? "Undated" : formatViewerDate(row.entry.at);
     const last = groups.at(-1);
