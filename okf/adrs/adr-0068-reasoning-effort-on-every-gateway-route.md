@@ -35,10 +35,8 @@ own-key route showed "This harness cannot set reasoning effort on the selected r
    Admission uses the gateway model's prefix for public and own-key routes and the catalog
    provider for a self-hosted deployment.
 2. **The model's tiers bound the value.** The page offers, and admission admits, only levels the
-   picked model's current catalog row lists that the harness also accepts. OpenRouter,
-   CheaperInference, DeepSeek and Gradiated list tiers. OpenAI,
-   Anthropic and Google key listings carry none, so those routes show no level until a tier
-   source exists. A plugin's CLI pick is the exception since 2026-12-22: the plugin hands the
+   picked model's current catalog row lists that the harness also accepts.
+   A plugin's CLI pick is the exception since 2026-12-22: the plugin hands the
    level to the CLI itself and admission does not read it, so for a model with no tiers the card
    offers the harness's own list, with "Harness default" first. That covers a harness whose list
    is fixed (claude-code, opencode, pi). codex, antigravity-cli, grok-build and muse-code take
