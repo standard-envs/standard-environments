@@ -68,3 +68,17 @@
   status: pass
   method: "Searched the note for judge and planner and read those lines against team-planner.tsx. The rest of the note was not re-read."
   details: "A start.sh run's judge goes to our grader when the site grades it."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T04:01:50.972344Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the changed sentence: hand-written, no limits, no steps, no internal host. Its claims on the build, the Worker and the tests were not checked again."
+  details: "No note text changes: llms.txt now says where a start.sh run's judge is picked for a package with no team."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T04:01:52.738368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for llms; its one mention says the file is a hand-written description, which still holds. The rest was not read."
+  details: "No note text changes: one sentence of llms.txt changed."
