@@ -285,7 +285,7 @@ def _upload_and_build(
             )
             raise _push.PushRefused(
                 f"{detail}; the build may be running on the server and is "
-                f"billed for builder time, run the same command again to "
+                "billed for builder time, run the same command again to "
                 f"follow it{finished}"
             ) from exc
         typer.echo(f"Image    building ({_cell(image_id)})", err=as_json)

@@ -2586,6 +2586,7 @@ def test_build_pull_ambiguous_start_warns_finished_build_rebuilds(
     orig = server.__call__
 
     def bad_start_json(request: httpx.Request) -> httpx.Response:
+        """Return 200 without an image id to trigger InvalidResponse."""
         if request.url.path.endswith("/images") and request.method == "POST":
             return httpx.Response(200, json={})
         return orig(request)
