@@ -147,7 +147,7 @@ export function WorkflowCredentialSummary({ serviceCli, cliName, credentials, pl
   const cli = appCli(serviceCli);
   const errStatus = credentials.error instanceof DatasetRequestError ? credentials.error.status : null;
   const absent = credentials.isError && errStatus === 404;
-  const denied = credentials.isError && errStatus === 403;
+  const denied = credentials.isError && (errStatus === 401 || errStatus === 403);
   if (cli === undefined || absent) return null;
 
   const choices = denied ? [] : (credentials.data?.choices.filter((choice) => choice.cli === cli) ?? []);
@@ -229,7 +229,7 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
   // Where refinement is not set up the route is not there, and there is nothing to say.
   const errStatus = credentials.error instanceof DatasetRequestError ? credentials.error.status : null;
   const absent = credentials.isError && errStatus === 404;
-  const denied = credentials.isError && errStatus === 403;
+  const denied = credentials.isError && (errStatus === 401 || errStatus === 403);
   if (cli === undefined || absent) return null;
   const offered = denied ? undefined : credentials.data?.clis.find((each) => each.cli === cli);
   if (!offered && !credentials.isError) return null;

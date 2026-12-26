@@ -3917,4 +3917,79 @@ it("hides cached private rows and drops delayed writes on 403/404 access loss, s
   vi.useRealTimers();
   expect(await screen.findByText("Refinement is not switched on yet.")).toBeInTheDocument();
   expect(madeOff.saves).toEqual([]);
+  offView.unmount();
+
+  // 4. Live 401 refetch hides cached settings, credential summaries and database rows and stops pending writes.
+  let authStatus = 200;
+  const doc401 = serviceDoc({
+    wfOverrides: { notes: { set: true, inherited_from: "workflow" } },
+    texts: [{ lane: null, field: "notes", value: "Private 401 note" }],
+  });
+  const made401 = stubService(doc401);
+  made401.credentials = {
+    clis: [{ cli: "claude-code", credentials: [{ credential_id: "c1", label: "Work Claude", kind: "api_key" }], default_id: "c1", default_problem: null }],
+    choices: [{ lane: "", role: "planner", cli: "claude-code", credential: { credential_id: "c1", label: "Work Claude", kind: "api_key" }, problem: null }],
+    picks: [],
+  };
+  const base401Fetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (authStatus !== 200 && (!init?.method || init.method === "GET") && (url.includes(SAVE) || url.includes("/credentials"))) {
+        return new Response(JSON.stringify({ detail: "Unauthorized" }), { status: authStatus });
+      }
+      return base401Fetch(input, init);
+    }),
+  );
+  const view401 = render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, {
+    wrapper: liveWrapper().Wrapper,
+  });
+  const notes401 = await screen.findByRole("textbox", { name: "Notes" });
+  expect(notes401).toHaveValue("Private 401 note");
+  expect(await screen.findByRole("group", { name: "Sign-in or key" })).toHaveTextContent("Planner Work Claude");
+
+  vi.useFakeTimers();
+  fireEvent.change(notes401, { target: { value: "unsent-after-401" } });
+  authStatus = 401;
+  act(() => emitChange([`refinement:${WF}`]));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access to these settings.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByDisplayValue("Private 401 note")).toBeNull();
+  expect(screen.queryByText(/Work Claude/)).toBeNull();
+  expect(made401.saves).toEqual([]);
+  view401.unmount();
+
+  // 5. Credentials-only 401 refetch hides cached inline credential summary without Retry.
+  let cred401Status = 200;
+  const madeCred401 = stubService(serviceDoc());
+  madeCred401.credentials = {
+    clis: [{ cli: "claude-code", credentials: [{ credential_id: "c1", label: "Work Claude", kind: "api_key" }], default_id: "c1", default_problem: null }],
+    choices: [{ lane: "", role: "planner", cli: "claude-code", credential: { credential_id: "c1", label: "Work Claude", kind: "api_key" }, problem: null }],
+    picks: [],
+  };
+  const baseCredFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (cred401Status !== 200 && String(input).includes("/credentials")) {
+        return new Response(JSON.stringify({ detail: "Unauthorized" }), { status: cred401Status });
+      }
+      return baseCredFetch(input, init);
+    }),
+  );
+  render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, {
+    wrapper: liveWrapper().Wrapper,
+  });
+  expect(await screen.findByRole("group", { name: "Sign-in or key" })).toHaveTextContent("Planner Work Claude");
+  cred401Status = 401;
+  act(() => emitChange([`credentials:${USER}`]));
+  expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access to sign-in or key overrides.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByText(/Work Claude/)).toBeNull();
 });

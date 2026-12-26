@@ -155,10 +155,10 @@ const NOOP_SAVER: SettingSaver = {
   markDirty: () => {},
 };
 
-/** Whether *error* indicates denied access (403) or missing resource (404). */
-function accessErrorStatus(error: unknown): 403 | 404 | null {
+/** Whether *error* indicates denied access (401/403) or missing resource (404). */
+function accessErrorStatus(error: unknown): 401 | 403 | 404 | null {
   if (!(error instanceof DatasetRequestError)) return null;
-  return error.status === 403 || error.status === 404 ? error.status : null;
+  return error.status === 401 || error.status === 403 || error.status === 404 ? error.status : null;
 }
 
 /** Reusable collapsible Loop settings card for a workflow or one of its lanes. */
@@ -357,7 +357,8 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       if (lost !== null) {
         accessLostRef.current = true;
         dropPendingTimers();
-        scope.failed[field] = lost === 403 ? "You don't have access to these settings." : "Loop settings were not found.";
+        scope.failed[field] =
+          lost === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
       } else {
         scope.failed[field] = refusalOf(error);
       }
@@ -652,9 +653,9 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
           {accessLost ? (
             <Failure
               text={
-                settingsAccessErr === 403
-                  ? "You don't have access to these settings."
-                  : "Loop settings were not found."
+                settingsAccessErr === 404
+                  ? "Loop settings were not found."
+                  : "You don't have access to these settings."
               }
             />
           ) : serviceOn && settings.isError ? (

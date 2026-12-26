@@ -57,7 +57,7 @@ export function WorkflowDatabase({ place, embedded = false }: {
   useLiveSubjects([serviceOn && liveSubject.traceFolder(workflowId)], key);
   const heading = lane ? `Database · ${lane}` : "Database";
   const errStatus = databases.error instanceof DatasetRequestError ? databases.error.status : null;
-  const accessLost = serviceOn && databases.isError && (errStatus === 403 || errStatus === 404);
+  const accessLost = serviceOn && databases.isError && (errStatus === 401 || errStatus === 403 || errStatus === 404);
   const data = accessLost ? undefined : databases.data;
   const content = !serviceOn ? (
     <span className="font-mono text-[11px] text-faint">—</span>
@@ -65,7 +65,7 @@ export function WorkflowDatabase({ place, embedded = false }: {
     <div className="space-y-2 text-[12px]">
       {accessLost ? (
         <SettingFailure
-          text={errStatus === 403 ? "You don't have access to this database." : "Database settings were not found."}
+          text={errStatus === 404 ? "Database settings were not found." : "You don't have access to this database."}
         />
       ) : databases.isError ? (
         <SettingFailure text="Could not load the database." onRetry={() => void databases.refetch()} />

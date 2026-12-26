@@ -1003,7 +1003,7 @@ visible in the outer card status area, `"Default"` for Brief, `"—"` for unfetc
 Database (no absent-repo/DB claims), locked non-selected choice options, read-only typed inputs,
 and zero `/refinement/*` or `/credentials` requests (shared readers see plain values with no
 model list). When `serviceOn === true`, the card never substitutes defaults during errors or
-empty responses, distinguishes `403` denied, `404` missing (hiding cached private rows and
+empty responses, distinguishes `401`/`403` denied, `404` missing (hiding cached private rows and
 dropping delayed writes without Retry, visible even when folded via outer alerts and
 `SettingFailure`), `200` empty scope, and retryable outages (`503`/standalone `422`), and
 `WorkflowFolder` unmounts stale private views on `404`, `401`, and `403`. On mounted workflow
@@ -1011,7 +1011,7 @@ and lane pages (`credentialMode="summary"`), the header `WorkflowProxyLine` rema
 Plugins pick/link while `WorkflowCredentialSummary` appears inline only when an actual saved
 workflow or lane override exists for the active CLI (both split and legacy agent rows, including
 mixed lane-own and workflow-inherited scopes with direct `workflowSettingsHref` edit/clear links;
-`403`/outage errors route through `SettingFailure`).
+`401`/`403`/outage errors route through `SettingFailure`).
 
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
 record and not the service's (ADR-0092), together with a read-only link to `Settings, Plugins,
