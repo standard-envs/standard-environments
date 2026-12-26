@@ -39,6 +39,7 @@ from ge_api.schemas import (
     Page,
     ShareCreate,
     ShareRead,
+    StartSheetRead,
     TaskDetail,
     TaskFacetField,
     TaskFacetRead,
@@ -82,6 +83,7 @@ from ge_api.services.local_transfer import (
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_visibility import graded_counts
 from ge_api.services.start_env import read_start_env
+from ge_api.services.start_sheet import stored_start_sheet
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_access import may_run_task, teammates_task
 from ge_api.services.task_archive import (
@@ -110,6 +112,7 @@ from ge_api.services.task_tree import (
     read_visible_task_digest,
     requested_manifest_path,
 )
+from ge_api.services.task_workspace import _projection_semaphore
 from ge_api.services.visibility import (
     VisibilityForbidden,
     grant_share,
@@ -596,6 +599,33 @@ async def get_task_start_env(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+
+
+@router.get(
+    "/{task_id}/start-sheet",
+    response_model=StartSheetRead,
+    summary="What will start for one task, and what is missing",
+)
+async def get_task_start_sheet(
+    principal: CurrentUser, session: DbSession, storage: Storage, task_id: UUID
+) -> StartSheetRead:
+    """The start sheet of a task whose files the caller may read, with the state of
+    the caller's own saved keys."""
+    try:
+        digest = await read_visible_task_digest(session, principal, task_id)
+        await session.close()
+    except TaskTreeNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    # A task page's own slots: a very large task takes seconds of processor time.
+    async with _projection_semaphore():
+        lines = await stored_start_sheet(session, principal.user_id, storage, digest)
+    return StartSheetRead(lines=lines)
 
 
 @router.get(

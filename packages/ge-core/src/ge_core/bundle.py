@@ -211,7 +211,7 @@ def admission_view(
         storage,
         archive_digest,
         (name for name in ADMISSION_FILES if name not in _ROOT_DEFAULT_RECIPES),
-        expand=_named_files,
+        expand=named_files,
     )
 
 
@@ -224,11 +224,11 @@ def parse_view(
         storage,
         archive_digest,
         (name for name in PARSE_FILES if name not in _ROOT_DEFAULT_RECIPES),
-        expand=_named_files,
+        expand=named_files,
     )
 
 
-def _named_files(files: dict[str, bytes]) -> set[str]:
+def named_files(files: dict[str, bytes]) -> set[str]:
     """What a view reads beyond its patterns, named by the files already read."""
     task_toml = files.get("task.toml", b"")
     steps = step_files(task_toml, STEP_COMPOSE_FILES)

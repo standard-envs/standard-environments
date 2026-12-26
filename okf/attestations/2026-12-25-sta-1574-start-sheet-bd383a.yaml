@@ -1,0 +1,158 @@
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:18.775610Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against services/start_sheet.py, routers/bundles.py (ingest_response, unsent_start_sheet), routers/tasks.py (get_task_start_sheet), ge_core.bundle.named_files, and the CLI's _push.py (unsent_start_sheet, with_launcher) and main.py. The planned dry start was not checked against code; the seconds a very large task takes were measured by an earlier session, not again."
+  details: "New ADR."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:20.510689Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6's first sentence against routers/bundles.py: unsent_start_sheet takes UploadSlot. The rest was not re-read."
+  details: "Decision 6 lists the unsent-files route among those that take a slot."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:22.215364Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against the start sheet blocks in docs_seed/validate-and-push.json and the paragraph in task-format.json. The rest was not re-read."
+  details: "Says Validate and push covers the start sheet and Task format points to it."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:23.921962Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against the two rows in web/rest-inventory.json and the mark in web/scripts/rest-inventory.marks.json. The rest was not re-read."
+  details: "Names the two start sheet routes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:25.622974Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against ingest_response and unsent_start_sheet in routers/bundles.py, get_task_start_sheet in routers/tasks.py, and unsent_sheet and stored_start_sheet in services/start_sheet.py. The rest was not re-read."
+  details: "New paragraph on start_sheet in the upload answer, the two routes, unread and the shared slot."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:27.629130Z"
+  kind: reread
+  status: pass
+  method: "Read the list of streamed upload paths against the matcher in web/src/proxy.ts for /bundles/start-sheet only. The rest was not re-read."
+  details: "Lists /bundles/start-sheet."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:29.381684Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision against the one sentence added to landing/public/llms.txt: it names no internal host, money, repo tooling or limit. The claims about the build and the Worker were not checked."
+  details: "No text change."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:31.313824Z"
+  kind: reread
+  status: pass
+  method: "Read the Bundle constants bullet and the STA-802 bullet's lines on publishable files and repo_manifest against _push.py, which now also imports COMPOSE_FILENAMES from ge_cli_core.task_layout, and ge_core.bundle, where named_files lost its underscore. The rest was not re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:33.083583Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision and Consequences against LAUNCHER and LAUNCHER_LINE in repo_manifest.py: the line says who can run the launcher, as this note does. Path mapping and fingerprint code did not change and were not checked."
+  details: "No text change."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:35.248604Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body for what LAUNCHER_LINE says: only the person who added the exact version may launch start.sh. That rule was not checked against the submit code, which this change does not touch."
+  details: "No text change."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:37.641774Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on POST /uploads/{id}/finalize against finalize_upload in routers/uploads.py: only the task upload's answer changed, by one argument to ingest_response. The rest was not re-read."
+  details: "No text change."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:39.575216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md gained a paragraph on the start sheet's routes, which store nothing. Searched the file for BundleIngestResponse, ingest_response, start sheet and POST /bundles: no match. The body was not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:41.680482Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md gained a paragraph on the start sheet's routes, which store nothing. Searched the file for BundleIngestResponse, ingest_response, start sheet and POST /bundles: no match. The body was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:44.283432Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md gained a paragraph on the start sheet's routes, which store nothing. Searched the file for BundleIngestResponse, ingest_response, start sheet and POST /bundles: no match. The body was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:46.324799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md gained a paragraph on the start sheet's routes, which store nothing. Searched the file for BundleIngestResponse, ingest_response, start sheet and POST /bundles: no match. The body was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:48.178146Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md gained a paragraph on the start sheet and ge_core.bundle's named_files lost its underscore. Searched the file for BundleIngestResponse, ingest_response, start sheet and POST /bundles: no match; for named_files, admission_view and parse_view: no match; for bundle.py: one, in the frontmatter. The body was not re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:50.084437Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because llms.txt gained one sentence on the start sheet. Searched for llms.txt: one matching line, on how the file is served, which did not change. The rest was not re-read."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:51.949185Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because repo_manifest.py gained LAUNCHER_LINE. Searched for repo_manifest, LAUNCHER, start.sh and team/launcher: one matching line, the frontmatter source. The body was not re-read."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:53.608584Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because repo_manifest.py gained LAUNCHER_LINE. Searched for repo_manifest, LAUNCHER, start.sh and team/launcher: 5 matching lines; the two in the body are on the manifest path and its keys, which did not change. The rest was not re-read."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:55.476414Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because repo_manifest.py gained LAUNCHER_LINE. Searched for repo_manifest, LAUNCHER, start.sh and team/launcher: one matching line, the frontmatter source. The body was not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:27:57.444920Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/proxy.test.ts gained a row for /bundles/start-sheet. Searched for proxy.test, proxy.ts and bundles: one matching line, the frontmatter source. The body was not re-read."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:45:15.206743Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the sheet's own rules against _main_source, _containers and _checked in services/start_sheet.py, and the size order against Harbor's _docker_compose_paths and a merge with docker compose config. The rest was read for the earlier stamp."
+  details: "Says a limit Compose sets on main replaces task.toml's."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:48:38.651682Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the sheet's own rules against _main_source, _limits, _containers and _checked in services/start_sheet.py. The rest was read for the earlier stamps."
+  details: "Says a Compose image replaces docker_image only when docker_image is set."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1574-start-sheet"
+  at: "2026-12-25T23:54:04.363263Z"
+  kind: reread
+  status: pass
+  method: "Read the validate row of the table against task_validate in the CLI's main.py: the sheet request is behind --start-sheet, and the quality check can still send the task to a model. The rest was read for the earlier stamps."
+  details: "Says validate sends the site nothing without the flag."

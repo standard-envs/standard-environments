@@ -344,6 +344,15 @@ def task_validate(
             "Suppresses the human-readable report so CI can parse stdout."
         ),
     ),
+    start_sheet: bool = typer.Option(
+        False,
+        "--start-sheet",
+        help=(
+            "Also say what will start on the site and what is missing: sends "
+            "task.toml, Dockerfiles, Compose files, the recipes those build from and "
+            "the other files' names to the server, which keeps none. Needs `se auth`."
+        ),
+    ),
 ) -> None:
     """Run the validity gate on a task.
 
@@ -415,6 +424,15 @@ def task_validate(
         typer.echo(json.dumps(gate.document(), indent=2))
     else:
         _render_gate(gate, skip_run=skip_run, skip_quality=skip_quality)
+
+    if start_sheet:
+        # Under --json it goes to stderr, so stdout stays one JSON document.
+        _validate_start_sheet(task_dir, err=as_json)
+    elif not as_json:
+        typer.echo(
+            f"Start sheet not asked for: `{COMMAND} task validate --start-sheet` says "
+            "what will start on the site and what is missing."
+        )
 
     if not gate.satisfied:
         raise typer.Exit(code=1)
@@ -1001,7 +1019,39 @@ def _push_one(
         f"state {task['state']}, visibility {task['visibility']}"
     )
     typer.echo(f"  {login.task_link(task['task_id'])}")
+    if lines := body.get("start_sheet"):
+        _print_start_sheet(lines, task_dir)
     return body, evidence
+
+
+def _print_start_sheet(
+    lines: list[dict[str, Any]], task_dir: Path, *, err: bool = False
+) -> None:
+    """Print the start sheet, each missing item's fix under its line."""
+    typer.echo("  Start sheet (what will start on the site, what is missing):", err=err)
+    for line in _push.with_launcher(lines, task_dir):
+        typer.echo(f"    {line['heading']}: {_screen(line['text'])}", err=err)
+        if fix := line.get("fix"):
+            # A fix can be rows to paste, so each keeps a line of its own.
+            rows = "\n           ".join(map(_screen, fix.split("\n")))
+            typer.secho(f"      fix: {rows}", fg=typer.colors.YELLOW, err=err)
+
+
+def _screen(text: str) -> str:
+    """*text* with its control codes blanked: a task's own names are in it."""
+    return "".join(c if c.isprintable() else " " for c in text)
+
+
+def _validate_start_sheet(task_dir: Path, *, err: bool) -> None:
+    """Print the server's sheet of files not uploaded; a sheet that cannot be had is
+    said, and changes no exit code."""
+    try:
+        with _push.client() as http:
+            lines = _push.unsent_start_sheet(_push.load_login(), http, task_dir)
+    except (_push.PushRefused, httpx.HTTPError, OSError, ValueError, KeyError) as exc:
+        typer.secho(f"Start sheet not shown: {exc}", fg=typer.colors.YELLOW, err=True)
+        return
+    _print_start_sheet(lines, task_dir, err=err)
 
 
 def _trust_one(
