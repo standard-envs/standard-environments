@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1694-model-refresh-preserves-selection"
+  at: "2026-12-26T21:25:12.795946Z"
+  kind: reread
+  status: pass
+  method: "Read the Loop settings passage against loop-settings.tsx and workflow-setting-field.tsx at the patch, and compared the settings read and save rules with the dev settings source and signed fixtures. Other sections were not reread."
+  details: "Documented the opening correction and preservation of saved model and effort during catalog refreshes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1694-model-refresh-preserves-selection"
+  at: "2026-12-26T21:25:14.815862Z"
+  kind: reread
+  status: pass
+  method: "Read the Loop settings guide inventory against tasks-agent-traces-loop-settings-save-p in tasks.json and the shared workflow and lane card. Other sections were not reread."
+  details: "Linked the guide inventory to the updated opening and refresh behavior."
