@@ -331,6 +331,10 @@ class BatchJobMissing(Exception):
     pass
 
 
+class SecretVersionMissing(Exception):
+    """Secret or version does not exist in Secret Manager."""
+
+
 @runtime_checkable
 class BatchClient(Protocol):
     async def create_job(self, request: BatchJobRequest) -> BatchJobView: ...
@@ -406,6 +410,14 @@ class SecretClient(Protocol):
         ...
 
     async def read_secret_version(self, name: str) -> bytes: ...
+
+    async def promote_secret(
+        self, secret_id: str, payload: bytes, *, expected_prior: bytes
+    ) -> str:
+        """Add *payload* as the next version of existing *secret_id* only when its
+        latest version equals *expected_prior* (or reuse it if already equal to
+        *payload*). Never creates a missing secret or edits IAM policy."""
+        ...
 
     async def delete_secret(self, secret_id: str) -> None: ...
 
@@ -911,10 +923,42 @@ class GoogleSecretClient:
 
     async def read_secret_version(self, name: str) -> bytes:
         """Read one version as the worker, which may read every secret it writes."""
-        result = await asyncio.to_thread(
-            self._client.access_secret_version, request={"name": name}
-        )
-        return bytes(result.payload.data)
+
+        def _run() -> bytes:
+            try:
+                result = self._client.access_secret_version(request={"name": name})
+            except NotFound as exc:
+                raise SecretVersionMissing(name) from exc
+            return bytes(result.payload.data)
+
+        return await asyncio.to_thread(_SECRET_RETRY(_run))
+
+    async def promote_secret(
+        self, secret_id: str, payload: bytes, *, expected_prior: bytes
+    ) -> str:
+        """Promote an existing job secret from *expected_prior* to *payload* without
+        recreating deleted secrets or modifying IAM policy."""
+        name = f"projects/{self._project}/secrets/{secret_id}"
+        latest_name = f"{name}/versions/latest"
+
+        def _run() -> str:
+            try:
+                latest = self._client.access_secret_version(
+                    request={"name": latest_name}
+                )
+            except NotFound as exc:
+                raise SecretVersionMissing(secret_id) from exc
+            current = bytes(latest.payload.data)
+            if hmac.compare_digest(current, payload):
+                return str(latest.name)
+            if not hmac.compare_digest(current, expected_prior):
+                raise ValueError(f"secret {secret_id} payload conflicts")
+            version = self._client.add_secret_version(
+                parent=name, payload=secretmanager.SecretPayload(data=payload)
+            )
+            return str(version.name)
+
+        return await asyncio.to_thread(_SECRET_RETRY(_run))
 
     async def delete_secret(self, secret_id: str) -> None:
         name = f"projects/{self._project}/secrets/{secret_id}"

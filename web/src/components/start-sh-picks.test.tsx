@@ -757,3 +757,58 @@ it("falls back to script judge setup when a verifier env or added JUDGE_ENV_* na
   await userEvent.clear(custom);
   expect(await run()).toMatchObject({ judgeCredentialId: FILE, startEnv: {} });
 });
+
+it.each([
+  { what: "team setup", tags: ["team-harness"], ready: "Team lineup" },
+  { what: "solo setup", tags: [], ready: "Run the package's start.sh" },
+])("keeps picker usable with truthful Task default for required REWARDKIT_JUDGE on $what: no pick -> pick -> clear", async ({ tags, ready }) => {
+  const reqOffer: StartEnvOptions = {
+    ...OFFER,
+    site_grades: true,
+    verifier_in_place_names: ["REWARDKIT_JUDGE"],
+    verifier_required_names: ["REWARDKIT_JUDGE"],
+    judge_env_prefix: "JUDGE_ENV_",
+  };
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(
+    String(url).endsWith("/start-env") ? reqOffer : { tasks: { [TASK]: PLAN }, trials: "1" },
+  ));
+  render(<Page modes={SEPARATE} tags={tags} />, { wrapper: liveWrapper().Wrapper });
+  await toggle();
+  await screen.findByText(ready);
+
+  // 1. No pick: picker is visible and offers ordinary site-graded judges (including gateway-only deepseek),
+  //    and the empty option truthfully reads "Task default" (server falls back to script grading).
+  expect(screen.getByRole("heading", { name: "Grading" })).toBeVisible();
+  expect(options("judge")).toEqual(["Task default", "Judge claude-code", "Judge codex", "Judge deepseek", "Judge openrouter"]);
+  expect(screen.getByRole("combobox", { name: "judge" })).toHaveDisplayValue("Task default");
+  expect(startButton()).toBeEnabled();
+  const noPick = await run();
+  expect(noPick).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
+  expect(noPick).not.toHaveProperty("env");
+  expect(noPick).not.toHaveProperty("judgeCredentialId");
+
+  // 2. Picking a routed judge before selecting a model keeps the site-graded picker open.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "openrouter");
+  expect(screen.getByRole("heading", { name: "Grading" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: /^judge model/ })).toBeVisible();
+
+  // 3. Pick codex + FILE sign-in: site grades, requires a judge credential (not "Task default").
+  await pickJudge("codex");
+  expect(options("judge credential")[0]).toBe("choose a judge credential…");
+  expect(startButton()).toBeDisabled();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), FILE);
+  expect(startButton()).toBeEnabled();
+  expect(await run()).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: {},
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "m1" }, judgeCredentialId: FILE,
+  });
+
+  // 4. Clear back to Task default: picker stays usable, no hidden judge/login leaked in payload.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "");
+  expect(screen.getByRole("combobox", { name: "judge" })).toHaveDisplayValue("Task default");
+  expect(startButton()).toBeEnabled();
+  const cleared = await run();
+  expect(cleared).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
+  expect(cleared).not.toHaveProperty("env");
+  expect(cleared).not.toHaveProperty("judgeCredentialId");
+});

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import lzma
+import zlib
 from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Self
@@ -319,6 +320,15 @@ class SecretPayload(BaseModel):
         # incident asks for a cap (Code rule 12). No real CLI login was measured; the
         # sizes from made-up logins are in ADR-0095, "Size of the secret".
         return lzma.compress(raw) if plain else raw
+
+    @classmethod
+    def from_stored(cls, data: bytes) -> Self:
+        """Decode bytes produced by `stored` (or pre-2026-12-24 zlib payloads)."""
+        if data.startswith(COMPRESSED_PREFIX):
+            data = lzma.decompress(data)
+        elif data.startswith(b"x\xda"):
+            data = zlib.decompress(data)
+        return cls.model_validate_json(data.decode("utf-8"))
 
     def check_team(self, job_id: UUID, team: TeamExecutionDescriptor | None) -> None:
         """Check the private bindings against the public attempt in either direction."""

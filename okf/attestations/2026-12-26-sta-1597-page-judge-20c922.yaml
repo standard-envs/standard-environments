@@ -124,3 +124,59 @@
   status: pass
   method: "Read start.sh Grading bullet against _graded_in_place and submit in gcp_batch_runner.py and literal_start_sh_args in start_sh.py. Rest of note not re-read."
   details: "Documents literal_args in-place guard alongside two-secret judge-login isolation on distinct judge payload."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:29.353485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; zero hits. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:29.353485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; zero hits. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/architectures/source-image-approval.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:29.353485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; zero hits. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/architectures/platform-gateway.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:30.983497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; four SecretPayload hits cover gateway_runtime and budget propagation, unchanged. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:32.704030Z"
+  kind: reread
+  status: pass
+  method: "Read changed start.sh judge picker and secret-promotion sections against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls (run-setup.tsx), resolvedSiteGrades/StartShAlone/Planner (team-planner.tsx), promote_secret (client.py), and _advance_to_grader/_secret_job_id (gcp_batch_runner.py). Rest of ADR not re-read."
+  details: "Documents Task default unset label for required REWARDKIT_JUDGE and promoted-version ge-job-<uuid> secret lifecycle with ADR-0036-style pre-promotion drain note."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:34.432210Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh Grading bullet against SecretPayload.from_stored (manifest.py), GoogleSecretClient.promote_secret (client.py), GcpBatchHandle.grader_secret_id (handle.py), and _advance_to_grader/_secret_version/_secret_job_id (gcp_batch_runner.py). Rest of note not re-read."
+  details: "Documents held worker-only -grader promotion onto ge-job-<uuid> v2 with exact prior check, immediate -grader deletion, exact reconcile matching, and pre-promotion rollback drain."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:36.113269Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh launch section against startShSiteGrades/startShUnsetTaskDefault (start-sh-picks.ts), resolvedSiteGrades (team-planner.tsx), and start_sh_grading (start_env.py). Rest of note not re-read."
+  details: "Documents Task default unset label for required verifier selectors while keeping site-graded picker usable."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:37.765840Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh workbench bullet against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and resolvedSiteGrades/StartShAlone/Planner (team-planner.tsx). Rest of note not re-read."
+  details: "Documents truthful Task default vs unscored unset label, incomplete routed-judge handling, and required credential on pick."
