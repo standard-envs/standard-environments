@@ -47,11 +47,11 @@ in Settings → Usage, and kept the breakdown by run for the platform owner.
 3. **One exception covers sandboxes** ([ADR-0090](adr-0090-sandboxes.md)). A person who may open a
    sandbox is sent its size, its hourly price running and stopped, which of the two is being
    charged and since when, when it started, stopped and ended, how long it has been stopped,
-   and the compute charges posted for it so far. Our cost, the markup, the machine type and
-   the region are still never sent.
+   the compute charges posted for it so far, the price of each GiB it sends, and what that
+   data was charged. Our cost, the markup, the machine type and the region are still never sent.
 
 ## Consequences
 
 - A new column on a published table reaches accounts once it is published, so none may hold a cost.
-- Sandbox rows a person can read hold the two hourly prices, the times and the posted compute
-  charges. The prices are the ones the sandbox launched at.
+- Sandbox rows a person can read hold the two hourly prices, the price of a GiB sent, the times
+  and the posted compute and data charges. The prices are the ones the sandbox launched at.

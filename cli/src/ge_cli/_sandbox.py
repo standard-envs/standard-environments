@@ -450,6 +450,7 @@ def _print_summary(row: dict[str, Any], *, err: bool) -> None:
         ("Repo", _repo_text(row)),
         ("Sandbox", f"{_cell(row['name'])}  {_size_text(row, 'linux/amd64')}"),
         ("Price", price),
+        *_data_price(row),
         ("Expires", f"{_format_timestamp(row['expires_at'])} (in {left})"),
     ):
         typer.echo(f"{label.ljust(9)}{value}", err=err)
@@ -955,6 +956,14 @@ def _price_text(row: dict[str, Any]) -> str:
     return "-" if micros is None else f"${_format_price(micros)} per hour"
 
 
+def _data_price(row: dict[str, Any]) -> list[tuple[str, str]]:
+    """The line with the price of the data it sends, or none without a price."""
+    micros = row.get("data_price_micros_per_gib")
+    return (
+        [] if micros is None else [("Data", f"${_format_price(micros)} per GiB sent")]
+    )
+
+
 def _cell(value: object) -> str:
     """Replace control chars so server strings cannot break tables or terminals."""
     return _CONTROL_CHARS.sub("?", str(value))
@@ -972,13 +981,11 @@ def _format_timestamp(value: str | None) -> str:
     return f"{_parse_utc(value):%Y-%m-%d %H:%M} UTC"
 
 
-def _format_price(hourly_price_micros: int | None) -> str:
-    """Format hourly micro-dollars with 2 to 4 decimal places, or `-`."""
-    if hourly_price_micros is None:
+def _format_price(price_micros: int | None) -> str:
+    """Format micro-dollars with 2 to 4 decimal places, or `-`."""
+    if price_micros is None:
         return "-"
-    val = (Decimal(hourly_price_micros) / Decimal(1_000_000)).quantize(
-        Decimal("0.0001")
-    )
+    val = (Decimal(price_micros) / Decimal(1_000_000)).quantize(Decimal("0.0001"))
     whole, _, frac = f"{val:f}".partition(".")
     return f"{whole}.{frac.rstrip('0').ljust(2, '0')}"
 
@@ -1114,6 +1121,7 @@ def inspect(
         ("Platform", "linux/amd64"),
         ("Privileged", "yes" if detail["privileged"] else "no"),
         ("Price", _price_text(detail)),
+        *_data_price(detail),
     ]
     # A stopped sandbox's clock stands still, and `expires_at` is the day it is kept to.
     if detail["state"] == "stopped":

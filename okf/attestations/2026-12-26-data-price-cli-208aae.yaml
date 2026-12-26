@@ -1,0 +1,21 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/data-price-cli"
+  at: "2026-12-26T07:39:30.400757Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences and lines 171-196 of the note against _print_summary, _data_price and inspect in cli/src/ge_cli/_sandbox.py. The rest of the note was not re-read."
+  details: "create, run and inspect print the price of each GiB sent under Price."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/data-price-cli"
+  at: "2026-12-26T07:39:33.201467Z"
+  kind: reread
+  status: pass
+  method: "Read lines 742-753 of the note against the sandboxes-launch-size and sandboxes-launch-billing blocks in docs_seed/sandboxes.json. The rest of the note was not re-read."
+  details: "The guide says sent data is charged and where its price is shown."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "claude/data-price-cli"
+  at: "2026-12-26T07:40:46.173275Z"
+  kind: reread
+  status: pass
+  method: "Read lines 28-58 of the note after the edit, and the two changed sentences against data_price_micros_per_gib in cli/src/ge_cli/_sandbox.py and the sandbox columns the hosted build publishes. The other statements were not checked against code."
+  details: "The sandbox exception adds the price of a GiB sent and what the data was charged."

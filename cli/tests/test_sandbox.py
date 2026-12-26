@@ -2792,6 +2792,46 @@ def test_create_builds_launches_once_and_prints_ssh(
 
 
 @pytest.mark.parametrize(
+    ("sent", "said"),
+    [
+        ({"data_price_micros_per_gib": 123_400}, ["$0.1234 per GiB sent"]),
+        ({"data_price_micros_per_gib": 0}, ["$0.00 per GiB sent"]),
+        ({"data_price_micros_per_gib": None}, []),
+        ({}, []),
+    ],
+)
+def test_the_price_of_sent_data_is_said_under_the_price(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sent: dict[str, int | None],
+    said: list[str],
+) -> None:
+    """At a launch and on `inspect`. A server that sends no price gets no line."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    row = server.row() | sent
+    server.launch, server.reads = httpx.Response(201, json=row), [server.ready()]
+    created = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert created.exit_code == 0, created.output
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        """Answer each read with the same sandbox."""
+        return httpx.Response(200, json=row)
+
+    _mock_http(monkeypatch, answer)
+    shown = CliRunner().invoke(app, ["sandbox", "inspect", SANDBOX])
+    assert shown.exit_code == 0, shown.output
+    for result in (created, shown):
+        lines = [
+            re.split(r"  +", line, maxsplit=1) for line in result.stdout.splitlines()
+        ]
+        labels = [line[0] for line in lines]
+        assert [line[1] for line in lines if line[0] == "Data"] == said
+        if said:
+            assert labels.index("Data") == labels.index("Price") + 1
+
+
+@pytest.mark.parametrize(
     ("flags", "sent"),
     [
         (

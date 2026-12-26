@@ -189,6 +189,9 @@ options or a folder of that name unused.
 `run --json` is refused without `--detach`. The `ssh` and `rm` commands they
 print for a new sandbox carry its id, never its name: your own and your
 organization's sandbox can share a name, and `ssh` and `rm` refuse such a name.
+For a new sandbox they print a `Data` line under `Price`, as `inspect` does: what each
+GiB it sends costs, from the row's `data_price_micros_per_gib`. A row without that
+price gets no line.
 `create` and `run` check the options they are given by the file's rules for those
 settings before anything is sent. The file's scan for keys refuses no option,
 `--name` is left to the server, which makes a name out of any text, and `--type`
