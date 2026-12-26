@@ -60,6 +60,9 @@ jobs:
           }
           declared = set()
           reasons = []
+          # Local review findings shown invalid (STA-1488): the ticket rules that a pre-release or a tag
+          # holds a version back and that a failed read ends the run. Code rule 12 bars a timeout.
+          # A re-run after half an upload publishes nothing: TestPyPI refuses the same files again.
           for name, path in manifests.items():
               version = tomllib.loads(path.read_text())["project"]["version"]
               if on_tag and ref != f"cli-v{version}":
@@ -73,7 +76,7 @@ jobs:
                   reasons.append(f"{name} {version} is not newer than PyPI's {newest}")
               tag = f"refs/tags/cli-v{version}"
               if not on_tag and subprocess.check_output(["git", "ls-remote", "origin", tag]):
-                  reasons.append(f"{tag} exists, and its own run publishes it")
+                  reasons.append(f"{tag} exists, so only that tag's run may publish it")
           if len(declared) > 1:
               reasons.append("the two packages declare different versions")
           print("Publishing nothing: " + "; ".join(reasons) if reasons else "Publishing")

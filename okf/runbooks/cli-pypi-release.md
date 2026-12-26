@@ -40,7 +40,7 @@ publishes nothing and ends green.
 - Both packages declare the same version.
 - That version is newer than every version of both packages on PyPI, compared with
   `packaging.version`. A pre-release or a yanked version on PyPI counts as published.
-- On `main`, no `cli-v<version>` tag exists, because that tag's own run publishes it.
+- On `main`, no `cli-v<version>` tag exists. Only the tag's own run publishes a tagged version.
 
 The run fails, and publishes nothing, when PyPI cannot be read or when a pushed tag differs
 from the version either package declares.
