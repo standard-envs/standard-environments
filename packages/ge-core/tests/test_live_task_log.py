@@ -200,6 +200,8 @@ def test_an_unreadable_task_file_names_no_log(tmp_path: Path) -> None:
     assert read_task_live_log(tmp_path) is None
     (tmp_path / "task.toml").write_text("[metadata.ge\n")
     assert read_task_live_log(tmp_path) is None
+    (tmp_path / "task.toml").write_text("a = " + "[" * 2000 + "]" * 2000)
+    assert read_task_live_log(tmp_path) is None
 
 
 _IMPORT_PATH = "sta1679_never_import.module:Harness"
@@ -550,3 +552,53 @@ def test_import_path_live_log_removed_between_polls_degrades_preserving_steps(
     assert second.last_step_id == 2
     assert second.detail == "trial configuration is unavailable"
     assert _text(trial) == LINES
+
+
+def test_import_path_deeply_nested_toml_degrades_without_blocking_sibling(
+    tmp_path: Path,
+) -> None:
+    """Deeply nested task.toml degrades one trial without aborting sibling discovery."""
+    output = tmp_path / "jobs"
+    bad_trial = output / "a_bad__trial"
+    bad_task = tmp_path / "bad_bundle"
+    (bad_trial / "agent").mkdir(parents=True)
+    bad_task.mkdir()
+    (bad_task / "task.toml").write_text("a = " + "[" * 2000 + "]" * 2000)
+    (bad_trial / "config.json").write_text(
+        json.dumps(
+            {
+                "agent": {"name": None, "import_path": _IMPORT_PATH},
+                "task": {"path": str(bad_task)},
+            }
+        )
+    )
+    good_trial = output / "b_good__trial"
+    good_task = tmp_path / "good_bundle"
+    (good_trial / "agent").mkdir(parents=True)
+    (good_trial / "live").mkdir()
+    good_task.mkdir()
+    (good_task / "instruction.md").write_text("Fix the parser.\n")
+    (good_task / "task.toml").write_text(
+        'version = "1.0"\n\n[metadata.ge]\nlive_log = "live/combined.log"\n'
+    )
+    (good_trial / "live" / "combined.log").write_text(LINES)
+    (good_trial / "config.json").write_text(
+        json.dumps(
+            {
+                "agent": {"name": None, "import_path": _IMPORT_PATH},
+                "task": {"path": str(good_task)},
+            }
+        )
+    )
+
+    metas = TrialWatcher().watch_job(output, job_id=uuid4())
+
+    by_name = {meta.trial_name: meta for meta in metas}
+    bad = by_name["a_bad__trial"]
+    good = by_name["b_good__trial"]
+    assert bad.state is LiveStreamState.DEGRADED
+    assert bad.agent_name == "unknown"
+    assert bad.last_step_id == 0
+    assert good.state is LiveStreamState.RUNNING
+    assert good.agent_name == "unknown"
+    assert _text(good_trial) == LINES
