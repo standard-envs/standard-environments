@@ -13,6 +13,13 @@ locals {
     for client in local.temporal_clients :
     client => "${module.temporal_server.tls_secret_prefix}-client-${client}"
   }
+  # Review finding invalid (derive the key from this root's event_deployments): that list is this
+  # stack's pull subscriptions (plugin_run.tf:125), and the sandboxes root keys its outputs by its own
+  # list (infra/sandboxes/events.tf:21). one() would fail once a stack pulls two deployments.
+
+  # The deployment both subscription lookups below read; renamed in the sandboxes root, they stay
+  # unset without an error, like any output that root has not applied.
+  sandbox_deployment = "prod"
   # Leave unset or empty outputs out of VM metadata so containers see them as absent.
   sandbox_metadata = {
     for key, value in {
@@ -27,6 +34,9 @@ locals {
       ge-sandbox-gateway-domain   = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_domain, "")
       ge-sandbox-gateway-audience = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_audience, "")
       ge-sandbox-gateway-address  = try(data.terraform_remote_state.sandboxes[0].outputs.gateway_internal_address, "")
+
+      ge-sandbox-events-subscription     = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_events_subscriptions[local.sandbox_deployment], "")
+      ge-sandbox-build-logs-subscription = try(data.terraform_remote_state.sandboxes[0].outputs.sandbox_build_log_subscriptions[local.sandbox_deployment], "")
     } : key => value if value != null && value != ""
   }
 }

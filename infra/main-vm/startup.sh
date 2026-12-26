@@ -271,7 +271,9 @@ for pair in \
   "GE_SANDBOX_ENVIRONMENT:ge-sandbox-environment" \
   "GE_SANDBOX_GATEWAY_DOMAIN:ge-sandbox-gateway-domain" \
   "GE_SANDBOX_GATEWAY_AUDIENCE:ge-sandbox-gateway-audience" \
-  "GE_SANDBOX_GATEWAY_ADDRESS:ge-sandbox-gateway-address"; do
+  "GE_SANDBOX_GATEWAY_ADDRESS:ge-sandbox-gateway-address" \
+  "GE_SANDBOX_EVENTS_SUBSCRIPTION:ge-sandbox-events-subscription" \
+  "GE_SANDBOX_BUILD_LOGS_SUBSCRIPTION:ge-sandbox-build-logs-subscription"; do
   value="$(metadata_optional "${pair#*:}")"
   [[ -z "${value}" ]] || printf '%s=%s\n' "${pair%%:*}" "${value}" >>/etc/ge/release.conf.new
 done

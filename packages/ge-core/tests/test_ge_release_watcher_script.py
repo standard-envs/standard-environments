@@ -513,14 +513,15 @@ def test_a_release_applies_without_the_plugin_run_settings(watcher: Watcher) -> 
 def test_sandbox_settings_in_release_conf_pass_only_nonempty_keys(
     watcher: Watcher,
 ) -> None:
-    """Only non-empty GE_SANDBOX_* keys reach deploy.env; events stay ignored."""
+    """Only non-empty GE_SANDBOX_* keys reach deploy.env, both subscriptions too."""
     conf = Path(watcher.env["GE_RELEASE_CONF"])
     conf.write_text(
         conf.read_text()
         + "GE_SANDBOX_PROJECT=sandboxes-test\n"
         + "GE_SANDBOX_ENVIRONMENT=poc\n"
         + "GE_SANDBOX_GATEWAY_DOMAIN=\n"
-        + "GE_SANDBOX_EVENTS_SUBSCRIPTION=projects/p/subscriptions/s\n"
+        + "GE_SANDBOX_EVENTS_SUBSCRIPTION=projects/p/subscriptions/events\n"
+        + "GE_SANDBOX_BUILD_LOGS_SUBSCRIPTION=projects/p/subscriptions/logs\n"
     )
     watcher.state.release = json.dumps(RELEASE)
 
@@ -531,7 +532,12 @@ def test_sandbox_settings_in_release_conf_pass_only_nonempty_keys(
     assert written["GE_SANDBOX_PROJECT"] == "sandboxes-test"
     assert written["GE_SANDBOX_ENVIRONMENT"] == "poc"
     assert "GE_SANDBOX_GATEWAY_DOMAIN" not in written
-    assert "GE_SANDBOX_EVENTS_SUBSCRIPTION" not in written
+    assert (
+        written["GE_SANDBOX_EVENTS_SUBSCRIPTION"] == "projects/p/subscriptions/events"
+    )
+    assert (
+        written["GE_SANDBOX_BUILD_LOGS_SUBSCRIPTION"] == "projects/p/subscriptions/logs"
+    )
 
 
 def test_reapplying_the_same_release_with_new_config_keeps_the_rollback_target(

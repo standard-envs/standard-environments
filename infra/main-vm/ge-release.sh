@@ -136,6 +136,8 @@ apply() {
     GE_SANDBOX_GATEWAY_DOMAIN
     GE_SANDBOX_GATEWAY_AUDIENCE
     GE_SANDBOX_GATEWAY_ADDRESS
+    GE_SANDBOX_EVENTS_SUBSCRIPTION
+    GE_SANDBOX_BUILD_LOGS_SUBSCRIPTION
   )
   [[ "${release}" == none ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \

@@ -1,0 +1,33 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T03:58:13.061036Z"
+  kind: reread
+  status: pass
+  method: "Re-read 404-449 at this tree after the last edit; no edit to this note in this round. Predicates: infra/sandboxes/events.tf:21 and :59 (per-deployment subscriptions; subscriber on the launcher member); build_events.tf:13, :30-35 (sink filter: serial port 1, resource_name ^se-sbx-build-, textPayload ^se-build:) and :47 (subscriber on the launcher member); outputs.tf:14-19 (outputs keyed by deployment); compose.yaml:56-69 (13 keys) and :78 and :111 (the only two merges of the anchor); variables.tf:147-151 (default false); terraform-roots.toml:5 and :13 (control-plane/dev before sandboxes); main_vm.tf:44 (count on the switch). Metric text 418-429 read for ge/missed_events. Uncut git grep: outside infra/ and okf/ the subscription keys and outputs appear only in two ge-core tests. Not read: the Google Pub/Sub and log-sink docs, the worker source (not in this tree), the ge-batch-events and ge-run-events code beyond the lines named."
+  details: "No edit to this note in this round. Its sandbox paragraphs say the main VM api and worker get the prod subscription names and that no code in this repository reads them yet; the settings paragraph names the switch default and the thirteen keys."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T03:58:15.777391Z"
+  kind: reread
+  status: pass
+  method: "Re-read 1907-1917 at this tree after the last edit; 1911-1916 read back after the step 2 edit, 1907 and 1909 after their earlier edits. Predicates: compose.yaml:56-69 (13 keys) and :78, :111; startup.sh:262-280 (the only writer of the sandbox keys into release.conf, non-empty only); ge-release.sh:20 (reads release.conf), :127-202 (sandbox keys written to deploy.env), :209 (compose up -d); infra/sandboxes/main.tf:6 (api_member from var.api_service_account); accounts.tf:14-17 (token creator for api_member) and :21 (launcher_member); events.tf:59 and build_events.tf:47 (subscriber on the launcher member); variables.tf:147-151 (default false); terraform-roots.toml:5 and :13 (control-plane/dev applies before sandboxes, so the step 2 metadata appears on the next run); main_vm.tf:5-6 (ge-dev-main; zone is region then -b). Uncut git grep: outside infra/ and okf/ the subscription keys and outputs appear only in two ge-core tests. Not run: the commands in steps 1 to 4 and the Google quota link. Not read: the worker source (not in this tree), so whether Docker Compose recreates api and worker in step 4 is not observed here."
+  details: "Intro and step 2 now say the switch is already true in dev.auto.tfvars and that the next Deploy after sandboxes applies carries the metadata; step 3 keeps the manual startup rerun; step 4 ends at the no-reader sentence; the token-creator sentence names the API service account; the a51fc2 attestation is removed from this branch."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T04:00:06.072980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because gcp-control-plane.md, which this note lists as a dependency, changed. Not re-read in full. Searched for sandbox, subscription, GE_SANDBOX, pubsub, ge-sandbox, metadata, main VM, main_vm and serial: the only hit is line 218 (GE_GCPBATCH__PROVISIONING_MODEL in the main VM environment), which this change does not touch. Not read: the capacity figures and limits against the code."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T04:00:08.340544Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because gcp-control-plane.md, which this note lists as a dependency, changed. Not re-read in full. Searched for the same terms: line 68 lists main_vm.tftest.hcl as a source, this change adds sandbox test cases to that file, and the billing text does not name them; line 257 (GE_WORKER_USAGE_CLOSE_ENABLED on the main VM) and lines 429-431 (billing export READER grant in main_vm.tf) do not name any sandbox setting. Not read: the metering rules against the code."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T04:07:34.162559Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 1 (lines 65-73), decision 7 (lines 105-133, the VM holds nothing else), the alternative Releases through instance metadata (lines 148-150), and consequences (lines 152-169) at this tree. Predicates: main_vm.tf adds only the sandbox_deployment local and two subscription lookups (git diff origin/main, added lines read); no iam, role, member or grant line is added to main_vm.tf or compose.yaml (grep on the diff); compose.yaml adds two env keys to the api and worker anchor (lines 68-69, merged at 78 and 111); the startup.sh diff adds two pairs to the sandbox loop and no release step; the release path (release.json, generation precondition, guest attribute report) is untouched. Not read: decisions 2-6, the other alternatives, consequences after line 169, the Cloudflare and Temporal config, and the Deploy workflow files."
+  details: "No text change. The ADR says nothing about the sandbox keys; the change adds config keys that api and worker read, and decision 1 already describes both as running under compose."

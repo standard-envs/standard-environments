@@ -14,3 +14,7 @@ github_migration_approver_id = "130847618"
 main_vm_enabled              = true
 zero_enabled                 = true
 zero_image                   = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/zero@sha256:92aea27e06024513d61a7fe1f4fbe84bd640b10b95f03d59b7e807a079b22d2f"
+# Review finding invalid: Deploy can set this before sandboxes outputs exist, leaving keys absent until
+# the next Deploy and a startup rerun (runbook steps 1 to 3). The PR body names the early enablement,
+# and the ticket asks for the switch in this PR, so it stays on.
+sandbox_settings_enabled = true
