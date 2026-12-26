@@ -1029,8 +1029,10 @@ Each worker process that serves job activities adds `ge_live_changes` to its own
 created listener and releases the instance lock. Closing a listener leaves each channel
 in turn; a channel whose UNLISTEN is refused is logged as WARNING, and the connection
 still closes (terminated if its close fails, or if the cleanup is cancelled, in which case the
-cancellation still reaches the caller), so shutdown no longer ends in `worker crashed`. Both warnings
-carry the exception type and message, no traceback, so the known Cloud SQL connector
+cancellation still reaches the caller), so shutdown no longer ends in `worker crashed`. Cleanup in
+`_connect()` after a failed or cancelled `add_listener` uses the same guarded close and terminate
+fallback so a close error does not mask the cancellation or escape the retry loop. Those close and
+UNLISTEN warnings carry the exception type and message, no traceback, so the known Cloud SQL connector
 refusal reads differently from any other shutdown failure. `WorkerWakes` routes subjects without the SSE heartbeat. Image composition subscribes to the job and its owner's subjects before
 reading cancellation and `User.is_active`, then closes the read session before waiting.
 A `job_submissions.cancel_requested_at` commit sends `job:<id>`; migration

@@ -23,6 +23,26 @@ LISTENER_HEALTH_DEADLINE_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
+async def _close_connection(
+    connection: asyncpg.Connection, *, during: str | None = None
+) -> None:
+    """Close *connection*, logging and terminating if graceful close fails."""
+    try:
+        await connection.close()
+    except asyncio.CancelledError:
+        connection.terminate()
+        raise
+    except Exception as error:
+        where = "" if during is None else f" during {during}"
+        logger.warning(
+            "PostgreSQL listener could not close its connection%s: %s: %s",
+            where,
+            type(error).__name__,
+            error,
+        )
+        connection.terminate()
+
+
 class TaskShareAuthorizationListener:
     """Own one replica's dedicated PostgreSQL LISTEN connection; `channels` maps each
     subject channel to its callback."""
@@ -97,13 +117,13 @@ class TaskShareAuthorizationListener:
                 if self._connection is connection:
                     self._connection = None
                 if connection is not None:
-                    await connection.close()
+                    await _close_connection(connection, during="connect cancel")
                 raise
             except Exception:
                 if self._connection is connection:
                     self._connection = None
                 if connection is not None:
-                    await connection.close()
+                    await _close_connection(connection, during="connect cleanup")
                 logger.warning(
                     "PostgreSQL notification listener unavailable; retrying connection",
                     exc_info=True,
@@ -201,14 +221,7 @@ class TaskShareAuthorizationListener:
                             type(error).__name__,
                             error,
                         )
-                await connection.close()
             except asyncio.CancelledError:
                 connection.terminate()
                 raise
-            except Exception as error:
-                logger.warning(
-                    "PostgreSQL listener could not close its connection: %s: %s",
-                    type(error).__name__,
-                    error,
-                )
-                connection.terminate()
+            await _close_connection(connection)
