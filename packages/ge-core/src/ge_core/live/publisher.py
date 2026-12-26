@@ -51,6 +51,7 @@ from ge_core.live.native_tail import (
 )
 from ge_core.live.task_log import read_task_live_log
 from ge_core.live_trajectory import (
+    MAX_CONFIG_BYTES,
     MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
     LiveStepState,
@@ -430,7 +431,8 @@ class LiveTrialPublisher:
                     self._full_trials[trial] = stream_ref
                     raise TailLimitError(LIVE_PAUSED) from exc
                 if step_state is not None:
-                    _advance_step_state(trial, step_state, batch)
+                    _fold_batch_into_state(step_state, batch)
+                    _save_step_state(trial, step_state, MAX_LIVE_STREAM_BYTES)
             meta = LiveStreamMeta(
                 stream_ref=stream_ref,
                 trial_name=trial.name,
@@ -508,10 +510,11 @@ class LiveTrialPublisher:
         active_v = active_name if active_name not in disk.archived_verifier else None
 
         def probe_agent(step: str | None) -> tuple[str, SourceProbe] | None:
-            if uses_sessions:
-                sess = probe_source(trial, kind="sessions", step_name=step)
-                if sess is not None:
-                    return "sessions", sess
+            """Probe active or archived agent source, preferring sessions first."""
+            if uses_sessions and (
+                sess := probe_source(trial, kind="sessions", step_name=step)
+            ):
+                return "sessions", sess
             raw = probe_source(
                 trial,
                 kind="agent",
@@ -519,11 +522,12 @@ class LiveTrialPublisher:
                 live_log=live_log,
                 step_name=step,
             )
-            return ("agent", raw) if raw is not None else None
+            return ("agent", raw) if raw else None
 
         def tail_agent(
             kind: str, step: str | None, prior: LiveTailCursor | None, is_final: bool
         ) -> NativeTailResult:
+            """Tail one probed agent source with explicit multi-step resume context."""
             self._verifier_tailer.evict(trial)
             res = TailResume(step, prior, published)
             if kind == "sessions":
@@ -550,6 +554,7 @@ class LiveTrialPublisher:
             *,
             only_announced: bool = False,
         ) -> _StepTailOutcome | None:
+            """Tail one verifier source while stdout or judge steps remain."""
             v_probe = probe_source(trial, kind="verifier", step_name=step)
             if v_probe is None:
                 return None
@@ -565,11 +570,12 @@ class LiveTrialPublisher:
                 else _VERIFIER_EVIDENCE_PREFIX
             )
             if announced and prior is not None and v_probe.size <= prior.offset:
-                digests = dict(published.evidence_digests) if published else {}
                 judges, _ = _read_verifier_judge_steps(
                     trial,
                     after_step_id=last_step_id,
-                    published_digests=digests,
+                    published_digests=dict(published.evidence_digests)
+                    if published
+                    else {},
                     step_name=step,
                     evidence_prefix=prefix,
                 )
@@ -577,40 +583,32 @@ class LiveTrialPublisher:
                     return None
             self._tailer.evict(trial)
             self._raw_tailer.evict(trial)
-            res = TailResume(step, prior, published, announced)
             result = self._verifier_tailer.tail_verifier(
                 trial,
                 last_step_id=last_step_id,
                 agent_name=agent_name,
                 scrub=scrub,
                 final=is_final,
-                resume=res,
+                resume=TailResume(step, prior, published, announced),
             )
             return _StepTailOutcome(
                 result, label, None, step, prefix, True, step is not None
             )
 
-        def first_verifier(*, only_announced: bool = False) -> _StepTailOutcome | None:
-            for name in declared_steps:
-                if name in disk.archived_verifier:
-                    hit = try_verifier(name, name, True, only_announced=only_announced)
-                    if hit is not None:
-                        return hit
-            return None
-
         # Topology 2: root-retained combined `live_log` (never moved by Harbor).
         if live_log is not None and not live_log.startswith("agent/"):
-            hit = first_verifier(only_announced=True)
-            if hit is not None:
-                return hit
-            root = probe_source(
+            for name in declared_steps:
+                if name in disk.archived_verifier and (
+                    hit := try_verifier(name, name, True, only_announced=True)
+                ):
+                    return hit
+            if root := probe_source(
                 trial, kind="agent", agent_name=agent_name, live_log=live_log
-            )
-            if root is not None:
+            ):
                 prior = _match_cursor(step_state, root)
                 if root.size > (prior.offset if prior else 0):
-                    result = tail_agent("agent", None, prior, final)
-                    if _made_progress(result, prior) or not result.source_exhausted:
+                    res = tail_agent("agent", None, prior, final)
+                    if _made_progress(res, prior) or not res.source_exhausted:
                         opening = (
                             declared_steps[0]
                             if last_step_id == 0
@@ -618,21 +616,26 @@ class LiveTrialPublisher:
                             and not (disk.archived_agent or disk.archived_verifier)
                             else None
                         )
-                        more = result.source_exhausted and (
+                        more = res.source_exhausted and (
                             bool(disk.archived_verifier)
                             or probe_source(trial, kind="verifier") is not None
                         )
-                        return _StepTailOutcome(
-                            result, None, opening, has_more_work=more
-                        )
-            return (
-                first_verifier()
-                or try_verifier(None, active_v, final)
-                or _StepTailOutcome(_idle_result(agent_name, published))
+                        return _StepTailOutcome(res, None, opening, has_more_work=more)
+            for name in declared_steps:
+                if name in disk.archived_verifier and (
+                    hit := try_verifier(name, name, True)
+                ):
+                    return hit
+            return try_verifier(None, active_v, final) or _StepTailOutcome(
+                _idle_result(agent_name, published)
             )
 
         # Topology 1: per-step `agent/` logs archived into `steps/<name>/agent/`.
-        resume_traj = _resume_trajectory_enabled(trial)
+        cfg = read_relative_json(trial, "config.json", max_bytes=MAX_CONFIG_BYTES)
+        agent_cfg = cfg.get("agent") if isinstance(cfg, dict) else None
+        resume_traj = (
+            isinstance(agent_cfg, dict) and agent_cfg.get("resume_trajectory") is True
+        )
         structured_raw = live_log is None and agent_name in SAME_FILE_PROJECTED_AGENTS
         mid_move = active_a if active_a and active_a in disk.archived_verifier else None
         root_probe = probe_agent(None)
@@ -643,9 +646,9 @@ class LiveTrialPublisher:
                 kind, probe = root_probe
                 prior = _match_cursor(step_state, probe)
                 if prior is None or prior.offset < probe.size:
-                    result = tail_agent(kind, None, prior, True)
-                    if _made_progress(result, prior) or not result.source_exhausted:
-                        return _StepTailOutcome(result, name, name, has_more_work=True)
+                    res = tail_agent(kind, None, prior, True)
+                    if _made_progress(res, prior) or not res.source_exhausted:
+                        return _StepTailOutcome(res, name, name, has_more_work=True)
             elif name in disk.archived_agent and (arch := probe_agent(name)):
                 kind, arch_probe = arch
                 prior, partial = _resolve_archived_cursor(
@@ -661,20 +664,27 @@ class LiveTrialPublisher:
                 )
                 if partial:
                     return _StepTailOutcome(_idle_result(agent_name, published))
-                cum_raw = (
-                    resume_traj
-                    and kind == "agent"
-                    and not structured_raw
-                    and root_probe is not None
-                    and root_probe[1].identity != arch_probe.identity
-                    and root_probe[1].size >= arch_probe.size
-                )
                 if arch_probe.size > (prior.offset if prior else 0):
-                    result = tail_agent(kind, name, prior, not cum_raw)
-                    if _made_progress(result, prior) or not (
-                        result.source_exhausted or (cum_raw and result.holds_pending)
+                    # Hold split secrets on raw copies only when root extends them.
+                    cum_raw = (
+                        resume_traj
+                        and kind == "agent"
+                        and not structured_raw
+                        and root_probe is not None
+                        and root_probe[1].identity != arch_probe.identity
+                        and root_probe[1].size >= arch_probe.size
+                        and file_has_exact_prefix(
+                            trial,
+                            prefix_source=arch_probe.source,
+                            target_source=root_probe[1].source,
+                        )
+                        is not None
+                    )
+                    res = tail_agent(kind, name, prior, not cum_raw)
+                    if _made_progress(res, prior) or not (
+                        res.source_exhausted or (cum_raw and res.holds_pending)
                     ):
-                        return _StepTailOutcome(result, name, name, has_more_work=True)
+                        return _StepTailOutcome(res, name, name, has_more_work=True)
                 last_archived = arch_probe.source
             if name in disk.archived_verifier and (
                 hit := try_verifier(name, name, True)
@@ -682,6 +692,7 @@ class LiveTrialPublisher:
                 return hit
 
         agent_result = _idle_result(agent_name, published)
+        has_root_v = probe_source(trial, kind="verifier") is not None
         if root_probe is not None:
             kind, probe = root_probe
             prior = _resolve_active_root_cursor(
@@ -692,15 +703,12 @@ class LiveTrialPublisher:
             if _made_progress(agent_result, prior) or not (
                 agent_result.source_exhausted or read_all
             ):
-                more = (
-                    agent_result.source_exhausted
-                    and probe_source(trial, kind="verifier") is not None
-                )
+                more = agent_result.source_exhausted and has_root_v
                 return _StepTailOutcome(
                     agent_result, active_a, active_a, has_more_work=more
                 )
 
-        if probe_source(trial, kind="verifier") is not None:
+        if has_root_v:
             if agent_result.holds_pending and root_probe is not None:
                 kind, probe = root_probe
                 folded = tail_agent(kind, None, _match_cursor(step_state, probe), True)
@@ -1369,17 +1377,8 @@ def _read_unfollowed(path: Path) -> bytes | None:
 
 def _declared_steps(task_dir: Path | None) -> tuple[str, ...]:
     """Declared Harbor `[[steps]]` names in declaration order, else `()`."""
-    if task_dir is None:
-        return ()
-    names = declared_step_names(read_task_toml(task_dir))
+    names = declared_step_names(read_task_toml(task_dir)) if task_dir else []
     return tuple(names) if names and all(is_step_name(n) for n in names) else ()
-
-
-def _resume_trajectory_enabled(trial: Path) -> bool:
-    """True when `trial/config.json` enables `agent.resume_trajectory` safely."""
-    config = read_relative_json(trial, "config.json", max_bytes=128 * 1024)
-    agent = config.get("agent") if isinstance(config, dict) else None
-    return isinstance(agent, dict) and agent.get("resume_trajectory") is True
 
 
 def _proven_active_prefix(
@@ -1402,16 +1401,24 @@ def _inode_key(identity: tuple[int, int]) -> str:
     return f"{identity[0]}:{identity[1]}"
 
 
-def _make_cursor(
-    probe: SourceProbe, offset: int, checkpoint: str, events: int = 0
-) -> LiveTailCursor:
-    """Build a `LiveTailCursor` for *probe* at *offset* and *checkpoint*."""
+def _cursor_at(
+    trial: Path,
+    probe: SourceProbe,
+    offset: int,
+    *,
+    events: int = 0,
+    expected_ckpt: str | None = None,
+) -> LiveTailCursor | None:
+    """Build a cursor for *probe* at *offset* if its checkpoint exists and matches."""
+    ckpt = source_checkpoint_at(trial, relative_source=probe.source, offset=offset)
+    if ckpt is None or (expected_ckpt is not None and ckpt[2] != expected_ckpt):
+        return None
     return LiveTailCursor(
         source=probe.source,
         device=probe.identity[0],
         inode=probe.identity[1],
         offset=offset,
-        checkpoint_sha256=checkpoint,
+        checkpoint_sha256=ckpt[2],
         event_count=events,
     )
 
@@ -1420,15 +1427,15 @@ def _match_cursor(
     state: LiveStepState, probe: SourceProbe, root_source: str | None = None
 ) -> LiveTailCursor | None:
     """Return durable cursor matching *probe*'s inode (and *root_source* if moved)."""
-    by_source = state.cursors_by_source.get(probe.source)
-    if by_source is not None and (by_source.device, by_source.inode) == probe.identity:
-        return by_source
-    by_inode = state.cursors_by_inode.get(_inode_key(probe.identity))
-    if by_inode is None or (by_inode.device, by_inode.inode) != probe.identity:
-        return None
-    if root_source is not None and by_inode.source not in (probe.source, root_source):
-        return None
-    return by_inode
+    for candidate in (
+        state.cursors_by_source.get(probe.source),
+        state.cursors_by_inode.get(_inode_key(probe.identity)),
+    ):
+        if candidate is None or (candidate.device, candidate.inode) != probe.identity:
+            continue
+        if root_source is None or candidate.source in (probe.source, root_source):
+            return candidate
+    return None
 
 
 def _resolve_archived_cursor(
@@ -1447,36 +1454,52 @@ def _resolve_archived_cursor(
     prior = _match_cursor(step_state, arch_probe, root_rel)
     if prior is not None or not resume_traj:
         return prior, False
+    cur_root = None
     if root_probe is not None and root_probe[1].identity != arch_probe.identity:
-        root_prior = step_state.cursors_by_inode.get(_inode_key(root_probe[1].identity))
+        cur_root = step_state.cursors_by_inode.get(_inode_key(root_probe[1].identity))
         if active_index == idx and (
-            (root_prior is not None and arch_probe.size < root_prior.offset)
+            (cur_root is not None and arch_probe.size < cur_root.offset)
             or arch_probe.size < root_probe[1].size
         ):
             return None, True
-        if root_prior is not None:
-            done_on_root = (
-                active_index is not None
-                and active_index > idx
-                and root_prior.offset >= arch_probe.size
-            )
-            if done_on_root or arch_probe.size >= root_prior.offset:
-                off = arch_probe.size if done_on_root else root_prior.offset
-                ckpt = source_checkpoint_at(
-                    trial, relative_source=arch_probe.source, offset=off
-                )
-                if ckpt is not None and (
-                    done_on_root or ckpt[2] == root_prior.checkpoint_sha256
-                ):
-                    return _make_cursor(
-                        arch_probe, off, ckpt[2], root_prior.event_count
-                    ), False
-    if last_archived is not None:
-        prefix = file_has_exact_prefix(
+    seen: list[LiveTailCursor] = []
+    for c in (
+        cur_root,
+        step_state.cursors_by_source.get(root_rel),
+        *(c for c in step_state.cursors_by_inode.values() if c.source == root_rel),
+    ):
+        if c is not None and c not in seen:
+            seen.append(c)
+    for prev in seen:
+        done = (
+            root_probe is not None
+            and (prev.device, prev.inode) == root_probe[1].identity
+            and active_index is not None
+            and active_index > idx
+            and prev.offset >= arch_probe.size
+        )
+        if not (done or arch_probe.size >= prev.offset):
+            continue
+        off = arch_probe.size if done else prev.offset
+        matched = _cursor_at(
+            trial,
+            arch_probe,
+            off,
+            events=prev.event_count,
+            expected_ckpt=None if done else prev.checkpoint_sha256,
+        )
+        if matched is not None:
+            if off == arch_probe.size:
+                step_state.cursors_by_source[arch_probe.source] = matched
+                step_state.cursors_by_inode[_inode_key(arch_probe.identity)] = matched
+                write_step_state(trial, step_state)
+            return matched, False
+    if last_archived and (
+        prefix := file_has_exact_prefix(
             trial, prefix_source=last_archived, target_source=arch_probe.source
         )
-        if prefix is not None:
-            return _make_cursor(arch_probe, prefix[0], prefix[1]), False
+    ):
+        return _cursor_at(trial, arch_probe, prefix[0], expected_ckpt=prefix[1]), False
     return None, False
 
 
@@ -1490,23 +1513,24 @@ def _resolve_active_root_cursor(
 ) -> LiveTailCursor | None:
     """Resolve active root cursor; check prefix once per step transition only."""
     prior = _match_cursor(step_state, probe)
+    arch = step_state.cursors_by_source.get(last_archived) if last_archived else None
+    prior_off = prior.offset if prior else 0
     if not (
         resume_traj
-        and last_archived is not None
+        and arch
+        and arch.offset > prior_off
         and (active_step is None or active_step not in step_state.step_has_output)
     ):
         return prior
-    arch_cursor = step_state.cursors_by_source.get(last_archived)
-    prior_offset = prior.offset if prior is not None else 0
-    if arch_cursor is not None and arch_cursor.offset > prior_offset:
-        prefix = file_has_exact_prefix(
-            trial, prefix_source=last_archived, target_source=probe.source
-        )
-        if prefix is not None and prefix[0] > prior_offset:
-            return _make_cursor(
-                probe, prefix[0], prefix[1], prior.event_count if prior else 0
-            )
-    return prior
+    assert last_archived is not None
+    prefix = file_has_exact_prefix(
+        trial, prefix_source=last_archived, target_source=probe.source
+    )
+    if prefix is None or (off := min(prefix[0], arch.offset)) <= prior_off:
+        return prior
+    return (
+        _cursor_at(trial, probe, off, events=prior.event_count if prior else 0) or prior
+    )
 
 
 def _apply_step_metadata(
@@ -1535,9 +1559,8 @@ def _apply_step_metadata(
             return projected
         if item.get("source") == "agent":
             break
-    steps_dir = task_dir / "steps"
-    step_dir = steps_dir / step
-    if not is_step_name(step) or steps_dir.is_symlink() or step_dir.is_symlink():
+    step_dir = task_dir / "steps" / step
+    if not is_step_name(step) or step_dir.parent.is_symlink() or step_dir.is_symlink():
         return projected
     raw = _read_unfollowed(step_dir / "instruction.md")
     try:
@@ -1546,14 +1569,14 @@ def _apply_step_metadata(
         return projected
     if text is None:
         return projected
-    request = {
+    req = {
         "step_id": last_step_id + 1,
         "timestamp": datetime.now(UTC).isoformat(),
         "source": "user",
         "message": text,
         "extra": {"trajectory_name": f"steps/{step}"},
     }
-    return [request, *({**s, "step_id": s["step_id"] + 1} for s in projected)]
+    return [req, *({**s, "step_id": s["step_id"] + 1} for s in projected)]
 
 
 def _made_progress(result: NativeTailResult, prior: LiveTailCursor | None) -> bool:
@@ -1597,8 +1620,7 @@ def _fold_batch_into_state(state: LiveStepState, batch: LiveStepBatch) -> None:
         traj = extra.get("trajectory_name") if isinstance(extra, dict) else None
         if isinstance(traj, str) and traj.startswith("steps/"):
             labeled = True
-            name = traj.removeprefix("steps/")
-            if name not in state.step_has_output:
+            if (name := traj.removeprefix("steps/")) not in state.step_has_output:
                 state.step_has_output.append(name)
     if not labeled and ino_key not in state.inodes_with_output:
         state.inodes_with_output.append(ino_key)
@@ -1606,8 +1628,7 @@ def _fold_batch_into_state(state: LiveStepState, batch: LiveStepBatch) -> None:
 
 def _save_step_state(trial: Path, state: LiveStepState, offset: int) -> None:
     """Stamp *state* with `steps.jsonl`'s checkpoint at *offset* and persist it."""
-    ckpt = read_steps_checkpoint(trial, offset=offset)
-    if ckpt is not None:
+    if ckpt := read_steps_checkpoint(trial, offset=offset):
         state.steps_device, state.steps_inode, _, state.steps_checkpoint_sha256 = ckpt
         state.steps_offset = min(offset, ckpt[2])
         write_step_state(trial, state)
@@ -1628,9 +1649,7 @@ def _load_step_state(trial: Path, *, stream_ref: str) -> LiveStepState:
     )
     if valid and cached is not None and cached.steps_offset == size:
         return cached
-    state = (
-        cached if valid and cached is not None else LiveStepState(stream_ref=stream_ref)
-    )
+    state = cached if valid and cached else LiveStepState(stream_ref=stream_ref)
     records, new_offset = read_step_records(
         trial, after_offset=state.steps_offset if valid else 0
     )
@@ -1643,14 +1662,6 @@ def _load_step_state(trial: Path, *, stream_ref: str) -> LiveStepState:
             continue
     _save_step_state(trial, state, new_offset)
     return state
-
-
-def _advance_step_state(
-    trial: Path, state: LiveStepState, batch: LiveStepBatch
-) -> None:
-    """Fold a freshly appended batch and persist `step-state.json` at EOF."""
-    _fold_batch_into_state(state, batch)
-    _save_step_state(trial, state, MAX_LIVE_STREAM_BYTES)
 
 
 def _label_steps(steps: list[dict[str, Any]], step_name: str) -> list[dict[str, Any]]:

@@ -1606,6 +1606,7 @@ def test_concurrent_publishers_cannot_append_the_same_steps_twice(
 
     class PausedTailer(CodexNativeTailer):
         def tail(self, trial: Path, *, last_step_id: int, **kwargs: Any):
+            """Hold the tailer until the concurrent contender probes the lock."""
             first_reading.set()
             assert release_first.wait(timeout=3), "first publisher was not released"
             return super().tail(trial, last_step_id=last_step_id, **kwargs)

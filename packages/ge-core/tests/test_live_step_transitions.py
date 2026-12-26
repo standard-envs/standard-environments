@@ -235,6 +235,7 @@ def _relay_steps(
     """Sync the local trial to the relay store and read all steps from start."""
 
     async def _run() -> list[dict[str, Any]]:
+        """Push local batches to the store and read every step from sequence 0."""
         await push.sync(output_dir)
         steps, _seq = await reader.steps(trial_name, after_sequence=0, after_step=0)
         return steps
@@ -1000,6 +1001,7 @@ def test_watcher_restart_and_vm_retry_replay_once_via_relay(tmp_path: Path) -> N
     TrialWatcher().watch_job(vm2_out, job_id=job_id, drain=True, raise_on_error=True)
 
     async def _sync_and_read() -> tuple[list[dict[str, Any]], bool]:
+        """Push attempt 2 batches and read from viewer sequence 1."""
         await push2.sync(vm2_out)
         # Viewer already saw sequence 1 from attempt 1.
         steps, _seq = await reader.steps("task__trial", after_sequence=1, after_step=2)
@@ -1045,7 +1047,46 @@ def test_incremental_recovery_avoids_full_steps_scan_and_keeps_prefix_off_steady
     _start_step_dirs(trial, "alpha")
     with log.open("a", encoding="utf-8") as handle:
         handle.write(_claude_tool_turn("c2", "a turn 1", "echo 2", "2", finish=True))
+
+    # Patch publisher's binding and prove the spy fires on a real transition.
+    prefix_calls = 0
+    real_prefix = publisher_module.file_has_exact_prefix
+
+    def spy_prefix(*args: Any, **kwargs: Any) -> Any:
+        """Count every cumulative prefix check executed by the publisher."""
+        nonlocal prefix_calls
+        prefix_calls += 1
+        return real_prefix(*args, **kwargs)
+
+    monkeypatch.setattr(publisher_module, "file_has_exact_prefix", spy_prefix)
+    assert publisher_module.file_has_exact_prefix is spy_prefix
+
+    # Late-style transition check: verify spy detects a real cumulative transition call.
+    late_out = tmp_path / "late_spy"
+    late_out.mkdir()
+    late_trial = _make_trial(
+        late_out, task, agent_name="claude-code", resume_trajectory=True
+    )
+    _start_step_dirs(late_trial, "zebra")
+    step1_text = (
+        _claude_init("lz")
+        + "\n"
+        + _claude_tool_turn("c1", "z1", "echo 1", "1", finish=True)
+    )
+    (late_trial / "steps" / "zebra" / "agent" / "claude-code.txt").write_text(
+        step1_text, encoding="utf-8"
+    )
+    _start_step_dirs(late_trial, "alpha")
+    (late_trial / "agent" / "claude-code.txt").write_text(
+        step1_text + _claude_tool_turn("c2", "a1", "echo 2", "2", finish=True),
+        encoding="utf-8",
+    )
+    TrialWatcher().watch_job(late_out, job_id=uuid4(), drain=True, raise_on_error=True)
+    assert prefix_calls == 1
+
+    # Finish alpha's first turn on the live trial, then reset spy for steady-state.
     TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+    prefix_calls = 0
 
     # Now append one more turn on the already-tracked alpha inode and measure reads!
     steps_path = trial / ".ge-live" / "steps.jsonl"
@@ -1064,6 +1105,7 @@ def test_incremental_recovery_avoids_full_steps_scan_and_keeps_prefix_off_steady
         last: int | None = None,
         start: int | None = None,
     ) -> bytes:
+        """Record every start offset read from `.ge-live/steps.jsonl`."""
         if name == "steps.jsonl":
             read_starts.append(start if start is not None else (-1 if last else 0))
         return real_read_control(
@@ -1074,17 +1116,6 @@ def test_incremental_recovery_avoids_full_steps_scan_and_keeps_prefix_off_steady
             last=last,
             start=start,
         )
-
-    prefix_calls = 0
-    real_prefix = getattr(native_tail_module, "file_has_exact_prefix", None)
-    if real_prefix is not None:
-
-        def spy_prefix(*args: Any, **kwargs: Any) -> Any:
-            nonlocal prefix_calls
-            prefix_calls += 1
-            return real_prefix(*args, **kwargs)
-
-        monkeypatch.setattr(native_tail_module, "file_has_exact_prefix", spy_prefix)
 
     monkeypatch.setattr(live_trajectory_module, "_read_control", spy_read_control)
 
@@ -1244,3 +1275,99 @@ def test_drain_completes_all_declared_step_archives_past_base_poll_limit(
     ]
     assert agent_msgs == [f"10:00:0{i}  lead  step {i}\n" for i in range(4)]
     assert verifier_msgs == [f"v{i}\n" for i in range(4)]
+
+
+@pytest.mark.parametrize("early", [False, True])
+@pytest.mark.parametrize("mode", ["append", "replace"])
+@pytest.mark.parametrize("repeat_count", [1, 1000], ids=["short", "long"])
+def test_preserved_raw_log_append_and_replace_across_early_late_and_restart(
+    tmp_path: Path, early: bool, mode: str, repeat_count: int
+) -> None:
+    """Copied archive with appended or replaced root loses no tail and no dupes."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra.\n"), ("alpha", "Alpha.\n")],
+        live_log="agent/team.log",
+    )
+    trial = _make_trial(
+        output_dir, task, agent_name="team-harness", resume_trajectory=True
+    )
+    job_id = uuid4()
+    _start_step_dirs(trial, "zebra")
+    log = trial / "agent" / "team.log"
+    log.write_text("first line\n" * repeat_count + "start of partial", encoding="utf-8")
+    if early:
+        TrialWatcher().watch_job(
+            output_dir, job_id=job_id, drain=True, raise_on_error=True
+        )
+
+    _archive_step(trial, "zebra", preserve_agent=True)
+    _start_step_dirs(trial, "alpha")
+    if mode == "append":
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(" continued\nsecond line\n")
+    else:
+        log.rename(log.with_suffix(".held"))
+        log.write_text(
+            "different new file at another step\n" * repeat_count + "second line\n",
+            encoding="utf-8",
+        )
+
+    TrialWatcher().watch_job(
+        output_dir, job_id=job_id, drain=True, raise_on_error=True, final=True
+    )
+    # Restart watcher and delete step-state.json to prove no replay on tick 3.
+    state_file = trial / ".ge-live" / "step-state.json"
+    if state_file.exists():
+        state_file.unlink()
+    TrialWatcher().watch_job(
+        output_dir, job_id=job_id, drain=True, raise_on_error=True, final=True
+    )
+
+    msg = "".join(s["message"] for s in read_steps(trial) if s["source"] == "agent")
+    assert msg.count("first line\n") == repeat_count
+    assert msg.count("start of partial") == 1
+    assert msg.count(" continued\n") == (1 if mode == "append" else 0)
+    assert msg.count("second line\n") == 1
+
+
+def test_late_start_cumulative_raw_log_holds_and_scrubs_split_secret(
+    tmp_path: Path,
+) -> None:
+    """Late watcher on cumulative raw log scrubs a secret split across step 1 and 2."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path,
+        [("zebra", "Zebra.\n"), ("alpha", "Alpha.\n")],
+        live_log="agent/team.log",
+    )
+    trial = _make_trial(
+        output_dir, task, agent_name="team-harness", resume_trajectory=True
+    )
+    cut = 12
+    _start_step_dirs(trial, "zebra")
+    log = trial / "agent" / "team.log"
+    log.write_text(f"10:00:01  lead  {SECRET[:cut]}", encoding="utf-8")
+    _archive_step(trial, "zebra", preserve_agent=True)
+    _start_step_dirs(trial, "alpha")
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(f"{SECRET[cut:]} done\n")
+
+    TrialWatcher().watch_job(
+        output_dir,
+        job_id=uuid4(),
+        scrub=Scrubber([SECRET]),
+        drain=True,
+        raise_on_error=True,
+        final=True,
+    )
+    agent_text = "".join(
+        s["message"] for s in read_steps(trial) if s["source"] == "agent"
+    )
+    assert SECRET[:cut] not in agent_text
+    assert SECRET not in agent_text
+    assert "10:00:01  lead  [redacted" in agent_text
+    assert agent_text.endswith(" done\n")
