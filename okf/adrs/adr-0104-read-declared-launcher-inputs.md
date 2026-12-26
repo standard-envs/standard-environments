@@ -26,11 +26,15 @@ A launcher can read a second roster alongside the one in `task.toml`. Use an ext
 declaration bound to the task UUID and exact archive address to describe these inputs.
 The reader accepts a verified archive directory or an already fetched manifest view.
 
-Each source names a JSON or TOML file and the literal table keys leading to its roster.
-It maps a platform member to an exact map key or to the unique value of the list row's
-declared name key. Each member declares its fields. The ordinary team in `task.toml`
-supplies the platform names. A declared mirror is a second archive file with the same
-bytes and format. A launcher that stages its own copy can omit an absent mirror.
+An input declares one JSON or TOML archive file, its exact mirrors and one or more
+roster locations. Each location names literal table keys and maps a platform member
+to an exact map key or a unique name in a list. A root map and a nested worker list
+can share a file. The ordinary team in `task.toml` supplies the platform member names
+and uses its single team members list. Within a file, each roster location is unique
+and each declared member binds to one row. A declared field cannot replace another
+row or the keys used to reach a roster. A declared mirror is a second archive file
+with the same bytes and format. A launcher that stages its own copy can omit an
+absent mirror.
 
 The reader resolves `cli`, `model` and `reasoning`, plus typed options when the caller
 supplies existing registry descriptors for the selected harness. It returns the exact

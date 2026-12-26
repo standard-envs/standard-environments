@@ -1,6 +1,7 @@
 """Resolve declared launcher fields from the archived inputs without editing them."""
 
 import stat
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
@@ -8,6 +9,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from ge_core.harbor import launcher_inputs
 from ge_core.harbor.launch_options import LaunchOption
 from ge_core.harbor.launcher_inputs import (
     LauncherInput,
@@ -60,14 +62,22 @@ def test_missing_member_in_second_input_refuses_whole_selection(
             "inputs": [
                 {
                     "path": "task.toml",
-                    "roster": ["metadata", "team", "members"],
-                    "name_key": "name",
-                    "members": {"blue": {"name": "blue", "fields": ["model"]}},
+                    "rosters": [
+                        {
+                            "location": ["metadata", "team", "members"],
+                            "name_key": "name",
+                            "members": {"blue": {"name": "blue", "fields": ["model"]}},
+                        }
+                    ],
                 },
                 {
                     "path": _NATIVE,
-                    "roster": ["workers"],
-                    "members": {"blue": {"name": "blue", "fields": ["model"]}},
+                    "rosters": [
+                        {
+                            "location": ["workers"],
+                            "members": {"blue": {"name": "blue", "fields": ["model"]}},
+                        }
+                    ],
                 },
             ],
         }
@@ -101,24 +111,31 @@ def registry() -> dict[str, tuple[LaunchOption, ...]]:
     }
 
 
-def _source(path: str = _NATIVE, **kwargs: object) -> LauncherInput:
+def _source(
+    path: str = _NATIVE, *, mirrors: Sequence[str] = (), **roster: object
+) -> LauncherInput:
     """Make an input with one native name distinct from the platform member name."""
     return LauncherInput.model_validate(
         {
             "path": path,
-            "roster": ["workers"],
-            "members": {
-                "blue": {
-                    "name": "slot-a",
-                    "fields": [
-                        "model",
-                        "reasoning",
-                        "num_retries",
-                        "disable_tool_calls",
-                    ],
+            "mirrors": mirrors,
+            "rosters": [
+                {
+                    "location": ["workers"],
+                    "members": {
+                        "blue": {
+                            "name": "slot-a",
+                            "fields": [
+                                "model",
+                                "reasoning",
+                                "num_retries",
+                                "disable_tool_calls",
+                            ],
+                        }
+                    },
+                    **roster,
                 }
-            },
-            **kwargs,
+            ],
         }
     )
 
@@ -149,7 +166,9 @@ def test_resolves_declared_location_and_preserves_types(
     """Both roots resolve only blue across independent roster shapes."""
     row: int | str
     if toml:
-        source = _source("conf/agents.toml", roster=["runtime", "crew"], name_key="id")
+        source = _source(
+            "conf/agents.toml", location=["runtime", "crew"], name_key="id"
+        )
         raw = b"""
 [[runtime.crew]]
 id = "slot-b"
@@ -199,7 +218,7 @@ model = "shared"
     fields = {field.field: field for field in result}
     assert fields.keys() == {"model", "reasoning", "num_retries", "disable_tool_calls"}
     assert fields["model"].value == "shared"
-    assert fields["model"].location == (*source.roster, row, "model")
+    assert fields["model"].location == (*source.rosters[0].location, row, "model")
     assert type(fields["num_retries"].value) is int
     assert fields["num_retries"].value == 0
     assert fields["disable_tool_calls"].value is False
@@ -455,7 +474,7 @@ def test_resolves_shared_field_in_ordinary_and_native_inputs(tmp_path: Path) -> 
     )
     ordinary = _source(
         "task.toml",
-        roster=["metadata", "team", "members"],
+        location=["metadata", "team", "members"],
         name_key="name",
         members={"blue": {"name": "blue", "fields": ["model"]}},
     )
@@ -498,3 +517,203 @@ def test_reader_accepts_input_already_available_above_fetch_default(
     )
     assert result is not None and len(result) == 1
     assert result[0].value == "shared"
+
+
+@pytest.mark.parametrize("manifest", [False, True], ids=["directory", "manifest"])
+def test_resolves_lead_and_workers_from_one_source(
+    tmp_path: Path,
+    manifest: bool,
+    registry: dict[str, tuple[LaunchOption, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lead object and named worker list share one source read and mirror check."""
+    ordinary = (
+        b'[[metadata.team.members]]\nname = "lead"\ncli = "codex"\nmodel = "shared"\n'
+    )
+    raw = b"""{
+      "lead":{"label":"blue-window","cli":"codex","model":"shared"},
+      "workers":[
+        {"label":"green-window","model":"shared"},
+        {"label":"blue-window","model":"shared","num_retries":0,"disable_tool_calls":false},
+        {"label":"review","model":"shared"}
+      ]
+    }"""
+    mirror = "stage/agents.json"
+    files = {"task.toml": ordinary + _TASK_TOML, _NATIVE: raw, mirror: raw}
+    _write_files(tmp_path, files)
+    tree = ManifestTree(tuple(tree_entries(tmp_path)), files)
+    modes = {path: (tmp_path / path).stat().st_mode for path in files}
+    declaration = LauncherInputDeclaration.model_validate(
+        {
+            "task_id": str(_TASK),
+            "archive_digest": _ARCHIVE,
+            "inputs": [
+                {
+                    "path": "task.toml",
+                    "rosters": [
+                        {
+                            "location": ["metadata", "team", "members"],
+                            "name_key": "name",
+                            "members": {
+                                "lead": {"name": "lead", "fields": ["model"]},
+                                "blue": {"name": "blue", "fields": ["model"]},
+                            },
+                        }
+                    ],
+                },
+                {
+                    "path": _NATIVE,
+                    "mirrors": [mirror],
+                    "rosters": [
+                        {"members": {"lead": {"name": "lead", "fields": ["model"]}}},
+                        {
+                            "location": ["workers"],
+                            "name_key": "label",
+                            "members": {
+                                "blue": {
+                                    "name": "blue-window",
+                                    "fields": [
+                                        "model",
+                                        "num_retries",
+                                        "disable_tool_calls",
+                                    ],
+                                }
+                            },
+                        },
+                    ],
+                },
+            ],
+        }
+    )
+    reads: list[str] = []
+    real_read = launcher_inputs._read
+
+    def record_read(root: Path | ManifestPath, relative: str) -> bytes:
+        """Count exact paths while using the real package reader."""
+        reads.append(relative)
+        return real_read(root, relative)
+
+    monkeypatch.setattr(launcher_inputs, "_read", record_read)
+    result = resolve_launcher_inputs(
+        tree.root if manifest else tmp_path,
+        declaration,
+        task_id=_TASK,
+        archive_digest=_ARCHIVE,
+        picks={
+            "lead": MemberPick(frozenset({"model"})),
+            "blue": MemberPick(
+                frozenset({"model", "num_retries", "disable_tool_calls"}), "openhands"
+            ),
+        },
+        registry_options=registry,
+    )
+    assert result is not None and len(result) == 6
+    by_field = {(item.path, item.member, item.field): item for item in result}
+    assert by_field["task.toml", "lead", "model"].location == (
+        "metadata",
+        "team",
+        "members",
+        0,
+        "model",
+    )
+    assert by_field["task.toml", "blue", "model"].location == (
+        "metadata",
+        "team",
+        "members",
+        1,
+        "model",
+    )
+    assert by_field[_NATIVE, "lead", "model"].location == ("lead", "model")
+    assert by_field[_NATIVE, "blue", "model"].location == ("workers", 1, "model")
+    assert type(by_field[_NATIVE, "blue", "num_retries"].value) is int
+    assert by_field[_NATIVE, "blue", "num_retries"].value == 0
+    assert by_field[_NATIVE, "blue", "disable_tool_calls"].value is False
+    assert all(item.mirrors == (mirror,) for item in result if item.path == _NATIVE)
+    assert reads == ["task.toml", _NATIVE, mirror]
+    assert {path: (tmp_path / path).read_bytes() for path in files} == files
+    assert {path: (tmp_path / path).stat().st_mode for path in files} == modes
+    assert tree.changes() == {}
+
+
+@pytest.mark.parametrize(
+    ("location", "name_key", "platform_name", "row_name", "message"),
+    [
+        ([], None, "blue", "slot", "roster locations must be unique"),
+        (["workers"], "label", "lead", "slot", "one roster per input"),
+        (["lead", "model", "workers"], "label", "blue", "slot", "field overlaps"),
+        (["lead"], None, "blue", "model", "field overlaps"),
+        (["workers", 0], None, "blue", "slot", r"location\.1"),
+    ],
+    ids=[
+        "same-location",
+        "same-member",
+        "field-is-container-parent",
+        "field-is-row",
+        "index",
+    ],
+)
+def test_declaration_rejects_overlapping_roster_ownership(
+    location: list[str | int],
+    name_key: str | None,
+    platform_name: str,
+    row_name: str,
+    message: str,
+) -> None:
+    """File-level bindings protect each named row and its literal container path."""
+    with pytest.raises(ValidationError, match=message):
+        LauncherInput.model_validate(
+            {
+                "path": _NATIVE,
+                "rosters": [
+                    {"members": {"lead": {"name": "lead", "fields": ["model"]}}},
+                    {
+                        "location": location,
+                        "name_key": name_key,
+                        "members": {
+                            platform_name: {"name": row_name, "fields": ["model"]}
+                        },
+                    },
+                ],
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("workers", "error"),
+    [
+        (b'[{"label":"green-slot","model":"shared"}]', "missing"),
+        (
+            b'[{"label":"blue-slot","model":"shared"},{"label":"blue-slot","model":"other"}]',
+            "ambiguous",
+        ),
+    ],
+    ids=["missing-worker", "duplicate-worker"],
+)
+def test_invalid_worker_refuses_combined_selection(
+    tmp_path: Path, workers: bytes, error: str
+) -> None:
+    """A resolvable lead cannot produce a partial selection if a worker fails."""
+    raw = b'{"lead":{"model":"shared"},"workers":' + workers + b"}"
+    files = {"task.toml": _TASK_TOML, _NATIVE: raw}
+    _write_files(tmp_path, files)
+    declaration = _declaration(
+        LauncherInput.model_validate(
+            {
+                "path": _NATIVE,
+                "rosters": [
+                    {"members": {"review": {"name": "lead", "fields": ["model"]}}},
+                    {
+                        "location": ["workers"],
+                        "name_key": "label",
+                        "members": {"blue": {"name": "blue-slot", "fields": ["model"]}},
+                    },
+                ],
+            }
+        )
+    )
+    picks = dict.fromkeys(("review", "blue"), MemberPick(frozenset({"model"})))
+    with pytest.raises(LauncherInputError, match=f"blue-slot.*{error}"):
+        resolve_launcher_inputs(
+            tmp_path, declaration, task_id=_TASK, archive_digest=_ARCHIVE, picks=picks
+        )
+    assert {path: (tmp_path / path).read_bytes() for path in files} == files

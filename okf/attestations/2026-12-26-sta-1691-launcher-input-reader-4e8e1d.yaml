@@ -19,3 +19,10 @@
   status: pass
   method: "Read the revised result-location paragraph against resolve_launcher_inputs and the selected ordinary and native source regression. Read the adjacent presence and failure wording against the two root tests."
   details: "Describe the separate result for each declared input carrying the selected field."
+- note: "okf/adrs/adr-0104-read-declared-launcher-inputs.md"
+  by: "codex/sta-1691-launcher-input-reader"
+  at: "2026-12-26T20:45:23.880898Z"
+  kind: reread
+  status: pass
+  method: "Read the revised input paragraph against the roster and file validators, the one-file read and mirror checks, and the combined and collision regressions. Cross-checked the real combined directory and prefetched views offline."
+  details: "Document multiple named roster locations per archive file and protection of nested row paths."

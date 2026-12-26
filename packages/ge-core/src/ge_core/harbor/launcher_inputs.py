@@ -70,27 +70,67 @@ class InputMember(_DeclarationModel):
     fields: tuple[_Name, ...] = Field(min_length=1)
 
 
-class LauncherInput(_DeclarationModel):
-    """One roster at literal object keys in an archive file, with exact copies."""
+class InputRoster(_DeclarationModel):
+    """Named member bindings at one literal location in an archive file."""
 
-    path: _PathName
-    roster: tuple[_Name, ...] = ()
+    location: tuple[_Name, ...] = ()
     name_key: _Name | None = None
     members: dict[_Name, InputMember] = Field(min_length=1)
-    mirrors: tuple[_PathName, ...] = ()
 
     @model_validator(mode="after")
     def _unambiguous_members(self) -> Self:
-        """Keep identities unique and use the ordinary team table in task.toml."""
+        """Give each row one owner and keep its identifying key separate."""
         names = {member.name for member in self.members.values()}
         if len(names) != len(self.members):
             raise ValueError("launcher input members cannot share a row name")
         if any(self.name_key in member.fields for member in self.members.values()):
             raise ValueError("a list member's name key cannot be a selected field")
+        return self
+
+
+class LauncherInput(_DeclarationModel):
+    """One archive file with named roster locations and exact copies."""
+
+    path: _PathName
+    rosters: tuple[InputRoster, ...] = Field(min_length=1)
+    mirrors: tuple[_PathName, ...] = ()
+
+    @model_validator(mode="after")
+    def _unambiguous_rosters(self) -> Self:
+        """Bind each member once per file and protect paths to other rows."""
+        if len({roster.location for roster in self.rosters}) != len(self.rosters):
+            raise ValueError("roster locations must be unique within an input")
+        names = [name for roster in self.rosters for name in roster.members]
+        if len(set(names)) != len(names):
+            raise ValueError("a platform member must bind to one roster per input")
+        # Literal object paths can reach map rows, while list rows use resolved indices.
+        map_rows = [
+            ((*roster.location, member.name), member.fields)
+            for roster in self.rosters
+            if roster.name_key is None
+            for member in roster.members.values()
+        ]
+        occupied = {
+            roster.location[:end]
+            for roster in self.rosters
+            for end in range(1, len(roster.location) + 1)
+        }
+        occupied.update(row for row, _ in map_rows)
+        if any(
+            (*row, field) in occupied for row, fields in map_rows for field in fields
+        ):
+            raise ValueError("a declared field overlaps another roster or member row")
+        return self
+
+    @model_validator(mode="after")
+    def _file_layout(self) -> Self:
+        """Keep the ordinary team in task.toml and mirrors in the source format."""
+        ordinary = self.rosters[0]
         if self.path == _TASK_FILE and (
-            self.roster != _TEAM_MEMBERS
-            or self.name_key != "name"
-            or any(name != member.name for name, member in self.members.items())
+            len(self.rosters) != 1
+            or ordinary.location != _TEAM_MEMBERS
+            or ordinary.name_key != "name"
+            or any(name != member.name for name, member in ordinary.members.items())
         ):
             raise ValueError("task.toml uses the ordinary named team members")
         if any(
@@ -239,11 +279,13 @@ def _resolve_input(
 ) -> list[ResolvedField]:
     """Resolve fields for selected members and verify every declared mirror."""
     requested = [
-        (name, member, selected[name].fields.intersection(member.fields))
-        for name, member in source.members.items()
+        (roster, name, member, fields)
+        for roster in source.rosters
+        for name, member in roster.members.items()
         if name in selected
+        and (fields := selected[name].fields.intersection(member.fields))
     ]
-    if not any(fields for _, _, fields in requested):
+    if not requested:
         return []
     if source.path == _TASK_FILE:
         raw, document = ordinary
@@ -253,12 +295,10 @@ def _resolve_input(
     for mirror in source.mirrors:
         if _read(root, mirror) != raw:
             raise LauncherInputError(f"{mirror}: mirror differs from {source.path}")
-    roster = _roster(document, source.roster)
     resolved = []
-    for name, member, fields in requested:
-        if not fields:
-            continue
-        key, row = _named_row(roster, source.name_key, member.name, source.path)
+    for roster, name, member, fields in requested:
+        container = _roster(document, roster.location)
+        key, row = _named_row(container, roster.name_key, member.name, source.path)
         for field in sorted(fields):
             value = row.get(field)
             if value is not None and type(value) is not kinds[name][field]:
@@ -270,7 +310,7 @@ def _resolve_input(
                     name,
                     field,
                     source.path,
-                    (*source.roster, key, field),
+                    (*roster.location, key, field),
                     source.mirrors,
                     field in row,
                     cast(Scalar | None, value),
