@@ -294,7 +294,8 @@ async def test_a_service_pick_obeys_the_own_plugin_switch(launch: PluginLaunch) 
         ({"linear": {}}, "workflow-refinement has no role linear"),
         (
             {"agent": {"agent": "codex", "model": "old"}},
-            "choose a sign-in or API key of your own; plugins never run on the owner's keys",
+            "choose a sign-in or API key of your own; "
+            "plugins never run on the owner's keys",
         ),
     ],
 )
